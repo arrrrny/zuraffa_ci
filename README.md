@@ -16,7 +16,8 @@ dart run zuraffa_ci:local_ci --dry-run       # the plan, with a cost hint per jo
 dart run zuraffa_ci:local_ci --list          # workflows and job ids
 dart run zuraffa_ci:local_ci --job test --job analyze
 dart run zuraffa_ci:local_ci --merge-with origin/master   # grade the merge result
-dart run zuraffa_ci:local_ci --include-mutation           # the sweeps too (hours)
+dart run zuraffa_ci:local_ci --mutation      # the whole mutation chain, graded
+dart run zuraffa_ci:local_ci --mutation --diff-only   # only the pushed range
 dart run zuraffa_ci:local_ci --json          # machine-readable report
 ```
 
@@ -25,12 +26,13 @@ behaviour cannot drift per repository.
 
 ## What it does not do
 
-- It does not emulate `actions/upload-artifact`, caches, or any other GitHub
-  action. Those steps are reported as notes, and a job that had to skip one is
-  `PARTIAL` — never `PASS`.
-- It does not supply contexts a local run has no source for (`github.event.*`,
-  `secrets.*`, `steps.<id>.outputs.*`). The step carrying such an expression is
-  skipped, with the expression named in the reason.
+- It does not emulate `actions/cache` or any action other than checkout,
+  setup-dart, and the two artifact actions. A step it had to skip is a `gap`,
+  and a job carrying a gap is `PARTIAL` — never `PASS`.
+- It does not supply contexts a local run has no source for (`secrets.*`,
+  `steps.<id>.outputs.*`, the event fields beyond the ones it can fill). The
+  step carrying such an expression is skipped, with the expression named in the
+  reason.
 - It does not expand matrix `include` / `exclude`, nor `if:` conditions. A job
   with an `if:` is run; the plan says nothing about the condition it would have
   evaluated.
