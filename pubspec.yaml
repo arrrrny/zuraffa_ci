@@ -1,10 +1,11 @@
 name: zuraffa_ci
 description: >-
-  Reproduce a repository's GitHub Actions CI on the machine you are sitting at:
-  parse the workflows, expand the pull_request job graph, run the same commands
-  in the same working directories, and report a per-job verdict with timings.
+  Reproduce a repository's GitHub Actions pull-request CI locally: parse the
+  workflows, run the same commands in the same directories, and report a
+  per-job verdict with timings.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/arrrrny/zuraffa_ci
+issue_tracker: https://github.com/arrrrny/zuraffa_ci/issues
 
 environment:
   sdk: ^3.5.0
