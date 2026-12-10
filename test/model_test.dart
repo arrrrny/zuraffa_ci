@@ -68,7 +68,12 @@ void main() {
         );
 
     expect(job('mutation_gate_shards').isMutationSweep, isTrue);
+    expect(job('mutation-scope-shards').isMutationSweep, isTrue,
+        reason: 'zuraffa_codegen spells the same job with hyphens');
     expect(job('mutation_scope').isMutationSweep, isFalse);
+    expect(job('mutation-scope-check').isMutationSweep, isFalse,
+        reason: 'the scope check is a census, not a sweep');
+    expect(job('mutation-gate').isMutationSweep, isFalse);
     expect(job('test').isMutationSweep, isFalse);
   });
 }

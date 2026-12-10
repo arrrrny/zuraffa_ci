@@ -83,7 +83,16 @@ class CiJob {
 
   /// True when the job is one of the mutation sweeps, the only jobs that are
   /// measured in hours rather than minutes.
-  bool get isMutationSweep => id.contains('mutation_gate_shard');
+  ///
+  /// The id spelling is not consistent across the fleet — `zuraffa_core` and
+  /// `zorphy` use `mutation_gate_shards`, `zuraffa_codegen` uses
+  /// `mutation-scope-shards` — so the test is on the two words, normalised,
+  /// never on one spelling. Matching only the underscore form silently planned
+  /// six sweeps as ordinary jobs.
+  bool get isMutationSweep {
+    final normalised = id.toLowerCase().replaceAll('_', '-');
+    return normalised.contains('mutation') && normalised.contains('shard');
+  }
 }
 
 /// One parsed workflow file.

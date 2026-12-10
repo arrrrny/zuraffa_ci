@@ -1,3 +1,20 @@
+## [0.1.1] - 2026-12-10
+
+### Fixed
+
+- **The sweeps are recognised under both id spellings.** `isMutationSweep`
+  matched only `mutation_gate_shards`, which is how `zuraffa_core` and `zorphy`
+  spell it. `zuraffa_codegen` spells the same job `mutation-scope-shards`, so on
+  that repository the "fast" default plan silently included six mutation sweeps
+  — hours of work presented as an ordinary run. The test is now on the two
+  words, normalised, so the grader that needs a sweep is skipped with it.
+
+### Added
+
+- **`--job` and `--workflow` are genuinely repeatable.** Both were documented as
+  repeatable, but `package:args` keeps only the last value of a non-multi option:
+  `--job format --job analyze` silently ran `analyze` alone.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added
