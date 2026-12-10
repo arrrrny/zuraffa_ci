@@ -1,0 +1,184 @@
+import 'dart:convert';
+
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+JobResult result({
+  required String jobId,
+  Map<String, String> matrix = const <String, String>{},
+  int exitCode = 0,
+  List<String> notes = const <String>[],
+  double seconds = 1.5,
+}) {
+  return JobResult(
+    workflowFile: 'ci.yaml',
+    jobId: jobId,
+    matrix: matrix,
+    notes: notes,
+    seconds: seconds,
+    steps: <StepResult>[
+      StepResult(name: 'step', seconds: seconds, exitCode: exitCode),
+    ],
+  );
+}
+
+void main() {
+  group('formatSeconds', () {
+    test('renders sub-minute durations with a decimal', () {
+      expect(formatSeconds(9.5), '9.5s');
+      expect(formatSeconds(0.4), '0.4s');
+    });
+
+    test('renders minutes with a padded remainder', () {
+      expect(formatSeconds(65), '1m05s');
+      expect(formatSeconds(600), '10m00s');
+    });
+  });
+
+  group('renderResults', () {
+    test('shows one row per job, the verdict and the total', () {
+      final text = renderResults(<JobResult>[
+        result(jobId: 'analyze', seconds: 30),
+        result(
+            jobId: 'test', matrix: <String, String>{'shard': '1'}, seconds: 90),
+      ]);
+
+      expect(text, contains('analyze'));
+      expect(text, contains('test [shard=1]'));
+      expect(text, contains('PASS'));
+      expect(text, contains('local CI total: 2m00s'));
+    });
+
+    test('marks a failing job FAIL and surfaces its notes', () {
+      final text = renderResults(<JobResult>[
+        result(
+          jobId: 'test',
+          exitCode: 1,
+          notes: <String>['upload: cannot run locally'],
+        ),
+      ]);
+
+      expect(text, contains('FAIL'));
+      expect(text, contains('cannot run locally'));
+    });
+
+    test('a job that ran but skipped a step is PARTIAL, not PASS', () {
+      final text = renderResults(<JobResult>[
+        result(
+            jobId: 'partial', notes: <String>['step: skipped (unsupported)']),
+      ]);
+
+      expect(text, contains('PARTIAL'));
+    });
+
+    test('an empty run says so instead of printing an empty table', () {
+      expect(renderResults(const <JobResult>[]), contains('no jobs ran'));
+    });
+  });
+
+  group('renderJson', () {
+    test('carries the verdict, the timings and the plan', () {
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[result(jobId: 'analyze', seconds: 12)],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
+
+      expect(decoded['repo'], '/repo');
+      expect(decoded['passed'], isTrue);
+      expect(decoded['totalSeconds'], 12.0);
+      expect((decoded['jobs'] as List<Object?>).single,
+          containsPair('status', 'PASS'));
+    });
+
+    test('a red job makes the run not passed', () {
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[result(jobId: 'test', exitCode: 2)],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
+
+      expect(decoded['passed'], isFalse);
+    });
+  });
+
+  group('renderPlan / renderScopeNotice', () {
+    test('the plan names each job with its cost hint', () {
+      final workflow = CiWorkflow(
+        file: 'ci.yaml',
+        name: 'ci',
+        triggers: const <String>['pull_request'],
+        jobs: const <String, CiJob>{},
+      );
+      final plan = WorkflowPlan(
+        workflow: workflow,
+        jobs: <PlannedJob>[
+          PlannedJob(
+            workflowFile: 'ci.yaml',
+            matrix: const <String, String>{},
+            job: CiJob(
+              id: 'mutation_gate_shards',
+              name: 'sweep',
+              needs: const <String>[],
+              matrix: const <String, List<String>>{},
+              steps: <CiStep>[CiStep(name: 'sweep', run: 'echo hi')],
+            ),
+          ),
+        ],
+        notes: const <String>['test: skipped (no runnable step)'],
+      );
+
+      final text = renderPlan(<WorkflowPlan>[plan]);
+      expect(text, contains('ci.yaml (1 job run(s))'));
+      expect(text, contains('~hours'));
+      expect(text, contains('! test: skipped'));
+    });
+
+    test('a workflow left out of the plan is named', () {
+      CiWorkflow wf(String file) => CiWorkflow(
+            file: file,
+            name: file,
+            triggers: const <String>['pull_request'],
+            jobs: const <String, CiJob>{},
+          );
+
+      final notice = renderScopeNotice(
+        <CiWorkflow>[wf('ci.yaml'), wf('docs-build.yml')],
+        <WorkflowPlan>[
+          WorkflowPlan(
+              workflow: wf('ci.yaml'),
+              jobs: const <PlannedJob>[],
+              notes: const <String>[]),
+        ],
+      );
+
+      expect(notice, contains('docs-build.yml'));
+      expect(notice, isNot(contains('ci.yaml')));
+    });
+
+    test('no notice when every workflow ran', () {
+      final wf = CiWorkflow(
+        file: 'ci.yaml',
+        name: 'ci',
+        triggers: const <String>['pull_request'],
+        jobs: const <String, CiJob>{},
+      );
+      expect(
+        renderScopeNotice(
+          <CiWorkflow>[wf],
+          <WorkflowPlan>[
+            WorkflowPlan(
+                workflow: wf,
+                jobs: const <PlannedJob>[],
+                notes: const <String>[]),
+          ],
+        ),
+        isEmpty,
+      );
+    });
+  });
+}

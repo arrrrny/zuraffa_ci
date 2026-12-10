@@ -1,0 +1,151 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+void main() {
+  late Directory repo;
+  late CiWorkflow workflow;
+
+  setUp(() {
+    repo = Directory.systemTemp.createTempSync('zuraffa_ci_plan_');
+    final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+      ..createSync(recursive: true);
+    File(p.join(workflows.path, 'pr_ci.yaml')).writeAsStringSync(
+      File('test/fixtures/pr_ci.yaml').readAsStringSync(),
+    );
+    workflow = WorkflowLoader(repo.path).loadAll().single;
+  });
+
+  tearDown(() => repo.deleteSync(recursive: true));
+
+  test('the mutation sweep is left out by default and named in the notes', () {
+    final plan =
+        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+    final ids = plan.jobs.map((job) => job.job.id).toList();
+
+    expect(ids, isNot(contains('mutation_gate_shards')));
+    expect(
+      plan.notes.join('\n'),
+      contains('mutation_gate_shards: skipped (mutation sweep'),
+    );
+  });
+
+  test('--include-mutation adds every shard of the sweep', () {
+    final plan =
+        PlanBuilder(includeMutationSweeps: true).buildForWorkflow(workflow);
+    final shards =
+        plan.jobs.where((job) => job.job.id == 'mutation_gate_shards');
+
+    expect(shards, hasLength(2));
+    expect(
+        shards.map((job) => job.label),
+        containsAll(<String>[
+          'mutation_gate_shards [shard=0]',
+          'mutation_gate_shards [shard=1]',
+        ]));
+  });
+
+  test('a matrix job expands to one plan entry per combination', () {
+    final plan =
+        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+    final matrixEntries = plan.jobs.where((job) => job.job.id == 'matrix_job');
+
+    expect(matrixEntries, hasLength(2));
+    expect(
+        matrixEntries.map((job) => job.label),
+        containsAll(<String>[
+          'matrix_job [sdk=3.5]',
+          'matrix_job [sdk=3.6]',
+        ]));
+  });
+
+  test('a needs target is ordered before its dependent', () {
+    final plan =
+        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+    final guardIndex = plan.jobs.indexWhere((job) => job.job.id == 'guard');
+    final matrixIndex =
+        plan.jobs.indexWhere((job) => job.job.id == 'matrix_job');
+
+    expect(guardIndex, isNonNegative);
+    expect(guardIndex, lessThan(matrixIndex));
+  });
+
+  test('--job restricts the plan to the named ids', () {
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+      jobFilter: <String>{'guard'},
+    ).buildForWorkflow(workflow);
+
+    expect(plan.jobs.map((job) => job.job.id), <String>['guard']);
+  });
+
+  test('a job whose needs is not selected is annotated, not rushed', () {
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+      jobFilter: <String>{'matrix_job'},
+    ).buildForWorkflow(workflow);
+
+    expect(plan.notes.join('\n'),
+        contains('its `needs: guard` job is not in this run'));
+  });
+
+  test('a job that grades a sweep is skipped while the sweeps are off', () {
+    // The real shape: `mutation_gate` reads the report `mutation_gate_shards`
+    // writes. Planning the grader alone would fail on a missing report that
+    // this run never refused to produce.
+    final grader = CiJob(
+      id: 'mutation_gate',
+      name: 'gate',
+      needs: <String>['mutation_gate_shards'],
+      matrix: <String, List<String>>{},
+      steps: <CiStep>[CiStep(name: 'grade', run: 'echo grading')],
+    );
+    final withGrader = CiWorkflow(
+      file: 'ci.yaml',
+      name: 'ci',
+      triggers: const <String>['pull_request'],
+      jobs: <String, CiJob>{...workflow.jobs, 'mutation_gate': grader},
+    );
+
+    final plan =
+        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(withGrader);
+
+    expect(
+        plan.jobs.map((job) => job.job.id), isNot(contains('mutation_gate')));
+    expect(
+      plan.notes.join('\n'),
+      contains(
+          'mutation_gate: skipped (it grades a mutation sweep that is off)'),
+    );
+  });
+
+  test('cost hints separate the hours-long sweeps from the fast gates', () {
+    final plan =
+        PlanBuilder(includeMutationSweeps: true).buildForWorkflow(workflow);
+    final sweep =
+        plan.jobs.firstWhere((job) => job.job.id == 'mutation_gate_shards');
+    final guard = plan.jobs.firstWhere((job) => job.job.id == 'guard');
+
+    expect(sweep.costHint, 'hours');
+    expect(guard.costHint, isNot('hours'));
+  });
+
+  test('build() drops workflows that end up with no job', () {
+    final onlySweep = CiWorkflow(
+      file: 'sweep.yaml',
+      name: 'sweep',
+      triggers: const <String>['pull_request'],
+      jobs: workflow.jobs.values
+          .where((job) => job.isMutationSweep)
+          .fold<Map<String, CiJob>>(
+              <String, CiJob>{}, (map, job) => map..[job.id] = job),
+    );
+
+    expect(
+        PlanBuilder(includeMutationSweeps: false)
+            .build(<CiWorkflow>[onlySweep]),
+        isEmpty);
+  });
+}

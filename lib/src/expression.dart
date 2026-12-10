@@ -1,0 +1,107 @@
+/// Expansion of the `${{ ... }}` expressions a workflow uses, limited to the
+/// contexts a local run can actually supply.
+///
+/// Anything else raises [UnsupportedExpression] instead of expanding to an
+/// empty string: a step that silently loses its base ref or matrix value would
+/// report a verdict about a command nobody wrote.
+library;
+
+import 'dart:io';
+
+import 'model.dart';
+
+/// The values a workflow expression may reference during a local run.
+class ExpressionContext {
+  ExpressionContext({
+    required this.repoRoot,
+    required this.runnerTemp,
+    this.baseBranch,
+    this.headBranch,
+    this.commit,
+    this.workflowFile,
+    this.matrix = const {},
+    this.env = const {},
+    this.needsOutputs = const {},
+  });
+
+  final String repoRoot;
+  final Directory runnerTemp;
+  final String? baseBranch;
+  final String? headBranch;
+  final String? commit;
+  final String? workflowFile;
+  final Map<String, String> matrix;
+  final Map<String, String> env;
+
+  /// `job id` -> `output name` -> value, gathered from the jobs already run.
+  final Map<String, Map<String, String>> needsOutputs;
+
+  static final RegExp _expression = RegExp(r'\$\{\{(.*?)\}\}');
+
+  /// Expands every expression in [input].
+  String expand(String input) {
+    if (!input.contains(r'${{')) return input;
+    return input.replaceAllMapped(_expression, (match) {
+      return _resolve(match.group(1)!.trim());
+    });
+  }
+
+  /// Expands a map of values, or throws on the first unsupported expression.
+  Map<String, String> expandAll(Map<String, String> values) {
+    return <String, String>{
+      for (final entry in values.entries) entry.key: expand(entry.value),
+    };
+  }
+
+  String _resolve(String expression) {
+    switch (expression) {
+      case 'github.base_ref':
+        return baseBranch ?? '';
+      case 'github.head_ref':
+        return headBranch ?? '';
+      case 'github.sha':
+        return commit ?? '';
+      case 'github.workspace':
+        return repoRoot;
+      case 'github.workflow':
+      case 'github.job':
+        return workflowFile ?? '';
+      case 'runner.temp':
+        return runnerTemp.path;
+      case 'runner.os':
+        return 'Linux';
+      case 'strategy.job-index':
+        return '0';
+      case 'strategy.job-total':
+        return '1';
+    }
+
+    final needs = RegExp(r'^needs\.([A-Za-z0-9_-]+)\.outputs\.(.+)$')
+        .firstMatch(expression);
+    if (needs != null) {
+      final jobId = needs.group(1)!;
+      final key = needs.group(2)!;
+      final outputs = needsOutputs[jobId];
+      if (outputs == null || !outputs.containsKey(key)) {
+        throw UnsupportedExpression(expression);
+      }
+      return outputs[key]!;
+    }
+
+    final matrixMatch = RegExp(r'^matrix\.(.+)$').firstMatch(expression);
+    if (matrixMatch != null) {
+      final value = matrix[matrixMatch.group(1)!];
+      if (value == null) throw UnsupportedExpression(expression);
+      return value;
+    }
+
+    final envMatch = RegExp(r'^env\.(.+)$').firstMatch(expression);
+    if (envMatch != null) {
+      final value = env[envMatch.group(1)!];
+      if (value == null) throw UnsupportedExpression(expression);
+      return value;
+    }
+
+    throw UnsupportedExpression(expression);
+  }
+}

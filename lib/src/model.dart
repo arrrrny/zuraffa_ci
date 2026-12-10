@@ -1,0 +1,116 @@
+/// The parsed shape of a GitHub Actions workflow, reduced to what a local run
+/// needs: which jobs a pull request triggers, what they need, and the shell
+/// commands each one runs.
+library;
+
+/// One step of a job.
+///
+/// A `uses:` step is kept rather than dropped: the plan names what it cannot
+/// reproduce, so a green local run never claims to have exercised something it
+/// skipped.
+class CiStep {
+  CiStep({
+    required this.name,
+    this.run,
+    this.uses,
+    this.workingDirectory,
+    this.env = const {},
+    this.shell,
+  });
+
+  final String name;
+  final String? run;
+  final String? uses;
+  final String? workingDirectory;
+  final Map<String, String> env;
+  final String? shell;
+
+  /// A step this runner can execute.
+  bool get isRunnable => run != null && run!.trim().isNotEmpty;
+
+  /// A GitHub-provided action (checkout, setup-dart, artifacts). The local
+  /// toolchain already satisfies the ones that matter, so these are no-ops.
+  bool get isToolchainAction {
+    final target = uses;
+    if (target == null) return false;
+    return target.startsWith('actions/checkout') ||
+        target.startsWith('dart-lang/setup-dart');
+  }
+
+  /// An action with a side effect a local run cannot honour (artifacts,
+  /// caches, GitHub-only APIs).
+  bool get isUnsupportedAction => uses != null && !isToolchainAction;
+}
+
+/// One job of a workflow.
+class CiJob {
+  CiJob({
+    required this.id,
+    required this.name,
+    required this.needs,
+    required this.matrix,
+    required this.steps,
+    this.timeoutMinutes,
+  });
+
+  final String id;
+  final String name;
+  final List<String> needs;
+
+  /// Matrix dimensions and their values. `include` / `exclude` are not
+  /// expanded; a workflow that uses them reports the dimensions it does name.
+  final Map<String, List<String>> matrix;
+  final List<CiStep> steps;
+  final int? timeoutMinutes;
+
+  bool get isParameterised => matrix.isNotEmpty;
+
+  /// The cartesian product of the matrix dimensions. A job with no matrix has
+  /// exactly one (empty) combination.
+  List<Map<String, String>> get matrixCombinations {
+    var combinations = <Map<String, String>>[<String, String>{}];
+    for (final entry in matrix.entries) {
+      final next = <Map<String, String>>[];
+      for (final combination in combinations) {
+        for (final value in entry.value) {
+          next.add(<String, String>{...combination, entry.key: value});
+        }
+      }
+      combinations = next;
+    }
+    return combinations;
+  }
+
+  /// True when the job is one of the mutation sweeps, the only jobs that are
+  /// measured in hours rather than minutes.
+  bool get isMutationSweep => id.contains('mutation_gate_shard');
+}
+
+/// One parsed workflow file.
+class CiWorkflow {
+  CiWorkflow({
+    required this.file,
+    required this.name,
+    required this.triggers,
+    required this.jobs,
+  });
+
+  final String file;
+  final String? name;
+
+  /// The event keys under `on:`, e.g. `pull_request`, `push`, `schedule`.
+  final List<String> triggers;
+  final Map<String, CiJob> jobs;
+
+  bool get runsOnPullRequest => triggers.contains('pull_request');
+}
+
+/// Raised when a workflow value names context this runner cannot supply.
+class UnsupportedExpression implements Exception {
+  UnsupportedExpression(this.expression);
+
+  final String expression;
+
+  @override
+  String toString() => 'unsupported expression: \${{ $expression }}';
+}

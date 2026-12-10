@@ -1,0 +1,62 @@
+# Fixture: the shape a fleet workflow actually has — a fast guard, a matrix job
+# that needs it, a mutation sweep, a job whose step needs an expression the
+# runner cannot supply, and GitHub-only actions.
+name: fixture ci
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  guard:
+    name: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - name: say hello
+        run: echo "base=${{ github.base_ref }}"
+      - name: write an output
+        id: probe
+        run: echo "verdict=ok" >> "$GITHUB_OUTPUT"
+
+  matrix_job:
+    needs: guard
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        sdk: ['3.5', '3.6']
+    steps:
+      - name: use the matrix and the upstream output
+        run: echo "sdk=${{ matrix.sdk }} verdict=${{ needs.guard.outputs.verdict }}"
+
+  subdir_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: run in a subdirectory
+        working-directory: pkg
+        run: pwd
+
+  mutation_gate_shards:
+    needs: matrix_job
+    strategy:
+      matrix:
+        shard: ['0', '1']
+    runs-on: ubuntu-latest
+    steps:
+      - name: sweep
+        run: echo sweeping
+
+  github_only:
+    runs-on: ubuntu-latest
+    steps:
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: report
+      - run: echo after-upload
+
+  unreachable_context:
+    runs-on: ubuntu-latest
+    steps:
+      - name: needs an event payload
+        run: echo "pr=${{ github.event.pull_request.number }}"

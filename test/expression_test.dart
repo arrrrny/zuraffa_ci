@@ -1,0 +1,72 @@
+import 'dart:io';
+
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+void main() {
+  late Directory temp;
+  late ExpressionContext context;
+
+  setUp(() {
+    temp = Directory.systemTemp.createTempSync('zuraffa_ci_expr_');
+    context = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      baseBranch: 'master',
+      headBranch: 'feat/x',
+      commit: 'abc123',
+      workflowFile: 'ci.yaml',
+      matrix: const <String, String>{'sdk': '3.5'},
+      env: const <String, String>{'PACKAGE': 'zorphy'},
+      needsOutputs: const <String, Map<String, String>>{
+        'scope': <String, String>{'sweep': 'true'},
+      },
+    );
+  });
+
+  tearDown(() => temp.deleteSync(recursive: true));
+
+  test('expands the contexts a local run can supply', () {
+    expect(context.expand(r'base=${{ github.base_ref }}'), 'base=master');
+    expect(context.expand(r'head=${{ github.head_ref }}'), 'head=feat/x');
+    expect(context.expand(r'sha=${{ github.sha }}'), 'sha=abc123');
+    expect(context.expand(r'sdk=${{ matrix.sdk }}'), 'sdk=3.5');
+    expect(context.expand(r'pkg=${{ env.PACKAGE }}'), 'pkg=zorphy');
+    expect(context.expand(r'ws=${{ github.workspace }}'), 'ws=/repo');
+    expect(context.expand(r'tmp=${{ runner.temp }}'), 'tmp=${temp.path}');
+  });
+
+  test('expands a needs output the earlier job recorded', () {
+    expect(
+      context.expand(r'required=${{ needs.scope.outputs.sweep }}'),
+      'required=true',
+    );
+  });
+
+  test('leaves text without an expression untouched', () {
+    expect(context.expand('dart test'), 'dart test');
+    expect(context.expand(r'a $ not an expression'), r'a $ not an expression');
+  });
+
+  test('an unsupplied context throws instead of expanding to nothing', () {
+    expect(
+      () => context.expand(r'shard=${{ matrix.shard }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+    expect(
+      () => context.expand(r'pr=${{ github.event.pull_request.number }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+    expect(
+      () => context.expand(r'absent=${{ needs.scope.outputs.other }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+  });
+
+  test('expands several expressions in one string', () {
+    expect(
+      context.expand(r'${{ github.base_ref }}/${{ matrix.sdk }}'),
+      'master/3.5',
+    );
+  });
+}

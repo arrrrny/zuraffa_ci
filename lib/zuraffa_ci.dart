@@ -1,0 +1,16 @@
+/// Reproduce a repository's GitHub Actions pull-request CI locally.
+library;
+
+export 'src/cli.dart' show runLocalCi;
+export 'src/expression.dart' show ExpressionContext;
+export 'src/model.dart' show CiJob, CiStep, CiWorkflow, UnsupportedExpression;
+export 'src/plan.dart' show PlanBuilder, PlannedJob, WorkflowPlan;
+export 'src/report.dart'
+    show
+        formatSeconds,
+        renderJson,
+        renderPlan,
+        renderResults,
+        renderScopeNotice;
+export 'src/runner.dart' show JobResult, LocalCiRunner, StepResult;
+export 'src/workflow_loader.dart' show WorkflowLoader;

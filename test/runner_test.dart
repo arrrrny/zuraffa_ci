@@ -1,0 +1,152 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+/// A workflow whose steps are all fast shell commands, so the runner's real
+/// behaviour (working directory, outputs, step conditions) is measured without
+/// spending minutes.
+const String _workflow = '''
+name: runner fixture
+on:
+  pull_request:
+jobs:
+  producer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: write an output
+        run: echo "verdict=ok" >> "\$GITHUB_OUTPUT"
+  consumer:
+    needs: producer
+    runs-on: ubuntu-latest
+    steps:
+      - name: read the upstream output
+        run: echo "got=\${{ needs.producer.outputs.verdict }}" > out.txt
+  failing:
+    runs-on: ubuntu-latest
+    steps:
+      - name: fail on purpose
+        run: exit 3
+      - name: never runs
+        run: touch never.txt
+  partial:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+      - name: needs an event payload
+        run: echo "\${{ github.event.pull_request.number }}"
+      - name: still runs
+        run: touch after.txt
+''';
+
+void main() {
+  late Directory repo;
+  late Directory runnerTemp;
+  late CiWorkflow workflow;
+
+  setUp(() {
+    repo = Directory.systemTemp.createTempSync('zuraffa_ci_run_');
+    runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_rt_');
+    final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+      ..createSync(recursive: true);
+    File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(_workflow);
+    workflow = WorkflowLoader(repo.path).loadAll().single;
+  });
+
+  tearDown(() {
+    repo.deleteSync(recursive: true);
+    runnerTemp.deleteSync(recursive: true);
+  });
+
+  LocalCiRunner runner() => LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: runnerTemp,
+        baseBranch: 'master',
+        verbose: false,
+      );
+
+  WorkflowPlan planFor(Set<String> jobs) => PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: jobs,
+      ).buildForWorkflow(workflow);
+
+  test('a passing job carries its GITHUB_OUTPUT to the dependent job',
+      () async {
+    final results =
+        await runner().runPlan(planFor(<String>{'producer', 'consumer'}));
+
+    expect(results.map((result) => result.status), everyElement('PASS'));
+    expect(
+      File(p.join(repo.path, 'out.txt')).readAsStringSync().trim(),
+      'got=ok',
+      reason: 'the consumer must expand needs.producer.outputs.verdict',
+    );
+  });
+
+  test('a failing step stops the job and reports FAIL', () async {
+    final results = await runner().runPlan(planFor(<String>{'failing'}));
+
+    expect(results.single.status, 'FAIL');
+    expect(results.single.steps.first.exitCode, 3);
+    expect(results.single.steps, hasLength(1),
+        reason: 'later steps are not run');
+    expect(File(p.join(repo.path, 'never.txt')).existsSync(), isFalse);
+  });
+
+  test('an unreproducible step is skipped and named, and the job is PARTIAL',
+      () async {
+    final results = await runner().runPlan(planFor(<String>{'partial'}));
+    final result = results.single;
+
+    expect(result.status, 'PARTIAL');
+    expect(result.failed, isFalse);
+    expect(result.notes.join('\n'), contains('cannot run locally'));
+    expect(
+        result.notes.join('\n'), contains('github.event.pull_request.number'));
+    expect(
+      File(p.join(repo.path, 'after.txt')).existsSync(),
+      isTrue,
+      reason: 'a skipped step must not stop the rest of the job',
+    );
+  });
+
+  test('keepGoing keeps unrelated jobs after a red one', () async {
+    final results = await LocalCiRunner(
+      repoRoot: repo.path,
+      runnerTemp: runnerTemp,
+      verbose: false,
+      keepGoing: true,
+    ).runPlan(planFor(<String>{'failing', 'partial'}));
+
+    expect(
+        results.map((result) => result.jobId), <String>['failing', 'partial']);
+    expect(results.first.status, 'FAIL');
+    expect(results.last.status, 'PARTIAL');
+  });
+
+  test('the durations are measured, not assumed', () async {
+    final results = await runner().runPlan(planFor(<String>{'producer'}));
+
+    expect(results.single.seconds, greaterThan(0));
+    expect(results.single.steps.single.seconds, greaterThan(0));
+  });
+
+  test('the plan stops at the first failing job instead of running the rest',
+      () async {
+    // The fixture's job order is producer, consumer, failing, partial, so
+    // filtering to these two puts the red first and the survivor second.
+    final results =
+        await runner().runPlan(planFor(<String>{'failing', 'partial'}));
+
+    expect(results.map((result) => result.jobId), <String>['failing']);
+    expect(results.single.status, 'FAIL');
+    expect(
+      File(p.join(repo.path, 'after.txt')).existsSync(),
+      isFalse,
+      reason: 'a job planned after a red one must not run',
+    );
+  });
+}
