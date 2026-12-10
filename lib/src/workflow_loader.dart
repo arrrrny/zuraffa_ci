@@ -106,6 +106,7 @@ class WorkflowLoader {
           uses: uses,
           workingDirectory: stepMap['working-directory']?.toString(),
           env: env,
+          withInputs: _parseEnv(stepMap['with']),
           shell: stepMap['shell']?.toString(),
         ),
       );

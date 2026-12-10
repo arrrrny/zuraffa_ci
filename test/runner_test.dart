@@ -37,12 +37,31 @@ jobs:
     steps:
       - name: read the workflow env
         run: test "\$GLOBAL_FLAG" = "on" && echo "flag=\${{ env.GLOBAL_FLAG }}" > env.txt
+  shard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: write a report
+        run: mkdir -p shard-out && echo "<report/>" > shard-out/report-0.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutation-shard-0
+          path: shard-out
+  grader:
+    needs: shard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutation-shard-*
+          path: shard-reports
+      - name: grade the shard's evidence
+        run: test -f shard-reports/mutation-shard-0/report-0.xml && echo graded > graded.txt
   partial:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/upload-artifact@v4
+      - uses: actions/cache@v4
         with:
-          name: report
+          path: ~/.pub-cache
       - name: needs an event payload
         run: echo "\${{ github.event.pull_request.number }}"
       - name: still runs
@@ -144,6 +163,22 @@ void main() {
         results.map((result) => result.jobId), <String>['failing', 'partial']);
     expect(results.first.status, 'FAIL');
     expect(results.last.status, 'PARTIAL');
+  });
+
+  test('a sweep stages a report and the grader restores it', () async {
+    final results =
+        await runner().runPlan(planFor(<String>{'shard', 'grader'}));
+
+    expect(results.map((result) => result.status), <String>['PASS', 'PASS']);
+    expect(
+      File(p.join(repo.path, 'graded.txt')).readAsStringSync().trim(),
+      'graded',
+      reason: 'the grader must find the artifact the sweep uploaded',
+    );
+    expect(
+      results.first.notes.join('\n'),
+      contains('staged 1 file(s) as "mutation-shard-0"'),
+    );
   });
 
   test('the durations are measured, not assumed', () async {

@@ -19,6 +19,7 @@ class ExpressionContext {
     this.headBranch,
     this.commit,
     this.eventName,
+    this.eventBefore,
     this.workflowFile,
     this.matrix = const {},
     this.env = const {},
@@ -34,6 +35,11 @@ class ExpressionContext {
   /// The event being simulated (`pull_request`, `push`), for
   /// `${{ github.event_name }}`.
   final String? eventName;
+
+  /// The commit a push started from, for `${{ github.event.before }}`. A
+  /// `pull_request` run has no such field; the local runner fills it from
+  /// `--before` so a scope decision keyed on the pushed range can still run.
+  final String? eventBefore;
   final String? workflowFile;
   final Map<String, String> matrix;
   final Map<String, String> env;
@@ -68,6 +74,9 @@ class ExpressionContext {
         return commit ?? '';
       case 'github.event_name':
         return eventName ?? '';
+      case 'github.event.before':
+        if (eventBefore == null) throw UnsupportedExpression(expression);
+        return eventBefore!;
       case 'github.workspace':
         return repoRoot;
       case 'github.workflow':

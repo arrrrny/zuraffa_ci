@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'artifacts.dart';
 import 'expression.dart';
 import 'model.dart';
 import 'plan.dart';
@@ -40,6 +41,7 @@ class JobResult {
     required this.steps,
     required this.notes,
     required this.seconds,
+    this.gaps = const <String>[],
   });
 
   final String workflowFile;
@@ -47,12 +49,17 @@ class JobResult {
   final Map<String, String> matrix;
   final List<StepResult> steps;
   final List<String> notes;
+
+  /// The subset of [notes] that means "this run could not reproduce something".
+  /// An informational note (a sweep's report staged, an artifact restored) is
+  /// not a gap and must not colour the verdict.
+  final List<String> gaps;
   final double seconds;
 
   bool get failed => steps.any((step) => step.ran && !step.passed);
 
   /// True when the job finished but a step could not be reproduced locally.
-  bool get partial => !failed && notes.isNotEmpty;
+  bool get partial => !failed && gaps.isNotEmpty;
 
   /// A job that produced a verdict at all.
   bool get passed => !failed;
@@ -78,6 +85,7 @@ class LocalCiRunner {
     this.headBranch,
     this.commit,
     this.eventName,
+    this.eventBefore,
     this.verbose = true,
     this.keepGoing = false,
     this.onEvent,
@@ -91,6 +99,10 @@ class LocalCiRunner {
 
   /// The event being simulated, for `${{ github.event_name }}`.
   final String? eventName;
+
+  /// The commit a simulated push started from, for
+  /// `${{ github.event.before }}`.
+  final String? eventBefore;
   final bool verbose;
 
   /// When true a failing job does not end the plan; its dependents are still
@@ -100,6 +112,14 @@ class LocalCiRunner {
 
   final Map<String, Map<String, String>> _jobOutputs =
       <String, Map<String, String>>{};
+
+  /// Artifacts staged by this run, so an upload in one job is visible to the
+  /// download in the next — the seam the sweeps use to reach their grader.
+  LocalArtifactStore get artifacts => _artifacts ??= LocalArtifactStore(
+        Directory(p.join(runnerTemp.path, 'artifacts'))
+          ..createSync(recursive: true),
+      );
+  LocalArtifactStore? _artifacts;
 
   /// Runs every job in [plan], stopping the plan at the first failing job so
   /// the result mirrors CI, where a failed `needs` skips its dependents.
@@ -125,6 +145,7 @@ class LocalCiRunner {
     final stopwatch = Stopwatch()..start();
     final steps = <StepResult>[];
     final notes = <String>[];
+    final gaps = <String>[];
 
     // `env:` declared on the workflow, then on the job: both are visible to a
     // step's `${{ env.X }}` and exported to its process.
@@ -142,6 +163,7 @@ class LocalCiRunner {
           headBranch: headBranch,
           commit: commit,
           eventName: eventName,
+          eventBefore: eventBefore,
           workflowFile: planned.workflowFile,
           matrix: planned.matrix,
           env: declaredEnv,
@@ -155,17 +177,6 @@ class LocalCiRunner {
     _emit('▶ ${planned.workflowFile} :: ${planned.label}');
 
     for (final step in planned.job.steps) {
-      if (step.isToolchainAction) {
-        // The local toolchain already provides what these actions install, so
-        // satisfying them is the expected case, not a gap in the run.
-        continue;
-      }
-      if (step.isUnsupportedAction) {
-        notes.add('${step.name}: `${step.uses}` cannot run locally');
-        continue;
-      }
-      if (!step.isRunnable) continue;
-
       final context = ExpressionContext(
         repoRoot: repoRoot,
         runnerTemp: runnerTemp,
@@ -173,11 +184,41 @@ class LocalCiRunner {
         headBranch: headBranch,
         commit: commit,
         eventName: eventName,
+        eventBefore: eventBefore,
         workflowFile: planned.workflowFile,
         matrix: planned.matrix,
         env: <String, String>{...declaredEnv, ...jobEnv},
         needsOutputs: _jobOutputs,
       );
+
+      if (step.isToolchainAction) {
+        // The local toolchain already provides what these actions install, so
+        // satisfying them is the expected case, not a gap in the run.
+        continue;
+      }
+      if (step.isUploadArtifact) {
+        final staged = _stageArtifact(step, context, notes, gaps);
+        steps.add(
+          StepResult(name: step.name, seconds: 0, exitCode: staged ? 0 : 1),
+        );
+        if (!staged) break;
+        continue;
+      }
+      if (step.isDownloadArtifact) {
+        final restored =
+            _restoreArtifact(step, context, notes, gaps, cwd: repoRoot);
+        steps.add(
+          StepResult(name: step.name, seconds: 0, exitCode: restored ? 0 : 1),
+        );
+        if (!restored) break;
+        continue;
+      }
+      if (step.isUnsupportedAction) {
+        notes.add('${step.name}: `${step.uses}` cannot run locally');
+        gaps.add('${step.name}: `${step.uses}` cannot run locally');
+        continue;
+      }
+      if (!step.isRunnable) continue;
 
       String script;
       String? workingDirectory;
@@ -190,6 +231,7 @@ class LocalCiRunner {
         stepEnv = context.expandAll(step.env);
       } on UnsupportedExpression catch (error) {
         notes.add('${step.name}: skipped ($error)');
+        gaps.add('${step.name}: skipped ($error)');
         steps.add(
           StepResult(
             name: step.name,
@@ -250,6 +292,7 @@ class LocalCiRunner {
       matrix: planned.matrix,
       steps: steps,
       notes: notes,
+      gaps: gaps,
       seconds: stopwatch.elapsedMilliseconds / 1000,
     );
   }
@@ -325,6 +368,57 @@ class LocalCiRunner {
       if (eq > 0) values[line.substring(0, eq)] = line.substring(eq + 1);
     }
     return values;
+  }
+
+  /// Stages an `actions/upload-artifact` step. Returns false only when the step
+  /// names files and none exist, which is the failure GitHub reports too.
+  bool _stageArtifact(
+    CiStep step,
+    ExpressionContext context,
+    List<String> notes,
+    List<String> gaps,
+  ) {
+    final name = _expandOrKeep(step.withInputs['name'] ?? 'artifact', context);
+    final path = _expandOrKeep(step.withInputs['path'] ?? '', context);
+    final staged = artifacts.upload(
+      name: name,
+      paths: path.split('\n'),
+      repoRoot: repoRoot,
+    );
+    if (staged.isEmpty) {
+      notes.add('${step.name}: nothing to upload for "$name"');
+      gaps.add('${step.name}: nothing to upload for "$name"');
+      return false;
+    }
+    notes.add('${step.name}: staged ${staged.length} file(s) as "$name"');
+    return true;
+  }
+
+  /// Restores an `actions/download-artifact` step into its `path:`.
+  bool _restoreArtifact(
+    CiStep step,
+    ExpressionContext context,
+    List<String> notes,
+    List<String> gaps, {
+    required String cwd,
+  }) {
+    final name = step.withInputs['name'];
+    final pattern = step.withInputs['pattern'];
+    final destination = _expandOrKeep(step.withInputs['path'] ?? '.', context);
+    final restored = artifacts.download(
+      repoRoot: cwd,
+      destination: destination,
+      name: name == null ? null : _expandOrKeep(name, context),
+      pattern: pattern == null ? null : _expandOrKeep(pattern, context),
+    );
+    if (restored.isEmpty) {
+      notes.add('${step.name}: no artifact matched');
+      gaps.add('${step.name}: no artifact matched');
+      return false;
+    }
+    notes.add(
+        '${step.name}: restored ${restored.length} artifact(s) into $destination');
+    return true;
   }
 
   /// Expands [value], keeping it verbatim when it names a context this run

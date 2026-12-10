@@ -41,15 +41,24 @@ void main() {
     test('splits toolchain actions from ones a local run cannot honour', () {
       final checkout = CiStep(name: 'checkout', uses: 'actions/checkout@v4');
       final upload = CiStep(name: 'upload', uses: 'actions/upload-artifact@v4');
+      final download =
+          CiStep(name: 'download', uses: 'actions/download-artifact@v4');
+      final cache = CiStep(name: 'cache', uses: 'actions/cache@v4');
       final setup = CiStep(name: 'dart', uses: 'dart-lang/setup-dart@v1');
       final run = CiStep(name: 'run', run: 'dart test');
 
       expect(checkout.isToolchainAction, isTrue);
       expect(setup.isToolchainAction, isTrue);
       expect(upload.isToolchainAction, isFalse);
-      expect(upload.isUnsupportedAction, isTrue);
       expect(run.isRunnable, isTrue);
       expect(run.isUnsupportedAction, isFalse);
+      // The two artifact actions are emulated, so a job using them is graded
+      // rather than marked partial.
+      expect(upload.isUploadArtifact, isTrue);
+      expect(upload.isUnsupportedAction, isFalse);
+      expect(download.isDownloadArtifact, isTrue);
+      expect(download.isUnsupportedAction, isFalse);
+      expect(cache.isUnsupportedAction, isTrue);
     });
 
     test('a blank run body is not runnable', () {

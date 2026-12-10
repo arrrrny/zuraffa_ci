@@ -1,6 +1,7 @@
 /// Reproduce a repository's GitHub Actions pull-request CI locally.
 library;
 
+export 'src/artifacts.dart' show LocalArtifactStore;
 export 'src/cli.dart' show runLocalCi;
 export 'src/expression.dart' show ExpressionContext;
 export 'src/model.dart' show CiJob, CiStep, CiWorkflow, UnsupportedExpression;

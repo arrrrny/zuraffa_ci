@@ -121,6 +121,18 @@ void main() {
     );
   });
 
+  test('the mutation preset keeps the sweeps and drops everything else', () {
+    final plan = PlanBuilder(includeMutationSweeps: true, mutationOnly: true)
+        .buildForWorkflow(workflow);
+
+    expect(
+      plan.jobs.map((job) => job.job.id).toSet(),
+      <String>{'mutation_gate_shards'},
+      reason: 'the fixture\'s only mutation job is the sweep',
+    );
+    expect(plan.notes.join('\n'), contains('not a mutation job'));
+  });
+
   test('cost hints separate the hours-long sweeps from the fast gates', () {
     final plan =
         PlanBuilder(includeMutationSweeps: true).buildForWorkflow(workflow);

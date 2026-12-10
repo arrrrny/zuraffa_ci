@@ -8,6 +8,7 @@ JobResult result({
   Map<String, String> matrix = const <String, String>{},
   int exitCode = 0,
   List<String> notes = const <String>[],
+  List<String> gaps = const <String>[],
   double seconds = 1.5,
 }) {
   return JobResult(
@@ -15,6 +16,7 @@ JobResult result({
     jobId: jobId,
     matrix: matrix,
     notes: notes,
+    gaps: gaps,
     seconds: seconds,
     steps: <StepResult>[
       StepResult(name: 'step', seconds: seconds, exitCode: exitCode),
@@ -65,10 +67,22 @@ void main() {
     test('a job that ran but skipped a step is PARTIAL, not PASS', () {
       final text = renderResults(<JobResult>[
         result(
-            jobId: 'partial', notes: <String>['step: skipped (unsupported)']),
+          jobId: 'partial',
+          notes: <String>['step: skipped (unsupported)'],
+          gaps: <String>['step: skipped (unsupported)'],
+        ),
       ]);
 
       expect(text, contains('PARTIAL'));
+    });
+
+    test('an informational note alone does not make a job PARTIAL', () {
+      final text = renderResults(<JobResult>[
+        result(jobId: 'shard', notes: <String>['upload: staged 3 file(s)']),
+      ]);
+
+      expect(text, contains('PASS'));
+      expect(text, isNot(contains('PARTIAL')));
     });
 
     test('an empty run says so instead of printing an empty table', () {

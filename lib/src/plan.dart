@@ -62,6 +62,7 @@ class PlanBuilder {
   PlanBuilder({
     required this.includeMutationSweeps,
     this.jobFilter = const <String>{},
+    this.mutationOnly = false,
   });
 
   final bool includeMutationSweeps;
@@ -69,6 +70,10 @@ class PlanBuilder {
   /// Job ids (or `workflow:job`) to restrict the plan to. Empty means every
   /// eligible job.
   final Set<String> jobFilter;
+
+  /// Keep only the mutation jobs — the scope census, the sweeps and the grader
+  /// that consumes their reports. Implies the sweeps are in scope.
+  final bool mutationOnly;
 
   List<WorkflowPlan> build(List<CiWorkflow> workflows) {
     return workflows
@@ -82,6 +87,11 @@ class PlanBuilder {
     final selected = <String, CiJob>{};
 
     for (final job in workflow.jobs.values) {
+      if (mutationOnly &&
+          !job.id.toLowerCase().replaceAll('_', '-').contains('mutation')) {
+        notes.add('${job.id}: skipped (not a mutation job)');
+        continue;
+      }
       if (job.isMutationSweep && !includeMutationSweeps) {
         notes.add(
             '${job.id}: skipped (mutation sweep — pass --include-mutation to run it)');

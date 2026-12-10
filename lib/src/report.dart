@@ -71,6 +71,7 @@ String renderJson({
             'status': result.status,
             'seconds': result.seconds,
             'notes': result.notes,
+            'gaps': result.gaps,
             'steps': result.steps
                 .map(
                   (step) => <String, Object?>{

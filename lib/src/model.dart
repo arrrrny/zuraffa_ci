@@ -15,6 +15,7 @@ class CiStep {
     this.uses,
     this.workingDirectory,
     this.env = const {},
+    this.withInputs = const {},
     this.shell,
   });
 
@@ -23,6 +24,9 @@ class CiStep {
   final String? uses;
   final String? workingDirectory;
   final Map<String, String> env;
+
+  /// The step's `with:` inputs, for the actions this runner emulates.
+  final Map<String, String> withInputs;
   final String? shell;
 
   /// A step this runner can execute.
@@ -37,9 +41,21 @@ class CiStep {
         target.startsWith('dart-lang/setup-dart');
   }
 
-  /// An action with a side effect a local run cannot honour (artifacts,
-  /// caches, GitHub-only APIs).
-  bool get isUnsupportedAction => uses != null && !isToolchainAction;
+  /// Stages files for a later job — emulated by [LocalArtifactStore].
+  bool get isUploadArtifact =>
+      uses?.startsWith('actions/upload-artifact') ?? false;
+
+  /// Restores files an earlier job staged.
+  bool get isDownloadArtifact =>
+      uses?.startsWith('actions/download-artifact') ?? false;
+
+  /// An action with a side effect a local run cannot honour (caches,
+  /// GitHub-only APIs).
+  bool get isUnsupportedAction =>
+      uses != null &&
+      !isToolchainAction &&
+      !isUploadArtifact &&
+      !isDownloadArtifact;
 }
 
 /// One job of a workflow.

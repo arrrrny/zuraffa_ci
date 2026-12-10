@@ -1,0 +1,137 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+/// The upload/download pair is the seam the mutation sweeps use to reach their
+/// grader, so these tests pin the layout the graders are written against.
+void main() {
+  late Directory repo;
+  late Directory store;
+  late LocalArtifactStore artifacts;
+
+  setUp(() {
+    repo = Directory.systemTemp.createTempSync('zci_repo_');
+    store = Directory.systemTemp.createTempSync('zci_store_');
+    artifacts = LocalArtifactStore(store);
+  });
+
+  tearDown(() {
+    repo.deleteSync(recursive: true);
+    store.deleteSync(recursive: true);
+  });
+
+  void write(String relative, String contents) {
+    final file = File(p.join(repo.path, relative));
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(contents);
+  }
+
+  test('a directory upload lands its contents at the artifact root', () {
+    write('shard-out/report-0.xml', '<report/>');
+    write('shard-out/nested/extra.txt', 'x');
+
+    final staged = artifacts.upload(
+      name: 'mutation-shard-0',
+      paths: <String>['shard-out'],
+      repoRoot: repo.path,
+    );
+
+    expect(staged, hasLength(2));
+    expect(artifacts.names, <String>['mutation-shard-0']);
+    expect(
+      File(p.join(store.path, 'mutation-shard-0', 'report-0.xml')).existsSync(),
+      isTrue,
+      reason: 'the least common ancestor of one directory is the directory',
+    );
+    expect(
+      File(p.join(store.path, 'mutation-shard-0', 'nested', 'extra.txt'))
+          .existsSync(),
+      isTrue,
+    );
+  });
+
+  test('a glob upload stages only what it matches', () {
+    write('mutation-out/a.xml', '<a/>');
+    write('mutation-out/b.md', 'not a report');
+
+    final staged = artifacts.upload(
+      name: 'reports',
+      paths: <String>['mutation-out/*.xml'],
+      repoRoot: repo.path,
+    );
+
+    expect(staged, <String>['mutation-out/a.xml']);
+  });
+
+  test('a named download extracts straight into the path', () {
+    write('shard-out/report-0.xml', '<report/>');
+    artifacts.upload(
+      name: 'mutation-shard-0',
+      paths: <String>['shard-out'],
+      repoRoot: repo.path,
+    );
+
+    final restored = artifacts.download(
+      repoRoot: repo.path,
+      destination: 'shard-reports',
+      name: 'mutation-shard-0',
+    );
+
+    expect(restored, <String>['mutation-shard-0']);
+    expect(
+      File(p.join(repo.path, 'shard-reports', 'report-0.xml')).existsSync(),
+      isTrue,
+    );
+  });
+
+  test('a pattern download gives each artifact its own subdirectory', () {
+    for (final shard in <String>['0', '1']) {
+      write('shard-$shard/report-$shard.xml', '<report/>');
+      artifacts.upload(
+        name: 'mutation-shard-$shard',
+        paths: <String>['shard-$shard'],
+        repoRoot: repo.path,
+      );
+    }
+
+    final restored = artifacts.download(
+      repoRoot: repo.path,
+      destination: 'shard-reports',
+      pattern: 'mutation-shard-*',
+    );
+
+    expect(restored..sort(), <String>['mutation-shard-0', 'mutation-shard-1']);
+    expect(
+      File(p.join(
+              repo.path, 'shard-reports', 'mutation-shard-1', 'report-1.xml'))
+          .existsSync(),
+      isTrue,
+      reason: 'graders glob one directory per shard, as the workflow expects',
+    );
+  });
+
+  test('a pattern that matches nothing restores nothing', () {
+    expect(
+      artifacts.download(
+        repoRoot: repo.path,
+        destination: 'out',
+        pattern: 'nope-*',
+      ),
+      isEmpty,
+    );
+  });
+
+  test('uploading a path that does not exist stages nothing', () {
+    expect(
+      artifacts.upload(
+        name: 'empty',
+        paths: <String>['absent-dir'],
+        repoRoot: repo.path,
+      ),
+      isEmpty,
+    );
+    expect(artifacts.names, isEmpty);
+  });
+}

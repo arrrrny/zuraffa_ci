@@ -29,6 +29,16 @@ Future<int> runLocalCi(List<String> arguments) async {
     ..addOption('head',
         defaultsTo: 'HEAD',
         help: 'Branch under test (supplies github.head_ref).')
+    ..addFlag('diff-only',
+        negatable: false,
+        help: 'Grade only the files the diff touches instead of the whole '
+            'scope a PR run judges. Leaves github.base_ref empty, which is how '
+            'each workflow picks the pushed-range scope. Combine with --before '
+            'to name the commit the range starts at.')
+    ..addOption('before',
+        help: 'Commit the simulated push started from, for '
+            'github.event.before. Defaults to the merge base with --base, '
+            'which is the range a local run judges.')
     ..addOption('merge-with',
         help:
             'Merge this ref into the checkout first, in a throwaway worktree.')
@@ -37,6 +47,10 @@ Future<int> runLocalCi(List<String> arguments) async {
         help: 'GitHub event to simulate: pull_request (default) or push.')
     ..addFlag('include-mutation',
         negatable: false, help: 'Also run the mutation sweeps (hours).')
+    ..addFlag('mutation',
+        negatable: false,
+        help: 'Run only the mutation chain: the scope census, the shards and '
+            'the grader that consumes their reports.')
     ..addFlag('dry-run',
         negatable: false,
         help: 'Print the plan and its cost hints, run nothing.')
@@ -94,6 +108,7 @@ Future<int> runLocalCi(List<String> arguments) async {
     }
 
     final loader = WorkflowLoader(runRoot);
+    final diffOnly = args['diff-only'] as bool;
     final event = args['event'] as String;
     final allWorkflows = loader.loadAll();
     var workflows = loader.loadForEvent(event);
@@ -125,9 +140,11 @@ Future<int> runLocalCi(List<String> arguments) async {
       return 0;
     }
 
+    final mutationOnly = args['mutation'] as bool;
     final plans = PlanBuilder(
-      includeMutationSweeps: args['include-mutation'] as bool,
+      includeMutationSweeps: (args['include-mutation'] as bool) || mutationOnly,
       jobFilter: _splitAll(args['job'] as List<String>),
+      mutationOnly: mutationOnly,
     ).build(workflows);
 
     if (plans.isEmpty) {
@@ -143,13 +160,27 @@ Future<int> runLocalCi(List<String> arguments) async {
     }
 
     final quiet = args['quiet'] as bool;
+    // `github.event.before` is a push field; a local run has no push range, so
+    // the range it judges is the merge base with the branch it targets. Naming
+    // it keeps the scope decision honest instead of leaving it unsupported.
+    final baseRef = args['base'] as String?;
+    final eventBefore = (args['before'] as String?) ??
+        _gitOutput(
+          repoRoot,
+          <String>[
+            'merge-base',
+            baseRef == null || baseRef.isEmpty ? 'origin/master' : baseRef,
+            'HEAD',
+          ],
+        );
     final runner = LocalCiRunner(
       repoRoot: runRoot,
       runnerTemp: runnerTemp,
-      baseBranch: args['base'] as String?,
+      baseBranch: diffOnly ? null : _branchName(baseRef),
       headBranch: args['head'] as String?,
       commit: _gitOutput(repoRoot, const <String>['rev-parse', 'HEAD']),
       eventName: event,
+      eventBefore: eventBefore,
       verbose: !quiet,
       keepGoing: args['keep-going'] as bool,
       onEvent: quiet ? null : stdout.writeln,
@@ -212,6 +243,23 @@ String? _resolveRepoRoot(String candidate) {
       _gitSync(candidate, const <String>['rev-parse', '--show-toplevel']);
   if (result == null || result.isEmpty) return null;
   return result;
+}
+
+/// GitHub's `base_ref` is the branch NAME (`master`), while `--base` names a
+/// git ref (`origin/master`) so `git merge-base` can read it. Strip the remote
+/// prefix the workflows add back themselves.
+String? _branchName(String? ref) {
+  if (ref == null) return null;
+  for (final prefix in const <String>[
+    'origin/',
+    'refs/heads/',
+    'refs/remotes/'
+  ]) {
+    if (ref.startsWith(prefix)) {
+      return _branchName(ref.substring(prefix.length));
+    }
+  }
+  return ref.startsWith('remotes/') ? _branchName(ref.substring(8)) : ref;
 }
 
 String? _gitOutput(String repoRoot, List<String> arguments) =>

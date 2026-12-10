@@ -105,7 +105,8 @@ jobs:
     final workflow = WorkflowLoader(repo.path).loadAll().single;
     final upload = workflow.jobs['github_only']!.steps.first;
     expect(upload.name, 'upload');
-    expect(upload.isUnsupportedAction, isTrue);
+    expect(upload.isUploadArtifact, isTrue);
+    expect(upload.withInputs['name'], 'report');
   });
 
   test('a directory with no workflows yields an empty list', () {

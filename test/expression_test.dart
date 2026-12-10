@@ -49,6 +49,24 @@ void main() {
         'event=pull_request');
   });
 
+  test('resolves the pushed range a scope decision keys on', () {
+    final withRange = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      eventBefore: 'def456',
+    );
+
+    expect(withRange.expand(r'before=${{ github.event.before }}'),
+        'before=def456');
+    // A pull_request run carries no `before`, so the field stays unsupported
+    // rather than expanding to an empty range that would judge nothing.
+    expect(
+      () => ExpressionContext(repoRoot: '/repo', runnerTemp: temp)
+          .expand(r'${{ github.event.before }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+  });
+
   test('leaves text without an expression untouched', () {
     expect(context.expand('dart test'), 'dart test');
     expect(context.expand(r'a $ not an expression'), r'a $ not an expression');

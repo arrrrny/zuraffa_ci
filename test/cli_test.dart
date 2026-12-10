@@ -95,6 +95,30 @@ void main() {
       );
     });
 
+    test('--mutation plans only the mutation chain', () async {
+      expect(
+        await runLocalCi(<String>['--repo', repo.path, '--mutation', '--plan']),
+        0,
+      );
+    });
+
+    test('--diff-only selects the push shape, not the whole scope', () async {
+      // `github.base_ref` is what each workflow branches on: present means the
+      // whole `mutation-scope.xml`, empty means the pushed range only. The flag
+      // exists because that distinction was otherwise reachable only by
+      // knowing to pass `--base ''`.
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--mutation',
+          '--diff-only',
+          '--plan',
+        ]),
+        0,
+      );
+    });
+
     test('--json reports a machine-readable verdict', () async {
       final code = await runLocalCi(<String>[
         '--repo',

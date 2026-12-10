@@ -1,3 +1,37 @@
+## [0.2.0] - 2026-12-10
+
+### Added
+
+- **`--mutation` runs the whole mutation chain locally and grades it.** It sits
+  on top of the artifact emulation below: `mutation_scope` decides whether the
+  diff reaches the sweep, `mutation_shard_plan` partitions, each
+  `mutation_gate_shards` slice sweeps, and `mutation_gate` restores every shard
+  report and holds the union to the set it judged. On `zuraffa_core` this is
+  15 job runs from one command.
+- **`actions/upload-artifact` and `actions/download-artifact` are emulated, not
+  skipped.** A sweep's report only reaches its grader through an artifact, so
+  skipping the handoff meant a local grade could never find its input. Uploads
+  follow GitHub's least-common-ancestor path semantics and `download-artifact`
+  supports both `name:` (extract into `path:`) and `pattern:` (one subdirectory
+  per artifact), including `*` and `**` globs. Where an artifact genuinely does
+  not exist the step now fails honestly rather than passing on absent evidence.
+- **`--diff-only` grades the pushed range instead of the whole scope.** Each
+  workflow branches on `github.base_ref`: present means the whole
+  `mutation-scope.xml`, empty means `--emit-changed-config` over the pushed
+  range. Measured on a branch touching one scoped file: 70 files versus 1.
+- **`github.event.before` resolves**, from `--before` or the merge base with
+  `--base`. It was the one expression that made `mutation_scope` always report
+  `PARTIAL`; `zuraffa_core`'s scope decision now runs and passes locally.
+
+### Fixed
+
+- **`github.base_ref` carries the branch name, not the git ref.** The workflows
+  build `origin/${{ github.base_ref }}` themselves, so passing `origin/master`
+  produced `origin/origin/master` and every scope decision exited 2.
+- **An informational note no longer degrades a job's verdict.** `JobResult`
+  separates `gaps` (something could not be reproduced) from `notes` (what
+  happened), so staging a sweep report is recorded without turning a clean job
+  `PARTIAL`. The `--json` report carries both.
 ## [0.1.2] - 2026-12-10
 
 ### Added
