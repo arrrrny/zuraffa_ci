@@ -1,3 +1,20 @@
+## [0.2.1] - 2026-12-10
+
+### Fixed
+
+- **`${{ steps.<id>.outputs.<name> }}` resolves.** A shard emits its sweep
+  config in one step and reads the scope from it in the next; without per-step
+  outputs that second step was skipped, no `shard-config.xml` existed, and the
+  sweep failed on a missing file before a single mutant ran. Measured on
+  `zuraffa_core`: the first real `--mutation` run died in 7 seconds, and after
+  this fix shard 0 emits its config and sweeps 121 mutants. Outputs are scoped
+  to their job, and an output nobody wrote stays unsupported instead of
+  expanding to an empty string that reads as "skip".
+- **A step's `if:` is evaluated** for `&&`-joined comparisons of one expression
+  against a quoted literal, with `always()` / `success()` as true. A condition
+  outside that subset is *unknown*: the step runs and the job records a gap.
+  Returning false there would silently drop work CI performs.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

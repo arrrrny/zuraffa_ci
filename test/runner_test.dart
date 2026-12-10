@@ -203,4 +203,63 @@ void main() {
       reason: 'a job planned after a red one must not run',
     );
   });
+  group('step conditions', () {
+    final context = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: Directory.systemTemp,
+      baseBranch: 'master',
+      stepsOutputs: const <String, Map<String, String>>{
+        'emit': <String, String>{'run': 'true'},
+        'swept': <String, String>{'scope': ''},
+      },
+    );
+
+    test('runs a step whose condition holds', () {
+      expect(
+        LocalCiRunner.evaluateCondition(
+            r"steps.emit.outputs.run == 'true'", context),
+        isTrue,
+      );
+      expect(
+        LocalCiRunner.evaluateCondition(
+            r"${{ steps.emit.outputs.run == 'true' }}", context),
+        isTrue,
+      );
+    });
+
+    test('skips a step whose condition does not hold', () {
+      expect(
+        LocalCiRunner.evaluateCondition(
+            r"steps.swept.outputs.scope != ''", context),
+        isFalse,
+      );
+      expect(
+        LocalCiRunner.evaluateCondition(
+            r"steps.emit.outputs.run == 'false'", context),
+        isFalse,
+      );
+    });
+
+    test('honours always() beside a comparison', () {
+      expect(
+        LocalCiRunner.evaluateCondition(
+            r"always() && steps.emit.outputs.run == 'true'", context),
+        isTrue,
+      );
+    });
+
+    test('an unparseable or unresolvable condition is unknown, not false', () {
+      // null makes the runner RUN the step and record a gap; returning false
+      // would silently drop a step CI executes.
+      expect(
+        LocalCiRunner.evaluateCondition('github.ref == main', context),
+        isNull,
+      );
+      expect(
+        LocalCiRunner.evaluateCondition(
+            r"steps.absent.outputs.run == 'true'", context),
+        isNull,
+      );
+    });
+  });
 }

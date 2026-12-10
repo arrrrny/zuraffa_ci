@@ -24,6 +24,7 @@ class ExpressionContext {
     this.matrix = const {},
     this.env = const {},
     this.needsOutputs = const {},
+    this.stepsOutputs = const {},
   });
 
   final String repoRoot;
@@ -46,6 +47,11 @@ class ExpressionContext {
 
   /// `job id` -> `output name` -> value, gathered from the jobs already run.
   final Map<String, Map<String, String>> needsOutputs;
+
+  /// `step id` -> `output name` -> value, gathered from this job's steps. What
+  /// `${{ steps.<id>.outputs.<name> }}` reads - without it a job that passes a
+  /// value from one step to the next cannot run at all.
+  final Map<String, Map<String, String>> stepsOutputs;
 
   static final RegExp _expression = RegExp(r'\$\{\{(.*?)\}\}');
 
@@ -98,6 +104,18 @@ class ExpressionContext {
       final jobId = needs.group(1)!;
       final key = needs.group(2)!;
       final outputs = needsOutputs[jobId];
+      if (outputs == null || !outputs.containsKey(key)) {
+        throw UnsupportedExpression(expression);
+      }
+      return outputs[key]!;
+    }
+
+    final steps = RegExp(r'^steps\.([A-Za-z0-9_-]+)\.outputs\.(.+)$')
+        .firstMatch(expression);
+    if (steps != null) {
+      final stepId = steps.group(1)!;
+      final key = steps.group(2)!;
+      final outputs = stepsOutputs[stepId];
       if (outputs == null || !outputs.containsKey(key)) {
         throw UnsupportedExpression(expression);
       }

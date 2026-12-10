@@ -49,6 +49,24 @@ void main() {
         'event=pull_request');
   });
 
+  test('reads an output the previous step of the same job wrote', () {
+    final withSteps = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      stepsOutputs: const <String, Map<String, String>>{
+        'emit': <String, String>{'run': 'true'},
+      },
+    );
+
+    expect(withSteps.expand(r'run=${{ steps.emit.outputs.run }}'), 'run=true');
+    // A step that never wrote the output is unsupported, not empty: an empty
+    // value would silently look like "skip".
+    expect(
+      () => withSteps.expand(r'${{ steps.emit.outputs.absent }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+  });
+
   test('resolves the pushed range a scope decision keys on', () {
     final withRange = ExpressionContext(
       repoRoot: '/repo',

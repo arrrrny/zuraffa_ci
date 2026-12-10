@@ -173,6 +173,8 @@ class LocalCiRunner {
     }
 
     var jobEnv = <String, String>{};
+    // Step outputs are scoped to the job, the way GitHub scopes them.
+    final stepOutputs = <String, Map<String, String>>{};
     _emit('');
     _emit('▶ ${planned.workflowFile} :: ${planned.label}');
 
@@ -189,7 +191,22 @@ class LocalCiRunner {
         matrix: planned.matrix,
         env: <String, String>{...declaredEnv, ...jobEnv},
         needsOutputs: _jobOutputs,
+        stepsOutputs: stepOutputs,
       );
+
+      if (step.ifCondition != null) {
+        final run = evaluateCondition(step.ifCondition!, context);
+        if (run == false) {
+          _emit('  - ${step.name} (skipped: ${step.ifCondition!.trim()})');
+          continue;
+        }
+        if (run == null) {
+          final note =
+              '${step.name}: `if:` not evaluated (${step.ifCondition!.trim()})';
+          notes.add(note);
+          gaps.add(note);
+        }
+      }
 
       if (step.isToolchainAction) {
         // The local toolchain already provides what these actions install, so
@@ -268,10 +285,18 @@ class LocalCiRunner {
       );
       steps.add(result);
 
+      final stepOutput = _parseKeyValues(outputFile.readAsStringSync());
       _jobOutputs[planned.job.id] = <String, String>{
         ...?_jobOutputs[planned.job.id],
-        ..._parseKeyValues(outputFile.readAsStringSync()),
+        ...stepOutput,
       };
+      final stepId = step.id;
+      if (stepId != null) {
+        stepOutputs[stepId] = <String, String>{
+          ...?stepOutputs[stepId],
+          ...stepOutput,
+        };
+      }
       jobEnv = <String, String>{
         ...jobEnv,
         ..._parseKeyValues(envFile.readAsStringSync()),
@@ -340,6 +365,40 @@ class LocalCiRunner {
       exitCode: exitCode,
       output: lines,
     );
+  }
+
+  /// Evaluates a step's `if:` for the subset these workflows use: `&&`-joined
+  /// comparisons of one expression against a quoted literal (`==` / `!=`), with
+  /// `always()` / `success()` treated as true. Returns null when the condition
+  /// is outside that subset, so the caller runs the step and records a gap
+  /// rather than guessing a verdict.
+  static bool? evaluateCondition(String raw, ExpressionContext context) {
+    var expression = raw.trim();
+    final wrapped =
+        RegExp(r'^\$\{\{(.*)\}\}$', dotAll: true).firstMatch(expression);
+    if (wrapped != null) expression = wrapped.group(1)!.trim();
+
+    var result = true;
+    for (final term in expression.split('&&')) {
+      final trimmed = term.trim();
+      if (trimmed.isEmpty) continue;
+      if (trimmed == 'always()' || trimmed == 'success()') continue;
+      final comparison =
+          RegExp(r"^(.*?)\s*(==|!=)\s*'(.*)'$").firstMatch(trimmed);
+      if (comparison == null) return null;
+      final left = comparison.group(1)!.trim();
+      final operator = comparison.group(2)!;
+      final right = comparison.group(3)!;
+      String value;
+      try {
+        value = context.expand('\${{ $left }}');
+      } on UnsupportedExpression {
+        return null;
+      }
+      final equal = value == context.expand(right);
+      result = result && (operator == '==' ? equal : !equal);
+    }
+    return result;
   }
 
   /// Reads the `KEY=VALUE` lines GitHub writes to `$GITHUB_OUTPUT` /

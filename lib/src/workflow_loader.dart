@@ -108,6 +108,8 @@ class WorkflowLoader {
           env: env,
           withInputs: _parseEnv(stepMap['with']),
           shell: stepMap['shell']?.toString(),
+          id: stepMap['id']?.toString(),
+          ifCondition: stepMap['if']?.toString(),
         ),
       );
     }

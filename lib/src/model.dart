@@ -17,6 +17,8 @@ class CiStep {
     this.env = const {},
     this.withInputs = const {},
     this.shell,
+    this.id,
+    this.ifCondition,
   });
 
   final String name;
@@ -28,6 +30,12 @@ class CiStep {
   /// The step's `with:` inputs, for the actions this runner emulates.
   final Map<String, String> withInputs;
   final String? shell;
+
+  /// The step's `id:`, which `${{ steps.<id>.outputs.<name> }}` addresses.
+  final String? id;
+
+  /// The step's raw `if:`, evaluated by [LocalCiRunner.evaluateCondition].
+  final String? ifCondition;
 
   /// A step this runner can execute.
   bool get isRunnable => run != null && run!.trim().isNotEmpty;
