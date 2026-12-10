@@ -70,9 +70,20 @@ class JobResult {
   /// A job that produced a verdict at all.
   bool get passed => !failed;
 
+  /// True when at least one step actually executed.
+  ///
+  /// A job whose every step was skipped — an `if:` that evaluated to false, or
+  /// a body of checkout/setup steps only — has a verdict of nothing. Reporting
+  /// it as `PASS` made a skipped mutation sweep indistinguishable from a clean
+  /// one: zorphy's `mutation_gate_shards` all read `PASS 1.2s` on a tree whose
+  /// diff "changes nothing the sweep judges", so the report claimed a green
+  /// mutation gate that never graded a mutant.
+  bool get executed => steps.any((step) => step.ran);
+
   String get status {
     if (failed) return 'FAIL';
     if (partial) return 'PARTIAL';
+    if (!executed) return 'SKIPPED';
     return 'PASS';
   }
 
@@ -135,9 +146,9 @@ class LocalCiRunner {
   /// Artifacts staged by this run, so an upload in one job is visible to the
   /// download in the next — the seam the sweeps use to reach their grader.
   LocalArtifactStore get artifacts => _artifacts ??= LocalArtifactStore(
-        Directory(p.join(runnerTemp.path, 'artifacts'))
-          ..createSync(recursive: true),
-      );
+    Directory(p.join(runnerTemp.path, 'artifacts'))
+      ..createSync(recursive: true),
+  );
   LocalArtifactStore? _artifacts;
 
   /// Runs every job in [plan] in dependency order, at most [parallelism] at a
@@ -170,9 +181,11 @@ class LocalCiRunner {
             settled.add(planned.job.id);
             continue;
           }
-          final blocked = planned.job.needs.any((need) =>
-              !settled.contains(need) &&
-              pending.any((other) => other.job.id == need));
+          final blocked = planned.job.needs.any(
+            (need) =>
+                !settled.contains(need) &&
+                pending.any((other) => other.job.id == need),
+          );
           if (blocked) continue;
           wave.add(planned);
         }
@@ -301,8 +314,9 @@ class LocalCiRunner {
       if (step.ifCondition != null) {
         final run = evaluateCondition(step.ifCondition!, context);
         if (run == false) {
-          workspace
-              .emit('  - ${step.name} (skipped: ${step.ifCondition!.trim()})');
+          workspace.emit(
+            '  - ${step.name} (skipped: ${step.ifCondition!.trim()})',
+          );
           continue;
         }
         if (run == null) {
@@ -319,8 +333,13 @@ class LocalCiRunner {
         continue;
       }
       if (step.isUploadArtifact) {
-        final staged =
-            _stageArtifact(step, context, notes, gaps, root: workspace.root);
+        final staged = _stageArtifact(
+          step,
+          context,
+          notes,
+          gaps,
+          root: workspace.root,
+        );
         steps.add(
           StepResult(name: step.name, seconds: 0, exitCode: staged ? 0 : 1),
         );
@@ -328,8 +347,13 @@ class LocalCiRunner {
         continue;
       }
       if (step.isDownloadArtifact) {
-        final restored =
-            _restoreArtifact(step, context, notes, gaps, cwd: workspace.root);
+        final restored = _restoreArtifact(
+          step,
+          context,
+          notes,
+          gaps,
+          cwd: workspace.root,
+        );
         steps.add(
           StepResult(name: step.name, seconds: 0, exitCode: restored ? 0 : 1),
         );
@@ -411,7 +435,8 @@ class LocalCiRunner {
 
       if (!result.passed) {
         workspace.emit(
-            '  ✗ ${step.name} (exit ${result.exitCode}, ${_duration(result.seconds)})');
+          '  ✗ ${step.name} (exit ${result.exitCode}, ${_duration(result.seconds)})',
+        );
         break;
       }
       workspace.emit('  ✓ ${step.name} (${_duration(result.seconds)})');
@@ -438,7 +463,9 @@ class LocalCiRunner {
   }) async {
     final scriptFile = File(
       p.join(
-          runnerTemp.path, 'step_${DateTime.now().microsecondsSinceEpoch}.sh'),
+        runnerTemp.path,
+        'step_${DateTime.now().microsecondsSinceEpoch}.sh',
+      ),
     );
     scriptFile.writeAsStringSync('set -eo pipefail\n$script\n');
 
@@ -462,9 +489,10 @@ class LocalCiRunner {
       }
     }
 
-    final drained =
-        Future.wait(<Future<void>>[pump(process.stdout), pump(process.stderr)])
-            .then((_) => process.exitCode);
+    final drained = Future.wait(<Future<void>>[
+      pump(process.stdout),
+      pump(process.stderr),
+    ]).then((_) => process.exitCode);
 
     // Armed before the first await, so the bound can actually preempt: awaiting
     // the drained stream first would let a hung step run forever and then be
@@ -511,8 +539,10 @@ class LocalCiRunner {
         // `pkill` is not everywhere; the direct kill below still applies.
       }
       try {
-        Process.killPid(pid,
-            signal == '-TERM' ? ProcessSignal.sigterm : ProcessSignal.sigkill);
+        Process.killPid(
+          pid,
+          signal == '-TERM' ? ProcessSignal.sigterm : ProcessSignal.sigkill,
+        );
       } on ProcessException {
         return;
       }
@@ -527,8 +557,10 @@ class LocalCiRunner {
   /// rather than guessing a verdict.
   static bool? evaluateCondition(String raw, ExpressionContext context) {
     var expression = raw.trim();
-    final wrapped =
-        RegExp(r'^\$\{\{(.*)\}\}$', dotAll: true).firstMatch(expression);
+    final wrapped = RegExp(
+      r'^\$\{\{(.*)\}\}$',
+      dotAll: true,
+    ).firstMatch(expression);
     if (wrapped != null) expression = wrapped.group(1)!.trim();
 
     var result = true;
@@ -536,8 +568,8 @@ class LocalCiRunner {
       final trimmed = term.trim();
       if (trimmed.isEmpty) continue;
       if (trimmed == 'always()' || trimmed == 'success()') continue;
-      final comparison =
-          RegExp(r"^(.*?)\s*(==|!=)\s*'(.*)'$").firstMatch(trimmed);
+      final comparison = RegExp(r"^(.*?)\s*(==|!=)\s*'(.*)'$")
+          .firstMatch(trimmed);
       if (comparison == null) return null;
       final left = comparison.group(1)!.trim();
       final operator = comparison.group(2)!;
@@ -562,8 +594,8 @@ class LocalCiRunner {
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i];
       if (line.isEmpty) continue;
-      final heredoc =
-          RegExp(r'^([A-Za-z_][A-Za-z0-9_]*?)<<(.+)$').firstMatch(line);
+      final heredoc = RegExp(r'^([A-Za-z_][A-Za-z0-9_]*?)<<(.+)$')
+          .firstMatch(line);
       if (heredoc != null) {
         final key = heredoc.group(1)!;
         final delimiter = heredoc.group(2)!;
@@ -630,7 +662,8 @@ class LocalCiRunner {
       return false;
     }
     notes.add(
-        '${step.name}: restored ${restored.length} artifact(s) into $destination');
+      '${step.name}: restored ${restored.length} artifact(s) into $destination',
+    );
     return true;
   }
 
