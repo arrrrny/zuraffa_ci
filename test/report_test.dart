@@ -42,7 +42,10 @@ void main() {
       final text = renderResults(<JobResult>[
         result(jobId: 'analyze', seconds: 30),
         result(
-            jobId: 'test', matrix: <String, String>{'shard': '1'}, seconds: 90),
+          jobId: 'test',
+          matrix: <String, String>{'shard': '1'},
+          seconds: 90,
+        ),
       ]);
 
       expect(text, contains('analyze'));
@@ -85,6 +88,32 @@ void main() {
       expect(text, isNot(contains('PARTIAL')));
     });
 
+    test('a job whose every step was skipped is SKIPPED, not PASS', () {
+      // The shape that lied: `mutation_gate_shards` behind an `if:` that
+      // evaluated to false reported PASS in 1.2s, so a skipped sweep read as a
+      // green mutation gate.
+      final text = renderResults(<JobResult>[
+        JobResult(
+          workflowFile: 'ci.yaml',
+          jobId: 'mutation_gate_shards [shard=0]',
+          matrix: const <String, String>{'shard': '0'},
+          notes: const <String>[],
+          seconds: 1.2,
+          steps: <StepResult>[
+            StepResult(
+              name: 'Scoped mutation sweep',
+              seconds: 0,
+              exitCode: null,
+              skippedReason: 'steps.mutation_scope.outputs.required == true',
+            ),
+          ],
+        ),
+      ]);
+
+      expect(text, contains('SKIPPED'));
+      expect(text, isNot(contains('PASS')));
+    });
+
     test('an empty run says so instead of printing an empty table', () {
       expect(renderResults(const <JobResult>[]), contains('no jobs ran'));
     });
@@ -103,8 +132,10 @@ void main() {
       expect(decoded['repo'], '/repo');
       expect(decoded['passed'], isTrue);
       expect(decoded['totalSeconds'], 12.0);
-      expect((decoded['jobs'] as List<Object?>).single,
-          containsPair('status', 'PASS'));
+      expect(
+        (decoded['jobs'] as List<Object?>).single,
+        containsPair('status', 'PASS'),
+      );
     });
 
     test('a red job makes the run not passed', () {
@@ -154,19 +185,20 @@ void main() {
 
     test('a workflow left out of the plan is named', () {
       CiWorkflow wf(String file) => CiWorkflow(
-            file: file,
-            name: file,
-            triggers: const <String>['pull_request'],
-            jobs: const <String, CiJob>{},
-          );
+        file: file,
+        name: file,
+        triggers: const <String>['pull_request'],
+        jobs: const <String, CiJob>{},
+      );
 
       final notice = renderScopeNotice(
         <CiWorkflow>[wf('ci.yaml'), wf('docs-build.yml')],
         <WorkflowPlan>[
           WorkflowPlan(
-              workflow: wf('ci.yaml'),
-              jobs: const <PlannedJob>[],
-              notes: const <String>[]),
+            workflow: wf('ci.yaml'),
+            jobs: const <PlannedJob>[],
+            notes: const <String>[],
+          ),
         ],
       );
 
@@ -186,9 +218,10 @@ void main() {
           <CiWorkflow>[wf],
           <WorkflowPlan>[
             WorkflowPlan(
-                workflow: wf,
-                jobs: const <PlannedJob>[],
-                notes: const <String>[]),
+              workflow: wf,
+              jobs: const <PlannedJob>[],
+              notes: const <String>[],
+            ),
           ],
         ),
         isEmpty,
