@@ -262,4 +262,129 @@ void main() {
       );
     });
   });
+
+  group('parallel runs', () {
+    late Directory gitRepo;
+    late Directory gitTemp;
+    late CiWorkflow parallelWorkflow;
+
+    const parallelWorkflowYaml = '''
+name: parallel fixture
+on:
+  pull_request:
+jobs:
+  alpha:
+    runs-on: ubuntu-latest
+    steps:
+      - name: write the shared name
+        run: |
+          echo alpha > shard-config.xml
+          test "\$(cat shard-config.xml)" = alpha
+  beta:
+    runs-on: ubuntu-latest
+    steps:
+      - name: write the shared name
+        run: |
+          sleep 0.3
+          echo beta > shard-config.xml
+          test "\$(cat shard-config.xml)" = beta
+  first:
+    runs-on: ubuntu-latest
+    steps:
+      - name: produce
+        run: echo carved > produced.txt
+  second:
+    needs: first
+    runs-on: ubuntu-latest
+    steps:
+      - name: only runs after the first job
+        run: echo ordered > ordered.txt
+  slow:
+    runs-on: ubuntu-latest
+    steps:
+      - name: outlive the timeout
+        run: sleep 30
+''';
+
+    setUp(() {
+      gitRepo = Directory.systemTemp.createTempSync('zuraffa_ci_par_');
+      gitTemp = Directory.systemTemp.createTempSync('zuraffa_ci_part_');
+      final workflows = Directory(p.join(gitRepo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml'))
+          .writeAsStringSync(parallelWorkflowYaml);
+      Process.runSync('git', <String>['-C', gitRepo.path, 'init', '-q']);
+      Process.runSync(
+          'git', <String>['-C', gitRepo.path, 'config', 'user.email', 't@x']);
+      Process.runSync(
+          'git', <String>['-C', gitRepo.path, 'config', 'user.name', 't']);
+      Process.runSync('git', <String>['-C', gitRepo.path, 'add', '-A']);
+      Process.runSync(
+          'git', <String>['-C', gitRepo.path, 'commit', '-qm', 'fixture']);
+      parallelWorkflow = WorkflowLoader(gitRepo.path).loadAll().single;
+    });
+
+    tearDown(() {
+      for (final dir in <Directory>[gitRepo, gitTemp]) {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      }
+    });
+
+    LocalCiRunner parallelRunner({int parallelism = 2, int? timeout}) =>
+        LocalCiRunner(
+          repoRoot: gitRepo.path,
+          runnerTemp: gitTemp,
+          baseBranch: 'master',
+          verbose: false,
+          parallelism: parallelism,
+          stepTimeoutSeconds: timeout,
+        );
+
+    WorkflowPlan parallelPlan(Set<String> jobs) => PlanBuilder(
+          includeMutationSweeps: false,
+          jobFilter: jobs,
+        ).buildForWorkflow(parallelWorkflow);
+
+    test('two jobs writing one filename each keep their own copy', () async {
+      // The property the isolation exists for: both jobs write
+      // shard-config.xml, and each must read back its own line.
+      final results = await parallelRunner()
+          .runPlan(parallelPlan(<String>{'alpha', 'beta'}));
+
+      expect(results.map((result) => result.status), everyElement('PASS'));
+      // Nothing leaked into the repository the worktrees came from.
+      expect(
+          File(p.join(gitRepo.path, 'shard-config.xml')).existsSync(), isFalse);
+    });
+
+    test('a serial run uses the repository itself', () async {
+      final results = await parallelRunner(parallelism: 1)
+          .runPlan(parallelPlan(<String>{'first'}));
+
+      expect(results.single.status, 'PASS');
+      expect(File(p.join(gitRepo.path, 'produced.txt')).existsSync(), isTrue);
+    });
+
+    test('a dependent job is held until the job it needs has run', () async {
+      final results = await parallelRunner()
+          .runPlan(parallelPlan(<String>{'first', 'second'}));
+
+      expect(results.map((result) => result.status), everyElement('PASS'));
+      expect(
+          results.map((result) => result.jobId), <String>['first', 'second']);
+      // Each job has its own checkout, exactly as on GitHub: a file one job
+      // writes is not visible to the next unless it travels as an artifact.
+      expect(File(p.join(gitRepo.path, 'ordered.txt')).existsSync(), isFalse);
+    });
+
+    test('a step past the timeout is killed and fails its job', () async {
+      final results = await parallelRunner(parallelism: 1, timeout: 1)
+          .runPlan(parallelPlan(<String>{'slow'}));
+
+      final slow = results.single;
+      expect(slow.status, 'FAIL');
+      expect(slow.steps.single.timedOut, isTrue);
+      expect(slow.steps.single.output.join('\n'), contains('timed out'));
+    });
+  });
 }

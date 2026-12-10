@@ -1,3 +1,35 @@
+## [0.3.0] - 2026-12-10
+
+### Added
+
+- **`--parallel N` runs up to N jobs at once, each in its own `git worktree`.**
+  The isolation is the feature, not a detail: the mutation shards each write
+  `shard-config.xml` and `shard-out/` into their working directory, so a shared
+  tree would have shard 3 sweeping shard 7's partition and then writing its
+  report over shard 9's — the file names line up, so the union check would pass
+  with the wrong numbers. A worktree shares the object database and keeps
+  `.dart_tool` and every working file private, which is what GitHub's per-job
+  checkout gives each shard for free. A parallel run requires a committed tree,
+  because a worktree is checked out at `HEAD` and would otherwise grade a tree
+  the caller never asked about.
+- **`--optimal` derives the parallelism from the machine** — one job per core,
+  one core left free, capped by memory at a stated 2 GB per job. Measured here:
+  `--optimal chose --parallel 11 (12 cores, 32GB RAM)`.
+- **`--timeout SECONDS` bounds every step.** GitHub's `timeout-minutes` has no
+  local equivalent, so a hung step previously ran until interrupted. A step that
+  exceeds the bound is killed along with the processes it spawned (`pkill -P`)
+  and graded as a failure naming the timeout — a timeout is never a pass.
+- **A job's steps can now read `${{ steps.<id>.outputs.<name> }}`.**
+
+### Fixed
+
+- **The step timeout actually preempts.** The first version awaited the step's
+  drained output before arming the timer, so the bound could only be checked
+  after the step had already finished — measured by a `sleep 30` step with
+  `--timeout 1` running the full 32 seconds.
+- **`--optimal` reports its choice under `--plan`**, because the choice is
+  resolved before the plan is printed rather than on the way into a run.
+
 ## [0.2.1] - 2026-12-10
 
 ### Fixed

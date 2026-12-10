@@ -9,6 +9,8 @@ import 'package:path/path.dart' as p;
 import 'model.dart';
 import 'plan.dart';
 import 'report.dart';
+import 'tuning.dart';
+import 'workspace.dart';
 import 'runner.dart';
 import 'workflow_loader.dart';
 
@@ -68,8 +70,20 @@ Future<int> runLocalCi(List<String> arguments) async {
         abbr: 'q',
         negatable: false,
         help: 'Print the report only, not each step.')
+    ..addOption('parallel',
+        defaultsTo: '1',
+        help: 'How many jobs to run at once. Above 1, each job gets its own '
+            'worktree so two jobs cannot write the same working files.')
+    ..addFlag('optimal',
+        negatable: false,
+        help: 'Choose --parallel from this machine: one job per core, one core '
+            'left free, and no more than the memory allows.')
+    ..addOption('timeout',
+        help: 'Kill any step still running after this many seconds. A killed '
+            'step fails the job, naming the timeout.')
     ..addFlag('keep-worktree',
-        negatable: false, help: 'Leave the throwaway merge worktree on disk.')
+        negatable: false,
+        help: 'Leave the throwaway merge and per-job worktrees on disk.')
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
   final ArgResults args;
@@ -152,6 +166,25 @@ Future<int> runLocalCi(List<String> arguments) async {
       return 2;
     }
 
+    final requested = int.tryParse(args['parallel'] as String? ?? '1');
+    if (requested == null || requested < 1) {
+      stderr.writeln('local_ci: --parallel needs a positive integer');
+      return 2;
+    }
+    var parallelism = requested;
+    if (args['optimal'] as bool) {
+      parallelism = optimalParallelism();
+      stderr.writeln('local_ci: --optimal chose --parallel $parallelism '
+          '(${Platform.numberOfProcessors} cores, '
+          '${_describeMemory()})');
+    }
+    final timeout = args['timeout'] as String?;
+    final stepTimeout = timeout == null ? null : int.tryParse(timeout);
+    if (timeout != null && (stepTimeout == null || stepTimeout < 1)) {
+      stderr.writeln('local_ci: --timeout needs a positive integer');
+      return 2;
+    }
+
     if ((args['dry-run'] as bool) || (args['plan'] as bool)) {
       stdout.write(renderPlan(plans));
       stdout.write(
@@ -173,6 +206,18 @@ Future<int> runLocalCi(List<String> arguments) async {
             'HEAD',
           ],
         );
+    // A worktree is checked out at HEAD, so uncommitted changes would be graded
+    // as their last commit - a different tree than the one on disk.
+    if (parallelism > 1 &&
+        JobWorktrees(repoRoot: runRoot, runnerTemp: runnerTemp)
+            .hasUncommittedChanges) {
+      stderr.writeln(
+          'local_ci: --parallel needs a committed tree: a worktree is checked '
+          'out at HEAD, so uncommitted changes would not be graded. Commit '
+          'them, or use --merge-with to grade a merge in a clean worktree.');
+      return 2;
+    }
+
     final runner = LocalCiRunner(
       repoRoot: runRoot,
       runnerTemp: runnerTemp,
@@ -183,8 +228,10 @@ Future<int> runLocalCi(List<String> arguments) async {
       eventBefore: eventBefore,
       verbose: !quiet,
       keepGoing: args['keep-going'] as bool,
+      parallelism: parallelism,
+      stepTimeoutSeconds: stepTimeout,
       onEvent: quiet ? null : stdout.writeln,
-    );
+    )..keepWorktrees = args['keep-worktree'] as bool;
 
     final results = <JobResult>[];
     var failedJobs = 0;
@@ -260,6 +307,14 @@ String? _branchName(String? ref) {
     }
   }
   return ref.startsWith('remotes/') ? _branchName(ref.substring(8)) : ref;
+}
+
+/// Names the memory ceiling `--optimal` used, or says it could not read one.
+String _describeMemory() {
+  final bytes = totalMemoryBytes();
+  if (bytes == null) return 'memory unknown, core count only';
+  final gb = (bytes / (1024 * 1024 * 1024)).toStringAsFixed(0);
+  return '${gb}GB RAM';
 }
 
 String? _gitOutput(String repoRoot, List<String> arguments) =>

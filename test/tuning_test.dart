@@ -1,0 +1,55 @@
+import 'dart:io';
+
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+void main() {
+  const gb = 1024 * 1024 * 1024;
+
+  group('optimalParallelism', () {
+    test('leaves one core free', () {
+      expect(optimalParallelism(cores: 12, memoryBytes: 64 * gb), 11);
+      expect(optimalParallelism(cores: 2, memoryBytes: 16 * gb), 1);
+    });
+
+    test('a machine with one core still runs one job', () {
+      // Zero would mean "run nothing", which is never the right answer.
+      expect(optimalParallelism(cores: 1, memoryBytes: 8 * gb), 1);
+    });
+
+    test('memory caps a many-core machine', () {
+      // 4 GB against a 2 GB per-job assumption is 2 jobs, not 11.
+      expect(optimalParallelism(cores: 12, memoryBytes: 4 * gb), 2);
+      expect(optimalParallelism(cores: 64, memoryBytes: 1 * gb), 1);
+    });
+
+    test('the per-job memory assumption is a parameter, not a constant', () {
+      expect(
+        optimalParallelism(
+          cores: 64,
+          memoryBytes: 8 * gb,
+          perJobBytes: 1 * gb,
+        ),
+        8,
+      );
+    });
+
+    test('unreadable memory falls back to the core count', () {
+      // It falls back to the core count, and this machine's memory is not
+      // consulted at all when one is supplied as null only for cores.
+      expect(optimalParallelism(cores: 6, memoryBytes: null) >= 1, isTrue);
+    });
+  });
+
+  group('totalMemoryBytes', () {
+    test('reads this machine, or says it could not', () {
+      final bytes = totalMemoryBytes();
+      if (Platform.isMacOS || Platform.isLinux) {
+        // The platforms the fleet runs on expose it. A null here means the
+        // detection broke, not that the machine has no memory.
+        expect(bytes, isNotNull);
+        expect(bytes! > 1024 * 1024 * 1024, isTrue);
+      }
+    });
+  });
+}

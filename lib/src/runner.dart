@@ -11,6 +11,7 @@ import 'artifacts.dart';
 import 'expression.dart';
 import 'model.dart';
 import 'plan.dart';
+import 'workspace.dart';
 
 /// The verdict for one step.
 class StepResult {
@@ -20,6 +21,7 @@ class StepResult {
     required this.exitCode,
     this.output = const <String>[],
     this.skippedReason,
+    this.timedOut = false,
   });
 
   final String name;
@@ -27,6 +29,10 @@ class StepResult {
   final int? exitCode;
   final List<String> output;
   final String? skippedReason;
+
+  /// True when the step was killed for exceeding the run's step timeout. The
+  /// exit code is then non-zero, so the job fails — a timeout is not a pass.
+  final bool timedOut;
 
   bool get ran => exitCode != null;
   bool get passed => exitCode == 0;
@@ -88,6 +94,8 @@ class LocalCiRunner {
     this.eventBefore,
     this.verbose = true,
     this.keepGoing = false,
+    this.parallelism = 1,
+    this.stepTimeoutSeconds,
     this.onEvent,
   });
 
@@ -108,6 +116,17 @@ class LocalCiRunner {
   /// When true a failing job does not end the plan; its dependents are still
   /// skipped, but unrelated jobs keep their verdict.
   final bool keepGoing;
+
+  /// How many jobs may run at once. Above 1 each job gets its own worktree, so
+  /// two jobs cannot write the same working files.
+  final int parallelism;
+
+  /// Wall-clock bound for one step, in seconds. A step that exceeds it is
+  /// killed and graded as a failure naming the timeout - the local equivalent of
+  /// GitHub's per-step ceiling, and the reason a hung sweep cannot wedge a
+  /// batch of parallel jobs.
+  final int? stepTimeoutSeconds;
+
   final void Function(String line)? onEvent;
 
   final Map<String, Map<String, String>> _jobOutputs =
@@ -121,27 +140,112 @@ class LocalCiRunner {
       );
   LocalArtifactStore? _artifacts;
 
-  /// Runs every job in [plan], stopping the plan at the first failing job so
-  /// the result mirrors CI, where a failed `needs` skips its dependents.
+  /// Runs every job in [plan] in dependency order, at most [parallelism] at a
+  /// time, and stops at the first failing job unless [keepGoing].
+  ///
+  /// Jobs are taken in waves: everything whose `needs` are settled goes out
+  /// together, the wave is awaited, the next is chosen. A wave is the unit
+  /// GitHub's own matrix gives you, and it is enough because the plan's order
+  /// already puts the independent slices together.
   Future<List<JobResult>> runPlan(WorkflowPlan plan) async {
     final results = <JobResult>[];
-    for (final planned in plan.jobs) {
-      final needsFailed = planned.job.needs.any(
-        (need) => results.any((r) => r.jobId == need && r.failed),
-      );
-      if (needsFailed) {
-        _emit('  ${planned.label}: SKIP (a `needs` job failed)');
-        continue;
+    final settled = <String>{};
+    final pending = <PlannedJob>[...plan.jobs];
+    final worktrees = JobWorktrees(repoRoot: repoRoot, runnerTemp: runnerTemp);
+    final isolate = parallelism > 1;
+
+    try {
+      while (pending.isNotEmpty) {
+        final wave = <PlannedJob>[];
+        for (final planned in pending) {
+          if (wave.length >= parallelism) break;
+          final needsFailed = planned.job.needs.any(
+            (need) =>
+                results.any((r) => r.jobId == need && r.failed) ||
+                _skipped.contains(need),
+          );
+          if (needsFailed) {
+            _emit('  ${planned.label}: SKIP (a `needs` job failed)');
+            _skipped.add(planned.job.id);
+            settled.add(planned.job.id);
+            continue;
+          }
+          final blocked = planned.job.needs.any((need) =>
+              !settled.contains(need) &&
+              pending.any((other) => other.job.id == need));
+          if (blocked) continue;
+          wave.add(planned);
+        }
+        pending.removeWhere(
+          (planned) =>
+              wave.contains(planned) || settled.contains(planned.job.id),
+        );
+        if (wave.isEmpty) break;
+
+        final waveResults = await Future.wait(
+          wave.map((planned) => _runInWorkspace(planned, worktrees, isolate)),
+        );
+        for (final result in waveResults) {
+          results.add(result);
+          settled.add(result.jobId);
+        }
+        if (waveResults.any((r) => r.failed) && !keepGoing) break;
       }
-      final result = await runJob(planned);
-      results.add(result);
-      if (result.failed && !keepGoing) break;
+    } finally {
+      worktrees.dispose(keep: keepWorktrees);
     }
     return results;
   }
 
-  /// Runs one job's steps.
-  Future<JobResult> runJob(PlannedJob planned) async {
+  /// Jobs skipped because a `needs` job failed, so their dependents skip too.
+  final Set<String> _skipped = <String>{};
+
+  /// Whether the per-job worktrees survive the run.
+  bool keepWorktrees = false;
+
+  /// Runs [planned] in its own workspace when the run is parallel, and in the
+  /// run root when it is not - a serial run cannot collide with itself, and a
+  /// worktree per job would only add `pub get` work.
+  Future<JobResult> _runInWorkspace(
+    PlannedJob planned,
+    JobWorktrees worktrees,
+    bool isolate,
+  ) async {
+    final key = JobWorktrees.slug(planned.label);
+    final temp = Directory(p.join(runnerTemp.path, 'jobs', key))
+      ..createSync(recursive: true);
+    String root = repoRoot;
+    Directory? worktree;
+    if (isolate) {
+      final checkout = worktrees.checkout(planned.label);
+      if (checkout == null) {
+        return JobResult(
+          workflowFile: planned.workflowFile,
+          jobId: planned.job.id,
+          matrix: planned.matrix,
+          steps: <StepResult>[],
+          notes: <String>['could not create a worktree for this job'],
+          gaps: <String>['could not create a worktree for this job'],
+          seconds: 0,
+        );
+      }
+      root = checkout;
+      worktree = Directory(checkout);
+    }
+    final prefix = isolate ? '[${planned.label}] ' : '';
+    return runJob(
+      planned,
+      JobWorkspace(
+        root: root,
+        temp: temp,
+        worktree: worktree,
+        emit: (line) => _emit('$prefix$line'),
+      ),
+    );
+  }
+
+  /// Runs one job's steps in [workspace].
+  Future<JobResult> runJob(PlannedJob planned, JobWorkspace workspace) async {
     final stopwatch = Stopwatch()..start();
     final steps = <StepResult>[];
     final notes = <String>[];
@@ -157,8 +261,8 @@ class LocalCiRunner {
       declaredEnv[entry.key] = _expandOrKeep(
         entry.value,
         ExpressionContext(
-          repoRoot: repoRoot,
-          runnerTemp: runnerTemp,
+          repoRoot: workspace.root,
+          runnerTemp: workspace.temp,
           baseBranch: baseBranch,
           headBranch: headBranch,
           commit: commit,
@@ -175,13 +279,13 @@ class LocalCiRunner {
     var jobEnv = <String, String>{};
     // Step outputs are scoped to the job, the way GitHub scopes them.
     final stepOutputs = <String, Map<String, String>>{};
-    _emit('');
-    _emit('▶ ${planned.workflowFile} :: ${planned.label}');
+    workspace.emit('');
+    workspace.emit('▶ ${planned.workflowFile} :: ${planned.label}');
 
     for (final step in planned.job.steps) {
       final context = ExpressionContext(
-        repoRoot: repoRoot,
-        runnerTemp: runnerTemp,
+        repoRoot: workspace.root,
+        runnerTemp: workspace.temp,
         baseBranch: baseBranch,
         headBranch: headBranch,
         commit: commit,
@@ -197,7 +301,8 @@ class LocalCiRunner {
       if (step.ifCondition != null) {
         final run = evaluateCondition(step.ifCondition!, context);
         if (run == false) {
-          _emit('  - ${step.name} (skipped: ${step.ifCondition!.trim()})');
+          workspace
+              .emit('  - ${step.name} (skipped: ${step.ifCondition!.trim()})');
           continue;
         }
         if (run == null) {
@@ -214,7 +319,8 @@ class LocalCiRunner {
         continue;
       }
       if (step.isUploadArtifact) {
-        final staged = _stageArtifact(step, context, notes, gaps);
+        final staged =
+            _stageArtifact(step, context, notes, gaps, root: workspace.root);
         steps.add(
           StepResult(name: step.name, seconds: 0, exitCode: staged ? 0 : 1),
         );
@@ -223,7 +329,7 @@ class LocalCiRunner {
       }
       if (step.isDownloadArtifact) {
         final restored =
-            _restoreArtifact(step, context, notes, gaps, cwd: repoRoot);
+            _restoreArtifact(step, context, notes, gaps, cwd: workspace.root);
         steps.add(
           StepResult(name: step.name, seconds: 0, exitCode: restored ? 0 : 1),
         );
@@ -266,19 +372,20 @@ class LocalCiRunner {
       envFile.writeAsStringSync('');
 
       final cwd = workingDirectory == null
-          ? repoRoot
-          : p.normalize(p.join(repoRoot, workingDirectory));
+          ? workspace.root
+          : p.normalize(p.join(workspace.root, workingDirectory));
       final result = await _runStep(
         name: step.name,
         script: script,
         cwd: cwd,
+        timeout: stepTimeoutSeconds,
         env: <String, String>{
           ...declaredEnv,
           ...jobEnv,
           ...stepEnv,
           'GITHUB_OUTPUT': outputFile.path,
           'GITHUB_ENV': envFile.path,
-          'RUNNER_TEMP': runnerTemp.path,
+          'RUNNER_TEMP': workspace.temp.path,
           'GITHUB_ACTIONS': 'true',
           'CI': 'true',
         },
@@ -303,11 +410,11 @@ class LocalCiRunner {
       };
 
       if (!result.passed) {
-        _emit(
+        workspace.emit(
             '  ✗ ${step.name} (exit ${result.exitCode}, ${_duration(result.seconds)})');
         break;
       }
-      _emit('  ✓ ${step.name} (${_duration(result.seconds)})');
+      workspace.emit('  ✓ ${step.name} (${_duration(result.seconds)})');
     }
 
     stopwatch.stop();
@@ -327,6 +434,7 @@ class LocalCiRunner {
     required String script,
     required String cwd,
     required Map<String, String> env,
+    int? timeout,
   }) async {
     final scriptFile = File(
       p.join(
@@ -354,9 +462,35 @@ class LocalCiRunner {
       }
     }
 
-    await Future.wait(
-        <Future<void>>[pump(process.stdout), pump(process.stderr)]);
-    final exitCode = await process.exitCode;
+    final drained =
+        Future.wait(<Future<void>>[pump(process.stdout), pump(process.stderr)])
+            .then((_) => process.exitCode);
+
+    // Armed before the first await, so the bound can actually preempt: awaiting
+    // the drained stream first would let a hung step run forever and then be
+    // "checked" against a timeout that had already expired.
+    int exitCode;
+    var timedOut = false;
+    if (timeout == null) {
+      exitCode = await drained;
+    } else {
+      try {
+        exitCode = await drained.timeout(Duration(seconds: timeout));
+      } on TimeoutException {
+        // Kill the step and everything it spawned: the mutant runner's child is
+        // the `dart test` that actually hangs, and killing bash alone would
+        // leave it holding the workspace.
+        timedOut = true;
+        _emit('    │ step exceeded ${timeout}s - killing it');
+        await _killTree(process.pid);
+        try {
+          exitCode = await drained.timeout(const Duration(seconds: 10));
+        } on TimeoutException {
+          exitCode = 124;
+        }
+        lines.add('timed out after ${timeout}s');
+      }
+    }
     stopwatch.stop();
 
     return StepResult(
@@ -364,7 +498,26 @@ class LocalCiRunner {
       seconds: stopwatch.elapsedMilliseconds / 1000,
       exitCode: exitCode,
       output: lines,
+      timedOut: timedOut,
     );
+  }
+
+  /// Terminates a step's process and its descendants.
+  static Future<void> _killTree(int pid) async {
+    for (final signal in const <String>['-TERM', '-KILL']) {
+      try {
+        await Process.run('pkill', <String>[signal, '-P', '$pid']);
+      } on ProcessException {
+        // `pkill` is not everywhere; the direct kill below still applies.
+      }
+      try {
+        Process.killPid(pid,
+            signal == '-TERM' ? ProcessSignal.sigterm : ProcessSignal.sigkill);
+      } on ProcessException {
+        return;
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
   }
 
   /// Evaluates a step's `if:` for the subset these workflows use: `&&`-joined
@@ -435,14 +588,15 @@ class LocalCiRunner {
     CiStep step,
     ExpressionContext context,
     List<String> notes,
-    List<String> gaps,
-  ) {
+    List<String> gaps, {
+    required String root,
+  }) {
     final name = _expandOrKeep(step.withInputs['name'] ?? 'artifact', context);
     final path = _expandOrKeep(step.withInputs['path'] ?? '', context);
     final staged = artifacts.upload(
       name: name,
       paths: path.split('\n'),
-      repoRoot: repoRoot,
+      repoRoot: root,
     );
     if (staged.isEmpty) {
       notes.add('${step.name}: nothing to upload for "$name"');

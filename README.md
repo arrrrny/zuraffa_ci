@@ -19,6 +19,9 @@ dart run zuraffa_ci:local_ci --merge-with origin/master   # grade the merge resu
 dart run zuraffa_ci:local_ci --mutation      # the whole mutation chain, graded
 dart run zuraffa_ci:local_ci --mutation --diff-only   # only the pushed range
 dart run zuraffa_ci:local_ci --json          # machine-readable report
+dart run zuraffa_ci:local_ci --optimal       # pick --parallel from this machine
+dart run zuraffa_ci:local_ci --parallel 6    # run up to six jobs at once
+dart run zuraffa_ci:local_ci --timeout 1800  # kill any step past 30 minutes
 ```
 
 Each repo wraps it in `scripts/local_ci.sh`, so the adapter is one line and the
@@ -36,7 +39,16 @@ behaviour cannot drift per repository.
 - It does not expand matrix `include` / `exclude`, nor `if:` conditions. A job
   with an `if:` is run; the plan says nothing about the condition it would have
   evaluated.
-- It runs jobs sequentially in dependency order, not in parallel.
+- It runs jobs in dependency order. `--parallel N` runs up to N at once, and
+  `--optimal` derives N from the machine (one job per core, one core left free,
+  capped by memory at an assumed 2 GB per job). Each concurrent job gets its own
+  `git worktree`, because the mutation shards each write `shard-config.xml` and
+  `shard-out/` beside themselves: without the separation shard 3 would sweep
+  shard 7's partition and the union check would still pass, with the wrong
+  numbers. A parallel run needs a committed tree, since a worktree is checked
+  out at `HEAD`.
+- It applies no timeout unless `--timeout` is given. GitHub's per-step ceiling
+  does not exist by default here, so a hung step runs until you stop it.
 
 ## Verdicts
 
