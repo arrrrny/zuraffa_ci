@@ -64,6 +64,7 @@ class WorkflowLoader {
       name: root['name']?.toString(),
       triggers: _parseTriggers(root),
       jobs: jobs,
+      env: _parseEnv(root['env']),
     );
   }
 
@@ -117,8 +118,20 @@ class WorkflowLoader {
       needs: _parseNeeds(jobMap['needs']),
       matrix: matrix,
       steps: steps,
+      env: _parseEnv(jobMap['env']),
       timeoutMinutes: timeout is num ? timeout.toInt() : null,
     );
+  }
+
+  /// A workflow- or job-level `env:` map. Values may themselves hold
+  /// expressions; they are expanded where they are consumed.
+  static Map<String, String> _parseEnv(Object? node) {
+    final map = _asMap(node);
+    if (map == null) return const <String, String>{};
+    return <String, String>{
+      for (final entry in map.entries)
+        entry.key.toString(): entry.value.toString(),
+    };
   }
 
   static List<String> _parseNeeds(Object? node) {

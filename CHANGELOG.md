@@ -1,3 +1,21 @@
+## [0.1.2] - 2026-12-10
+
+### Added
+
+- **Workflow-level and job-level `env:` are honoured.** A step's
+  `${{ env.X }}` and its process environment both see `env:` declared on the
+  workflow or on the job. Measured on `zuraffa_codegen`, whose census job reads
+  the scope file through a workflow-level `env.scope`; without this the whole
+  job reported `PARTIAL` for a value the workflow had already given it.
+- **`${{ github.event_name }}` resolves** to the event being simulated
+  (`--event pull_request|push`).
+
+### Known gap
+
+`${{ github.event.before }}` and the rest of the push payload still do not
+resolve — a step that needs one is skipped and names the expression, so the job
+reports `PARTIAL` rather than a verdict it did not earn.
+
 ## [0.1.1] - 2026-12-10
 
 ### Fixed

@@ -18,6 +18,7 @@ class ExpressionContext {
     this.baseBranch,
     this.headBranch,
     this.commit,
+    this.eventName,
     this.workflowFile,
     this.matrix = const {},
     this.env = const {},
@@ -29,6 +30,10 @@ class ExpressionContext {
   final String? baseBranch;
   final String? headBranch;
   final String? commit;
+
+  /// The event being simulated (`pull_request`, `push`), for
+  /// `${{ github.event_name }}`.
+  final String? eventName;
   final String? workflowFile;
   final Map<String, String> matrix;
   final Map<String, String> env;
@@ -61,6 +66,8 @@ class ExpressionContext {
         return headBranch ?? '';
       case 'github.sha':
         return commit ?? '';
+      case 'github.event_name':
+        return eventName ?? '';
       case 'github.workspace':
         return repoRoot;
       case 'github.workflow':

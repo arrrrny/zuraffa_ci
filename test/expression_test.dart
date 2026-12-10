@@ -15,6 +15,7 @@ void main() {
       baseBranch: 'master',
       headBranch: 'feat/x',
       commit: 'abc123',
+      eventName: 'pull_request',
       workflowFile: 'ci.yaml',
       matrix: const <String, String>{'sdk': '3.5'},
       env: const <String, String>{'PACKAGE': 'zorphy'},
@@ -41,6 +42,11 @@ void main() {
       context.expand(r'required=${{ needs.scope.outputs.sweep }}'),
       'required=true',
     );
+  });
+
+  test('resolves the event being simulated', () {
+    expect(context.expand(r'event=${{ github.event_name }}'),
+        'event=pull_request');
   });
 
   test('leaves text without an expression untouched', () {

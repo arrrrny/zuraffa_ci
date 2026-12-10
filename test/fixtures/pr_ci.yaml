@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  SCOPE_FILE: mutation-scope.xml
+
 jobs:
   guard:
     name: guard
@@ -18,6 +21,8 @@ jobs:
       - name: write an output
         id: probe
         run: echo "verdict=ok" >> "$GITHUB_OUTPUT"
+      - name: read the workflow env
+        run: echo "scope=${{ env.SCOPE_FILE }}"
 
   matrix_job:
     needs: guard

@@ -50,6 +50,7 @@ class CiJob {
     required this.needs,
     required this.matrix,
     required this.steps,
+    this.env = const <String, String>{},
     this.timeoutMinutes,
   });
 
@@ -61,6 +62,9 @@ class CiJob {
   /// expanded; a workflow that uses them reports the dimensions it does name.
   final Map<String, List<String>> matrix;
   final List<CiStep> steps;
+
+  /// Job-level `env:`, which a step's `${{ env.X }}` can read.
+  final Map<String, String> env;
   final int? timeoutMinutes;
 
   bool get isParameterised => matrix.isNotEmpty;
@@ -102,6 +106,7 @@ class CiWorkflow {
     required this.name,
     required this.triggers,
     required this.jobs,
+    this.env = const <String, String>{},
   });
 
   final String file;
@@ -110,6 +115,9 @@ class CiWorkflow {
   /// The event keys under `on:`, e.g. `pull_request`, `push`, `schedule`.
   final List<String> triggers;
   final Map<String, CiJob> jobs;
+
+  /// Workflow-level `env:`, which every job inherits.
+  final Map<String, String> env;
 
   bool get runsOnPullRequest => triggers.contains('pull_request');
 }

@@ -94,6 +94,13 @@ jobs:
         unreachable.run, contains(r'${{ github.event.pull_request.number }}'));
   });
 
+  test('workflow-level and job-level env are both parsed', () {
+    final workflow = WorkflowLoader(repo.path).loadAll().single;
+
+    expect(workflow.env, <String, String>{'SCOPE_FILE': 'mutation-scope.xml'});
+    expect(workflow.jobs['guard']!.env, isEmpty);
+  });
+
   test('a step without a name is named from its first command line', () {
     final workflow = WorkflowLoader(repo.path).loadAll().single;
     final upload = workflow.jobs['github_only']!.steps.first;

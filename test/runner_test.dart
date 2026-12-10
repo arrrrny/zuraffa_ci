@@ -11,6 +11,8 @@ const String _workflow = '''
 name: runner fixture
 on:
   pull_request:
+env:
+  GLOBAL_FLAG: on
 jobs:
   producer:
     runs-on: ubuntu-latest
@@ -30,6 +32,11 @@ jobs:
         run: exit 3
       - name: never runs
         run: touch never.txt
+  envjob:
+    runs-on: ubuntu-latest
+    steps:
+      - name: read the workflow env
+        run: test "\$GLOBAL_FLAG" = "on" && echo "flag=\${{ env.GLOBAL_FLAG }}" > env.txt
   partial:
     runs-on: ubuntu-latest
     steps:
@@ -94,6 +101,18 @@ void main() {
     expect(results.single.steps, hasLength(1),
         reason: 'later steps are not run');
     expect(File(p.join(repo.path, 'never.txt')).existsSync(), isFalse);
+  });
+
+  test('a workflow-level env reaches both the context and the process',
+      () async {
+    final results = await runner().runPlan(planFor(<String>{'envjob'}));
+
+    expect(results.single.status, 'PASS');
+    expect(
+      File(p.join(repo.path, 'env.txt')).readAsStringSync().trim(),
+      'flag=on',
+      reason: r'${{ env.GLOBAL_FLAG }} and $GLOBAL_FLAG must both resolve',
+    );
   });
 
   test('an unreproducible step is skipped and named, and the job is PARTIAL',

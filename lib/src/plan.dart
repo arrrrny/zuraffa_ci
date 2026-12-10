@@ -9,6 +9,7 @@ class PlannedJob {
     required this.workflowFile,
     required this.job,
     required this.matrix,
+    this.workflowEnv = const <String, String>{},
   });
 
   final String workflowFile;
@@ -16,6 +17,9 @@ class PlannedJob {
 
   /// The single matrix combination this plan entry stands for.
   final Map<String, String> matrix;
+
+  /// Workflow-level `env:`, which every job inherits.
+  final Map<String, String> workflowEnv;
 
   String get label {
     if (matrix.isEmpty) return job.id;
@@ -127,7 +131,11 @@ class PlanBuilder {
       for (final combination in job.matrixCombinations) {
         ordered.add(
           PlannedJob(
-              workflowFile: workflow.file, job: job, matrix: combination),
+            workflowFile: workflow.file,
+            job: job,
+            matrix: combination,
+            workflowEnv: workflow.env,
+          ),
         );
       }
     }

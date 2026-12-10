@@ -149,6 +149,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       baseBranch: args['base'] as String?,
       headBranch: args['head'] as String?,
       commit: _gitOutput(repoRoot, const <String>['rev-parse', 'HEAD']),
+      eventName: event,
       verbose: !quiet,
       keepGoing: args['keep-going'] as bool,
       onEvent: quiet ? null : stdout.writeln,

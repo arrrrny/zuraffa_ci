@@ -77,6 +77,7 @@ class LocalCiRunner {
     this.baseBranch,
     this.headBranch,
     this.commit,
+    this.eventName,
     this.verbose = true,
     this.keepGoing = false,
     this.onEvent,
@@ -87,6 +88,9 @@ class LocalCiRunner {
   final String? baseBranch;
   final String? headBranch;
   final String? commit;
+
+  /// The event being simulated, for `${{ github.event_name }}`.
+  final String? eventName;
   final bool verbose;
 
   /// When true a failing job does not end the plan; its dependents are still
@@ -122,6 +126,30 @@ class LocalCiRunner {
     final steps = <StepResult>[];
     final notes = <String>[];
 
+    // `env:` declared on the workflow, then on the job: both are visible to a
+    // step's `${{ env.X }}` and exported to its process.
+    final declaredEnv = <String, String>{};
+    for (final entry in <MapEntry<String, String>>[
+      ...planned.workflowEnv.entries,
+      ...planned.job.env.entries,
+    ]) {
+      declaredEnv[entry.key] = _expandOrKeep(
+        entry.value,
+        ExpressionContext(
+          repoRoot: repoRoot,
+          runnerTemp: runnerTemp,
+          baseBranch: baseBranch,
+          headBranch: headBranch,
+          commit: commit,
+          eventName: eventName,
+          workflowFile: planned.workflowFile,
+          matrix: planned.matrix,
+          env: declaredEnv,
+          needsOutputs: _jobOutputs,
+        ),
+      );
+    }
+
     var jobEnv = <String, String>{};
     _emit('');
     _emit('▶ ${planned.workflowFile} :: ${planned.label}');
@@ -144,9 +172,10 @@ class LocalCiRunner {
         baseBranch: baseBranch,
         headBranch: headBranch,
         commit: commit,
+        eventName: eventName,
         workflowFile: planned.workflowFile,
         matrix: planned.matrix,
-        env: jobEnv,
+        env: <String, String>{...declaredEnv, ...jobEnv},
         needsOutputs: _jobOutputs,
       );
 
@@ -185,6 +214,7 @@ class LocalCiRunner {
         script: script,
         cwd: cwd,
         env: <String, String>{
+          ...declaredEnv,
           ...jobEnv,
           ...stepEnv,
           'GITHUB_OUTPUT': outputFile.path,
@@ -295,6 +325,16 @@ class LocalCiRunner {
       if (eq > 0) values[line.substring(0, eq)] = line.substring(eq + 1);
     }
     return values;
+  }
+
+  /// Expands [value], keeping it verbatim when it names a context this run
+  /// cannot supply: an `env:` entry is not the place to fail a whole job.
+  String _expandOrKeep(String value, ExpressionContext context) {
+    try {
+      return context.expand(value);
+    } on UnsupportedExpression {
+      return value;
+    }
   }
 
   void _emit(String line) => onEvent?.call(line);
