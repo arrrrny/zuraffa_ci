@@ -146,9 +146,9 @@ class LocalCiRunner {
   /// Artifacts staged by this run, so an upload in one job is visible to the
   /// download in the next — the seam the sweeps use to reach their grader.
   LocalArtifactStore get artifacts => _artifacts ??= LocalArtifactStore(
-    Directory(p.join(runnerTemp.path, 'artifacts'))
-      ..createSync(recursive: true),
-  );
+        Directory(p.join(runnerTemp.path, 'artifacts'))
+          ..createSync(recursive: true),
+      );
   LocalArtifactStore? _artifacts;
 
   /// Runs every job in [plan] in dependency order, at most [parallelism] at a
@@ -290,6 +290,9 @@ class LocalCiRunner {
     }
 
     var jobEnv = <String, String>{};
+    // Directories a step published through `$GITHUB_PATH`, newest first. GitHub
+    // prepends each line, so the last one a job writes wins.
+    final jobPath = <String>[];
     // Step outputs are scoped to the job, the way GitHub scopes them.
     final stepOutputs = <String, Map<String, String>>{};
     workspace.emit('');
@@ -392,8 +395,10 @@ class LocalCiRunner {
 
       final outputFile = File(p.join(runnerTemp.path, 'github_output'));
       final envFile = File(p.join(runnerTemp.path, 'github_env'));
+      final pathFile = File(p.join(runnerTemp.path, 'github_path'));
       outputFile.writeAsStringSync('');
       envFile.writeAsStringSync('');
+      pathFile.writeAsStringSync('');
 
       final cwd = workingDirectory == null
           ? workspace.root
@@ -409,6 +414,14 @@ class LocalCiRunner {
           ...stepEnv,
           'GITHUB_OUTPUT': outputFile.path,
           'GITHUB_ENV': envFile.path,
+          'GITHUB_PATH': pathFile.path,
+          // Steps that publish a directory keep it for the rest of the job, the
+          // way GitHub applies the appended lines before the next step.
+          if (jobPath.isNotEmpty)
+            'PATH': <String>[
+              ...jobPath,
+              Platform.environment['PATH'] ?? '/usr/bin:/bin',
+            ].join(':'),
           'RUNNER_TEMP': workspace.temp.path,
           'GITHUB_ACTIONS': 'true',
           'CI': 'true',
@@ -432,6 +445,17 @@ class LocalCiRunner {
         ...jobEnv,
         ..._parseKeyValues(envFile.readAsStringSync()),
       };
+      // `$GITHUB_PATH` is how a workflow makes a tool reachable — the shape
+      // `dart pub global activate zorphy` followed by `echo "$HOME/.pub-cache/bin"
+      // >> "$GITHUB_PATH"` then `zorphy build` appears in every repo's golden
+      // job. Without the file, that append targets an empty path and the step
+      // dies with `: No such file or directory`, a failure that exists only in
+      // this simulator (zuraffa_core's `golden` job).
+      for (final line in pathFile.readAsStringSync().split('\n')) {
+        final directory = line.trim();
+        if (directory.isEmpty) continue;
+        jobPath.insert(0, directory);
+      }
 
       if (!result.passed) {
         workspace.emit(
@@ -568,8 +592,8 @@ class LocalCiRunner {
       final trimmed = term.trim();
       if (trimmed.isEmpty) continue;
       if (trimmed == 'always()' || trimmed == 'success()') continue;
-      final comparison = RegExp(r"^(.*?)\s*(==|!=)\s*'(.*)'$")
-          .firstMatch(trimmed);
+      final comparison =
+          RegExp(r"^(.*?)\s*(==|!=)\s*'(.*)'$").firstMatch(trimmed);
       if (comparison == null) return null;
       final left = comparison.group(1)!.trim();
       final operator = comparison.group(2)!;
@@ -594,8 +618,8 @@ class LocalCiRunner {
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i];
       if (line.isEmpty) continue;
-      final heredoc = RegExp(r'^([A-Za-z_][A-Za-z0-9_]*?)<<(.+)$')
-          .firstMatch(line);
+      final heredoc =
+          RegExp(r'^([A-Za-z_][A-Za-z0-9_]*?)<<(.+)$').firstMatch(line);
       if (heredoc != null) {
         final key = heredoc.group(1)!;
         final delimiter = heredoc.group(2)!;
