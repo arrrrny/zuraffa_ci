@@ -37,6 +37,17 @@ jobs:
     steps:
       - name: read the workflow env
         run: test "\$GLOBAL_FLAG" = "on" && echo "flag=\${{ env.GLOBAL_FLAG }}" > env.txt
+  pathjob:
+    runs-on: ubuntu-latest
+    steps:
+      - name: publish a directory on PATH
+        run: |
+          mkdir -p "\$RUNNER_TEMP/greeter"
+          printf '#!/bin/sh\\necho hi-from-path\\n' > "\$RUNNER_TEMP/greeter/greet"
+          chmod +x "\$RUNNER_TEMP/greeter/greet"
+          echo "\$RUNNER_TEMP/greeter" >> "\$GITHUB_PATH"
+      - name: run the binary the previous step published
+        run: greet > path.txt
   shard:
     runs-on: ubuntu-latest
     steps:
@@ -109,6 +120,29 @@ void main() {
       File(p.join(repo.path, 'out.txt')).readAsStringSync().trim(),
       'got=ok',
       reason: 'the consumer must expand needs.producer.outputs.verdict',
+    );
+  });
+
+  test(r'a step can put a directory on PATH for the steps after it', () async {
+    // `$GITHUB_PATH` is how a workflow makes a tool reachable: the shape
+    // `dart pub global activate zorphy` + `echo "$HOME/.pub-cache/bin" >>
+    // "$GITHUB_PATH"` appears in every job that then runs `zorphy build`. With
+    // no `$GITHUB_PATH` the append targets an empty path and the step dies with
+    // ": No such file or directory" — a failure that exists only in the
+    // simulator (zuraffa_core's `golden` job).
+    final results = await runner().runPlan(planFor(<String>{'pathjob'}));
+
+    expect(
+      results.single.status,
+      'PASS',
+      reason: results.single.steps
+          .map((s) => '${s.name}: ${s.exitCode}')
+          .join(', '),
+    );
+    expect(
+      File(p.join(repo.path, 'path.txt')).readAsStringSync().trim(),
+      'hi-from-path',
+      reason: 'the second step must find the first step\'s binary on PATH',
     );
   });
 
