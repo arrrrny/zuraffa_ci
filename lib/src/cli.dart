@@ -75,6 +75,12 @@ Future<int> runLocalCi(List<String> arguments) async {
         defaultsTo: '1',
         help: 'How many jobs to run at once. Above 1, each job gets its own '
             'worktree so two jobs cannot write the same working files.')
+    ..addOption('jobs',
+        help: 'Alias of --parallel: how many jobs to run at once.')
+    ..addOption('test-concurrency',
+        help: 'Cap the concurrency of a bare `dart test` / `flutter test` in '
+            'every step (env LOCAL_CI_TEST_CONCURRENCY). --optimal defaults '
+            'it to 2, the shared-host cap.')
     ..addFlag('optimal',
         negatable: false,
         help: 'Choose --parallel from this machine: one job per core, one core '
@@ -193,17 +199,29 @@ Future<int> runLocalCi(List<String> arguments) async {
       return 2;
     }
 
-    final requested = int.tryParse(args['parallel'] as String? ?? '1');
+    final requested = int.tryParse(
+        (args['jobs'] as String?) ?? (args['parallel'] as String? ?? '1'));
     if (requested == null || requested < 1) {
-      stderr.writeln('local_ci: --parallel needs a positive integer');
+      stderr.writeln('local_ci: --parallel/--jobs needs a positive integer');
+      return 2;
+    }
+    final testConcurrencyArg = (args['test-concurrency'] as String?) ??
+        Platform.environment['LOCAL_CI_TEST_CONCURRENCY'];
+    final testConcurrency = testConcurrencyArg != null
+        ? int.tryParse(testConcurrencyArg)
+        : (args['optimal'] as bool ? 2 : null);
+    if (testConcurrencyArg != null &&
+        (testConcurrency == null || testConcurrency < 1)) {
+      stderr.writeln('local_ci: --test-concurrency needs a positive integer');
       return 2;
     }
     var parallelism = requested;
     if (args['optimal'] as bool) {
-      parallelism = optimalParallelism();
+      parallelism = optimalParallelism(testConcurrency: testConcurrency ?? 1);
       stderr.writeln('local_ci: --optimal chose --parallel $parallelism '
           '(${Platform.numberOfProcessors} cores, '
-          '${_describeMemory()})');
+          '${_describeMemory()}, '
+          'test concurrency ${testConcurrency ?? 1})');
     }
     final timeout =
         (args['step-timeout'] as String?) ?? args['timeout'] as String?;
@@ -296,6 +314,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       stepTimeoutSeconds: stepTimeout,
       idleTimeoutSeconds: idleTimeout,
       allowClean: args['allow-clean'] as bool,
+      testConcurrency: testConcurrency,
       secrets: secrets,
       masker: masker,
       onEvent: quiet ? null : stdout.writeln,

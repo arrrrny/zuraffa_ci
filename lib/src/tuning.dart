@@ -20,9 +20,14 @@ int optimalParallelism({
   int? cores,
   int? memoryBytes,
   int perJobBytes = 2 * 1024 * 1024 * 1024,
+  int testConcurrency = 1,
 }) {
   final available = cores ?? Platform.numberOfProcessors;
-  final byCore = available - 1;
+  // Each job may fan its own test suite out to [testConcurrency] processes,
+  // so the core budget is divided, not merely counted once (forklift#176:
+  // an un-capped fan starved the shared host).
+  final budget = testConcurrency < 1 ? 1 : testConcurrency;
+  final byCore = (available - 1) ~/ budget;
   final memory = memoryBytes ?? totalMemoryBytes();
   final byMemory = memory == null ? null : memory ~/ perJobBytes;
 
