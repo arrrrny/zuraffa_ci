@@ -93,6 +93,10 @@ Future<int> runLocalCi(List<String> arguments) async {
         help: 'Abort with exit 4 before running jobs when the volume has less '
             'than this many MB free (default 256, env LOCAL_CI_MIN_FREE_MB; '
             '0 disables the guard).')
+    ..addFlag('allow-clean',
+        negatable: false,
+        help: 'Run `flutter clean` / `pub cache clean` lines instead of '
+            'skipping them. Off by default: the cache is the host\'s.')
     ..addFlag('keep-worktree',
         negatable: false,
         help: 'Leave the throwaway merge and per-job worktrees on disk.')
@@ -291,6 +295,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       parallelism: parallelism,
       stepTimeoutSeconds: stepTimeout,
       idleTimeoutSeconds: idleTimeout,
+      allowClean: args['allow-clean'] as bool,
       secrets: secrets,
       masker: masker,
       onEvent: quiet ? null : stdout.writeln,

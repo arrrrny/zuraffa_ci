@@ -11,6 +11,7 @@ import 'artifacts.dart';
 import 'expression.dart';
 import 'model.dart';
 import 'plan.dart';
+import 'script_guard.dart';
 import 'secrets.dart';
 import 'workspace.dart';
 
@@ -145,7 +146,18 @@ class LocalCiRunner {
     this.hasExecutable = defaultHasExecutable,
     this.secrets = const <String, String>{},
     SecretMasker? masker,
+    this.allowClean = false,
+    this.testConcurrency,
   }) : masker = masker ?? SecretMasker(secrets.values);
+
+  /// When true, a `flutter clean` / `pub cache clean` line runs as written.
+  /// Off by default: the cache is the host's, and wiping it only slows the
+  /// next run.
+  final bool allowClean;
+
+  /// Cap applied to a bare `dart test` / `flutter test` in a step. Null leaves
+  /// the workflow's own command unchanged.
+  final int? testConcurrency;
 
   /// The secrets this run holds, resolved from the environment by the CLI.
   final Map<String, String> secrets;
@@ -728,13 +740,21 @@ class LocalCiRunner {
     final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final scriptFile = File(p.join(runnerTemp.path, 'step_$stamp.sh'));
+    final guard =
+        interceptDestructiveCacheCommands(script, allowClean: allowClean);
+    for (final command in guard.skipped) {
+      _emit('[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: $command');
+    }
+    final effectiveScript = testConcurrency == null
+        ? guard.script
+        : applyTestConcurrency(guard.script, testConcurrency!);
     // GitHub's `sh` shell is `sh -e {0}`: POSIX sh does not define `pipefail`,
     // and a pipeline's status is its last command's there. Bash keeps
     // `-eo pipefail`, matching GitHub's bash shell.
     scriptFile.writeAsStringSync(
       shellExecutable == 'sh'
-          ? 'set -e\n$script\n'
-          : 'set -eo pipefail\n$script\n',
+          ? 'set -e\n$effectiveScript\n'
+          : 'set -eo pipefail\n$effectiveScript\n',
     );
 
     final shellArgs = shellExecutable == 'bash'
@@ -780,7 +800,10 @@ class LocalCiRunner {
 
     final stopwatch = Stopwatch()..start();
     final activity = Stopwatch()..start();
-    final lines = <String>[];
+    final lines = <String>[
+      for (final command in guard.skipped)
+        '[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: $command',
+    ];
 
     Future<void> pump(Stream<List<int>> stream) async {
       // Line-buffered so a secret split across two stream chunks is still
