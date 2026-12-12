@@ -23,6 +23,7 @@ class StepResult {
     this.output = const <String>[],
     this.skippedReason,
     this.timedOut = false,
+    this.hung = false,
     this.advisory = false,
   });
 
@@ -39,6 +40,12 @@ class StepResult {
   /// True when the step was killed for exceeding the run's step timeout. The
   /// exit code is then non-zero, so the job fails — a timeout is not a pass.
   final bool timedOut;
+
+  /// True when the step was killed by the idle watchdog: it stopped producing
+  /// output for the idle window. The run is inconclusive (exit 4), because a
+  /// silent process may be hung or may be waiting on something the local
+  /// runner cannot supply.
+  final bool hung;
 
   bool get ran => exitCode != null;
   bool get passed => exitCode == 0;
@@ -87,6 +94,10 @@ class JobResult {
   /// True when the job finished but a step could not be reproduced locally.
   bool get partial => !failed && gaps.isNotEmpty;
 
+  /// True when a step was killed by the idle watchdog, so the verdict is
+  /// inconclusive rather than red.
+  bool get hung => steps.any((step) => step.hung);
+
   /// A job that produced a verdict at all.
   bool get passed => !failed;
 
@@ -102,6 +113,7 @@ class JobResult {
 
   String get status {
     if (offPlatform) return 'INCONCLUSIVE-OFF-PLATFORM';
+    if (hung) return 'INCONCLUSIVE-HUNG';
     if (failed) return 'FAIL';
     if (partial) return 'PARTIAL';
     if (!executed) return 'SKIPPED';
@@ -128,6 +140,7 @@ class LocalCiRunner {
     this.keepGoing = false,
     this.parallelism = 1,
     this.stepTimeoutSeconds,
+    this.idleTimeoutSeconds,
     this.onEvent,
     this.hasExecutable = defaultHasExecutable,
     this.secrets = const <String, String>{},
@@ -183,6 +196,16 @@ class LocalCiRunner {
   /// GitHub's per-step ceiling, and the reason a hung sweep cannot wedge a
   /// batch of parallel jobs.
   final int? stepTimeoutSeconds;
+
+  /// How long a step may go without emitting a byte before the watchdog kills
+  /// its process group. Defaults to [defaultIdleTimeoutSeconds].
+  final int? idleTimeoutSeconds;
+
+  /// The idle window when the caller does not choose one.
+  static const int defaultIdleTimeoutSeconds = 15 * 60;
+
+  /// The hard ceiling when the caller does not choose one.
+  static const int defaultStepTimeoutSeconds = 45 * 60;
 
   final void Function(String line)? onEvent;
 
@@ -703,12 +726,8 @@ class LocalCiRunner {
     int? timeout,
   }) async {
     final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
-    final scriptFile = File(
-      p.join(
-        runnerTemp.path,
-        'step_${DateTime.now().microsecondsSinceEpoch}.sh',
-      ),
-    );
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final scriptFile = File(p.join(runnerTemp.path, 'step_$stamp.sh'));
     // GitHub's `sh` shell is `sh -e {0}`: POSIX sh does not define `pipefail`,
     // and a pipeline's status is its last command's there. Bash keeps
     // `-eo pipefail`, matching GitHub's bash shell.
@@ -718,18 +737,50 @@ class LocalCiRunner {
           : 'set -eo pipefail\n$script\n',
     );
 
+    final shellArgs = shellExecutable == 'bash'
+        ? <String>['--noprofile', '--norc', scriptFile.path]
+        : <String>[scriptFile.path];
+
+    // Every step runs in its own process group, so a kill reaches the whole
+    // tree (a hung `dart test` under bash, the mutant runner under that).
+    // `setsid` is the direct way on Linux; elsewhere a tiny bash wrapper
+    // enables job control and reports the group leader's pid.
+    final pidFile = File(p.join(runnerTemp.path, 'step_pgid_$stamp'));
+    final Process process;
+    if (_hasSetsid) {
+      process = await Process.start(
+        'setsid',
+        <String>[shellExecutable, ...shellArgs],
+        workingDirectory: cwd,
+        environment: env,
+        includeParentEnvironment: true,
+        runInShell: false,
+      );
+    } else {
+      final wrapper = File(p.join(runnerTemp.path, 'step_group_$stamp.sh'));
+      wrapper.writeAsStringSync(
+        '#!/bin/bash\n'
+        'set -m\n'
+        'pidfile="\$1"; shift\n'
+        '"\$@" &\n'
+        'child=\$!\n'
+        'set +m\n'
+        'echo "\$child" > "\$pidfile"\n'
+        'wait "\$child"\n',
+      );
+      process = await Process.start(
+        'bash',
+        <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
+        workingDirectory: cwd,
+        environment: env,
+        includeParentEnvironment: true,
+        runInShell: false,
+      );
+    }
+
     final stopwatch = Stopwatch()..start();
+    final activity = Stopwatch()..start();
     final lines = <String>[];
-    final process = await Process.start(
-      shellExecutable,
-      shellExecutable == 'bash'
-          ? <String>['--noprofile', '--norc', scriptFile.path]
-          : <String>[scriptFile.path],
-      workingDirectory: cwd,
-      environment: env,
-      includeParentEnvironment: true,
-      runInShell: false,
-    );
 
     Future<void> pump(Stream<List<int>> stream) async {
       // Line-buffered so a secret split across two stream chunks is still
@@ -742,6 +793,7 @@ class LocalCiRunner {
       }
 
       await for (final chunk in stream.transform(utf8.decoder)) {
+        activity.reset();
         buffer.write(chunk);
         var text = buffer.toString();
         var newline = text.indexOf('\n');
@@ -762,31 +814,74 @@ class LocalCiRunner {
       pump(process.stdout),
       pump(process.stderr),
     ]).then((_) => process.exitCode);
+    final finished = Completer<void>();
+    unawaited(drained.then((_) => finished.complete()));
 
-    // Armed before the first await, so the bound can actually preempt: awaiting
-    // the drained stream first would let a hung step run forever and then be
-    // "checked" against a timeout that had already expired.
+    final idle = idleTimeoutSeconds ?? defaultIdleTimeoutSeconds;
+    final hard = timeout ?? defaultStepTimeoutSeconds;
+    final killed = Completer<String>();
+    final watchdog = Timer.periodic(const Duration(milliseconds: 100), (timer) {
+      if (finished.isCompleted) {
+        timer.cancel();
+        return;
+      }
+      final idleExpired = activity.elapsed >= Duration(seconds: idle);
+      final hardExpired = stopwatch.elapsed >= Duration(seconds: hard);
+      if (idleExpired || hardExpired) {
+        timer.cancel();
+        if (!killed.isCompleted) killed.complete(idleExpired ? 'idle' : 'hard');
+      }
+    });
+
+    // The watchdog is armed before the first await, so it can actually
+    // preempt: awaiting the drained stream first would let a hung step run
+    // forever and then be "checked" against a bound that had already expired.
+    final outcome = await Future.any<Object>(<Future<Object>>[
+      drained,
+      killed.future,
+    ]);
+    watchdog.cancel();
+
     int exitCode;
     var timedOut = false;
-    if (timeout == null) {
-      exitCode = await drained;
-    } else {
-      try {
-        exitCode = await drained.timeout(Duration(seconds: timeout));
-      } on TimeoutException {
-        // Kill the step and everything it spawned: the mutant runner's child is
-        // the `dart test` that actually hangs, and killing bash alone would
-        // leave it holding the workspace.
+    var hung = false;
+    if (outcome is String) {
+      // The wrapper writes the group leader's pid just after the spawn; the
+      // watchdog fires seconds later, but read with a short grace anyway.
+      var pgid = process.pid;
+      if (!_hasSetsid) {
+        for (var attempt = 0; attempt < 100; attempt++) {
+          if (pidFile.existsSync()) break;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        if (pidFile.existsSync()) {
+          pgid = int.tryParse(pidFile.readAsStringSync().trim()) ?? pgid;
+        }
+      }
+      if (outcome == 'idle') {
+        hung = true;
+        lines.add('idle for ${idle}s - killed the process group');
+        _emit('    │ step was idle for ${idle}s - killing its process group');
+      } else {
         timedOut = true;
-        _emit('    │ step exceeded ${timeout}s - killing it');
-        await _killTree(process.pid);
+        lines.add('timed out after ${hard}s');
+        _emit('    │ step exceeded ${hard}s - killing its process group');
+      }
+      _signalGroup(pgid, 'TERM');
+      try {
+        exitCode = await drained.timeout(const Duration(seconds: 5));
+      } on TimeoutException {
+        // Escalate after the grace period: a process that ignores SIGTERM
+        // must not outlive the step.
+        _signalGroup(pgid, 'KILL');
         try {
-          exitCode = await drained.timeout(const Duration(seconds: 10));
+          exitCode = await drained.timeout(const Duration(seconds: 5));
         } on TimeoutException {
           exitCode = 124;
         }
-        lines.add('timed out after ${timeout}s');
       }
+    } else {
+      exitCode = outcome as int;
     }
     stopwatch.stop();
 
@@ -796,27 +891,37 @@ class LocalCiRunner {
       exitCode: exitCode,
       output: lines,
       timedOut: timedOut,
+      hung: hung,
       advisory: advisory && exitCode != 0,
     );
   }
 
-  /// Terminates a step's process and its descendants.
-  static Future<void> _killTree(int pid) async {
-    for (final signal in const <String>['-TERM', '-KILL']) {
+  /// True when this host has `setsid`, which puts a step in its own session
+  /// and process group in one call.
+  static bool get _hasSetsid {
+    _setsidAvailable ??= () {
       try {
-        await Process.run('pkill', <String>[signal, '-P', '$pid']);
+        final probe = Platform.isWindows ? 'where' : 'which';
+        return Process.runSync(probe, <String>['setsid']).exitCode == 0;
       } on ProcessException {
-        // `pkill` is not everywhere; the direct kill below still applies.
+        return false;
       }
-      try {
-        Process.killPid(
-          pid,
-          signal == '-TERM' ? ProcessSignal.sigterm : ProcessSignal.sigkill,
-        );
-      } on ProcessException {
-        return;
-      }
-      await Future<void>.delayed(const Duration(seconds: 2));
+    }();
+    return _setsidAvailable!;
+  }
+
+  static bool? _setsidAvailable;
+
+  /// Signals a whole process group. The bash builtin is used because a
+  /// negative pid is a group id and the builtin accepts `--` to end options.
+  static void _signalGroup(int pgid, String signal) {
+    try {
+      Process.runSync(
+        'bash',
+        <String>['-c', 'kill -$signal -- -$pgid 2>/dev/null || true'],
+      );
+    } on ProcessException {
+      // No bash: the step's own tree is already gone with the runner.
     }
   }
 

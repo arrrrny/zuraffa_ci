@@ -32,8 +32,7 @@ int optimalParallelism({
   return chosen;
 }
 
-/// Total physical memory, or null where it cannot be read cheaply.
-///
+/// Total physical memory, or null where it cannot be read cheaply.///
 /// `Platform` exposes cores but not memory, so this asks the OS: `sysctl` on
 /// macOS and `MemTotal` from `/proc/meminfo` on Linux.
 int? totalMemoryBytes() {
@@ -56,4 +55,46 @@ int? totalMemoryBytes() {
     return null;
   }
   return null;
+}
+
+/// Free space in megabytes on the volume holding [path], or null when `df`
+/// cannot answer.
+///
+/// `df -Pm` is the POSIX shape (`-P` one line per filesystem, `-m` megabytes),
+/// so the available column is the fourth field on Linux and macOS alike.
+int? freeDiskMb(String path) {
+  try {
+    final result = Process.runSync('df', <String>['-Pm', path]);
+    if (result.exitCode != 0) return null;
+    final lines = result.stdout
+        .toString()
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    if (lines.length < 2) return null;
+    final fields = lines.last.split(RegExp(r'\s+'));
+    if (fields.length < 4) return null;
+    return int.tryParse(fields[3]);
+  } on ProcessException {
+    return null;
+  }
+}
+
+/// Parses a duration such as `90`, `90s`, `15m` or `2h` into seconds.
+///
+/// A bare number is seconds, matching the existing `--timeout`. Returns null
+/// for anything else, so the CLI can report a usage error instead of guessing.
+int? parseDurationSeconds(String value) {
+  final match = RegExp(r'^(\d+)\s*([smh]?)$').firstMatch(value.trim());
+  if (match == null) return null;
+  final amount = int.parse(match.group(1)!);
+  switch (match.group(2)) {
+    case 'm':
+      return amount * 60;
+    case 'h':
+      return amount * 60 * 60;
+    default:
+      return amount;
+  }
 }

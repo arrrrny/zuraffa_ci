@@ -59,7 +59,8 @@ void main() {
         jobFilter: <String>{job},
       ).buildForWorkflow(workflow);
 
-  test('a step whose if: is false only because a secret is unset is '
+  test(
+      'a step whose if: is false only because a secret is unset is '
       'SKIPPED-SECRET-UNSET, not PARTIAL', () async {
     final results = await runner().runPlan(planFor('deploy'));
     final result = results.single;

@@ -1,0 +1,167 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+const String _workflow = r'''
+name: watchdog fixture
+on:
+  pull_request:
+jobs:
+  idle_hang:
+    runs-on: ubuntu-latest
+    steps:
+      - name: hang with children
+        run: |
+          sleep 60 &
+          echo $! > child.pid
+          ( sleep 60 & echo $! > grandchild.pid; wait ) &
+          wait
+  chatty:
+    runs-on: ubuntu-latest
+    steps:
+      - name: keep talking
+        run: for i in 1 2 3 4 5 6; do echo tick; sleep 0.3; done
+  silent:
+    runs-on: ubuntu-latest
+    steps:
+      - name: stay silent past the hard ceiling
+        run: sleep 60
+''';
+
+bool _alive(int pid) =>
+    Process.runSync('bash', <String>['-c', 'kill -0 $pid 2>/dev/null'])
+        .exitCode ==
+    0;
+
+Future<void> _expectDead(String pidFile) async {
+  final file = File(pidFile);
+  expect(file.existsSync(), isTrue, reason: '$pidFile was never written');
+  final pid = int.parse(file.readAsStringSync().trim());
+  for (var attempt = 0; attempt < 50; attempt++) {
+    if (!_alive(pid)) return;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  fail('process $pid from $pidFile survived the process-group kill');
+}
+
+void main() {
+  late Directory repo;
+  late Directory runnerTemp;
+  late CiWorkflow workflow;
+
+  setUp(() {
+    repo = Directory.systemTemp.createTempSync('zuraffa_ci_wd_');
+    runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_wdt_');
+    final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+      ..createSync(recursive: true);
+    File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(_workflow);
+    workflow = WorkflowLoader(repo.path).loadAll().single;
+  });
+
+  tearDown(() {
+    repo.deleteSync(recursive: true);
+    runnerTemp.deleteSync(recursive: true);
+  });
+
+  LocalCiRunner runner({int? idle, int? hard}) => LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: runnerTemp,
+        baseBranch: 'master',
+        verbose: false,
+        idleTimeoutSeconds: idle,
+        stepTimeoutSeconds: hard,
+      );
+
+  WorkflowPlan planFor(String job) => PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: <String>{job},
+      ).buildForWorkflow(workflow);
+
+  test('an idle step is killed with its child and grandchild', () async {
+    final results =
+        await runner(idle: 1, hard: 30).runPlan(planFor('idle_hang'));
+    final result = results.single;
+
+    expect(result.hung, isTrue);
+    expect(result.status, 'INCONCLUSIVE-HUNG');
+    await _expectDead(p.join(repo.path, 'child.pid'));
+    await _expectDead(p.join(repo.path, 'grandchild.pid'));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('output resets the idle timer', () async {
+    final results = await runner(idle: 1, hard: 30).runPlan(planFor('chatty'));
+
+    expect(results.single.hung, isFalse, reason: 'bytes kept it alive');
+    expect(results.single.status, 'PASS');
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('the hard ceiling still fails the job, as before', () async {
+    final results = await runner(idle: 30, hard: 1).runPlan(planFor('silent'));
+
+    expect(results.single.status, 'FAIL');
+    expect(results.single.steps.single.timedOut, isTrue);
+    expect(results.single.hung, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  group('disk floor', () {
+    Directory cliRepo() {
+      final directory = Directory.systemTemp.createTempSync('zuraffa_ci_disk_');
+      Process.runSync('git', <String>['-C', directory.path, 'init']);
+      final workflows =
+          Directory(p.join(directory.path, '.github', 'workflows'))
+            ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
+name: disk
+on:
+  pull_request:
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+''');
+      return directory;
+    }
+
+    test('a floor above the free space aborts with exit 4', () async {
+      final directory = cliRepo();
+      addTearDown(() => directory.deleteSync(recursive: true));
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          directory.path,
+          '--quiet',
+          '--min-free-mb',
+          '1000000000',
+        ]),
+        4,
+      );
+    });
+
+    test('a floor of 0 disables the guard', () async {
+      final directory = cliRepo();
+      addTearDown(() => directory.deleteSync(recursive: true));
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          directory.path,
+          '--quiet',
+          '--min-free-mb',
+          '0',
+        ]),
+        0,
+      );
+    });
+
+    test('freeDiskMb reads this volume', () {
+      final free = freeDiskMb(Directory.systemTemp.path);
+
+      expect(free, isNotNull);
+      expect(free, greaterThan(0));
+    });
+  });
+}

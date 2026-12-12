@@ -82,6 +82,17 @@ Future<int> runLocalCi(List<String> arguments) async {
     ..addOption('timeout',
         help: 'Kill any step still running after this many seconds. A killed '
             'step fails the job, naming the timeout.')
+    ..addOption('step-timeout',
+        help: 'The hard ceiling for one step (default 45m). Accepts seconds '
+            'or a duration such as 45m; --timeout is its old spelling.')
+    ..addOption('idle-timeout',
+        help: 'Kill a step that emits no output for this long (default 15m, '
+            'env LOCAL_CI_STEP_IDLE_MINUTES). The run then exits 4, because a '
+            'silent step is inconclusive, not red.')
+    ..addOption('min-free-mb',
+        help: 'Abort with exit 4 before running jobs when the volume has less '
+            'than this many MB free (default 256, env LOCAL_CI_MIN_FREE_MB; '
+            '0 disables the guard).')
     ..addFlag('keep-worktree',
         negatable: false,
         help: 'Leave the throwaway merge and per-job worktrees on disk.')
@@ -190,11 +201,26 @@ Future<int> runLocalCi(List<String> arguments) async {
           '(${Platform.numberOfProcessors} cores, '
           '${_describeMemory()})');
     }
-    final timeout = args['timeout'] as String?;
-    final stepTimeout = timeout == null ? null : int.tryParse(timeout);
+    final timeout =
+        (args['step-timeout'] as String?) ?? args['timeout'] as String?;
+    final stepTimeout = timeout == null ? null : parseDurationSeconds(timeout);
     if (timeout != null && (stepTimeout == null || stepTimeout < 1)) {
-      stderr.writeln('local_ci: --timeout needs a positive integer');
+      stderr.writeln(
+          'local_ci: --timeout/--step-timeout needs a positive duration');
       return 2;
+    }
+    final idleArg = args['idle-timeout'] as String?;
+    int? idleTimeout;
+    if (idleArg != null) {
+      idleTimeout = parseDurationSeconds(idleArg);
+      if (idleTimeout == null || idleTimeout < 1) {
+        stderr.writeln('local_ci: --idle-timeout needs a positive duration');
+        return 2;
+      }
+    } else {
+      final minutes = int.tryParse(
+          Platform.environment['LOCAL_CI_STEP_IDLE_MINUTES'] ?? '');
+      if (minutes != null && minutes > 0) idleTimeout = minutes * 60;
     }
 
     if ((args['dry-run'] as bool) || (args['plan'] as bool)) {
@@ -202,6 +228,24 @@ Future<int> runLocalCi(List<String> arguments) async {
       stdout.write(
           renderScopeNotice(<CiWorkflow>[...workflows, ...inactive], plans));
       return 0;
+    }
+
+    final minFreeRaw = (args['min-free-mb'] as String?) ??
+        Platform.environment['LOCAL_CI_MIN_FREE_MB'] ??
+        '256';
+    final minFreeMb = int.tryParse(minFreeRaw);
+    if (minFreeMb == null || minFreeMb < 0) {
+      stderr.writeln('local_ci: --min-free-mb needs a non-negative integer');
+      return 2;
+    }
+    if (minFreeMb > 0) {
+      final free = freeDiskMb(runRoot);
+      if (free != null && free < minFreeMb) {
+        stderr.writeln(
+            '[zuraffa_ci] DISK-FULL: ${free}MB free on $runRoot is below the '
+            '${minFreeMb}MB floor (--min-free-mb / LOCAL_CI_MIN_FREE_MB)');
+        return 4;
+      }
     }
 
     final quiet = args['quiet'] as bool;
@@ -246,6 +290,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       keepGoing: args['keep-going'] as bool,
       parallelism: parallelism,
       stepTimeoutSeconds: stepTimeout,
+      idleTimeoutSeconds: idleTimeout,
       secrets: secrets,
       masker: masker,
       onEvent: quiet ? null : stdout.writeln,
@@ -271,6 +316,7 @@ Future<int> runLocalCi(List<String> arguments) async {
     } else {
       stdout.write(renderResults(results, masker: masker));
     }
+    if (results.any((result) => result.hung)) return 4;
     if (failedJobs > 0) return 1;
     if (results.isNotEmpty && results.every((result) => result.offPlatform)) {
       return 3;

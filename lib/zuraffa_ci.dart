@@ -15,6 +15,7 @@ export 'src/report.dart'
         renderScopeNotice;
 export 'src/runner.dart' show JobResult, LocalCiRunner, StepResult;
 export 'src/secrets.dart' show SecretMasker, resolveSecrets;
-export 'src/tuning.dart' show optimalParallelism, totalMemoryBytes;
+export 'src/tuning.dart'
+    show freeDiskMb, optimalParallelism, parseDurationSeconds, totalMemoryBytes;
 export 'src/workspace.dart' show JobWorkspace, JobWorktrees;
 export 'src/workflow_loader.dart' show WorkflowLoader;

@@ -79,7 +79,8 @@ void main() {
       );
     });
 
-    test('short values are not masked: a 3-char secret would hide too much', () {
+    test('short values are not masked: a 3-char secret would hide too much',
+        () {
       final masker = SecretMasker(<String>['abc', '']);
 
       expect(masker.hasSecrets, isFalse);
