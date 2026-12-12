@@ -121,7 +121,9 @@ class PlanBuilder {
           continue;
         }
       }
-      if (job.steps.where((step) => step.isRunnable).isEmpty) {
+      if (job.steps
+          .where((step) => step.isRunnable || step.isLocalAction)
+          .isEmpty) {
         notes.add('${job.id}: skipped (no runnable step)');
         continue;
       }

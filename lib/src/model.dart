@@ -82,6 +82,9 @@ class CiStep {
   /// A step this runner can execute.
   bool get isRunnable => run != null && run!.trim().isNotEmpty;
 
+  /// A repo-local action (`uses: ./…`), which the runner expands itself.
+  bool get isLocalAction => uses?.startsWith('./') ?? false;
+
   /// The toolchain each setup action installs, keyed by action prefix. A null
   /// value is an action that installs nothing (checkout).
   static const Map<String, String?> _toolchainActions = <String, String?>{

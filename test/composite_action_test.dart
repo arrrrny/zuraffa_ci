@@ -17,6 +17,7 @@ void main() {
   setUp(() {
     repo = Directory.systemTemp.createTempSync('zuraffa_ci_comp_');
     runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_compt_');
+    Process.runSync('git', <String>['-C', repo.path, 'init', '-q']);
     Directory(p.join(repo.path, 'sub')).createSync(recursive: true);
     write('.github/workflows/ci.yaml', r'''
 name: composite
@@ -117,6 +118,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: ./.github/actions/loop
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo guard
 ''');
 
     expect(
@@ -146,6 +151,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: ./.github/actions/level0
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo guard
 ''');
 
     expect(

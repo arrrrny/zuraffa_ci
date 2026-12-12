@@ -71,6 +71,10 @@ on:
 jobs:
   call:
     uses: ./.github/workflows/a.yml
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo guard
 ''');
     write('.github/workflows/a.yml', r'''
 on: [workflow_call]
@@ -96,6 +100,10 @@ on:
 jobs:
   call:
     uses: ./.github/workflows/level0.yml
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo guard
 ''');
     for (var level = 0; level <= 6; level++) {
       write(
