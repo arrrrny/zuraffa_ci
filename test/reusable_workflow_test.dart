@@ -63,6 +63,59 @@ jobs:
     );
   });
 
+  test('a reusable workflow caller keeps its own needs, if and env', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    needs: setup
+    env:
+      CALLER_ENV: from-caller
+    uses: ./.github/workflows/callee.yml
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 0.2 && echo ready > setup-ran.txt
+''');
+    write('.github/workflows/callee.yml', r'''
+on: [workflow_call]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: test -f setup-ran.txt && test "$CALLER_ENV" = from-caller
+''');
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
+  });
+
+  test('a reusable workflow caller keeps its own if', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    if: failure()
+    uses: ./.github/workflows/callee.yml
+''');
+    write('.github/workflows/callee.yml', r'''
+on: [workflow_call]
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran > callee-ran.txt
+''');
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
+    expect(
+      File(p.join(repo.path, 'callee-ran.txt')).existsSync(),
+      isFalse,
+      reason: "the caller's if: failure() must gate the inlined jobs",
+    );
+  });
+
   test('a reusable workflow cycle is a config error, exit 2', () async {
     write('.github/workflows/ci.yaml', r'''
 name: caller

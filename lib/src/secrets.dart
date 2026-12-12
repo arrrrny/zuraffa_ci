@@ -90,7 +90,13 @@ class SecretMasker {
       // 3-char secret has a 4-char base64 shape, and masking that would hide
       // unrelated text while still not protecting the raw value.
       if (secret.length < 4) continue;
-      needles.addAll(representations(secret));
+      // ...and each generated needle holds to the same floor: one short line
+      // of a multi-line key (`MI`, `ab`, `---`) would otherwise mask every
+      // occurrence of that substring. The full value's raw/base64/URL shapes
+      // still cover the meaningful lines.
+      needles.addAll(
+        representations(secret).where((shape) => shape.length >= 4),
+      );
     }
     final ordered = needles.toList()
       ..sort((a, b) => b.length.compareTo(a.length));

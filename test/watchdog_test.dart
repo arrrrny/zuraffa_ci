@@ -136,6 +136,53 @@ jobs:
     );
   }, timeout: const Timeout(Duration(seconds: 60)));
 
+  test('an idle timeout of 0 disables the idle watchdog', () async {
+    // `LOCAL_CI_STEP_IDLE_MINUTES=0` is documented as "0 disables": the step
+    // must then run until the hard ceiling, not be killed as instantly idle.
+    final results = await runner(idle: 0, hard: 1).runPlan(planFor('silent'));
+
+    expect(results.single.status, 'FAIL');
+    expect(results.single.steps.single.timedOut, isTrue);
+    expect(results.single.hung, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('a negative LOCAL_CI_STEP_IDLE_MINUTES is a usage error', () async {
+    final directory = Directory.systemTemp.createTempSync('zuraffa_ci_idle_');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    Process.runSync('git', <String>['-C', directory.path, 'init']);
+    final workflows = Directory(p.join(directory.path, '.github', 'workflows'))
+      ..createSync(recursive: true);
+    File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
+name: quick
+on:
+  pull_request:
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+''');
+
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      <String>[
+        'run',
+        p.join(Directory.current.path, 'bin', 'local_ci.dart'),
+        '--repo',
+        directory.path,
+        '--quiet',
+      ],
+      environment: <String, String>{
+        ...Platform.environment,
+        'LOCAL_CI_STEP_IDLE_MINUTES': '-1',
+      },
+    );
+
+    expect(result.exitCode, 2);
+    expect(result.stderr.toString(),
+        contains('LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer'));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   group('disk floor', () {
     Directory cliRepo() {
       final directory = Directory.systemTemp.createTempSync('zuraffa_ci_disk_');

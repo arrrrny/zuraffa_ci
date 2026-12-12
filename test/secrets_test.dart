@@ -93,6 +93,16 @@ void main() {
       expect(masker.mask('x abcde y'), 'x *** y');
     });
 
+    test('a short line of a multi-line secret is not a needle', () {
+      final masker = SecretMasker(<String>['ab\nlong-enough-line']);
+
+      expect(masker.needles, isNot(contains('ab')));
+      expect(
+        masker.mask('ab stays, long-enough-line goes'),
+        'ab stays, *** goes',
+      );
+    });
+
     test('empty lines of a multi-line secret are not needles', () {
       final masker = SecretMasker(<String>['first\n\nsecond']);
 

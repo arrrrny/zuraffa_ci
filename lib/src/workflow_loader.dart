@@ -105,6 +105,23 @@ class WorkflowLoader {
           throw CiConfigError('reusable workflow has no jobs: $uses');
         }
         final callerInputs = _parseEnv(jobMap['with']);
+        // A caller job's own attributes gate the whole reusable call, so they
+        // must survive the inline: dropping them would let callee jobs start
+        // before the caller's `needs`, or run when its `if:` is false.
+        final callerNeeds = _parseNeeds(jobMap['needs']);
+        final callerIf = jobMap['if']?.toString();
+        final callerEnv = _parseEnv(jobMap['env']);
+        final callerAdvisory =
+            _parseContinueOnError(jobMap['continue-on-error']);
+        if (_asMap(jobMap['strategy'])?['matrix'] != null) {
+          // Expanding the caller matrix would multiply every inlined job and
+          // re-expand the caller's `with:` per combination; that is a larger
+          // feature. Name the gap instead of silently running one combination.
+          stderr.writeln(
+              '[zuraffa_ci] GAP-REUSABLE-CALLER-STRATEGY: ${file.path} job '
+              '$jobId declares strategy.matrix on a uses: job; its matrix is '
+              'not expanded');
+        }
         final ids = <String>[];
         for (final calleeJob in callee.jobs.entries) {
           final inlinedId = '${jobId}__${calleeJob.key}';
@@ -112,10 +129,16 @@ class WorkflowLoader {
           jobs[inlinedId] = _inlinedJob(
             calleeJob.value,
             id: inlinedId,
-            needs:
-                calleeJob.value.needs.map((need) => '${jobId}__$need').toList(),
+            needs: <String>[
+              ...callerNeeds,
+              ...calleeJob.value.needs.map((need) => '${jobId}__$need'),
+            ],
+            ifCondition: _andConditions(callerIf, calleeJob.value.ifCondition),
+            continueOnError:
+                _orConditions(callerAdvisory, calleeJob.value.continueOnError),
             inputs: callerInputs,
             workflowEnv: callee.env,
+            callerEnv: callerEnv,
           );
         }
         expansions[jobId] = ids;
@@ -258,6 +281,9 @@ class WorkflowLoader {
     required List<String> needs,
     required Map<String, String> inputs,
     required Map<String, String> workflowEnv,
+    Map<String, String> callerEnv = const <String, String>{},
+    String? ifCondition,
+    String? continueOnError,
   }) =>
       CiJob(
         id: id,
@@ -269,13 +295,40 @@ class WorkflowLoader {
         runsOn: job.runsOn,
         defaultWorkingDirectory: job.defaultWorkingDirectory,
         defaultShell: job.defaultShell,
-        ifCondition: job.ifCondition,
-        continueOnError: job.continueOnError,
+        ifCondition: ifCondition ?? job.ifCondition,
+        continueOnError: continueOnError ?? job.continueOnError,
         steps: job.steps,
-        env: <String, String>{...workflowEnv, ...job.env},
+        env: <String, String>{...workflowEnv, ...callerEnv, ...job.env},
         timeoutMinutes: job.timeoutMinutes,
         inputs: inputs,
       );
+
+  /// `outer && inner`, with each side's `${{ }}` wrapper stripped so the
+  /// result is one well-formed expression. Null when both are absent.
+  static String? _andConditions(String? outer, String? inner) =>
+      _combineConditions(outer, inner, '&&');
+
+  /// `outer || inner`, the advisory combination: either side can make the
+  /// inlined job continue-on-error.
+  static String? _orConditions(String? outer, String? inner) =>
+      _combineConditions(outer, inner, '||');
+
+  static String? _combineConditions(
+    String? outer,
+    String? inner,
+    String operator,
+  ) {
+    if (outer == null) return inner;
+    if (inner == null) return outer;
+    return '\${{ ${_unwrapCondition(outer)} $operator '
+        '${_unwrapCondition(inner)} }}';
+  }
+
+  static String _unwrapCondition(String raw) {
+    final match =
+        RegExp(r'^\$\{\{(.*)\}\}$', dotAll: true).firstMatch(raw.trim());
+    return (match?.group(1) ?? raw).trim();
+  }
 
   /// `continue-on-error:` is a boolean or an expression; the scalar is kept
   /// verbatim so the runner can expand it per matrix combination.

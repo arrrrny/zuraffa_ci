@@ -226,7 +226,8 @@ class LocalCiRunner {
   final int? stepTimeoutSeconds;
 
   /// How long a step may go without emitting a byte before the watchdog kills
-  /// its process group. Defaults to [defaultIdleTimeoutSeconds].
+  /// its process group. Defaults to [defaultIdleTimeoutSeconds]; `0` disables
+  /// the idle watchdog (the hard ceiling still applies).
   final int? idleTimeoutSeconds;
 
   /// The idle window when the caller does not choose one.
@@ -408,10 +409,6 @@ class LocalCiRunner {
     );
   }
 
-  /// Per-job mutable state shared by the job's steps and any composite action
-  /// expanded from them.
-  late _JobState _state;
-
   /// Runs one job's steps in [workspace].
   Future<JobResult> runJob(
     PlannedJob planned,
@@ -419,7 +416,7 @@ class LocalCiRunner {
     bool needsFailed = false,
   }) async {
     final stopwatch = Stopwatch()..start();
-    final state = _state = _JobState();
+    final state = _JobState();
 
     // `env:` declared on the workflow, then on the job: both are visible to a
     // step's `${{ env.X }}` and exported to its process.
@@ -430,7 +427,7 @@ class LocalCiRunner {
     ]) {
       declaredEnv[entry.key] = _expandOrKeep(
         entry.value,
-        _context(planned, workspace, declaredEnv: declaredEnv),
+        _context(planned, workspace, state: state, declaredEnv: declaredEnv),
       );
     }
 
@@ -439,13 +436,13 @@ class LocalCiRunner {
 
     final jobAdvisory = _resolveContinueOnError(
       planned.job.continueOnError,
-      _context(planned, workspace, declaredEnv: declaredEnv),
+      _context(planned, workspace, state: state, declaredEnv: declaredEnv),
     );
 
     if (planned.job.ifCondition != null) {
       final run = evaluateCondition(
         planned.job.ifCondition!,
-        _context(planned, workspace, declaredEnv: declaredEnv),
+        _context(planned, workspace, state: state, declaredEnv: declaredEnv),
         success: !needsFailed,
         failure: needsFailed,
       );
@@ -473,6 +470,7 @@ class LocalCiRunner {
       planned.job.steps,
       planned: planned,
       workspace: workspace,
+      state: state,
       declaredEnv: declaredEnv,
     );
 
@@ -497,6 +495,7 @@ class LocalCiRunner {
   ExpressionContext _context(
     PlannedJob planned,
     JobWorkspace workspace, {
+    required _JobState state,
     required Map<String, String> declaredEnv,
     Map<String, String> inputs = const <String, String>{},
     String? actionPath,
@@ -511,12 +510,12 @@ class LocalCiRunner {
         eventBefore: eventBefore,
         workflowFile: planned.workflowFile,
         matrix: planned.matrix,
-        env: <String, String>{...declaredEnv, ..._state.jobEnv},
+        env: <String, String>{...declaredEnv, ...state.jobEnv},
         secrets: secrets,
         inputs: <String, String>{...planned.inputs, ...inputs},
         actionPath: actionPath,
         needsOutputs: _jobOutputs,
-        stepsOutputs: _state.stepOutputs,
+        stepsOutputs: state.stepOutputs,
       );
 
   /// Runs [steps], expanding local composite actions in place. Returns false
@@ -525,6 +524,7 @@ class LocalCiRunner {
     List<CiStep> steps, {
     required PlannedJob planned,
     required JobWorkspace workspace,
+    required _JobState state,
     required Map<String, String> declaredEnv,
     String? inheritedWorkingDirectory,
     Map<String, String> inputs = const <String, String>{},
@@ -533,10 +533,12 @@ class LocalCiRunner {
     List<String> actionStack = const <String>[],
     bool inheritedAdvisory = false,
   }) async {
-    final state = _state;
     for (final step in steps) {
       final context = _context(planned, workspace,
-          declaredEnv: declaredEnv, inputs: inputs, actionPath: actionPath);
+          state: state,
+          declaredEnv: declaredEnv,
+          inputs: inputs,
+          actionPath: actionPath);
 
       if (step.ifCondition != null) {
         context.unsetSecretsRead.clear();
@@ -584,6 +586,7 @@ class LocalCiRunner {
           step,
           planned: planned,
           workspace: workspace,
+          state: state,
           declaredEnv: declaredEnv,
           callerContext: context,
           callerWorkingDirectory: inheritedWorkingDirectory,
@@ -787,6 +790,7 @@ class LocalCiRunner {
     CiStep step, {
     required PlannedJob planned,
     required JobWorkspace workspace,
+    required _JobState state,
     required Map<String, String> declaredEnv,
     required ExpressionContext callerContext,
     required Map<String, String> inputs,
@@ -800,8 +804,8 @@ class LocalCiRunner {
     if (action == null) {
       final note =
           '${step.name}: `$uses` is a local non-composite action, cannot run locally';
-      _state.notes.add(note);
-      _state.gaps.add(note);
+      state.notes.add(note);
+      state.gaps.add(note);
       return true;
     }
     if (depth >= maxActionDepth) {
@@ -840,6 +844,7 @@ class LocalCiRunner {
       action.steps,
       planned: planned,
       workspace: workspace,
+      state: state,
       declaredEnv: declaredEnv,
       inheritedWorkingDirectory: resolvedWorkingDirectory,
       inputs: merged,
@@ -853,6 +858,7 @@ class LocalCiRunner {
       final outputContext = _context(
         planned,
         workspace,
+        state: state,
         declaredEnv: declaredEnv,
         inputs: merged,
         actionPath: action.directory,
@@ -862,8 +868,8 @@ class LocalCiRunner {
           entry.key: _expandOrKeep(entry.value, outputContext),
       };
       if (step.id != null) {
-        _state.stepOutputs[step.id!] = <String, String>{
-          ...?_state.stepOutputs[step.id!],
+        state.stepOutputs[step.id!] = <String, String>{
+          ...?state.stepOutputs[step.id!],
           ...resolved,
         };
       }
@@ -996,7 +1002,8 @@ class LocalCiRunner {
         timer.cancel();
         return;
       }
-      final idleExpired = activity.elapsed >= Duration(seconds: idle);
+      final idleExpired =
+          idle > 0 && activity.elapsed >= Duration(seconds: idle);
       final hardExpired = stopwatch.elapsed >= Duration(seconds: hard);
       if (idleExpired || hardExpired) {
         timer.cancel();

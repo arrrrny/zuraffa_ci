@@ -37,7 +37,8 @@ int optimalParallelism({
   return chosen;
 }
 
-/// Total physical memory, or null where it cannot be read cheaply.///
+/// Total physical memory, or null where it cannot be read cheaply.
+///
 /// `Platform` exposes cores but not memory, so this asks the OS: `sysctl` on
 /// macOS and `MemTotal` from `/proc/meminfo` on Linux.
 int? totalMemoryBytes() {

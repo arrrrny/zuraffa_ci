@@ -240,9 +240,17 @@ Future<int> runLocalCi(List<String> arguments) async {
         return 2;
       }
     } else {
-      final minutes = int.tryParse(
-          Platform.environment['LOCAL_CI_STEP_IDLE_MINUTES'] ?? '');
-      if (minutes != null && minutes > 0) idleTimeout = minutes * 60;
+      final raw = Platform.environment['LOCAL_CI_STEP_IDLE_MINUTES'];
+      final minutes = raw == null ? null : int.tryParse(raw.trim());
+      if (minutes != null && minutes < 0) {
+        stderr.writeln(
+            'local_ci: LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer');
+        return 2;
+      }
+      if (minutes != null) {
+        // 0 disables the idle watchdog; unset keeps the runner's 15m default.
+        idleTimeout = minutes == 0 ? 0 : minutes * 60;
+      }
     }
 
     if ((args['dry-run'] as bool) || (args['plan'] as bool)) {

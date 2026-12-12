@@ -61,6 +61,24 @@ echo 'dart pub cache clean'
       expect(result.skipped, isEmpty);
       expect(result.script, script);
     });
+
+    test('a destructive line inside a heredoc body is data, not a command', () {
+      const script = "cat > notes.txt <<'EOF'\nflutter clean\nEOF\n";
+      final result = interceptDestructiveCacheCommands(script);
+
+      expect(result.skipped, isEmpty);
+      expect(result.script, script);
+    });
+
+    test('the line after a heredoc closes is code again', () {
+      const script =
+          "cat > notes.txt <<'EOF'\nflutter clean\nEOF\nflutter clean\n";
+      final result = interceptDestructiveCacheCommands(script);
+
+      expect(result.skipped, <String>['flutter clean']);
+      expect(result.script, contains('cat > notes.txt'));
+      expect(result.script.split('\n')[1], 'flutter clean');
+    });
   });
 
   group('applyTestConcurrency', () {
@@ -77,10 +95,16 @@ echo 'dart pub cache clean'
 
     test('an explicit flag is not doubled', () {
       expect(applyTestConcurrency('dart test -j 4', 2), 'dart test -j 4');
+      expect(applyTestConcurrency('dart test -j4', 2), 'dart test -j4');
       expect(
         applyTestConcurrency('flutter test --concurrency=4', 2),
         'flutter test --concurrency=4',
       );
+    });
+
+    test('a dart test line inside a heredoc is left alone', () {
+      const script = "cat <<'EOF'\ndart test\nEOF\n";
+      expect(applyTestConcurrency(script, 2), script);
     });
 
     test('other commands are untouched', () {
