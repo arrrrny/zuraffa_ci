@@ -144,6 +144,74 @@ void main() {
     expect(guard.costHint, isNot('hours'));
   });
 
+  test('a job targeting another OS is marked off-platform', () {
+    final offPlatform = CiJob(
+      id: 'mac',
+      name: 'mac',
+      needs: const <String>[],
+      runsOn: const <String>['macos-14'],
+      matrix: const <String, List<String>>{},
+      steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
+    );
+    final workflow = CiWorkflow(
+      file: 'ci.yaml',
+      name: 'ci',
+      triggers: const <String>['pull_request'],
+      jobs: <String, CiJob>{'mac': offPlatform},
+    );
+
+    final plan = PlanBuilder(includeMutationSweeps: false, hostOs: 'linux')
+        .buildForWorkflow(workflow);
+
+    expect(plan.jobs.single.offPlatform, isTrue);
+  });
+
+  test('a job whose runs-on matches the host stays on-platform', () {
+    final onPlatform = CiJob(
+      id: 'linux',
+      name: 'linux',
+      needs: const <String>[],
+      runsOn: const <String>['ubuntu-latest'],
+      matrix: const <String, List<String>>{},
+      steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
+    );
+    final workflow = CiWorkflow(
+      file: 'ci.yaml',
+      name: 'ci',
+      triggers: const <String>['pull_request'],
+      jobs: <String, CiJob>{'linux': onPlatform},
+    );
+
+    final plan = PlanBuilder(includeMutationSweeps: false, hostOs: 'linux')
+        .buildForWorkflow(workflow);
+
+    expect(plan.jobs.single.offPlatform, isFalse);
+  });
+
+  test('runs-on can name the OS through a matrix value', () {
+    final matrixed = CiJob(
+      id: 'build',
+      name: 'build',
+      needs: const <String>[],
+      runsOn: const <String>[r'${{ matrix.os }}'],
+      matrix: const <String, List<String>>{
+        'os': <String>['ubuntu-latest', 'macos-14'],
+      },
+      steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
+    );
+    final workflow = CiWorkflow(
+      file: 'ci.yaml',
+      name: 'ci',
+      triggers: const <String>['pull_request'],
+      jobs: <String, CiJob>{'build': matrixed},
+    );
+
+    final plan = PlanBuilder(includeMutationSweeps: false, hostOs: 'linux')
+        .buildForWorkflow(workflow);
+
+    expect(plan.jobs.map((job) => job.offPlatform), <bool>[false, true]);
+  });
+
   test('build() drops workflows that end up with no job', () {
     final onlySweep = CiWorkflow(
       file: 'sweep.yaml',

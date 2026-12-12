@@ -1,6 +1,8 @@
 /// Turns parsed workflows into an ordered, selectable set of local jobs.
 library;
 
+import 'dart:io';
+
 import 'model.dart';
 
 /// One job to run locally, with its matrix values already chosen.
@@ -10,6 +12,7 @@ class PlannedJob {
     required this.job,
     required this.matrix,
     this.workflowEnv = const <String, String>{},
+    this.offPlatform = false,
   });
 
   final String workflowFile;
@@ -20,6 +23,10 @@ class PlannedJob {
 
   /// Workflow-level `env:`, which every job inherits.
   final Map<String, String> workflowEnv;
+
+  /// True when `runs-on:` names an OS this host is not: the job is
+  /// inconclusive here rather than faked as a pass or a fail.
+  final bool offPlatform;
 
   String get label {
     if (matrix.isEmpty) return job.id;
@@ -63,9 +70,16 @@ class PlanBuilder {
     required this.includeMutationSweeps,
     this.jobFilter = const <String>{},
     this.mutationOnly = false,
+    this.hostOs,
   });
 
   final bool includeMutationSweeps;
+
+  /// The host's OS (`linux`, `macos`, `windows`) for `runs-on:` comparison.
+  /// Defaults to this machine; tests pin it.
+  final String? hostOs;
+
+  String get _hostOs => hostOs ?? Platform.operatingSystem;
 
   /// Job ids (or `workflow:job`) to restrict the plan to. Empty means every
   /// eligible job.
@@ -139,12 +153,14 @@ class PlanBuilder {
       visiting.remove(jobId);
       visited.add(jobId);
       for (final combination in job.matrixCombinations) {
+        final targetOs = runsOnOs(job.runsOn, matrix: combination);
         ordered.add(
           PlannedJob(
             workflowFile: workflow.file,
             job: job,
             matrix: combination,
             workflowEnv: workflow.env,
+            offPlatform: targetOs != null && targetOs != _hostOs,
           ),
         );
       }

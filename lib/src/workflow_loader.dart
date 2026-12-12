@@ -51,12 +51,13 @@ class WorkflowLoader {
     final jobsNode = _asMap(root['jobs']);
     if (jobsNode == null) return null;
 
+    final defaults = _parseDefaults(root['defaults']);
     final jobs = <String, CiJob>{};
     for (final entry in jobsNode.entries) {
       final jobId = entry.key.toString();
       final jobMap = _asMap(entry.value);
       if (jobMap == null) continue;
-      jobs[jobId] = _parseJob(jobId, jobMap);
+      jobs[jobId] = _parseJob(jobId, jobMap, defaults);
     }
 
     return CiWorkflow(
@@ -65,22 +66,42 @@ class WorkflowLoader {
       triggers: _parseTriggers(root),
       jobs: jobs,
       env: _parseEnv(root['env']),
+      defaultWorkingDirectory: defaults.workingDirectory,
+      defaultShell: defaults.shell,
     );
   }
 
-  CiJob _parseJob(String id, Map<Object?, Object?> jobMap) {
+  CiJob _parseJob(
+    String id,
+    Map<Object?, Object?> jobMap,
+    ({String? workingDirectory, String? shell}) workflowDefaults,
+  ) {
     final matrix = <String, List<String>>{};
+    final matrixInclude = <Map<String, String>>[];
+    final matrixExclude = <Map<String, String>>[];
     final strategy = _asMap(jobMap['strategy']);
     final matrixNode = strategy == null ? null : _asMap(strategy['matrix']);
     if (matrixNode != null) {
       for (final entry in matrixNode.entries) {
         final key = entry.key.toString();
-        if (key == 'include' || key == 'exclude') continue;
+        if (key == 'include') {
+          matrixInclude.addAll(_parseMatrixEntries(entry.value));
+          continue;
+        }
+        if (key == 'exclude') {
+          matrixExclude.addAll(_parseMatrixEntries(entry.value));
+          continue;
+        }
         final values = _asList(entry.value);
         if (values == null) continue;
         matrix[key] = values.map((value) => value.toString()).toList();
       }
     }
+
+    final jobDefaults = _parseDefaults(jobMap['defaults']);
+    final workingDirectory =
+        jobDefaults.workingDirectory ?? workflowDefaults.workingDirectory;
+    final shell = jobDefaults.shell ?? workflowDefaults.shell;
 
     final steps = <CiStep>[];
     final stepsNode = _asList(jobMap['steps']) ?? const <Object?>[];
@@ -104,12 +125,14 @@ class WorkflowLoader {
               (run == null ? uses ?? 'step $index' : _firstLine(run)),
           run: run,
           uses: uses,
-          workingDirectory: stepMap['working-directory']?.toString(),
+          workingDirectory:
+              stepMap['working-directory']?.toString() ?? workingDirectory,
           env: env,
           withInputs: _parseEnv(stepMap['with']),
-          shell: stepMap['shell']?.toString(),
+          shell: stepMap['shell']?.toString() ?? shell,
           id: stepMap['id']?.toString(),
           ifCondition: stepMap['if']?.toString(),
+          continueOnError: stepMap['continue-on-error'] == true,
         ),
       );
     }
@@ -120,10 +143,65 @@ class WorkflowLoader {
       name: jobMap['name']?.toString() ?? id,
       needs: _parseNeeds(jobMap['needs']),
       matrix: matrix,
+      matrixInclude: matrixInclude,
+      matrixExclude: matrixExclude,
+      runsOn: _parseRunsOn(jobMap['runs-on']),
+      defaultWorkingDirectory: jobDefaults.workingDirectory,
+      defaultShell: jobDefaults.shell,
+      ifCondition: jobMap['if']?.toString(),
+      continueOnError: jobMap['continue-on-error'] == true,
       steps: steps,
       env: _parseEnv(jobMap['env']),
       timeoutMinutes: timeout is num ? timeout.toInt() : null,
     );
+  }
+
+  /// `defaults:` at workflow or job level, reduced to the `run:` keys that
+  /// cascade onto steps.
+  static ({String? workingDirectory, String? shell}) _parseDefaults(
+    Object? node,
+  ) {
+    final map = _asMap(node);
+    final run = map == null ? null : _asMap(map['run']);
+    return (
+      workingDirectory: run?['working-directory']?.toString(),
+      shell: run?['shell']?.toString(),
+    );
+  }
+
+  /// `strategy.matrix.include` / `exclude`: a list of partial value maps.
+  static List<Map<String, String>> _parseMatrixEntries(Object? node) {
+    final list = _asList(node);
+    if (list == null) return const <Map<String, String>>[];
+    final entries = <Map<String, String>>[];
+    for (final item in list) {
+      final map = _asMap(item);
+      if (map == null) continue;
+      entries.add(<String, String>{
+        for (final entry in map.entries)
+          entry.key.toString(): entry.value.toString(),
+      });
+    }
+    return entries;
+  }
+
+  /// `runs-on:` is a label, a label list, or a `group`/`labels` map.
+  static List<String> _parseRunsOn(Object? node) {
+    if (node == null) return const <String>[];
+    if (node is String) return <String>[node];
+    final list = _asList(node);
+    if (list != null) {
+      return list.map((value) => value.toString()).toList();
+    }
+    final map = _asMap(node);
+    if (map != null) {
+      final labels = _asList(map['labels']);
+      if (labels != null) {
+        return labels.map((value) => value.toString()).toList();
+      }
+      return map.values.map((value) => value.toString()).toList();
+    }
+    return const <String>[];
   }
 
   /// A workflow- or job-level `env:` map. Values may themselves hold

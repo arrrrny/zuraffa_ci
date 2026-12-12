@@ -3,6 +3,43 @@
 /// commands each one runs.
 library;
 
+/// Maps a `Platform.operatingSystem` value to GitHub's `runner.os` spelling.
+String runnerOsName(String operatingSystem) {
+  switch (operatingSystem) {
+    case 'macos':
+      return 'macOS';
+    case 'windows':
+      return 'Windows';
+    default:
+      return 'Linux';
+  }
+}
+
+/// The OS a `runs-on:` target names, lower-case, or null when it names none.
+///
+/// A label list may name the OS beside other labels (`[self-hosted, linux]`),
+/// and the OS may arrive through a matrix value (`${{ matrix.os }}`), so every
+/// label is expanded against [matrix] before it is classified.
+String? runsOnOs(List<String> runsOn, {Map<String, String> matrix = const {}}) {
+  for (final label in runsOn) {
+    final expanded = _expandMatrix(label, matrix).toLowerCase();
+    if (expanded.contains('macos') || expanded == 'mac') return 'macos';
+    if (expanded.contains('windows')) return 'windows';
+    if (expanded.contains('ubuntu') || expanded.contains('linux')) {
+      return 'linux';
+    }
+  }
+  return null;
+}
+
+String _expandMatrix(String input, Map<String, String> matrix) {
+  if (!input.contains(r'${{')) return input;
+  return input.replaceAllMapped(
+    RegExp(r'\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}'),
+    (match) => matrix[match.group(1)] ?? match.group(0)!,
+  );
+}
+
 /// One step of a job.
 ///
 /// A `uses:` step is kept rather than dropped: the plan names what it cannot
@@ -19,6 +56,7 @@ class CiStep {
     this.shell,
     this.id,
     this.ifCondition,
+    this.continueOnError = false,
   });
 
   final String name;
@@ -37,16 +75,55 @@ class CiStep {
   /// The step's raw `if:`, evaluated by [LocalCiRunner.evaluateCondition].
   final String? ifCondition;
 
+  /// `continue-on-error: true` makes a failing step advisory: the job keeps
+  /// running and the workflow is not blocked by it.
+  final bool continueOnError;
+
   /// A step this runner can execute.
   bool get isRunnable => run != null && run!.trim().isNotEmpty;
 
-  /// A GitHub-provided action (checkout, setup-dart, artifacts). The local
-  /// toolchain already satisfies the ones that matter, so these are no-ops.
+  /// The toolchain each setup action installs, keyed by action prefix. A null
+  /// value is an action that installs nothing (checkout).
+  static const Map<String, String?> _toolchainActions = <String, String?>{
+    'actions/checkout': null,
+    'dart-lang/setup-dart': 'dart',
+    'subosito/flutter-action': 'flutter',
+    'dtolnay/rust-toolchain': 'rustc',
+    'actions/setup-node': 'node',
+    'actions/setup-java': 'java',
+    'ruby/setup-ruby': 'ruby',
+  };
+
+  /// Cache actions: a local run has nothing to restore, so they are clean
+  /// documented no-ops rather than gaps.
+  static const List<String> _cacheActions = <String>[
+    'actions/cache',
+    'Swatinem/rust-cache',
+  ];
+
+  /// A GitHub-provided action (checkout, an SDK setup, artifacts).
   bool get isToolchainAction {
     final target = uses;
     if (target == null) return false;
-    return target.startsWith('actions/checkout') ||
-        target.startsWith('dart-lang/setup-dart');
+    return _toolchainActions.keys.any(target.startsWith);
+  }
+
+  /// The executable a toolchain action installs, or null when it installs
+  /// nothing. The runner probes it on this host.
+  String? get toolchainCommand {
+    final target = uses;
+    if (target == null) return null;
+    for (final entry in _toolchainActions.entries) {
+      if (target.startsWith(entry.key)) return entry.value;
+    }
+    return null;
+  }
+
+  /// A cache action, which a local run treats as a no-op.
+  bool get isCacheAction {
+    final target = uses;
+    if (target == null) return false;
+    return _cacheActions.any(target.startsWith);
   }
 
   /// Stages files for a later job — emulated by [LocalArtifactStore].
@@ -57,13 +134,14 @@ class CiStep {
   bool get isDownloadArtifact =>
       uses?.startsWith('actions/download-artifact') ?? false;
 
-  /// An action with a side effect a local run cannot honour (caches,
-  /// GitHub-only APIs).
+  /// An action with a side effect a local run cannot honour (GitHub-only
+  /// APIs). Caches are excluded: they are documented no-ops.
   bool get isUnsupportedAction =>
       uses != null &&
       !isToolchainAction &&
       !isUploadArtifact &&
-      !isDownloadArtifact;
+      !isDownloadArtifact &&
+      !isCacheAction;
 }
 
 /// One job of a workflow.
@@ -74,6 +152,13 @@ class CiJob {
     required this.needs,
     required this.matrix,
     required this.steps,
+    this.matrixInclude = const <Map<String, String>>[],
+    this.matrixExclude = const <Map<String, String>>[],
+    this.runsOn = const <String>[],
+    this.defaultWorkingDirectory,
+    this.defaultShell,
+    this.ifCondition,
+    this.continueOnError = false,
     this.env = const <String, String>{},
     this.timeoutMinutes,
   });
@@ -82,19 +167,43 @@ class CiJob {
   final String name;
   final List<String> needs;
 
-  /// Matrix dimensions and their values. `include` / `exclude` are not
-  /// expanded; a workflow that uses them reports the dimensions it does name.
+  /// Matrix dimensions and their values.
   final Map<String, List<String>> matrix;
+
+  /// `strategy.matrix.include` entries, applied after the cartesian product.
+  final List<Map<String, String>> matrixInclude;
+
+  /// `strategy.matrix.exclude` entries, removed before `include` is applied.
+  final List<Map<String, String>> matrixExclude;
+
+  /// The job's `runs-on:` labels, verbatim (they may hold expressions).
+  final List<String> runsOn;
+
+  /// The job's own `defaults.run.working-directory`, if it declares one.
+  final String? defaultWorkingDirectory;
+
+  /// The job's own `defaults.run.shell`, if it declares one.
+  final String? defaultShell;
+
+  /// The job-level `if:`, evaluated by [LocalCiRunner.evaluateCondition].
+  final String? ifCondition;
+
+  /// `continue-on-error: true` makes this job's failure advisory.
+  final bool continueOnError;
+
   final List<CiStep> steps;
 
   /// Job-level `env:`, which a step's `${{ env.X }}` can read.
   final Map<String, String> env;
   final int? timeoutMinutes;
 
-  bool get isParameterised => matrix.isNotEmpty;
+  bool get isParameterised => matrix.isNotEmpty || matrixInclude.isNotEmpty;
 
-  /// The cartesian product of the matrix dimensions. A job with no matrix has
-  /// exactly one (empty) combination.
+  /// The expanded matrix combinations, following GitHub's order: the
+  /// cartesian product of the dimensions, then `exclude`, then `include`.
+  ///
+  /// An `include` entry is merged into every combination it does not
+  /// overwrite; when it fits none of them it becomes a combination of its own.
   List<Map<String, String>> get matrixCombinations {
     var combinations = <Map<String, String>>[<String, String>{}];
     for (final entry in matrix.entries) {
@@ -105,6 +214,37 @@ class CiJob {
         }
       }
       combinations = next;
+    }
+
+    if (matrixExclude.isNotEmpty) {
+      combinations = combinations.where((combination) {
+        return !matrixExclude.any(
+          (excluded) => excluded.entries.every(
+            (entry) => combination[entry.key] == entry.value,
+          ),
+        );
+      }).toList();
+    }
+
+    for (final included in matrixInclude) {
+      var merged = false;
+      final next = <Map<String, String>>[];
+      for (final combination in combinations) {
+        final conflicts = included.entries.any(
+          (entry) =>
+              matrix.containsKey(entry.key) &&
+              combination[entry.key] != entry.value,
+        );
+        if (conflicts) {
+          next.add(combination);
+        } else {
+          next.add(<String, String>{...combination, ...included});
+          merged = true;
+        }
+      }
+      combinations = merged
+          ? next
+          : <Map<String, String>>[...next, Map<String, String>.of(included)];
     }
     return combinations;
   }
@@ -131,6 +271,8 @@ class CiWorkflow {
     required this.triggers,
     required this.jobs,
     this.env = const <String, String>{},
+    this.defaultWorkingDirectory,
+    this.defaultShell,
   });
 
   final String file;
@@ -142,6 +284,14 @@ class CiWorkflow {
 
   /// Workflow-level `env:`, which every job inherits.
   final Map<String, String> env;
+
+  /// Workflow-level `defaults.run.working-directory`, inherited by every job
+  /// that does not override it.
+  final String? defaultWorkingDirectory;
+
+  /// Workflow-level `defaults.run.shell`, inherited by every job that does
+  /// not override it.
+  final String? defaultShell;
 
   bool get runsOnPullRequest => triggers.contains('pull_request');
 }

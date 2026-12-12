@@ -29,16 +29,18 @@ behaviour cannot drift per repository.
 
 ## What it does not do
 
-- It does not emulate `actions/cache` or any action other than checkout,
-  setup-dart, and the two artifact actions. A step it had to skip is a `gap`,
-  and a job carrying a gap is `PARTIAL` — never `PASS`.
+- It treats `actions/cache` and `Swatinem/rust-cache` as no-ops, and emulates
+  checkout, the SDK setup actions (probing the local toolchain), and the two
+  artifact actions. A step it had to skip is a `gap`, and a job carrying a gap
+  is `PARTIAL` — never `PASS`.
 - It does not supply contexts a local run has no source for (`secrets.*`,
   `steps.<id>.outputs.*`, the event fields beyond the ones it can fill). The
   step carrying such an expression is skipped, with the expression named in the
   reason.
-- It does not expand matrix `include` / `exclude`, nor `if:` conditions. A job
-  with an `if:` is run; the plan says nothing about the condition it would have
-  evaluated.
+- It expands matrix `include` / `exclude`, cascades `defaults.run` from
+  workflow to job to step, evaluates job- and step-level `if:`, and honours
+  `continue-on-error`. An `if:` outside the supported subset is run and
+  recorded as a gap rather than guessed.
 - It runs jobs in dependency order. `--parallel N` runs up to N at once, and
   `--optimal` derives N from the machine (one job per core, one core left free,
   capped by memory at an assumed 2 GB per job). Each concurrent job gets its own
@@ -57,3 +59,5 @@ behaviour cannot drift per repository.
 | `PASS` | every runnable step exited 0 |
 | `FAIL` | a step exited non-zero; the job stopped there and the plan stopped with it |
 | `PARTIAL` | the job finished, but a step could not be reproduced locally (named in the notes) |
+| `SKIPPED` | every step was skipped (an `if:` that is false, or only setup steps) |
+| `INCONCLUSIVE-OFF-PLATFORM` | `runs-on:` targets another OS, so nothing was run or graded; exit `3` when every matching job is off-platform |

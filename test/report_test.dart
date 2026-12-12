@@ -185,11 +185,11 @@ void main() {
 
     test('a workflow left out of the plan is named', () {
       CiWorkflow wf(String file) => CiWorkflow(
-        file: file,
-        name: file,
-        triggers: const <String>['pull_request'],
-        jobs: const <String, CiJob>{},
-      );
+            file: file,
+            name: file,
+            triggers: const <String>['pull_request'],
+            jobs: const <String, CiJob>{},
+          );
 
       final notice = renderScopeNotice(
         <CiWorkflow>[wf('ci.yaml'), wf('docs-build.yml')],

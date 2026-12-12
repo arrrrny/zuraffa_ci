@@ -35,6 +35,54 @@ void main() {
         containsAll(<String>['0-3.5', '2-3.6']),
       );
     });
+
+    test('exclude removes a matching combination', () {
+      final job = CiJob(
+        id: 'shard',
+        name: 'shard',
+        needs: const <String>[],
+        matrix: const <String, List<String>>{
+          'os': <String>['linux', 'macos'],
+          'sdk': <String>['3.5', '3.6'],
+        },
+        matrixExclude: const <Map<String, String>>[
+          <String, String>{'os': 'macos', 'sdk': '3.5'},
+        ],
+        steps: const <CiStep>[],
+      );
+
+      expect(job.matrixCombinations, hasLength(3));
+      expect(
+        job.matrixCombinations.map((c) => '${c['os']}-${c['sdk']}').toList(),
+        isNot(contains('macos-3.5')),
+      );
+    });
+
+    test('include extends combinations and adds one that fits none', () {
+      final job = CiJob(
+        id: 'build',
+        name: 'build',
+        needs: const <String>[],
+        matrix: const <String, List<String>>{
+          'os': <String>['linux', 'macos'],
+        },
+        matrixInclude: const <Map<String, String>>[
+          <String, String>{'experimental': 'true'},
+          <String, String>{'os': 'windows', 'experimental': 'true'},
+        ],
+        steps: const <CiStep>[],
+      );
+
+      expect(job.matrixCombinations, hasLength(3));
+      expect(
+        job.matrixCombinations.where((c) => c['experimental'] == 'true').length,
+        3,
+      );
+      expect(
+        job.matrixCombinations.map((c) => c['os']),
+        containsAll(<String>['linux', 'macos', 'windows']),
+      );
+    });
   });
 
   group('CiStep', () {
@@ -58,7 +106,29 @@ void main() {
       expect(upload.isUnsupportedAction, isFalse);
       expect(download.isDownloadArtifact, isTrue);
       expect(download.isUnsupportedAction, isFalse);
-      expect(cache.isUnsupportedAction, isTrue);
+      // Caches are a documented local no-op, not a gap: a job that restores
+      // one must not be graded PARTIAL for it.
+      expect(cache.isCacheAction, isTrue);
+      expect(cache.isUnsupportedAction, isFalse);
+      expect(
+        CiStep(name: 'rust-cache', uses: 'Swatinem/rust-cache@v2')
+            .isCacheAction,
+        isTrue,
+      );
+    });
+
+    test('the SDK setup actions are toolchain actions with a probe target', () {
+      CiStep step(String uses) => CiStep(name: uses, uses: uses);
+
+      expect(step('subosito/flutter-action@v2').toolchainCommand, 'flutter');
+      expect(step('dtolnay/rust-toolchain@stable').toolchainCommand, 'rustc');
+      expect(step('actions/setup-node@v4').toolchainCommand, 'node');
+      expect(step('actions/setup-java@v4').toolchainCommand, 'java');
+      expect(step('ruby/setup-ruby@v1').toolchainCommand, 'ruby');
+      expect(step('dart-lang/setup-dart@v1').toolchainCommand, 'dart');
+      // Checkout installs nothing, so it has nothing to probe.
+      expect(step('actions/checkout@v4').toolchainCommand, isNull);
+      expect(step('actions/setup-node@v4').isToolchainAction, isTrue);
     });
 
     test('a blank run body is not runnable', () {

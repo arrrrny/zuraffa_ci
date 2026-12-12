@@ -109,6 +109,91 @@ jobs:
     expect(upload.withInputs['name'], 'report');
   });
 
+  test('parses runs-on, defaults, job if and continue-on-error', () {
+    File(p.join(repo.path, '.github', 'workflows', 'semantics.yaml'))
+        .writeAsStringSync('''
+name: semantics
+on:
+  pull_request:
+defaults:
+  run:
+    working-directory: root-dir
+    shell: bash
+jobs:
+  build:
+    runs-on: [self-hosted, macos-14]
+    if: always() && contains(github.event_name, 'pull')
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: job-dir
+    steps:
+      - name: inherit the job default
+        run: pwd
+      - name: override per step
+        working-directory: step-dir
+        shell: sh
+        run: pwd
+      - name: advisory
+        continue-on-error: true
+        run: exit 1
+''');
+
+    final workflow = WorkflowLoader(repo.path)
+        .loadAll()
+        .firstWhere((w) => w.file == 'semantics.yaml');
+    expect(workflow.defaultWorkingDirectory, 'root-dir');
+    expect(workflow.defaultShell, 'bash');
+
+    final job = workflow.jobs['build']!;
+    expect(job.runsOn, <String>['self-hosted', 'macos-14']);
+    expect(job.ifCondition, contains('always()'));
+    expect(job.continueOnError, isTrue);
+    expect(job.defaultWorkingDirectory, 'job-dir');
+    expect(job.steps[0].workingDirectory, 'job-dir');
+    expect(job.steps[0].shell, 'bash');
+    expect(job.steps[1].workingDirectory, 'step-dir');
+    expect(job.steps[1].shell, 'sh');
+    expect(job.steps[2].continueOnError, isTrue);
+  });
+
+  test('parses matrix include and exclude', () {
+    File(p.join(repo.path, '.github', 'workflows', 'matrix.yaml'))
+        .writeAsStringSync('''
+name: matrix
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [linux, macos]
+        exclude:
+          - os: macos
+        include:
+          - os: windows
+            experimental: true
+    steps:
+      - run: echo hi
+''');
+
+    final matrix = WorkflowLoader(repo.path)
+        .loadAll()
+        .firstWhere((w) => w.file == 'matrix.yaml')
+        .jobs['build']!;
+    expect(matrix.matrix, <String, List<String>>{
+      'os': <String>['linux', 'macos'],
+    });
+    expect(matrix.matrixExclude, <Map<String, String>>[
+      <String, String>{'os': 'macos'},
+    ]);
+    expect(matrix.matrixInclude, <Map<String, String>>[
+      <String, String>{'os': 'windows', 'experimental': 'true'},
+    ]);
+    expect(matrix.matrixCombinations, hasLength(2));
+  });
+
   test('a directory with no workflows yields an empty list', () {
     final empty = Directory.systemTemp.createTempSync('zuraffa_ci_empty_');
     addTearDown(() => empty.deleteSync(recursive: true));

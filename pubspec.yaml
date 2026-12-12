@@ -7,6 +7,10 @@ version: 0.3.0
 repository: https://github.com/arrrrny/zuraffa_ci
 issue_tracker: https://github.com/arrrrny/zuraffa_ci/issues
 
+executables:
+  zci: local_ci
+  local_ci: local_ci
+
 environment:
   sdk: ^3.5.0
 
