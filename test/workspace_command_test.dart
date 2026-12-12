@@ -192,6 +192,22 @@ dependencies:
       expect(rendered, contains('dart test -j 2 @packages/ui'));
     });
 
+    test('flutter_test in dev_dependencies selects flutter test', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'packages/onlytest/pubspec.yaml', '''
+name: onlytest
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+''');
+
+      expect(await command().run(<String>['test']), 0);
+
+      final rendered = calls.map((call) => call.join(' ')).toList();
+      expect(rendered,
+          contains('flutter test --concurrency=2 @packages/onlytest'));
+    });
+
     test('--test-concurrency overrides the default', () async {
       seedWorkspace();
 

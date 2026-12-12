@@ -72,6 +72,16 @@ class ManifestCheck {
     'Unauthorized' 'Failure',
   ];
 
+  /// [bannedSymbols] as whole-token patterns.
+  ///
+  /// A plain substring match flags unrelated identifiers - `ApiResult.success`,
+  /// `MyCancelToken`, `CancellationToken`, `SearchQueryParams` - and a false
+  /// positive fails a clean repo at the CI gate.
+  static final List<RegExp> _bannedSymbolPatterns = <RegExp>[
+    for (final symbol in bannedSymbols)
+      RegExp('\\b${RegExp.escape(symbol)}\\b'),
+  ];
+
   static const Set<String> _skippedDirectories = <String>{
     'build',
     'coverage',
@@ -131,8 +141,7 @@ class ManifestCheck {
       _checkBannedDependencies(packages, violations);
     }
     _checkVersionLockstep(violations);
-    _checkZorphyAndSymbols(packages, violations);
-    _checkProofHeaders(packages, violations);
+    _checkSources(packages, violations);
     return violations;
   }
 
@@ -189,30 +198,47 @@ ${parser.usage}''';
     final members = WorkspaceCommand(root: root, emit: (_) {}).discover();
     if (members.isEmpty) return;
 
+    // One read per member pubspec: the lockstep, constraint and version
+    // checks below all consume these documents.
+    final docs = <String, YamlMap?>{};
     final versions = <String, List<String>>{};
     for (final member in members) {
       final doc = _readYaml(File(p.join(member.directory, 'pubspec.yaml')));
+      docs[member.path] = doc;
       final version = doc?['version'];
-      if (version is! String) continue;
-      versions.putIfAbsent(version, () => <String>[]).add(member.name);
+      if (version is String) {
+        versions.putIfAbsent(version, () => <String>[]).add(member.name);
+      }
     }
+
     if (versions.length > 1) {
-      final summary = versions.entries
-          .map((entry) => '${entry.key} (${entry.value.join(', ')})')
-          .join(' vs ');
-      violations.add(ManifestViolation(
-        path: 'pubspec.yaml',
-        message: 'workspace members do not share one version: $summary',
-      ));
+      final expected = _expectedVersion(members, docs, versions);
+      // Attribute each conflict to the member that carries it: the root
+      // pubspec may be the reference version and none of the problem.
+      for (final member in members) {
+        final version = docs[member.path]?['version'];
+        if (version is! String || version == expected) continue;
+        violations.add(ManifestViolation(
+          path: _pubspecPath(member),
+          message: "workspace member '${member.name}' is at version "
+              "'$version', out of lockstep with '$expected'",
+        ));
+      }
     }
 
     final byName = <String, String>{};
     for (final member in members) {
-      final version = _memberVersion(member);
-      if (version != null) byName[member.name] = version;
+      final version = docs[member.path]?['version'];
+      if (version is! String) continue;
+      try {
+        Version.parse(version);
+        byName[member.name] = version;
+      } on FormatException {
+        // An unparseable version is not a constraint target.
+      }
     }
     for (final member in members) {
-      final doc = _readYaml(File(p.join(member.directory, 'pubspec.yaml')));
+      final doc = docs[member.path];
       if (doc == null) continue;
       for (final section in <String>['dependencies', 'dev_dependencies']) {
         final dependencies = doc[section];
@@ -245,25 +271,43 @@ ${parser.usage}''';
     }
   }
 
-  String? _memberVersion(WorkspacePackage member) {
-    final doc = _readYaml(File(p.join(member.directory, 'pubspec.yaml')));
-    final version = doc?['version'];
-    if (version is! String) return null;
-    try {
-      Version.parse(version);
-      return version;
-    } on FormatException {
-      return null;
+  /// The version workspace members are expected to share.
+  ///
+  /// The root package's version when it declares one; otherwise the version
+  /// the most members carry (ties go to the first discovered).
+  String _expectedVersion(List<WorkspacePackage> members,
+      Map<String, YamlMap?> docs, Map<String, List<String>> versions) {
+    for (final member in members) {
+      if (member.path != '.') continue;
+      final version = docs[member.path]?['version'];
+      if (version is String) return version;
     }
+    String? expected;
+    var most = 0;
+    for (final entry in versions.entries) {
+      if (entry.value.length > most) {
+        expected = entry.key;
+        most = entry.value.length;
+      }
+    }
+    return expected!;
   }
 
-  void _checkZorphyAndSymbols(
+  String _pubspecPath(WorkspacePackage member) =>
+      p.relative(p.join(member.directory, 'pubspec.yaml'), from: root);
+
+  void _checkSources(
       List<_ManifestPackage> packages, List<ManifestViolation> violations) {
     final partDirective = RegExp(r"""part\s+['"][^'"]*\.g\.dart['"]\s*;""");
+    // Split like the banned-symbol table: the scanner must not match itself.
+    final header = RegExp(r'source:zuraffa' r'_core@([^\s|]+)');
+    final resolved = _resolvedZuraffaCore();
     for (final package in packages) {
+      // One walk and one read per file feeds both source scanners.
       for (final file in _dartFiles(package.directory)) {
+        final content = _readSource(file);
+        if (content == null) continue;
         final relative = p.relative(file.path, from: root);
-        final content = file.readAsStringSync();
         if (content.contains('@Zorphy') && partDirective.hasMatch(content)) {
           violations.add(ManifestViolation(
             path: relative,
@@ -271,29 +315,16 @@ ${parser.usage}''';
                 '(use the zorphy generator output, not part)',
           ));
         }
-        for (final symbol in bannedSymbols) {
-          if (content.contains(symbol)) {
+        for (var i = 0; i < bannedSymbols.length; i++) {
+          if (_bannedSymbolPatterns[i].hasMatch(content)) {
             violations.add(ManifestViolation(
               path: relative,
-              message: "banned symbol '$symbol'",
+              message: "banned symbol '${bannedSymbols[i]}'",
             ));
           }
         }
-      }
-    }
-  }
-
-  void _checkProofHeaders(
-      List<_ManifestPackage> packages, List<ManifestViolation> violations) {
-    final resolved = _resolvedZuraffaCore();
-    // Split like the banned-symbol table: the scanner must not match itself.
-    final header = RegExp(r'source:zuraffa' r'_core@([^\s|]+)');
-    for (final package in packages) {
-      for (final file in _dartFiles(package.directory)) {
-        final content = file.readAsStringSync();
         for (final match in header.allMatches(content)) {
           final claimed = match.group(1)!;
-          final relative = p.relative(file.path, from: root);
           if (resolved == null) {
             violations.add(ManifestViolation(
               path: relative,
@@ -368,6 +399,20 @@ ${parser.usage}''';
     } on YamlException {
       return null;
     } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// A source file's text, or null when it cannot be read as UTF-8 text.
+  ///
+  /// One unreadable file - or a generated/minified `.dart` asset that is not
+  /// valid UTF-8 - must not abort the whole scan with a stack trace.
+  static String? _readSource(File file) {
+    try {
+      return file.readAsStringSync();
+    } on FileSystemException {
+      return null;
+    } on FormatException {
       return null;
     }
   }

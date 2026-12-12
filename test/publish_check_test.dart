@@ -45,11 +45,13 @@ description: A demo package.
 
   PublishCheck check({
     ProcessStep? runProcess,
+    ProcessStep? gitProcess,
     http.Client? client,
     int exitCode = 0,
   }) =>
       PublishCheck(
         root: root.path,
+        gitProcess: gitProcess,
         runProcess: runProcess ??
             ((executable, arguments, directory) async {
               final result = await fakeRun(executable, arguments, directory);
@@ -87,6 +89,62 @@ description: A demo package.
       expect(sawPubspecInWorktree, isTrue,
           reason: 'the dry run must see a checked-out pubspec, not the '
               'caller\'s working tree');
+    });
+
+    test('a workspace member is dry-run in its own directory', () async {
+      File(p.join(root.path, 'pubspec.yaml')).writeAsStringSync('''
+name: demo
+version: 1.0.0
+workspace:
+  - packages/a
+''');
+      final member = File(p.join(root.path, 'packages', 'a', 'pubspec.yaml'));
+      member.parent.createSync(recursive: true);
+      member.writeAsStringSync('name: a\nversion: 1.0.0\n');
+      Process.runSync('git', <String>['-C', root.path, 'add', '-A']);
+      Process.runSync('git', <String>['-C', root.path, 'commit', '-qm', 'ws']);
+
+      expect(
+        await check().run(<String>[
+          '--package',
+          'a',
+          '--version',
+          '1.0.0',
+        ]),
+        0,
+      );
+
+      expect(calls.single.last, endsWith(p.join('packages', 'a')));
+    });
+
+    test('a failed worktree removal prunes stale metadata', () async {
+      final gitCalls = <List<String>>[];
+      Future<ProcessResult> gitFake(
+          String executable, List<String> arguments, String directory) async {
+        gitCalls.add(arguments);
+        if (arguments.length >= 2 &&
+            arguments[0] == 'worktree' &&
+            arguments[1] == 'remove') {
+          return ProcessResult(0, 1, '', 'remove failed');
+        }
+        return Process.run(executable, arguments, workingDirectory: directory);
+      }
+
+      expect(
+        await check(gitProcess: gitFake).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+        ]),
+        0,
+      );
+      expect(
+        gitCalls.any((call) =>
+            call.length >= 2 && call[0] == 'worktree' && call[1] == 'prune'),
+        isTrue,
+      );
+      expect(output(), contains('pruning'));
     });
 
     test('uncommitted drift is reported and nothing runs', () async {
@@ -244,6 +302,26 @@ description: A demo package.
         0,
       );
       expect(attempts, 0);
+    });
+
+    test('an injected client is left open for its owner', () async {
+      final client = MockClient((_) async => http.Response('', 404));
+
+      expect(
+        await check(client: client).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+          '--wait-live',
+          '--wait-seconds',
+          '1',
+        ]),
+        1,
+      );
+      // Still usable: closing a caller-owned client is not this class's job.
+      expect(
+          await client.get(Uri.https('pub.dev', '/x')), isA<http.Response>());
     });
 
     test('a bad --wait-seconds is a usage error', () async {

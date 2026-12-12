@@ -10,7 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
-import 'workspace_command.dart' show ProcessStep;
+import 'workspace_command.dart' show ProcessStep, WorkspaceCommand;
 
 /// Verifies a release is publishable, then optionally waits for it to go live.
 class PublishCheck {
@@ -24,6 +24,7 @@ class PublishCheck {
     DateTime Function()? now,
     this.pollInterval = const Duration(seconds: 5),
   })  : client = client ?? http.Client(),
+        _ownsClient = client == null,
         runProcess = runProcess ?? _run,
         gitProcess = gitProcess ?? _run,
         emit = emit ?? stdout.writeln,
@@ -34,7 +35,13 @@ class PublishCheck {
   final String root;
 
   /// The HTTP client the pub.dev poll uses; tests substitute a mock.
+  ///
+  /// A client passed to the constructor belongs to the caller. When none is
+  /// passed, this instance creates one and [dispose] closes it ([run] does
+  /// that for you; a library consumer calling [check] directly must call it).
   final http.Client client;
+
+  final bool _ownsClient;
 
   /// How the dry-run command is executed; tests substitute a recorder.
   final ProcessStep runProcess;
@@ -56,6 +63,22 @@ class PublishCheck {
 
   /// Parses and runs `publish-check --package <name> --version <semver>`.
   Future<int> run(List<String> arguments) async {
+    try {
+      return await _runCommand(arguments);
+    } finally {
+      dispose();
+    }
+  }
+
+  /// Closes the HTTP client when this instance created it.
+  ///
+  /// A client injected through the constructor is left open: the caller owns
+  /// it. Idempotent, so an explicit call after [run] is harmless.
+  void dispose() {
+    if (_ownsClient) client.close();
+  }
+
+  Future<int> _runCommand(List<String> arguments) async {
     final parser = ArgParser()
       ..addOption('package', help: 'Package name to verify.')
       ..addOption('version', help: 'Version that must be publishable/live.')
@@ -140,7 +163,18 @@ class PublishCheck {
         return 1;
       }
 
-      final pubspec = File(p.join(worktree, 'pubspec.yaml'));
+      // Resolve the package inside the clean worktree: a Pub workspace keeps
+      // its members below the root, and a dry run at the root would check the
+      // root package instead of the requested member.
+      var packageDirectory = worktree;
+      for (final member
+          in WorkspaceCommand(root: worktree, emit: (_) {}).discover()) {
+        if (member.name == package) {
+          packageDirectory = member.directory;
+          break;
+        }
+      }
+      final pubspec = File(p.join(packageDirectory, 'pubspec.yaml'));
       if (!pubspec.existsSync()) {
         emit('publish-check: no pubspec.yaml in the clean worktree');
         return 1;
@@ -159,7 +193,7 @@ class PublishCheck {
       }
 
       final dry = await runProcess(
-          'dart', <String>['pub', 'publish', '--dry-run'], worktree);
+          'dart', <String>['pub', 'publish', '--dry-run'], packageDirectory);
       final output = '${dry.stdout}${dry.stderr}'.trim();
       if (output.isNotEmpty) emit(output);
       if (dry.exitCode != 0) {
@@ -171,8 +205,16 @@ class PublishCheck {
       if (!waitLive) return 0;
       return await _waitUntilLive(package, version, waitSeconds);
     } finally {
-      await gitProcess(
+      final removed = await gitProcess(
           'git', <String>['worktree', 'remove', '--force', worktree], root);
+      if (removed.exitCode != 0) {
+        // A worktree git could not remove leaves metadata pointing at the
+        // directory this finally deletes; prune it so later git worktree
+        // commands in the user's repo keep working.
+        emit('publish-check: could not remove the clean worktree; '
+            'pruning stale worktree metadata');
+        await gitProcess('git', <String>['worktree', 'prune'], root);
+      }
       try {
         if (temp.existsSync()) temp.deleteSync(recursive: true);
       } on FileSystemException {

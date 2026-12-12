@@ -37,9 +37,14 @@ class WorkspacePackage {
   final Map<String, String> devDependencies;
 
   /// Whether this package declares Flutter, which decides the test runner.
+  ///
+  /// A package that only declares `flutter_test` (sdk: flutter) in its
+  /// dev_dependencies is still a Flutter package: its tests import
+  /// `package:flutter_test`, which `dart test` cannot resolve.
   bool get usesFlutter =>
       dependencies.containsKey('flutter') ||
-      devDependencies.containsKey('flutter');
+      devDependencies.containsKey('flutter') ||
+      devDependencies.containsKey('flutter_test');
 }
 
 /// Discovers the workspace's packages and runs one operation over them.

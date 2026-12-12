@@ -125,6 +125,7 @@ workspace:
       expect(await check().run(<String>['--profile', 'kernel']), 1);
       expect(output(), contains('1.0.0'));
       expect(output(), contains('1.1.0'));
+      expect(output(), contains(p.join('packages', 'b', 'pubspec.yaml')));
     });
 
     test('an internal constraint that excludes the member version fails',
@@ -206,6 +207,28 @@ part 'other.g.dart';
       ]) {
         expect(output(), contains(name), reason: name);
       }
+    });
+
+    test('substrings of unrelated identifiers are not banned symbols',
+        () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'lib/a.dart', 'final ok = ApiResult.success(1);\n');
+      write(root.path, 'lib/b.dart', 'final token = MyCancelToken();\n');
+      write(root.path, 'lib/c.dart', 'final params = SearchQueryParams();\n');
+      write(root.path, 'lib/d.dart', 'final cancel = CancellationToken();\n');
+
+      expect(await check().run(<String>['--profile', 'app']), 0,
+          reason: output());
+    });
+
+    test('an unreadable source file does not abort the scan', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'lib/a.dart', 'final token = CancelToken();\n');
+      File(p.join(root.path, 'lib', 'binary.dart'))
+          .writeAsBytesSync(<int>[0xff, 0xfe, 0x00]);
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('CancelToken'));
     });
 
     test('a clean lib passes', () async {
