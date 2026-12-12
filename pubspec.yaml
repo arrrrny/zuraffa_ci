@@ -12,9 +12,15 @@ environment:
 
 dependencies:
   args: ^2.5.0
+  http: ^1.2.0
   path: ^1.9.0
+  pub_semver: ^2.1.4
   yaml: ^3.1.2
 
 dev_dependencies:
   lints: ^4.0.0
   test: ^1.25.0
+
+executables:
+  zci: local_ci
+  local_ci: local_ci

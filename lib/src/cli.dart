@@ -7,15 +7,30 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import 'model.dart';
+import 'manifest_check.dart';
 import 'plan.dart';
+import 'publish_check.dart';
 import 'report.dart';
 import 'tuning.dart';
 import 'workspace.dart';
+import 'workspace_command.dart';
 import 'runner.dart';
 import 'workflow_loader.dart';
 
 /// Runs the local CI and returns the process exit code.
 Future<int> runLocalCi(List<String> arguments) async {
+  if (arguments.isNotEmpty) {
+    final root = Directory.current.path;
+    switch (arguments.first) {
+      case 'workspace':
+        return WorkspaceCommand(root: root).run(arguments.sublist(1));
+      case 'manifest-check':
+        return ManifestCheck(root: root).run(arguments.sublist(1));
+      case 'publish-check':
+        return PublishCheck(root: root).run(arguments.sublist(1));
+    }
+  }
+
   final parser = ArgParser()
     ..addOption('repo',
         abbr: 'r',
@@ -96,7 +111,7 @@ Future<int> runLocalCi(List<String> arguments) async {
   }
 
   if (args['help'] as bool) {
-    stdout.writeln(parser.usage);
+    stdout.writeln('${parser.usage}\n$_subcommandsHelp');
     return 0;
   }
 
@@ -335,3 +350,10 @@ Set<String> _splitAll(List<String> values) => <String>{
         for (final part in value.split(','))
           if (part.trim().isNotEmpty) part.trim(),
     };
+
+/// The subcommands the same entrypoint serves as `zci` / `local_ci`.
+const String _subcommandsHelp = '''
+Subcommands (zci <command> --help for each):
+  workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
+  manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
+  publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]''';

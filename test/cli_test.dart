@@ -131,4 +131,29 @@ void main() {
       expect(code, 0, reason: 'the guard job only echoes');
     });
   });
+
+  group('zci subcommands', () {
+    test('workspace without an operation is a usage error', () async {
+      expect(await runLocalCi(<String>['workspace']), 2);
+    });
+
+    test('workspace --help exits 0', () async {
+      expect(await runLocalCi(<String>['workspace', '--help']), 0);
+    });
+
+    test('manifest-check with an unknown profile is a usage error', () async {
+      expect(
+        await runLocalCi(<String>['manifest-check', '--profile', 'nope']),
+        2,
+      );
+    });
+
+    test('publish-check without flags is a usage error', () async {
+      expect(await runLocalCi(<String>['publish-check']), 2);
+    });
+
+    test('an unknown subcommand still reaches the flat parser', () async {
+      expect(await runLocalCi(<String>['zci']), 2);
+    });
+  });
 }

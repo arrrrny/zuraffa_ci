@@ -1,0 +1,264 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+void main() {
+  late Directory root;
+  late List<List<String>> calls;
+  late List<String> lines;
+  late DateTime clock;
+  late bool sawPubspecInWorktree;
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('zuraffa_ci_publish_');
+    calls = <List<String>>[];
+    lines = <String>[];
+    clock = DateTime(2026, 1, 1);
+    sawPubspecInWorktree = false;
+    Process.runSync('git', <String>['-C', root.path, 'init', '-q']);
+    Process.runSync(
+        'git', <String>['-C', root.path, 'config', 'user.email', 't@x']);
+    Process.runSync(
+        'git', <String>['-C', root.path, 'config', 'user.name', 't']);
+    File(p.join(root.path, 'pubspec.yaml')).writeAsStringSync('''
+name: demo
+version: 1.0.0
+description: A demo package.
+''');
+    Process.runSync('git', <String>['-C', root.path, 'add', '-A']);
+    Process.runSync('git', <String>['-C', root.path, 'commit', '-qm', 'base']);
+  });
+
+  tearDown(() => root.deleteSync(recursive: true));
+
+  Future<ProcessResult> fakeRun(
+      String executable, List<String> arguments, String directory) async {
+    calls.add(<String>[executable, ...arguments, '@$directory']);
+    sawPubspecInWorktree = File(p.join(directory, 'pubspec.yaml')).existsSync();
+    return ProcessResult(calls.length, 0, 'Package has 0 warnings.', '');
+  }
+
+  PublishCheck check({
+    ProcessStep? runProcess,
+    http.Client? client,
+    int exitCode = 0,
+  }) =>
+      PublishCheck(
+        root: root.path,
+        runProcess: runProcess ??
+            ((executable, arguments, directory) async {
+              final result = await fakeRun(executable, arguments, directory);
+              return exitCode == 0
+                  ? result
+                  : ProcessResult(result.pid, exitCode, '',
+                      'Package validation found the following error');
+            }),
+        client: client ?? MockClient((_) async => http.Response('', 404)),
+        emit: lines.add,
+        pollInterval: const Duration(seconds: 5),
+        sleep: (duration) async => clock = clock.add(duration),
+        now: () => clock,
+      );
+
+  String output() => lines.join('\n');
+
+  group('clean worktree dry-run', () {
+    test('runs dart pub publish --dry-run in a clean worktree', () async {
+      expect(
+        await check().run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+        ]),
+        0,
+      );
+
+      expect(calls, hasLength(1));
+      expect(calls.single.sublist(0, 3), <String>['dart', 'pub', 'publish']);
+      expect(calls.single, contains('--dry-run'));
+      final worktree = calls.single.last.substring(1);
+      expect(worktree, isNot(root.path));
+      expect(sawPubspecInWorktree, isTrue,
+          reason: 'the dry run must see a checked-out pubspec, not the '
+              'caller\'s working tree');
+    });
+
+    test('uncommitted drift is reported and nothing runs', () async {
+      File(p.join(root.path, 'scratch.dart')).writeAsStringSync('// wip\n');
+
+      expect(
+        await check().run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+        ]),
+        1,
+      );
+      expect(output(), contains('scratch.dart'));
+      expect(calls, isEmpty);
+    });
+
+    test('the pubspec version must be the version asked for', () async {
+      expect(
+        await check().run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '2.0.0',
+        ]),
+        1,
+      );
+      expect(output(), contains('2.0.0'));
+      expect(output(), contains('1.0.0'));
+      expect(calls, isEmpty);
+    });
+
+    test('the pubspec name must be the package asked for', () async {
+      expect(
+        await check().run(<String>[
+          '--package',
+          'other',
+          '--version',
+          '1.0.0',
+        ]),
+        1,
+      );
+      expect(output(), contains('other'));
+      expect(calls, isEmpty);
+    });
+
+    test('a failing dry-run fails the check', () async {
+      expect(
+        await check(exitCode: 1).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+        ]),
+        1,
+      );
+      expect(output(), contains('Package validation found'));
+    });
+
+    test('missing flags are usage errors', () async {
+      expect(await check().run(<String>[]), 2);
+      expect(await check().run(<String>['--package', 'demo']), 2);
+      expect(
+        await check().run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          'not-a-version',
+        ]),
+        2,
+      );
+      expect(calls, isEmpty);
+    });
+  });
+
+  group('wait-live', () {
+    test('polls until the version is live and resolvable', () async {
+      var packageCalls = 0;
+      final client = MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/packages/demo') {
+          packageCalls += 1;
+          if (packageCalls < 2) return http.Response('not found', 404);
+          return http.Response(
+            jsonEncode(<String, Object>{
+              'name': 'demo',
+              'latest': <String, Object>{'version': '1.0.0'},
+              'versions': <Object>[
+                <String, Object>{'version': '1.0.0'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (path == '/api/packages/demo/versions/1.0.0') {
+          return http.Response('{"version":"1.0.0"}', 200);
+        }
+        return http.Response('unexpected $path', 500);
+      });
+
+      expect(
+        await check(client: client).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+          '--wait-live',
+        ]),
+        0,
+      );
+      expect(packageCalls, 2);
+      expect(output(), contains('live'));
+    });
+
+    test('times out when the version never appears', () async {
+      var attempts = 0;
+      final client = MockClient((_) async {
+        attempts += 1;
+        return http.Response('not found', 404);
+      });
+
+      expect(
+        await check(client: client).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+          '--wait-live',
+          '--wait-seconds',
+          '10',
+        ]),
+        1,
+      );
+      expect(attempts, greaterThanOrEqualTo(2));
+      expect(output(), contains('timed out'));
+    });
+
+    test('without --wait-live pub.dev is never polled', () async {
+      var attempts = 0;
+      final client = MockClient((_) async {
+        attempts += 1;
+        return http.Response('', 200);
+      });
+
+      expect(
+        await check(client: client).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+          '--wait-seconds',
+          '10',
+        ]),
+        0,
+      );
+      expect(attempts, 0);
+    });
+
+    test('a bad --wait-seconds is a usage error', () async {
+      expect(
+        await check().run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+          '--wait-live',
+          '--wait-seconds',
+          '0',
+        ]),
+        2,
+      );
+    });
+  });
+}

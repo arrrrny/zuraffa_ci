@@ -1,0 +1,387 @@
+/// The `zci manifest-check` subcommand: a pure YAML + file-content scanner.
+library;
+
+import 'dart:io';
+
+import 'package:args/args.dart';
+import 'package:path/path.dart' as p;
+import 'package:pub_semver/pub_semver.dart';
+import 'package:yaml/yaml.dart';
+
+import 'workspace_command.dart';
+
+/// One rule violation, with the file that carries it.
+class ManifestViolation {
+  ManifestViolation({required this.path, required this.message});
+
+  /// The file the violation was found in, relative to the scan root.
+  final String path;
+
+  /// What the rule expected, in one line.
+  final String message;
+
+  @override
+  String toString() => '$path: $message';
+}
+
+/// Scans a repository's manifests and sources against one profile's rules.
+///
+/// Pure YAML and file-content scanning: no `package:analyzer`, so startup stays
+/// in the tens of milliseconds and the check runs on every repo.
+///
+/// The profile decides which rules apply:
+///
+/// * `kernel` - version lockstep, Zorphy/`.g.dart` and v7 symbol guard,
+///   `proof.v2` header skew.
+/// * `ecosystem-dart`, `ecosystem-flutter` - the above plus the banned
+///   production dependencies (`zuraffa`, `get_it`, `provider`, `flutter_test`).
+/// * `app` - an application may depend on `zuraffa` itself, so only the
+///   source-level guards and the lockstep/header checks apply.
+class ManifestCheck {
+  ManifestCheck({required this.root, void Function(String)? emit})
+      : emit = emit ?? stdout.writeln;
+
+  /// The profiles a check may run under.
+  static const List<String> profiles = <String>[
+    'kernel',
+    'ecosystem-dart',
+    'ecosystem-flutter',
+    'app',
+  ];
+
+  /// Production dependencies no ecosystem package may carry.
+  static const Map<String, String> bannedDependencies = <String, String>{
+    'zuraffa': "use 'zuraffa_core' instead of 'zuraffa'",
+    'get_it': "get_it is banned; use zuraffa_core's service locator",
+    'provider': "provider is banned; use zuraffa_core's state",
+    'flutter_test': 'flutter_test belongs in dev_dependencies, not production',
+  };
+
+  /// Symbols the v7 era exposed and the v8 kernel replaced.
+  ///
+  /// Each token is split across adjacent literals so this scanner's own source
+  /// never carries the sequence it bans - a self-check must pass itself.
+  static const List<String> bannedSymbols = <String>[
+    'package:get' '_it',
+    'package:pro' 'vider',
+    'GetIt.' 'instance',
+    'Cancel' 'Token',
+    'Query' 'Params',
+    'Result.' 'success',
+    'Result.' 'failure',
+    'Unauthorized' 'Failure',
+  ];
+
+  static const Set<String> _skippedDirectories = <String>{
+    'build',
+    'coverage',
+    'node_modules',
+  };
+
+  /// The repository root the scan is bounded to.
+  final String root;
+
+  /// Emits one line of output.
+  final void Function(String) emit;
+
+  /// Parses and runs `manifest-check --profile <profile>`.
+  Future<int> run(List<String> arguments) async {
+    final parser = ArgParser()
+      ..addOption('profile', allowed: profiles, help: 'Rule set to apply.')
+      ..addFlag('help', abbr: 'h', negatable: false);
+    final ArgResults args;
+    try {
+      args = parser.parse(arguments);
+    } on FormatException catch (error) {
+      stderr.writeln('manifest-check: ${error.message}\n\n$parser');
+      return 2;
+    }
+    if (args['help'] as bool) {
+      stdout.writeln(_usage(parser));
+      return 0;
+    }
+    final profile = args['profile'] as String?;
+    if (profile == null) {
+      stderr.writeln('manifest-check: --profile is required\n\n'
+          '${_usage(parser)}');
+      return 2;
+    }
+
+    final violations = check(profile);
+    if (violations.isEmpty) {
+      emit('manifest-check[$profile]: OK');
+      return 0;
+    }
+    emit('manifest-check[$profile]: ${violations.length} violation(s)');
+    for (final violation in violations) {
+      emit('  $violation');
+    }
+    return 1;
+  }
+
+  /// Applies [profile]'s rules and returns every violation found.
+  List<ManifestViolation> check(String profile) {
+    if (!profiles.contains(profile)) {
+      throw ArgumentError.value(profile, 'profile', 'unknown profile');
+    }
+    final violations = <ManifestViolation>[];
+    final packages = _packages(violations);
+
+    if (profile == 'ecosystem-dart' || profile == 'ecosystem-flutter') {
+      _checkBannedDependencies(packages, violations);
+    }
+    _checkVersionLockstep(violations);
+    _checkZorphyAndSymbols(packages, violations);
+    _checkProofHeaders(packages, violations);
+    return violations;
+  }
+
+  String _usage(ArgParser parser) => '''
+Usage: zci manifest-check --profile <${profiles.join('|')}>
+
+Scans every pubspec.yaml and lib/ source under the current directory with pure
+YAML + text matching (no package:analyzer).
+
+  kernel             lockstep, zorphy/.g.dart, v7 symbols, proof.v2 skew
+  ecosystem-dart     kernel + banned production dependencies
+  ecosystem-flutter  kernel + banned production dependencies
+  app                lockstep, v7 symbols, proof.v2 skew
+
+${parser.usage}''';
+
+  List<_ManifestPackage> _packages(List<ManifestViolation> violations) {
+    final packages = <_ManifestPackage>[];
+    for (final file in _walk(Directory(root))) {
+      if (p.basename(file.path) != 'pubspec.yaml') continue;
+      final relative = p.relative(file.path, from: root);
+      final doc = _readYaml(file);
+      if (doc == null) {
+        violations.add(ManifestViolation(
+            path: relative, message: 'pubspec.yaml is not readable YAML'));
+        continue;
+      }
+      packages.add(_ManifestPackage(
+        path: relative,
+        directory: file.parent.path,
+        doc: doc,
+      ));
+    }
+    return packages;
+  }
+
+  void _checkBannedDependencies(
+      List<_ManifestPackage> packages, List<ManifestViolation> violations) {
+    for (final package in packages) {
+      final dependencies = package.doc['dependencies'];
+      if (dependencies is! YamlMap) continue;
+      for (final banned in bannedDependencies.entries) {
+        if (!dependencies.containsKey(banned.key)) continue;
+        violations.add(ManifestViolation(
+          path: package.path,
+          message: "production dependencies must not contain "
+              "'${banned.key}' - ${banned.value}",
+        ));
+      }
+    }
+  }
+
+  void _checkVersionLockstep(List<ManifestViolation> violations) {
+    final members = WorkspaceCommand(root: root, emit: (_) {}).discover();
+    if (members.isEmpty) return;
+
+    final versions = <String, List<String>>{};
+    for (final member in members) {
+      final doc = _readYaml(File(p.join(member.directory, 'pubspec.yaml')));
+      final version = doc?['version'];
+      if (version is! String) continue;
+      versions.putIfAbsent(version, () => <String>[]).add(member.name);
+    }
+    if (versions.length > 1) {
+      final summary = versions.entries
+          .map((entry) => '${entry.key} (${entry.value.join(', ')})')
+          .join(' vs ');
+      violations.add(ManifestViolation(
+        path: 'pubspec.yaml',
+        message: 'workspace members do not share one version: $summary',
+      ));
+    }
+
+    final byName = <String, String>{};
+    for (final member in members) {
+      final version = _memberVersion(member);
+      if (version != null) byName[member.name] = version;
+    }
+    for (final member in members) {
+      final doc = _readYaml(File(p.join(member.directory, 'pubspec.yaml')));
+      if (doc == null) continue;
+      for (final section in <String>['dependencies', 'dev_dependencies']) {
+        final dependencies = doc[section];
+        if (dependencies is! YamlMap) continue;
+        for (final entry in dependencies.entries) {
+          final name = entry.key;
+          final value = entry.value;
+          final resolved = name is String ? byName[name] : null;
+          if (resolved == null || value is! String) continue;
+          final VersionConstraint constraint;
+          try {
+            constraint = VersionConstraint.parse(value);
+          } on FormatException {
+            violations.add(ManifestViolation(
+              path: member.path,
+              message: "unparseable constraint '$value' on internal "
+                  "dependency '$name'",
+            ));
+            continue;
+          }
+          if (!constraint.allows(Version.parse(resolved))) {
+            violations.add(ManifestViolation(
+              path: member.path,
+              message: "internal constraint '$name: $value' excludes "
+                  "$name $resolved",
+            ));
+          }
+        }
+      }
+    }
+  }
+
+  String? _memberVersion(WorkspacePackage member) {
+    final doc = _readYaml(File(p.join(member.directory, 'pubspec.yaml')));
+    final version = doc?['version'];
+    if (version is! String) return null;
+    try {
+      Version.parse(version);
+      return version;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  void _checkZorphyAndSymbols(
+      List<_ManifestPackage> packages, List<ManifestViolation> violations) {
+    final partDirective = RegExp(r"""part\s+['"][^'"]*\.g\.dart['"]\s*;""");
+    for (final package in packages) {
+      for (final file in _dartFiles(package.directory)) {
+        final relative = p.relative(file.path, from: root);
+        final content = file.readAsStringSync();
+        if (content.contains('@Zorphy') && partDirective.hasMatch(content)) {
+          violations.add(ManifestViolation(
+            path: relative,
+            message: 'a @Zorphy class must not generate a part .g.dart file '
+                '(use the zorphy generator output, not part)',
+          ));
+        }
+        for (final symbol in bannedSymbols) {
+          if (content.contains(symbol)) {
+            violations.add(ManifestViolation(
+              path: relative,
+              message: "banned symbol '$symbol'",
+            ));
+          }
+        }
+      }
+    }
+  }
+
+  void _checkProofHeaders(
+      List<_ManifestPackage> packages, List<ManifestViolation> violations) {
+    final resolved = _resolvedZuraffaCore();
+    // Split like the banned-symbol table: the scanner must not match itself.
+    final header = RegExp(r'source:zuraffa' r'_core@([^\s|]+)');
+    for (final package in packages) {
+      for (final file in _dartFiles(package.directory)) {
+        final content = file.readAsStringSync();
+        for (final match in header.allMatches(content)) {
+          final claimed = match.group(1)!;
+          final relative = p.relative(file.path, from: root);
+          if (resolved == null) {
+            violations.add(ManifestViolation(
+              path: relative,
+              message: 'proof.v2 header names zuraffa_core@$claimed but '
+                  'pubspec.lock does not resolve zuraffa_core',
+            ));
+          } else if (!_sameVersion(claimed, resolved)) {
+            violations.add(ManifestViolation(
+              path: relative,
+              message: 'proof.v2 header names zuraffa_core@$claimed but '
+                  'pubspec.lock resolves zuraffa_core $resolved',
+            ));
+          }
+        }
+      }
+    }
+  }
+
+  String? _resolvedZuraffaCore() {
+    final lock = File(p.join(root, 'pubspec.lock'));
+    if (!lock.existsSync()) return null;
+    final doc = _readYaml(lock);
+    final packages = doc?['packages'];
+    if (packages is! YamlMap) return null;
+    final core = packages['zuraffa_core'];
+    if (core is! YamlMap) return null;
+    final version = core['version'];
+    return version is String ? version : null;
+  }
+
+  static bool _sameVersion(String a, String b) {
+    try {
+      return Version.parse(a) == Version.parse(b);
+    } on FormatException {
+      return a == b;
+    }
+  }
+
+  static Iterable<File> _dartFiles(String directory) sync* {
+    final lib = Directory(p.join(directory, 'lib'));
+    if (!lib.existsSync()) return;
+    for (final file in _walk(lib)) {
+      if (file.path.endsWith('.dart')) yield file;
+    }
+  }
+
+  /// Every file under [directory], skipping build output and VCS metadata.
+  static Iterable<File> _walk(Directory directory) sync* {
+    final List<FileSystemEntity> entries;
+    try {
+      entries = directory.listSync(followLinks: false);
+    } on FileSystemException {
+      return;
+    }
+    for (final entity in entries) {
+      final name = p.basename(entity.path);
+      if (entity is Directory) {
+        if (name.startsWith('.') || _skippedDirectories.contains(name)) {
+          continue;
+        }
+        yield* _walk(entity);
+      } else if (entity is File && !name.startsWith('.')) {
+        yield entity;
+      }
+    }
+  }
+
+  static YamlMap? _readYaml(File file) {
+    try {
+      final doc = loadYaml(file.readAsStringSync());
+      return doc is YamlMap ? doc : null;
+    } on YamlException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+}
+
+/// A pubspec found by the scan, with the directory it rules over.
+class _ManifestPackage {
+  _ManifestPackage({
+    required this.path,
+    required this.directory,
+    required this.doc,
+  });
+
+  final String path;
+  final String directory;
+  final YamlMap doc;
+}
