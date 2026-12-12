@@ -23,6 +23,7 @@ class ExpressionContext {
     this.workflowFile,
     this.matrix = const {},
     this.env = const {},
+    this.secrets = const {},
     this.needsOutputs = const {},
     this.stepsOutputs = const {},
   });
@@ -44,6 +45,20 @@ class ExpressionContext {
   final String? workflowFile;
   final Map<String, String> matrix;
   final Map<String, String> env;
+
+  /// `secrets.<NAME>` values this run holds. A name that is not here resolves
+  /// to the empty string, exactly as GitHub resolves an unset secret.
+  final Map<String, String> secrets;
+
+  /// Secret names this run read that had no value, recorded while an `if:` is
+  /// evaluated so the runner can tell "false because the secret is unset" from
+  /// an ordinary false condition.
+  final Set<String> unsetSecretsRead = <String>{};
+
+  /// When true, an unset secret resolves to a non-empty placeholder instead of
+  /// `''`. The runner re-evaluates a false `if:` under this mode: if it becomes
+  /// true, the only reason it was false was the unset secret.
+  bool treatUnsetSecretsAsSet = false;
 
   /// `job id` -> `output name` -> value, gathered from the jobs already run.
   final Map<String, Map<String, String>> needsOutputs;
@@ -133,6 +148,17 @@ class ExpressionContext {
     if (envMatch != null) {
       final value = env[envMatch.group(1)!];
       if (value == null) throw UnsupportedExpression(expression);
+      return value;
+    }
+
+    final secretMatch = RegExp(r'^secrets\.(.+)$').firstMatch(expression);
+    if (secretMatch != null) {
+      final name = secretMatch.group(1)!;
+      final value = secrets[name] ?? '';
+      if (value.isEmpty) {
+        unsetSecretsRead.add(name);
+        if (treatUnsetSecretsAsSet) return '__local_ci_secret_set__';
+      }
       return value;
     }
 

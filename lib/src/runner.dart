@@ -11,6 +11,7 @@ import 'artifacts.dart';
 import 'expression.dart';
 import 'model.dart';
 import 'plan.dart';
+import 'secrets.dart';
 import 'workspace.dart';
 
 /// The verdict for one step.
@@ -129,7 +130,15 @@ class LocalCiRunner {
     this.stepTimeoutSeconds,
     this.onEvent,
     this.hasExecutable = defaultHasExecutable,
-  });
+    this.secrets = const <String, String>{},
+    SecretMasker? masker,
+  }) : masker = masker ?? SecretMasker(secrets.values);
+
+  /// The secrets this run holds, resolved from the environment by the CLI.
+  final Map<String, String> secrets;
+
+  /// Redacts every active secret from recorded and printed step output.
+  final SecretMasker masker;
 
   /// Whether [command] is installed on this host. Injectable so a test can
   /// pin a toolchain probe without depending on the machine's SDKs.
@@ -277,6 +286,7 @@ class LocalCiRunner {
       runnerTemp: runnerTemp,
       matrix: planned.matrix,
       env: <String, String>{...planned.workflowEnv, ...planned.job.env},
+      secrets: secrets,
       needsOutputs: _jobOutputs,
     );
     return evaluateCondition(
@@ -378,6 +388,7 @@ class LocalCiRunner {
           workflowFile: planned.workflowFile,
           matrix: planned.matrix,
           env: declaredEnv,
+          secrets: secrets,
           needsOutputs: _jobOutputs,
         ),
       );
@@ -403,6 +414,7 @@ class LocalCiRunner {
       workflowFile: planned.workflowFile,
       matrix: planned.matrix,
       env: declaredEnv,
+      secrets: secrets,
       needsOutputs: _jobOutputs,
     );
     final jobAdvisory =
@@ -447,13 +459,39 @@ class LocalCiRunner {
         workflowFile: planned.workflowFile,
         matrix: planned.matrix,
         env: <String, String>{...declaredEnv, ...jobEnv},
+        secrets: secrets,
         needsOutputs: _jobOutputs,
         stepsOutputs: stepOutputs,
       );
 
       if (step.ifCondition != null) {
+        context.unsetSecretsRead.clear();
         final run = evaluateCondition(step.ifCondition!, context);
         if (run == false) {
+          // A condition that is false only because a referenced secret is
+          // unset is a neutral skip, not a gap: the workflow is correct, this
+          // machine just holds no value for it.
+          final unset = context.unsetSecretsRead.toList()..sort();
+          var secretOnly = false;
+          if (unset.isNotEmpty) {
+            context.treatUnsetSecretsAsSet = true;
+            secretOnly = evaluateCondition(step.ifCondition!, context) == true;
+            context.treatUnsetSecretsAsSet = false;
+          }
+          if (secretOnly) {
+            final reason =
+                'SKIPPED-SECRET-UNSET: ${unset.map((name) => 'secrets.$name').join(', ')}';
+            workspace.emit('  - ${step.name} ($reason)');
+            steps.add(
+              StepResult(
+                name: step.name,
+                seconds: 0,
+                exitCode: null,
+                skippedReason: reason,
+              ),
+            );
+            continue;
+          }
           workspace.emit(
             '  - ${step.name} (skipped: ${step.ifCondition!.trim()})',
           );
@@ -694,12 +732,30 @@ class LocalCiRunner {
     );
 
     Future<void> pump(Stream<List<int>> stream) async {
-      await for (final chunk in stream.transform(utf8.decoder)) {
-        for (final line in const LineSplitter().convert(chunk)) {
-          lines.add(line);
-          if (verbose) _emit('    │ $line');
-        }
+      // Line-buffered so a secret split across two stream chunks is still
+      // masked as one value, and so a partial line is not recorded twice.
+      final buffer = StringBuffer();
+      void record(String line) {
+        final masked = masker.mask(line);
+        lines.add(masked);
+        if (verbose) _emit('    │ $masked');
       }
+
+      await for (final chunk in stream.transform(utf8.decoder)) {
+        buffer.write(chunk);
+        var text = buffer.toString();
+        var newline = text.indexOf('\n');
+        while (newline != -1) {
+          record(text.substring(0, newline));
+          text = text.substring(newline + 1);
+          newline = text.indexOf('\n');
+        }
+        buffer
+          ..clear()
+          ..write(text);
+      }
+      final remainder = buffer.toString();
+      if (remainder.isNotEmpty) record(remainder);
     }
 
     final drained = Future.wait(<Future<void>>[

@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'model.dart';
 import 'plan.dart';
 import 'report.dart';
+import 'secrets.dart';
 import 'tuning.dart';
 import 'workspace.dart';
 import 'runner.dart';
@@ -204,6 +205,10 @@ Future<int> runLocalCi(List<String> arguments) async {
     }
 
     final quiet = args['quiet'] as bool;
+    // Secrets reach a local run through the environment only; a name that is
+    // absent resolves to '' and its step is a neutral skip, never a gap.
+    final secrets = resolveSecrets(Platform.environment);
+    final masker = SecretMasker(secrets.values);
     // `github.event.before` is a push field; a local run has no push range, so
     // the range it judges is the merge base with the branch it targets. Naming
     // it keeps the scope decision honest instead of leaving it unsupported.
@@ -241,6 +246,8 @@ Future<int> runLocalCi(List<String> arguments) async {
       keepGoing: args['keep-going'] as bool,
       parallelism: parallelism,
       stepTimeoutSeconds: stepTimeout,
+      secrets: secrets,
+      masker: masker,
       onEvent: quiet ? null : stdout.writeln,
     )..keepWorktrees = args['keep-worktree'] as bool;
 
@@ -254,9 +261,15 @@ Future<int> runLocalCi(List<String> arguments) async {
 
     if (args['json'] as bool) {
       stdout.writeln(
-          renderJson(repoRoot: runRoot, results: results, plans: plans));
+        renderJson(
+          repoRoot: runRoot,
+          results: results,
+          plans: plans,
+          masker: masker,
+        ),
+      );
     } else {
-      stdout.write(renderResults(results));
+      stdout.write(renderResults(results, masker: masker));
     }
     if (failedJobs > 0) return 1;
     if (results.isNotEmpty && results.every((result) => result.offPlatform)) {
