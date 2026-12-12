@@ -10,6 +10,8 @@ JobResult result({
   List<String> notes = const <String>[],
   List<String> gaps = const <String>[],
   double seconds = 1.5,
+  bool continueOnError = false,
+  bool offPlatform = false,
 }) {
   return JobResult(
     workflowFile: 'ci.yaml',
@@ -18,6 +20,8 @@ JobResult result({
     notes: notes,
     gaps: gaps,
     seconds: seconds,
+    continueOnError: continueOnError,
+    offPlatform: offPlatform,
     steps: <StepResult>[
       StepResult(name: 'step', seconds: seconds, exitCode: exitCode),
     ],
@@ -148,6 +152,37 @@ void main() {
       ) as Map<String, Object?>;
 
       expect(decoded['passed'], isFalse);
+    });
+
+    test('a continue-on-error failure does not make the run not passed', () {
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[
+            result(jobId: 'advisory', exitCode: 2, continueOnError: true),
+          ],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
+
+      expect(decoded['passed'], isTrue,
+          reason: 'the CLI exits 0 when only advisory jobs fail');
+    });
+
+    test('an all-off-platform run is inconclusive, not a pass', () {
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[
+            result(jobId: 'mac', offPlatform: true),
+            result(jobId: 'windows', offPlatform: true),
+          ],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
+
+      expect(decoded['passed'], isFalse,
+          reason: 'the CLI exits 3 when every job is off-platform');
     });
   });
 

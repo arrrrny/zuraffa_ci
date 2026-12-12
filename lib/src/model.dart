@@ -56,7 +56,7 @@ class CiStep {
     this.shell,
     this.id,
     this.ifCondition,
-    this.continueOnError = false,
+    this.continueOnError,
   });
 
   final String name;
@@ -75,9 +75,9 @@ class CiStep {
   /// The step's raw `if:`, evaluated by [LocalCiRunner.evaluateCondition].
   final String? ifCondition;
 
-  /// `continue-on-error: true` makes a failing step advisory: the job keeps
-  /// running and the workflow is not blocked by it.
-  final bool continueOnError;
+  /// The raw `continue-on-error:` value: `true`, `'true'`, or an expression
+  /// the runner expands per matrix combination. Null when absent.
+  final String? continueOnError;
 
   /// A step this runner can execute.
   bool get isRunnable => run != null && run!.trim().isNotEmpty;
@@ -158,7 +158,7 @@ class CiJob {
     this.defaultWorkingDirectory,
     this.defaultShell,
     this.ifCondition,
-    this.continueOnError = false,
+    this.continueOnError,
     this.env = const <String, String>{},
     this.timeoutMinutes,
   });
@@ -188,8 +188,9 @@ class CiJob {
   /// The job-level `if:`, evaluated by [LocalCiRunner.evaluateCondition].
   final String? ifCondition;
 
-  /// `continue-on-error: true` makes this job's failure advisory.
-  final bool continueOnError;
+  /// The raw `continue-on-error:` value, evaluated by the runner per matrix
+  /// combination. Null when absent.
+  final String? continueOnError;
 
   final List<CiStep> steps;
 
@@ -205,7 +206,13 @@ class CiJob {
   /// An `include` entry is merged into every combination it does not
   /// overwrite; when it fits none of them it becomes a combination of its own.
   List<Map<String, String>> get matrixCombinations {
-    var combinations = <Map<String, String>>[<String, String>{}];
+    // With no dimensions the product is a single empty combination - except
+    // when `include` is present: GitHub's include-only shape yields one job
+    // per include entry, so the base list starts empty and every entry that
+    // fits no base combination becomes its own.
+    var combinations = matrix.isEmpty && matrixInclude.isNotEmpty
+        ? <Map<String, String>>[]
+        : <Map<String, String>>[<String, String>{}];
     for (final entry in matrix.entries) {
       final next = <Map<String, String>>[];
       for (final combination in combinations) {
@@ -226,27 +233,27 @@ class CiJob {
       }).toList();
     }
 
+    // `include` merges into the base combinations only: a combination an
+    // earlier include created is never a merge target, which is what makes
+    // the include-only shape one job per entry instead of one merged job.
+    final includedExtras = <Map<String, String>>[];
     for (final included in matrixInclude) {
       var merged = false;
-      final next = <Map<String, String>>[];
-      for (final combination in combinations) {
+      for (var i = 0; i < combinations.length; i++) {
         final conflicts = included.entries.any(
           (entry) =>
               matrix.containsKey(entry.key) &&
-              combination[entry.key] != entry.value,
+              combinations[i][entry.key] != entry.value,
         );
-        if (conflicts) {
-          next.add(combination);
-        } else {
-          next.add(<String, String>{...combination, ...included});
-          merged = true;
-        }
+        if (conflicts) continue;
+        combinations[i] = <String, String>{...combinations[i], ...included};
+        merged = true;
       }
-      combinations = merged
-          ? next
-          : <Map<String, String>>[...next, Map<String, String>.of(included)];
+      if (!merged) {
+        includedExtras.add(Map<String, String>.of(included));
+      }
     }
-    return combinations;
+    return <Map<String, String>>[...combinations, ...includedExtras];
   }
 
   /// True when the job is one of the mutation sweeps, the only jobs that are

@@ -295,6 +295,21 @@ void main() {
         isNull,
       );
     });
+
+    test('a truncated or empty condition is unknown, not a crash', () {
+      expect(LocalCiRunner.evaluateCondition('', context), isNull);
+      expect(
+        LocalCiRunner.evaluateCondition('github.event_name ==', context),
+        isNull,
+      );
+    });
+
+    test('string equality is case-insensitive, as on GitHub', () {
+      expect(
+        LocalCiRunner.evaluateCondition("'ABC' == 'abc'", context),
+        isTrue,
+      );
+    });
   });
 
   group('workflow semantics', () {
@@ -313,6 +328,53 @@ jobs:
     steps:
       - name: never
         run: touch never-if.txt
+  skipped_dep:
+    needs: skipped
+    runs-on: ubuntu-latest
+    steps:
+      - name: must not run after a skipped need
+        run: touch dependent-ran.txt
+  failing:
+    runs-on: ubuntu-latest
+    steps:
+      - name: emit an output then fail
+        id: emit
+        run: |
+          echo "verdict=bad" >> "\$GITHUB_OUTPUT"
+          exit 1
+  needs_output:
+    needs: failing
+    if: always() && needs.failing.outputs.verdict == 'bad'
+    runs-on: ubuntu-latest
+    steps:
+      - name: runs when the need output matches
+        run: touch needs-output-ran.txt
+  advisory_quoted:
+    runs-on: ubuntu-latest
+    continue-on-error: 'true'
+    steps:
+      - name: hard failure
+        run: exit 2
+  advisory_matrix:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        experimental: [false, true]
+    continue-on-error: \${{ matrix.experimental == 'true' }}
+    steps:
+      - name: hard failure
+        run: exit 2
+  sh_pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: sh does not define pipefail
+        shell: sh
+        run: false | true
+  bash_pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: bash keeps pipefail
+        run: false | true
   advisory_step:
     runs-on: ubuntu-latest
     steps:
@@ -366,19 +428,24 @@ jobs:
 
     LocalCiRunner semanticsRunner({
       bool Function(String command)? hasExecutable,
+      bool keepGoing = false,
     }) =>
         LocalCiRunner(
           repoRoot: semanticsRepo.path,
           runnerTemp: semanticsTemp,
           verbose: false,
+          keepGoing: keepGoing,
           hasExecutable: hasExecutable ?? (_) => true,
         );
 
-    WorkflowPlan semanticsPlan(String job, {String hostOs = 'linux'}) =>
+    WorkflowPlan semanticsPlanAll(Set<String> jobs,
+            {String hostOs = 'linux'}) =>
         PlanBuilder(
-            includeMutationSweeps: false,
-            hostOs: hostOs,
-            jobFilter: <String>{job}).buildForWorkflow(semanticsWorkflow);
+                includeMutationSweeps: false, hostOs: hostOs, jobFilter: jobs)
+            .buildForWorkflow(semanticsWorkflow);
+
+    WorkflowPlan semanticsPlan(String job, {String hostOs = 'linux'}) =>
+        semanticsPlanAll(<String>{job}, hostOs: hostOs);
 
     test('a job-level if that is false skips the job without running it',
         () async {
@@ -447,6 +514,69 @@ jobs:
       expect(results.single.offPlatform, isTrue);
       expect(File(p.join(semanticsRepo.path, 'mac-only.txt')).existsSync(),
           isFalse);
+    });
+
+    test('a dependent of an if-skipped job is skipped too', () async {
+      final results = await semanticsRunner()
+          .runPlan(semanticsPlanAll(<String>{'skipped', 'skipped_dep'}));
+
+      // A dependent skipped by `needs` is recorded in the runner's skip set,
+      // not as a result row - what matters is that it never ran.
+      expect(results.map((result) => result.jobId),
+          isNot(contains('skipped_dep')));
+      expect(File(p.join(semanticsRepo.path, 'dependent-ran.txt')).existsSync(),
+          isFalse);
+    });
+
+    test('if: always() after a failed need sees that need’s outputs', () async {
+      await semanticsRunner(keepGoing: true)
+          .runPlan(semanticsPlanAll(<String>{'failing', 'needs_output'}));
+
+      expect(
+          File(p.join(semanticsRepo.path, 'needs-output-ran.txt')).existsSync(),
+          isTrue);
+    });
+
+    test('a quoted continue-on-error is advisory', () async {
+      final results =
+          await semanticsRunner().runPlan(semanticsPlan('advisory_quoted'));
+
+      expect(results.single.failed, isTrue);
+      expect(results.single.blocking, isFalse);
+    });
+
+    test('an expression continue-on-error is expanded per matrix combination',
+        () async {
+      final results = await semanticsRunner(keepGoing: true)
+          .runPlan(semanticsPlan('advisory_matrix'));
+
+      expect(results, hasLength(2));
+      expect(
+        results
+            .where((result) => result.continueOnError)
+            .map((result) => result.matrix['experimental']),
+        <String>['true'],
+      );
+      expect(
+        results
+            .where((result) => result.blocking)
+            .map((result) => result.matrix['experimental']),
+        <String>['false'],
+      );
+    });
+
+    test('shell: sh runs sh -e, without bash’s pipefail', () async {
+      final results =
+          await semanticsRunner().runPlan(semanticsPlan('sh_pipeline'));
+
+      expect(results.single.status, 'PASS');
+    });
+
+    test('the default bash shell keeps pipefail', () async {
+      final results =
+          await semanticsRunner().runPlan(semanticsPlan('bash_pipeline'));
+
+      expect(results.single.status, 'FAIL');
     });
   });
 

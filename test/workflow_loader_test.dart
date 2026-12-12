@@ -148,13 +148,13 @@ jobs:
     final job = workflow.jobs['build']!;
     expect(job.runsOn, <String>['self-hosted', 'macos-14']);
     expect(job.ifCondition, contains('always()'));
-    expect(job.continueOnError, isTrue);
+    expect(job.continueOnError, 'true');
     expect(job.defaultWorkingDirectory, 'job-dir');
     expect(job.steps[0].workingDirectory, 'job-dir');
     expect(job.steps[0].shell, 'bash');
     expect(job.steps[1].workingDirectory, 'step-dir');
     expect(job.steps[1].shell, 'sh');
-    expect(job.steps[2].continueOnError, isTrue);
+    expect(job.steps[2].continueOnError, 'true');
   });
 
   test('parses matrix include and exclude', () {

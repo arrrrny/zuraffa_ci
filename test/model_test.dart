@@ -83,6 +83,26 @@ void main() {
         containsAll(<String>['linux', 'macos', 'windows']),
       );
     });
+
+    test('an include-only matrix is one combination per include entry', () {
+      final job = CiJob(
+        id: 'build',
+        name: 'build',
+        needs: const <String>[],
+        matrix: const <String, List<String>>{},
+        matrixInclude: const <Map<String, String>>[
+          <String, String>{'os': 'ubuntu-latest', 'node': '18'},
+          <String, String>{'os': 'windows-latest', 'node': '20'},
+        ],
+        steps: const <CiStep>[],
+      );
+
+      expect(job.matrixCombinations, hasLength(2));
+      expect(
+        job.matrixCombinations.map((c) => '${c['os']}-${c['node']}'),
+        <String>['ubuntu-latest-18', 'windows-latest-20'],
+      );
+    });
   });
 
   group('CiStep', () {

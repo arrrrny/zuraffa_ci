@@ -135,10 +135,12 @@ class LocalCiRunner {
   /// pin a toolchain probe without depending on the machine's SDKs.
   final bool Function(String command) hasExecutable;
 
-  /// The default probe: an executable is present when `which` finds it.
+  /// The default probe: an executable is present when the PATH search finds
+  /// it. Windows has no `which`; its equivalent is `where`.
   static bool defaultHasExecutable(String command) {
     try {
-      final result = Process.runSync('which', <String>[command]);
+      final probe = Platform.isWindows ? 'where' : 'which';
+      final result = Process.runSync(probe, <String>[command]);
       return result.exitCode == 0;
     } on ProcessException {
       return false;
@@ -205,11 +207,8 @@ class LocalCiRunner {
         final wave = <PlannedJob>[];
         for (final planned in pending) {
           if (wave.length >= parallelism) break;
-          final needsFailed = planned.job.needs.any(
-            (need) =>
-                results.any((r) => r.jobId == need && r.blocking) ||
-                _skipped.contains(need),
-          );
+          final needsFailed =
+              planned.job.needs.any((need) => _needsUnsatisfied(need, results));
           if (needsFailed && !_runsDespiteFailedNeeds(planned)) {
             _emit('  ${planned.label}: SKIP (a `needs` job failed)');
             _skipped.add(planned.job.id);
@@ -236,11 +235,8 @@ class LocalCiRunner {
               planned,
               worktrees,
               isolate,
-              needsFailed: planned.job.needs.any(
-                (need) =>
-                    results.any((r) => r.jobId == need && r.blocking) ||
-                    _skipped.contains(need),
-              ),
+              needsFailed: planned.job.needs
+                  .any((need) => _needsUnsatisfied(need, results)),
             ),
           ),
         );
@@ -259,6 +255,18 @@ class LocalCiRunner {
   /// Jobs skipped because a `needs` job failed, so their dependents skip too.
   final Set<String> _skipped = <String>{};
 
+  /// True when [need] did not finish in a state that lets a dependent run by
+  /// default: a blocking failure, a job skipped by its own `if:`, or a job
+  /// skipped because one of its own needs failed. GitHub skips every job that
+  /// needs a skipped job unless the dependent has a conditional.
+  bool _needsUnsatisfied(String need, List<JobResult> results) =>
+      _skipped.contains(need) ||
+      results.any(
+        (result) =>
+            result.jobId == need &&
+            (result.blocking || result.status == 'SKIPPED'),
+      );
+
   /// True when a job whose `needs` failed still runs because its own `if:`
   /// asks for it (`if: always()` / `if: failure()`).
   bool _runsDespiteFailedNeeds(PlannedJob planned) {
@@ -269,6 +277,7 @@ class LocalCiRunner {
       runnerTemp: runnerTemp,
       matrix: planned.matrix,
       env: <String, String>{...planned.workflowEnv, ...planned.job.env},
+      needsOutputs: _jobOutputs,
     );
     return evaluateCondition(
           condition,
@@ -383,22 +392,26 @@ class LocalCiRunner {
     workspace.emit('');
     workspace.emit('▶ ${planned.workflowFile} :: ${planned.label}');
 
+    final jobContext = ExpressionContext(
+      repoRoot: workspace.root,
+      runnerTemp: workspace.temp,
+      baseBranch: baseBranch,
+      headBranch: headBranch,
+      commit: commit,
+      eventName: eventName,
+      eventBefore: eventBefore,
+      workflowFile: planned.workflowFile,
+      matrix: planned.matrix,
+      env: declaredEnv,
+      needsOutputs: _jobOutputs,
+    );
+    final jobAdvisory =
+        _resolveContinueOnError(planned.job.continueOnError, jobContext);
+
     if (planned.job.ifCondition != null) {
       final run = evaluateCondition(
         planned.job.ifCondition!,
-        ExpressionContext(
-          repoRoot: workspace.root,
-          runnerTemp: workspace.temp,
-          baseBranch: baseBranch,
-          headBranch: headBranch,
-          commit: commit,
-          eventName: eventName,
-          eventBefore: eventBefore,
-          workflowFile: planned.workflowFile,
-          matrix: planned.matrix,
-          env: declaredEnv,
-          needsOutputs: _jobOutputs,
-        ),
+        jobContext,
         success: !needsFailed,
         failure: needsFailed,
       );
@@ -411,7 +424,7 @@ class LocalCiRunner {
           matrix: planned.matrix,
           steps: const <StepResult>[],
           notes: <String>['if: ${planned.job.ifCondition!.trim()} is false'],
-          continueOnError: planned.job.continueOnError,
+          continueOnError: jobAdvisory,
           seconds: stopwatch.elapsedMilliseconds / 1000,
         );
       }
@@ -565,7 +578,7 @@ class LocalCiRunner {
         script: script,
         cwd: cwd,
         shell: shell,
-        advisory: step.continueOnError,
+        advisory: _resolveContinueOnError(step.continueOnError, context),
         timeout: stepTimeoutSeconds,
         env: <String, String>{
           ...declaredEnv,
@@ -637,7 +650,7 @@ class LocalCiRunner {
       steps: steps,
       notes: notes,
       gaps: gaps,
-      continueOnError: planned.job.continueOnError,
+      continueOnError: jobAdvisory,
       seconds: stopwatch.elapsedMilliseconds / 1000,
     );
   }
@@ -651,17 +664,24 @@ class LocalCiRunner {
     bool advisory = false,
     int? timeout,
   }) async {
+    final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
     final scriptFile = File(
       p.join(
         runnerTemp.path,
         'step_${DateTime.now().microsecondsSinceEpoch}.sh',
       ),
     );
-    scriptFile.writeAsStringSync('set -eo pipefail\n$script\n');
+    // GitHub's `sh` shell is `sh -e {0}`: POSIX sh does not define `pipefail`,
+    // and a pipeline's status is its last command's there. Bash keeps
+    // `-eo pipefail`, matching GitHub's bash shell.
+    scriptFile.writeAsStringSync(
+      shellExecutable == 'sh'
+          ? 'set -e\n$script\n'
+          : 'set -eo pipefail\n$script\n',
+    );
 
     final stopwatch = Stopwatch()..start();
     final lines = <String>[];
-    final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
     final process = await Process.start(
       shellExecutable,
       shellExecutable == 'bash'
@@ -782,6 +802,17 @@ class LocalCiRunner {
     } on FormatException {
       return null;
     }
+  }
+
+  /// Resolves a `continue-on-error:` value against [context]: the YAML boolean,
+  /// a quoted `'true'`, or an expression expanded per matrix combination. An
+  /// unparseable or unknown value is not advisory, so a failure still blocks.
+  static bool _resolveContinueOnError(
+    String? raw,
+    ExpressionContext context,
+  ) {
+    if (raw == null) return false;
+    return evaluateCondition(raw, context) ?? false;
   }
 
   /// Reads the `KEY=VALUE` lines GitHub writes to `$GITHUB_OUTPUT` /
@@ -991,7 +1022,12 @@ class _ConditionParser {
 
   _ConditionToken? get _peek => _index < tokens.length ? tokens[_index] : null;
 
-  _ConditionToken _next() => tokens[_index++];
+  _ConditionToken _next() {
+    if (_index >= tokens.length) {
+      throw const FormatException('unexpected end of condition');
+    }
+    return tokens[_index++];
+  }
 
   bool _matchOperator(String operator) {
     final token = _peek;
@@ -1108,13 +1144,14 @@ class _ConditionParser {
   }
 
   /// GitHub compares loosely: a boolean against its `'true'`/`'false'`
-  /// spelling, null against the empty string.
+  /// spelling, null against the empty string, and strings case-insensitively
+  /// (`'ABC' == 'abc'` is true there).
   static bool _looseEquals(Object? left, Object? right) {
     String text(Object? value) {
       if (value is bool) return value ? 'true' : 'false';
       return value?.toString() ?? '';
     }
 
-    return text(left) == text(right);
+    return text(left).toLowerCase() == text(right).toLowerCase();
   }
 }

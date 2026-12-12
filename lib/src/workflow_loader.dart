@@ -132,7 +132,7 @@ class WorkflowLoader {
           shell: stepMap['shell']?.toString() ?? shell,
           id: stepMap['id']?.toString(),
           ifCondition: stepMap['if']?.toString(),
-          continueOnError: stepMap['continue-on-error'] == true,
+          continueOnError: _parseContinueOnError(stepMap['continue-on-error']),
         ),
       );
     }
@@ -149,11 +149,19 @@ class WorkflowLoader {
       defaultWorkingDirectory: jobDefaults.workingDirectory,
       defaultShell: jobDefaults.shell,
       ifCondition: jobMap['if']?.toString(),
-      continueOnError: jobMap['continue-on-error'] == true,
+      continueOnError: _parseContinueOnError(jobMap['continue-on-error']),
       steps: steps,
       env: _parseEnv(jobMap['env']),
       timeoutMinutes: timeout is num ? timeout.toInt() : null,
     );
+  }
+
+  /// `continue-on-error:` is a boolean or an expression; the scalar is kept
+  /// verbatim so the runner can expand it per matrix combination.
+  static String? _parseContinueOnError(Object? node) {
+    if (node == null) return null;
+    final text = node.toString().trim();
+    return text.isEmpty ? null : text;
   }
 
   /// `defaults:` at workflow or job level, reduced to the `run:` keys that
