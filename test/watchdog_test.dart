@@ -105,6 +105,37 @@ void main() {
     expect(results.single.hung, isFalse);
   }, timeout: const Timeout(Duration(seconds: 60)));
 
+  test('the CLI exits 4 when a step is killed by the idle watchdog', () async {
+    final directory = Directory.systemTemp.createTempSync('zuraffa_ci_hang_');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    Process.runSync('git', <String>['-C', directory.path, 'init']);
+    final workflows = Directory(p.join(directory.path, '.github', 'workflows'))
+      ..createSync(recursive: true);
+    File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
+name: hang
+on:
+  pull_request:
+jobs:
+  hang:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 60
+''');
+
+    expect(
+      await runLocalCi(<String>[
+        '--repo',
+        directory.path,
+        '--quiet',
+        '--idle-timeout',
+        '1s',
+        '--step-timeout',
+        '30s',
+      ]),
+      4,
+    );
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   group('disk floor', () {
     Directory cliRepo() {
       final directory = Directory.systemTemp.createTempSync('zuraffa_ci_disk_');
