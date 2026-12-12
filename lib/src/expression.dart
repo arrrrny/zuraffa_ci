@@ -24,6 +24,8 @@ class ExpressionContext {
     this.matrix = const {},
     this.env = const {},
     this.secrets = const {},
+    this.inputs = const {},
+    this.actionPath,
     this.needsOutputs = const {},
     this.stepsOutputs = const {},
   });
@@ -45,6 +47,14 @@ class ExpressionContext {
   final String? workflowFile;
   final Map<String, String> matrix;
   final Map<String, String> env;
+
+  /// `inputs.<name>` for a reusable workflow's job or a composite action's
+  /// steps.
+  final Map<String, String> inputs;
+
+  /// The directory of the composite action being expanded, for
+  /// `${{ github.action_path }}`. Null outside a composite action.
+  final String? actionPath;
 
   /// `secrets.<NAME>` values this run holds. A name that is not here resolves
   /// to the empty string, exactly as GitHub resolves an unset secret.
@@ -100,6 +110,9 @@ class ExpressionContext {
         return eventBefore!;
       case 'github.workspace':
         return repoRoot;
+      case 'github.action_path':
+        if (actionPath == null) throw UnsupportedExpression(expression);
+        return actionPath!;
       case 'github.workflow':
       case 'github.job':
         return workflowFile ?? '';
@@ -149,6 +162,12 @@ class ExpressionContext {
       final value = env[envMatch.group(1)!];
       if (value == null) throw UnsupportedExpression(expression);
       return value;
+    }
+
+    final inputMatch = RegExp(r'^inputs\.(.+)$').firstMatch(expression);
+    if (inputMatch != null) {
+      // GitHub resolves an input that was not supplied to ''.
+      return inputs[inputMatch.group(1)!] ?? '';
     }
 
     final secretMatch = RegExp(r'^secrets\.(.+)$').firstMatch(expression);

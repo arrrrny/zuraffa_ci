@@ -4,7 +4,8 @@ library;
 export 'src/artifacts.dart' show LocalArtifactStore;
 export 'src/cli.dart' show runLocalCi;
 export 'src/expression.dart' show ExpressionContext;
-export 'src/model.dart' show CiJob, CiStep, CiWorkflow, UnsupportedExpression;
+export 'src/model.dart'
+    show CiConfigError, CiJob, CiStep, CiWorkflow, UnsupportedExpression;
 export 'src/plan.dart' show PlanBuilder, PlannedJob, WorkflowPlan;
 export 'src/report.dart'
     show

@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'actions.dart';
 import 'artifacts.dart';
 import 'expression.dart';
 import 'model.dart';
@@ -125,6 +126,21 @@ class JobResult {
     if (matrix.isEmpty) return jobId;
     return '$jobId [${matrix.entries.map((e) => '${e.key}=${e.value}').join(',')}]';
   }
+}
+
+/// Mutable state of one job's execution, shared with its composite actions.
+class _JobState {
+  final List<StepResult> steps = <StepResult>[];
+  final List<String> notes = <String>[];
+  final List<String> gaps = <String>[];
+  Map<String, String> jobEnv = <String, String>{};
+
+  /// Directories a step published through `$GITHUB_PATH`, newest first.
+  final List<String> jobPath = <String>[];
+
+  /// Step outputs, scoped to the job the way GitHub scopes them.
+  final Map<String, Map<String, String>> stepOutputs =
+      <String, Map<String, String>>{};
 }
 
 /// Runs jobs in dependency order, carrying `needs` outputs between them.
@@ -392,6 +408,10 @@ class LocalCiRunner {
     );
   }
 
+  /// Per-job mutable state shared by the job's steps and any composite action
+  /// expanded from them.
+  late _JobState _state;
+
   /// Runs one job's steps in [workspace].
   Future<JobResult> runJob(
     PlannedJob planned,
@@ -399,9 +419,7 @@ class LocalCiRunner {
     bool needsFailed = false,
   }) async {
     final stopwatch = Stopwatch()..start();
-    final steps = <StepResult>[];
-    final notes = <String>[];
-    final gaps = <String>[];
+    final state = _state = _JobState();
 
     // `env:` declared on the workflow, then on the job: both are visible to a
     // step's `${{ env.X }}` and exported to its process.
@@ -412,53 +430,22 @@ class LocalCiRunner {
     ]) {
       declaredEnv[entry.key] = _expandOrKeep(
         entry.value,
-        ExpressionContext(
-          repoRoot: workspace.root,
-          runnerTemp: workspace.temp,
-          baseBranch: baseBranch,
-          headBranch: headBranch,
-          commit: commit,
-          eventName: eventName,
-          eventBefore: eventBefore,
-          workflowFile: planned.workflowFile,
-          matrix: planned.matrix,
-          env: declaredEnv,
-          secrets: secrets,
-          needsOutputs: _jobOutputs,
-        ),
+        _context(planned, workspace, declaredEnv: declaredEnv),
       );
     }
 
-    var jobEnv = <String, String>{};
-    // Directories a step published through `$GITHUB_PATH`, newest first. GitHub
-    // prepends each line, so the last one a job writes wins.
-    final jobPath = <String>[];
-    // Step outputs are scoped to the job, the way GitHub scopes them.
-    final stepOutputs = <String, Map<String, String>>{};
     workspace.emit('');
     workspace.emit('▶ ${planned.workflowFile} :: ${planned.label}');
 
-    final jobContext = ExpressionContext(
-      repoRoot: workspace.root,
-      runnerTemp: workspace.temp,
-      baseBranch: baseBranch,
-      headBranch: headBranch,
-      commit: commit,
-      eventName: eventName,
-      eventBefore: eventBefore,
-      workflowFile: planned.workflowFile,
-      matrix: planned.matrix,
-      env: declaredEnv,
-      secrets: secrets,
-      needsOutputs: _jobOutputs,
+    final jobAdvisory = _resolveContinueOnError(
+      planned.job.continueOnError,
+      _context(planned, workspace, declaredEnv: declaredEnv),
     );
-    final jobAdvisory =
-        _resolveContinueOnError(planned.job.continueOnError, jobContext);
 
     if (planned.job.ifCondition != null) {
       final run = evaluateCondition(
         planned.job.ifCondition!,
-        jobContext,
+        _context(planned, workspace, declaredEnv: declaredEnv),
         success: !needsFailed,
         failure: needsFailed,
       );
@@ -477,13 +464,44 @@ class LocalCiRunner {
       }
       if (run == null) {
         final note = 'if: not evaluated (${planned.job.ifCondition!.trim()})';
-        notes.add(note);
-        gaps.add(note);
+        state.notes.add(note);
+        state.gaps.add(note);
       }
     }
 
-    for (final step in planned.job.steps) {
-      final context = ExpressionContext(
+    await _executeSteps(
+      planned.job.steps,
+      planned: planned,
+      workspace: workspace,
+      declaredEnv: declaredEnv,
+    );
+
+    stopwatch.stop();
+    return JobResult(
+      workflowFile: planned.workflowFile,
+      jobId: planned.job.id,
+      matrix: planned.matrix,
+      steps: state.steps,
+      notes: state.notes,
+      gaps: state.gaps,
+      continueOnError: jobAdvisory,
+      seconds: stopwatch.elapsedMilliseconds / 1000,
+    );
+  }
+
+  /// The maximum composite-action / reusable-workflow nesting depth.
+  static const int maxActionDepth = 5;
+
+  /// Builds the expression context for one step, reading the job's live env and
+  /// step outputs plus the composite action's inputs and path.
+  ExpressionContext _context(
+    PlannedJob planned,
+    JobWorkspace workspace, {
+    required Map<String, String> declaredEnv,
+    Map<String, String> inputs = const <String, String>{},
+    String? actionPath,
+  }) =>
+      ExpressionContext(
         repoRoot: workspace.root,
         runnerTemp: workspace.temp,
         baseBranch: baseBranch,
@@ -493,11 +511,32 @@ class LocalCiRunner {
         eventBefore: eventBefore,
         workflowFile: planned.workflowFile,
         matrix: planned.matrix,
-        env: <String, String>{...declaredEnv, ...jobEnv},
+        env: <String, String>{...declaredEnv, ..._state.jobEnv},
         secrets: secrets,
+        inputs: <String, String>{...planned.inputs, ...inputs},
+        actionPath: actionPath,
         needsOutputs: _jobOutputs,
-        stepsOutputs: stepOutputs,
+        stepsOutputs: _state.stepOutputs,
       );
+
+  /// Runs [steps], expanding local composite actions in place. Returns false
+  /// when a non-advisory step failed, so the caller stops too.
+  Future<bool> _executeSteps(
+    List<CiStep> steps, {
+    required PlannedJob planned,
+    required JobWorkspace workspace,
+    required Map<String, String> declaredEnv,
+    String? inheritedWorkingDirectory,
+    Map<String, String> inputs = const <String, String>{},
+    String? actionPath,
+    int depth = 0,
+    List<String> actionStack = const <String>[],
+    bool inheritedAdvisory = false,
+  }) async {
+    final state = _state;
+    for (final step in steps) {
+      final context = _context(planned, workspace,
+          declaredEnv: declaredEnv, inputs: inputs, actionPath: actionPath);
 
       if (step.ifCondition != null) {
         context.unsetSecretsRead.clear();
@@ -517,7 +556,7 @@ class LocalCiRunner {
             final reason =
                 'SKIPPED-SECRET-UNSET: ${unset.map((name) => 'secrets.$name').join(', ')}';
             workspace.emit('  - ${step.name} ($reason)');
-            steps.add(
+            state.steps.add(
               StepResult(
                 name: step.name,
                 seconds: 0,
@@ -535,9 +574,26 @@ class LocalCiRunner {
         if (run == null) {
           final note =
               '${step.name}: `if:` not evaluated (${step.ifCondition!.trim()})';
-          notes.add(note);
-          gaps.add(note);
+          state.notes.add(note);
+          state.gaps.add(note);
         }
+      }
+
+      if (step.uses != null && step.uses!.startsWith('./')) {
+        final ok = await _runLocalAction(
+          step,
+          planned: planned,
+          workspace: workspace,
+          declaredEnv: declaredEnv,
+          callerContext: context,
+          callerWorkingDirectory: inheritedWorkingDirectory,
+          inputs: inputs,
+          depth: depth,
+          actionStack: actionStack,
+          inheritedAdvisory: inheritedAdvisory,
+        );
+        if (!ok) return false;
+        continue;
       }
 
       if (step.isToolchainAction) {
@@ -546,12 +602,12 @@ class LocalCiRunner {
         if (!hasExecutable(command)) {
           final note =
               '${step.name}: required toolchain `$command` is not installed on this host';
-          notes.add(note);
+          state.notes.add(note);
           workspace.emit('  ✗ $note');
-          steps.add(
+          state.steps.add(
             StepResult(name: step.name, seconds: 0, exitCode: 127),
           );
-          break;
+          return false;
         }
         // The tool is present, so the action is satisfied cleanly.
         continue;
@@ -559,40 +615,40 @@ class LocalCiRunner {
       if (step.isCacheAction) {
         // A local run has no cache to restore; this is a documented no-op,
         // not a gap that would colour the job PARTIAL.
-        notes.add('${step.name}: `${step.uses}` is a no-op locally');
+        state.notes.add('${step.name}: `${step.uses}` is a no-op locally');
         continue;
       }
       if (step.isUploadArtifact) {
         final staged = _stageArtifact(
           step,
           context,
-          notes,
-          gaps,
+          state.notes,
+          state.gaps,
           root: workspace.root,
         );
-        steps.add(
+        state.steps.add(
           StepResult(name: step.name, seconds: 0, exitCode: staged ? 0 : 1),
         );
-        if (!staged) break;
+        if (!staged) return false;
         continue;
       }
       if (step.isDownloadArtifact) {
         final restored = _restoreArtifact(
           step,
           context,
-          notes,
-          gaps,
+          state.notes,
+          state.gaps,
           cwd: workspace.root,
         );
-        steps.add(
+        state.steps.add(
           StepResult(name: step.name, seconds: 0, exitCode: restored ? 0 : 1),
         );
-        if (!restored) break;
+        if (!restored) return false;
         continue;
       }
       if (step.isUnsupportedAction) {
-        notes.add('${step.name}: `${step.uses}` cannot run locally');
-        gaps.add('${step.name}: `${step.uses}` cannot run locally');
+        state.notes.add('${step.name}: `${step.uses}` cannot run locally');
+        state.gaps.add('${step.name}: `${step.uses}` cannot run locally');
         continue;
       }
       if (!step.isRunnable) continue;
@@ -607,9 +663,9 @@ class LocalCiRunner {
             : context.expand(step.workingDirectory!);
         stepEnv = context.expandAll(step.env);
       } on UnsupportedExpression catch (error) {
-        notes.add('${step.name}: skipped ($error)');
-        gaps.add('${step.name}: skipped ($error)');
-        steps.add(
+        state.notes.add('${step.name}: skipped ($error)');
+        state.gaps.add('${step.name}: skipped ($error)');
+        state.steps.add(
           StepResult(
             name: step.name,
             seconds: 0,
@@ -623,9 +679,9 @@ class LocalCiRunner {
       final shell = step.shell;
       if (shell != null && shell != 'bash' && shell != 'sh') {
         final note = '${step.name}: shell `$shell` cannot run locally';
-        notes.add(note);
-        gaps.add(note);
-        steps.add(
+        state.notes.add(note);
+        state.gaps.add(note);
+        state.steps.add(
           StepResult(
             name: step.name,
             seconds: 0,
@@ -636,35 +692,44 @@ class LocalCiRunner {
         continue;
       }
 
-      final outputFile = File(p.join(runnerTemp.path, 'github_output'));
-      final envFile = File(p.join(runnerTemp.path, 'github_env'));
-      final pathFile = File(p.join(runnerTemp.path, 'github_path'));
+      final outputFile = File(p.join(workspace.temp.path, 'github_output'));
+      final envFile = File(p.join(workspace.temp.path, 'github_env'));
+      final pathFile = File(p.join(workspace.temp.path, 'github_path'));
       outputFile.writeAsStringSync('');
       envFile.writeAsStringSync('');
       pathFile.writeAsStringSync('');
 
       final cwd = workingDirectory == null
-          ? workspace.root
-          : p.normalize(p.join(workspace.root, workingDirectory));
+          ? (inheritedWorkingDirectory ?? workspace.root)
+          : p.normalize(p.join(
+              inheritedWorkingDirectory ?? workspace.root, workingDirectory));
+
       final result = await _runStep(
         name: step.name,
         script: script,
         cwd: cwd,
         shell: shell,
-        advisory: _resolveContinueOnError(step.continueOnError, context),
+        advisory: inheritedAdvisory ||
+            _resolveContinueOnError(step.continueOnError, context),
         timeout: stepTimeoutSeconds,
         env: <String, String>{
           ...declaredEnv,
-          ...jobEnv,
+          ...state.jobEnv,
           ...stepEnv,
+          // Composite action inputs reach the process as INPUT_<NAME>, the
+          // way a JavaScript or composite action reads them.
+          if (actionPath != null)
+            for (final entry in inputs.entries)
+              'INPUT_${entry.key.toUpperCase().replaceAll('-', '_')}':
+                  entry.value,
           'GITHUB_OUTPUT': outputFile.path,
           'GITHUB_ENV': envFile.path,
           'GITHUB_PATH': pathFile.path,
           // Steps that publish a directory keep it for the rest of the job, the
           // way GitHub applies the appended lines before the next step.
-          if (jobPath.isNotEmpty)
+          if (state.jobPath.isNotEmpty)
             'PATH': <String>[
-              ...jobPath,
+              ...state.jobPath,
               Platform.environment['PATH'] ?? '/usr/bin:/bin',
             ].join(':'),
           'RUNNER_TEMP': workspace.temp.path,
@@ -672,7 +737,7 @@ class LocalCiRunner {
           'CI': 'true',
         },
       );
-      steps.add(result);
+      state.steps.add(result);
 
       final stepOutput = _parseKeyValues(outputFile.readAsStringSync());
       _jobOutputs[planned.job.id] = <String, String>{
@@ -681,13 +746,13 @@ class LocalCiRunner {
       };
       final stepId = step.id;
       if (stepId != null) {
-        stepOutputs[stepId] = <String, String>{
-          ...?stepOutputs[stepId],
+        state.stepOutputs[stepId] = <String, String>{
+          ...?state.stepOutputs[stepId],
           ...stepOutput,
         };
       }
-      jobEnv = <String, String>{
-        ...jobEnv,
+      state.jobEnv = <String, String>{
+        ...state.jobEnv,
         ..._parseKeyValues(envFile.readAsStringSync()),
       };
       // `$GITHUB_PATH` is how a workflow makes a tool reachable — the shape
@@ -699,7 +764,7 @@ class LocalCiRunner {
       for (final line in pathFile.readAsStringSync().split('\n')) {
         final directory = line.trim();
         if (directory.isEmpty) continue;
-        jobPath.insert(0, directory);
+        state.jobPath.insert(0, directory);
       }
 
       if (!result.passed) {
@@ -707,25 +772,108 @@ class LocalCiRunner {
           '  ✗ ${step.name} (exit ${result.exitCode}, ${_duration(result.seconds)})',
         );
         if (result.advisory) {
-          notes.add('${step.name}: failed with continue-on-error');
+          state.notes.add('${step.name}: failed with continue-on-error');
           continue;
         }
-        break;
+        return false;
       }
       workspace.emit('  ✓ ${step.name} (${_duration(result.seconds)})');
     }
+    return true;
+  }
 
-    stopwatch.stop();
-    return JobResult(
-      workflowFile: planned.workflowFile,
-      jobId: planned.job.id,
-      matrix: planned.matrix,
-      steps: steps,
-      notes: notes,
-      gaps: gaps,
-      continueOnError: jobAdvisory,
-      seconds: stopwatch.elapsedMilliseconds / 1000,
+  /// Expands one `uses: ./.github/actions/...` step.
+  Future<bool> _runLocalAction(
+    CiStep step, {
+    required PlannedJob planned,
+    required JobWorkspace workspace,
+    required Map<String, String> declaredEnv,
+    required ExpressionContext callerContext,
+    required Map<String, String> inputs,
+    required int depth,
+    required List<String> actionStack,
+    required bool inheritedAdvisory,
+    String? callerWorkingDirectory,
+  }) async {
+    final uses = step.uses!;
+    final action = loadCompositeAction(workspace.root, uses);
+    if (action == null) {
+      final note =
+          '${step.name}: `$uses` is a local non-composite action, cannot run locally';
+      _state.notes.add(note);
+      _state.gaps.add(note);
+      return true;
+    }
+    if (depth >= maxActionDepth) {
+      throw CiConfigError(
+        'composite action nesting exceeds $maxActionDepth: '
+        '${<String>[...actionStack, action.directory].join(' -> ')}',
+      );
+    }
+    if (actionStack.contains(action.directory)) {
+      throw CiConfigError(
+        'composite action cycle: '
+        '${<String>[...actionStack, action.directory].join(' -> ')}',
+      );
+    }
+
+    final merged = <String, String>{};
+    for (final entry in action.inputs.entries) {
+      final supplied = step.withInputs[entry.key];
+      merged[entry.key] = supplied == null
+          ? entry.value
+          : _expandOrKeep(supplied, callerContext);
+    }
+    for (final entry in step.withInputs.entries) {
+      merged.putIfAbsent(
+          entry.key, () => _expandOrKeep(entry.value, callerContext));
+    }
+
+    final advisory = inheritedAdvisory ||
+        _resolveContinueOnError(step.continueOnError, callerContext);
+    final resolvedWorkingDirectory = step.workingDirectory == null
+        ? callerWorkingDirectory
+        : p.normalize(p.join(callerWorkingDirectory ?? workspace.root,
+            _expandOrKeep(step.workingDirectory!, callerContext)));
+
+    final ok = await _executeSteps(
+      action.steps,
+      planned: planned,
+      workspace: workspace,
+      declaredEnv: declaredEnv,
+      inheritedWorkingDirectory: resolvedWorkingDirectory,
+      inputs: merged,
+      actionPath: action.directory,
+      depth: depth + 1,
+      actionStack: <String>[...actionStack, action.directory],
+      inheritedAdvisory: advisory,
     );
+
+    if (action.outputs.isNotEmpty) {
+      final outputContext = _context(
+        planned,
+        workspace,
+        declaredEnv: declaredEnv,
+        inputs: merged,
+        actionPath: action.directory,
+      );
+      final resolved = <String, String>{
+        for (final entry in action.outputs.entries)
+          entry.key: _expandOrKeep(entry.value, outputContext),
+      };
+      if (step.id != null) {
+        _state.stepOutputs[step.id!] = <String, String>{
+          ...?_state.stepOutputs[step.id!],
+          ...resolved,
+        };
+      }
+      _jobOutputs[planned.job.id] = <String, String>{
+        ...?_jobOutputs[planned.job.id],
+        ...resolved,
+      };
+    }
+
+    return ok || advisory;
   }
 
   Future<StepResult> _runStep({

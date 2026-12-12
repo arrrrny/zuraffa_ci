@@ -12,6 +12,7 @@ class PlannedJob {
     required this.job,
     required this.matrix,
     this.workflowEnv = const <String, String>{},
+    this.inputs = const <String, String>{},
     this.offPlatform = false,
   });
 
@@ -23,6 +24,9 @@ class PlannedJob {
 
   /// Workflow-level `env:`, which every job inherits.
   final Map<String, String> workflowEnv;
+
+  /// `inputs.<name>` for this job, supplied by a reusable workflow caller.
+  final Map<String, String> inputs;
 
   /// True when `runs-on:` names an OS this host is not: the job is
   /// inconclusive here rather than faked as a pass or a fail.
@@ -160,6 +164,7 @@ class PlanBuilder {
             job: job,
             matrix: combination,
             workflowEnv: workflow.env,
+            inputs: job.inputs,
             offPlatform: targetOs != null && targetOs != _hostOs,
           ),
         );

@@ -161,6 +161,7 @@ class CiJob {
     this.continueOnError,
     this.env = const <String, String>{},
     this.timeoutMinutes,
+    this.inputs = const <String, String>{},
   });
 
   final String id;
@@ -197,6 +198,9 @@ class CiJob {
   /// Job-level `env:`, which a step's `${{ env.X }}` can read.
   final Map<String, String> env;
   final int? timeoutMinutes;
+
+  /// `inputs.<name>` values a reusable workflow caller supplied.
+  final Map<String, String> inputs;
 
   bool get isParameterised => matrix.isNotEmpty || matrixInclude.isNotEmpty;
 
@@ -311,4 +315,17 @@ class UnsupportedExpression implements Exception {
 
   @override
   String toString() => 'unsupported expression: \${{ $expression }}';
+}
+
+/// Raised when the workflow graph itself is invalid: a cycle, a nesting that
+/// exceeds the cap, or a local action or workflow that cannot be read.
+///
+/// It is a configuration error (exit 2), not a failed job: nothing was run.
+class CiConfigError implements Exception {
+  CiConfigError(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
