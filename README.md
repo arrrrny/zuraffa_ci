@@ -89,6 +89,42 @@ cancel or delete failed, `2` usage (including a plan printed without `--yes`),
 Each repo wraps it in `scripts/ci_queue_janitor.sh`, so the adapter is one line
 and the behaviour cannot drift per repository.
 
+## `zci coverage`
+
+The 100% line-coverage gate, for any Dart package. `dart test --coverage` only
+records the files a suite COMPILED, so a lib source no test imports is absent
+from the report — and a gate that sums what it finds passes vacuously on exactly
+the file nobody tested. A throwaway bootstrap importing every non-generated lib
+source closes that hole, in a temp directory rather than in the checkout: the
+tree is byte-identical afterwards, which a test asserts. Only the package's own
+`lib/` is measured; the lcov also carries every pub-cache dependency and the test
+files, and summing those measures nothing.
+
+```bash
+dart run zuraffa_ci:zci coverage                      # hold lib/ to 100%
+dart run zuraffa_ci:zci coverage --min 95             # a lower floor
+dart run zuraffa_ci:zci coverage --lcov coverage/lcov.info   # keep the report
+dart run zuraffa_ci:zci coverage --exempt-file 'src/**/*.g.dart'
+dart run zuraffa_ci:zci coverage --exempt-declaration '^\$'  # the default
+dart run zuraffa_ci:zci coverage --json               # machine-readable report
+```
+
+The one exemption the fleet needed is generator-input vocabulary: zorphy's
+`$`-prefixed archetypes are build-time input, their hand-written bodies never
+run, and covering them would widen the public surface (zuraffa_core#94). So the
+body of a top-level declaration whose name matches `--exempt-declaration`
+(default `^\$`) is left out — narrowly (comments and strings are masked first, so
+a `$` in documentation never matches), loudly (every exempted line is printed
+with its declaration), and fail-closed (an unreadable source or an unbounded
+range is an error, never a silent pass).
+
+Every uncovered line is named with its file, and exit codes separate the cases:
+`0` pass (or nothing to cover yet), `1` below `--min`, `2` usage, `3` the suite
+itself failed — coverage of a red suite cannot be trusted.
+
+Each repo wraps it in `scripts/check_coverage.sh`, so the adapter is one line and
+the behaviour cannot drift per repository.
+
 ## What it does not do
 
 - It treats `actions/cache` and `Swatinem/rust-cache` as no-ops, and emulates
