@@ -44,6 +44,15 @@ void main() {
     );
   });
 
+  test('runner.os names the host OS, not a hardcoded Linux', () {
+    final expected = switch (Platform.operatingSystem) {
+      'macos' => 'macOS',
+      'windows' => 'Windows',
+      _ => 'Linux',
+    };
+    expect(context.expand(r'os=${{ runner.os }}'), 'os=$expected');
+  });
+
   test('resolves the event being simulated', () {
     expect(context.expand(r'event=${{ github.event_name }}'),
         'event=pull_request');

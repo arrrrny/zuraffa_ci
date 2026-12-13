@@ -22,6 +22,7 @@ class StepResult {
     this.output = const <String>[],
     this.skippedReason,
     this.timedOut = false,
+    this.advisory = false,
   });
 
   final String name;
@@ -29,6 +30,10 @@ class StepResult {
   final int? exitCode;
   final List<String> output;
   final String? skippedReason;
+
+  /// True when the step failed under `continue-on-error: true`: the failure is
+  /// recorded honestly but does not fail the job.
+  final bool advisory;
 
   /// True when the step was killed for exceeding the run's step timeout. The
   /// exit code is then non-zero, so the job fails — a timeout is not a pass.
@@ -48,6 +53,8 @@ class JobResult {
     required this.notes,
     required this.seconds,
     this.gaps = const <String>[],
+    this.offPlatform = false,
+    this.continueOnError = false,
   });
 
   final String workflowFile;
@@ -56,13 +63,25 @@ class JobResult {
   final List<StepResult> steps;
   final List<String> notes;
 
+  /// True when the job targets an OS this host is not: it was skipped without
+  /// a pass or a fail verdict.
+  final bool offPlatform;
+
+  /// The job's `continue-on-error: true`: its failure is advisory.
+  final bool continueOnError;
+
   /// The subset of [notes] that means "this run could not reproduce something".
   /// An informational note (a sweep's report staged, an artifact restored) is
   /// not a gap and must not colour the verdict.
   final List<String> gaps;
   final double seconds;
 
-  bool get failed => steps.any((step) => step.ran && !step.passed);
+  bool get failed =>
+      steps.any((step) => step.ran && !step.passed && !step.advisory);
+
+  /// True when the job's failure must stop the workflow. A job marked
+  /// `continue-on-error` fails without blocking.
+  bool get blocking => failed && !continueOnError;
 
   /// True when the job finished but a step could not be reproduced locally.
   bool get partial => !failed && gaps.isNotEmpty;
@@ -81,6 +100,7 @@ class JobResult {
   bool get executed => steps.any((step) => step.ran);
 
   String get status {
+    if (offPlatform) return 'INCONCLUSIVE-OFF-PLATFORM';
     if (failed) return 'FAIL';
     if (partial) return 'PARTIAL';
     if (!executed) return 'SKIPPED';
@@ -108,7 +128,24 @@ class LocalCiRunner {
     this.parallelism = 1,
     this.stepTimeoutSeconds,
     this.onEvent,
+    this.hasExecutable = defaultHasExecutable,
   });
+
+  /// Whether [command] is installed on this host. Injectable so a test can
+  /// pin a toolchain probe without depending on the machine's SDKs.
+  final bool Function(String command) hasExecutable;
+
+  /// The default probe: an executable is present when the PATH search finds
+  /// it. Windows has no `which`; its equivalent is `where`.
+  static bool defaultHasExecutable(String command) {
+    try {
+      final probe = Platform.isWindows ? 'where' : 'which';
+      final result = Process.runSync(probe, <String>[command]);
+      return result.exitCode == 0;
+    } on ProcessException {
+      return false;
+    }
+  }
 
   final String repoRoot;
   final Directory runnerTemp;
@@ -170,12 +207,9 @@ class LocalCiRunner {
         final wave = <PlannedJob>[];
         for (final planned in pending) {
           if (wave.length >= parallelism) break;
-          final needsFailed = planned.job.needs.any(
-            (need) =>
-                results.any((r) => r.jobId == need && r.failed) ||
-                _skipped.contains(need),
-          );
-          if (needsFailed) {
+          final needsFailed =
+              planned.job.needs.any((need) => _needsUnsatisfied(need, results));
+          if (needsFailed && !_runsDespiteFailedNeeds(planned)) {
             _emit('  ${planned.label}: SKIP (a `needs` job failed)');
             _skipped.add(planned.job.id);
             settled.add(planned.job.id);
@@ -196,13 +230,21 @@ class LocalCiRunner {
         if (wave.isEmpty) break;
 
         final waveResults = await Future.wait(
-          wave.map((planned) => _runInWorkspace(planned, worktrees, isolate)),
+          wave.map(
+            (planned) => _runInWorkspace(
+              planned,
+              worktrees,
+              isolate,
+              needsFailed: planned.job.needs
+                  .any((need) => _needsUnsatisfied(need, results)),
+            ),
+          ),
         );
         for (final result in waveResults) {
           results.add(result);
           settled.add(result.jobId);
         }
-        if (waveResults.any((r) => r.failed) && !keepGoing) break;
+        if (waveResults.any((r) => r.blocking) && !keepGoing) break;
       }
     } finally {
       worktrees.dispose(keep: keepWorktrees);
@@ -213,6 +255,39 @@ class LocalCiRunner {
   /// Jobs skipped because a `needs` job failed, so their dependents skip too.
   final Set<String> _skipped = <String>{};
 
+  /// True when [need] did not finish in a state that lets a dependent run by
+  /// default: a blocking failure, a job skipped by its own `if:`, or a job
+  /// skipped because one of its own needs failed. GitHub skips every job that
+  /// needs a skipped job unless the dependent has a conditional.
+  bool _needsUnsatisfied(String need, List<JobResult> results) =>
+      _skipped.contains(need) ||
+      results.any(
+        (result) =>
+            result.jobId == need &&
+            (result.blocking || result.status == 'SKIPPED'),
+      );
+
+  /// True when a job whose `needs` failed still runs because its own `if:`
+  /// asks for it (`if: always()` / `if: failure()`).
+  bool _runsDespiteFailedNeeds(PlannedJob planned) {
+    final condition = planned.job.ifCondition;
+    if (condition == null) return false;
+    final context = ExpressionContext(
+      repoRoot: repoRoot,
+      runnerTemp: runnerTemp,
+      matrix: planned.matrix,
+      env: <String, String>{...planned.workflowEnv, ...planned.job.env},
+      needsOutputs: _jobOutputs,
+    );
+    return evaluateCondition(
+          condition,
+          context,
+          success: false,
+          failure: true,
+        ) ==
+        true;
+  }
+
   /// Whether the per-job worktrees survive the run.
   bool keepWorktrees = false;
 
@@ -222,8 +297,22 @@ class LocalCiRunner {
   Future<JobResult> _runInWorkspace(
     PlannedJob planned,
     JobWorktrees worktrees,
-    bool isolate,
-  ) async {
+    bool isolate, {
+    bool needsFailed = false,
+  }) async {
+    if (planned.offPlatform) {
+      return JobResult(
+        workflowFile: planned.workflowFile,
+        jobId: planned.job.id,
+        matrix: planned.matrix,
+        steps: <StepResult>[],
+        notes: <String>[
+          'runs-on ${planned.job.runsOn.join(', ')} targets another OS',
+        ],
+        offPlatform: true,
+        seconds: 0,
+      );
+    }
     final key = JobWorktrees.slug(planned.label);
     final temp = Directory(p.join(runnerTemp.path, 'jobs', key))
       ..createSync(recursive: true);
@@ -254,11 +343,16 @@ class LocalCiRunner {
         worktree: worktree,
         emit: (line) => _emit('$prefix$line'),
       ),
+      needsFailed: needsFailed,
     );
   }
 
   /// Runs one job's steps in [workspace].
-  Future<JobResult> runJob(PlannedJob planned, JobWorkspace workspace) async {
+  Future<JobResult> runJob(
+    PlannedJob planned,
+    JobWorkspace workspace, {
+    bool needsFailed = false,
+  }) async {
     final stopwatch = Stopwatch()..start();
     final steps = <StepResult>[];
     final notes = <String>[];
@@ -298,6 +392,49 @@ class LocalCiRunner {
     workspace.emit('');
     workspace.emit('▶ ${planned.workflowFile} :: ${planned.label}');
 
+    final jobContext = ExpressionContext(
+      repoRoot: workspace.root,
+      runnerTemp: workspace.temp,
+      baseBranch: baseBranch,
+      headBranch: headBranch,
+      commit: commit,
+      eventName: eventName,
+      eventBefore: eventBefore,
+      workflowFile: planned.workflowFile,
+      matrix: planned.matrix,
+      env: declaredEnv,
+      needsOutputs: _jobOutputs,
+    );
+    final jobAdvisory =
+        _resolveContinueOnError(planned.job.continueOnError, jobContext);
+
+    if (planned.job.ifCondition != null) {
+      final run = evaluateCondition(
+        planned.job.ifCondition!,
+        jobContext,
+        success: !needsFailed,
+        failure: needsFailed,
+      );
+      if (run == false) {
+        workspace.emit('  skipped: if ${planned.job.ifCondition!.trim()}');
+        stopwatch.stop();
+        return JobResult(
+          workflowFile: planned.workflowFile,
+          jobId: planned.job.id,
+          matrix: planned.matrix,
+          steps: const <StepResult>[],
+          notes: <String>['if: ${planned.job.ifCondition!.trim()} is false'],
+          continueOnError: jobAdvisory,
+          seconds: stopwatch.elapsedMilliseconds / 1000,
+        );
+      }
+      if (run == null) {
+        final note = 'if: not evaluated (${planned.job.ifCondition!.trim()})';
+        notes.add(note);
+        gaps.add(note);
+      }
+    }
+
     for (final step in planned.job.steps) {
       final context = ExpressionContext(
         repoRoot: workspace.root,
@@ -331,8 +468,25 @@ class LocalCiRunner {
       }
 
       if (step.isToolchainAction) {
-        // The local toolchain already provides what these actions install, so
-        // satisfying them is the expected case, not a gap in the run.
+        final command = step.toolchainCommand;
+        if (command == null) continue;
+        if (!hasExecutable(command)) {
+          final note =
+              '${step.name}: required toolchain `$command` is not installed on this host';
+          notes.add(note);
+          workspace.emit('  ✗ $note');
+          steps.add(
+            StepResult(name: step.name, seconds: 0, exitCode: 127),
+          );
+          break;
+        }
+        // The tool is present, so the action is satisfied cleanly.
+        continue;
+      }
+      if (step.isCacheAction) {
+        // A local run has no cache to restore; this is a documented no-op,
+        // not a gap that would colour the job PARTIAL.
+        notes.add('${step.name}: `${step.uses}` is a no-op locally');
         continue;
       }
       if (step.isUploadArtifact) {
@@ -393,6 +547,22 @@ class LocalCiRunner {
         continue;
       }
 
+      final shell = step.shell;
+      if (shell != null && shell != 'bash' && shell != 'sh') {
+        final note = '${step.name}: shell `$shell` cannot run locally';
+        notes.add(note);
+        gaps.add(note);
+        steps.add(
+          StepResult(
+            name: step.name,
+            seconds: 0,
+            exitCode: null,
+            skippedReason: note,
+          ),
+        );
+        continue;
+      }
+
       final outputFile = File(p.join(runnerTemp.path, 'github_output'));
       final envFile = File(p.join(runnerTemp.path, 'github_env'));
       final pathFile = File(p.join(runnerTemp.path, 'github_path'));
@@ -407,6 +577,8 @@ class LocalCiRunner {
         name: step.name,
         script: script,
         cwd: cwd,
+        shell: shell,
+        advisory: _resolveContinueOnError(step.continueOnError, context),
         timeout: stepTimeoutSeconds,
         env: <String, String>{
           ...declaredEnv,
@@ -461,6 +633,10 @@ class LocalCiRunner {
         workspace.emit(
           '  ✗ ${step.name} (exit ${result.exitCode}, ${_duration(result.seconds)})',
         );
+        if (result.advisory) {
+          notes.add('${step.name}: failed with continue-on-error');
+          continue;
+        }
         break;
       }
       workspace.emit('  ✓ ${step.name} (${_duration(result.seconds)})');
@@ -474,6 +650,7 @@ class LocalCiRunner {
       steps: steps,
       notes: notes,
       gaps: gaps,
+      continueOnError: jobAdvisory,
       seconds: stopwatch.elapsedMilliseconds / 1000,
     );
   }
@@ -483,21 +660,33 @@ class LocalCiRunner {
     required String script,
     required String cwd,
     required Map<String, String> env,
+    String? shell,
+    bool advisory = false,
     int? timeout,
   }) async {
+    final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
     final scriptFile = File(
       p.join(
         runnerTemp.path,
         'step_${DateTime.now().microsecondsSinceEpoch}.sh',
       ),
     );
-    scriptFile.writeAsStringSync('set -eo pipefail\n$script\n');
+    // GitHub's `sh` shell is `sh -e {0}`: POSIX sh does not define `pipefail`,
+    // and a pipeline's status is its last command's there. Bash keeps
+    // `-eo pipefail`, matching GitHub's bash shell.
+    scriptFile.writeAsStringSync(
+      shellExecutable == 'sh'
+          ? 'set -e\n$script\n'
+          : 'set -eo pipefail\n$script\n',
+    );
 
     final stopwatch = Stopwatch()..start();
     final lines = <String>[];
     final process = await Process.start(
-      'bash',
-      <String>['--noprofile', '--norc', scriptFile.path],
+      shellExecutable,
+      shellExecutable == 'bash'
+          ? <String>['--noprofile', '--norc', scriptFile.path]
+          : <String>[scriptFile.path],
       workingDirectory: cwd,
       environment: env,
       includeParentEnvironment: true,
@@ -551,6 +740,7 @@ class LocalCiRunner {
       exitCode: exitCode,
       output: lines,
       timedOut: timedOut,
+      advisory: advisory && exitCode != 0,
     );
   }
 
@@ -574,12 +764,21 @@ class LocalCiRunner {
     }
   }
 
-  /// Evaluates a step's `if:` for the subset these workflows use: `&&`-joined
-  /// comparisons of one expression against a quoted literal (`==` / `!=`), with
-  /// `always()` / `success()` treated as true. Returns null when the condition
-  /// is outside that subset, so the caller runs the step and records a gap
+  /// Evaluates an `if:` expression: `always()`, `success()`, `failure()`,
+  /// `cancelled()`, `contains()`, `startsWith()`, `endsWith()`, `&&`, `||`,
+  /// `!`, `==`, `!=` and parentheses, with the same context expansion the
+  /// steps use.
+  ///
+  /// Returns null when the condition is outside that subset or reads a context
+  /// this run cannot supply, so the caller runs the step and records a gap
   /// rather than guessing a verdict.
-  static bool? evaluateCondition(String raw, ExpressionContext context) {
+  static bool? evaluateCondition(
+    String raw,
+    ExpressionContext context, {
+    bool success = true,
+    bool failure = false,
+    bool cancelled = false,
+  }) {
     var expression = raw.trim();
     final wrapped = RegExp(
       r'^\$\{\{(.*)\}\}$',
@@ -587,27 +786,33 @@ class LocalCiRunner {
     ).firstMatch(expression);
     if (wrapped != null) expression = wrapped.group(1)!.trim();
 
-    var result = true;
-    for (final term in expression.split('&&')) {
-      final trimmed = term.trim();
-      if (trimmed.isEmpty) continue;
-      if (trimmed == 'always()' || trimmed == 'success()') continue;
-      final comparison =
-          RegExp(r"^(.*?)\s*(==|!=)\s*'(.*)'$").firstMatch(trimmed);
-      if (comparison == null) return null;
-      final left = comparison.group(1)!.trim();
-      final operator = comparison.group(2)!;
-      final right = comparison.group(3)!;
-      String value;
-      try {
-        value = context.expand('\${{ $left }}');
-      } on UnsupportedExpression {
-        return null;
-      }
-      final equal = value == context.expand(right);
-      result = result && (operator == '==' ? equal : !equal);
+    try {
+      final parser = _ConditionParser(
+        _tokenizeCondition(expression),
+        context,
+        success: success,
+        failure: failure,
+        cancelled: cancelled,
+      );
+      final value = parser.parseOr();
+      if (!parser.atEnd) return null;
+      return _truthy(value);
+    } on _UnknownCondition {
+      return null;
+    } on FormatException {
+      return null;
     }
-    return result;
+  }
+
+  /// Resolves a `continue-on-error:` value against [context]: the YAML boolean,
+  /// a quoted `'true'`, or an expression expanded per matrix combination. An
+  /// unparseable or unknown value is not advisory, so a failure still blocks.
+  static bool _resolveContinueOnError(
+    String? raw,
+    ExpressionContext context,
+  ) {
+    if (raw == null) return false;
+    return evaluateCondition(raw, context) ?? false;
   }
 
   /// Reads the `KEY=VALUE` lines GitHub writes to `$GITHUB_OUTPUT` /
@@ -708,5 +913,245 @@ class LocalCiRunner {
     final minutes = seconds ~/ 60;
     final remainder = seconds - minutes * 60;
     return '${minutes}m${remainder.toStringAsFixed(0)}s';
+  }
+}
+
+bool _truthy(Object? value) {
+  if (value is bool) return value;
+  if (value == null) return false;
+  return value.toString().isNotEmpty;
+}
+
+/// A token of an `if:` expression.
+class _ConditionToken {
+  const _ConditionToken.identifier(this.value)
+      : isString = false,
+        isOperator = false;
+  const _ConditionToken.string(this.value)
+      : isString = true,
+        isOperator = false;
+  const _ConditionToken.operator(this.value)
+      : isString = false,
+        isOperator = true;
+
+  final String value;
+  final bool isString;
+  final bool isOperator;
+}
+
+/// Raised when an `if:` reads a context this run cannot supply, or calls a
+/// function outside the supported set. The caller reports "unknown" instead
+/// of a guessed verdict.
+class _UnknownCondition implements Exception {
+  const _UnknownCondition();
+}
+
+/// Splits an `if:` expression into identifiers, quoted strings, operators and
+/// parentheses.
+List<_ConditionToken> _tokenizeCondition(String input) {
+  final tokens = <_ConditionToken>[];
+  var index = 0;
+  while (index < input.length) {
+    final char = input[index];
+    if (char.trim().isEmpty) {
+      index += 1;
+      continue;
+    }
+    if (char == "'" || char == '"') {
+      final quote = char;
+      final buffer = StringBuffer();
+      index += 1;
+      while (index < input.length && input[index] != quote) {
+        if (input[index] == r'\' && index + 1 < input.length) {
+          index += 1;
+        }
+        buffer.write(input[index]);
+        index += 1;
+      }
+      if (index >= input.length) {
+        throw const FormatException('unterminated string');
+      }
+      index += 1;
+      tokens.add(_ConditionToken.string(buffer.toString()));
+      continue;
+    }
+    final pair =
+        index + 1 < input.length ? input.substring(index, index + 2) : null;
+    if (pair == '&&' || pair == '||' || pair == '==' || pair == '!=') {
+      tokens.add(_ConditionToken.operator(pair!));
+      index += 2;
+      continue;
+    }
+    if (char == '!' || char == '(' || char == ')' || char == ',') {
+      tokens.add(_ConditionToken.operator(char));
+      index += 1;
+      continue;
+    }
+    final start = index;
+    while (index < input.length && !' \t\r\n(),!&|='.contains(input[index])) {
+      index += 1;
+    }
+    if (index == start) {
+      index += 1;
+      continue;
+    }
+    tokens.add(_ConditionToken.identifier(input.substring(start, index)));
+  }
+  return tokens;
+}
+
+/// A recursive-descent parser for the `if:` subset, with GitHub's truthiness.
+class _ConditionParser {
+  _ConditionParser(
+    this.tokens,
+    this.context, {
+    required this.success,
+    required this.failure,
+    required this.cancelled,
+  });
+
+  final List<_ConditionToken> tokens;
+  final ExpressionContext context;
+  final bool success;
+  final bool failure;
+  final bool cancelled;
+
+  var _index = 0;
+
+  bool get atEnd => _index >= tokens.length;
+
+  _ConditionToken? get _peek => _index < tokens.length ? tokens[_index] : null;
+
+  _ConditionToken _next() {
+    if (_index >= tokens.length) {
+      throw const FormatException('unexpected end of condition');
+    }
+    return tokens[_index++];
+  }
+
+  bool _matchOperator(String operator) {
+    final token = _peek;
+    if (token != null && token.isOperator && token.value == operator) {
+      _index += 1;
+      return true;
+    }
+    return false;
+  }
+
+  Object? parseOr() {
+    var value = parseAnd();
+    while (_matchOperator('||')) {
+      final right = parseAnd();
+      value = _truthy(value) || _truthy(right);
+    }
+    return value;
+  }
+
+  Object? parseAnd() {
+    var value = parseNot();
+    while (_matchOperator('&&')) {
+      final right = parseNot();
+      value = _truthy(value) && _truthy(right);
+    }
+    return value;
+  }
+
+  Object? parseNot() {
+    if (_matchOperator('!')) return !_truthy(parseNot());
+    return parsePrimary();
+  }
+
+  Object? parsePrimary() {
+    if (_matchOperator('(')) {
+      final value = parseOr();
+      if (!_matchOperator(')')) {
+        throw const FormatException('missing )');
+      }
+      return value;
+    }
+    final left = parseValue();
+    final operator = _peek;
+    if (operator != null &&
+        operator.isOperator &&
+        (operator.value == '==' || operator.value == '!=')) {
+      _index += 1;
+      final right = parseValue();
+      final equal = _looseEquals(left, right);
+      return operator.value == '==' ? equal : !equal;
+    }
+    return left;
+  }
+
+  Object? parseValue() {
+    final token = _next();
+    if (token.isString) return token.value;
+    if (token.isOperator) {
+      throw const FormatException('unexpected operator');
+    }
+    final identifier = token.value;
+    if (identifier == 'true') return true;
+    if (identifier == 'false') return false;
+    if (identifier == 'null') return null;
+    if (_peek != null && _peek!.isOperator && _peek!.value == '(') {
+      _index += 1;
+      final arguments = <Object?>[];
+      if (!(_peek != null && _peek!.isOperator && _peek!.value == ')')) {
+        arguments.add(parseOr());
+        while (_matchOperator(',')) {
+          arguments.add(parseOr());
+        }
+      }
+      if (!_matchOperator(')')) {
+        throw const FormatException('missing )');
+      }
+      return _call(identifier, arguments);
+    }
+    try {
+      return context.expand('\${{ $identifier }}');
+    } on UnsupportedExpression {
+      throw const _UnknownCondition();
+    }
+  }
+
+  Object? _call(String name, List<Object?> arguments) {
+    String text(Object? value) => value?.toString() ?? '';
+    switch (name) {
+      case 'always':
+        return true;
+      case 'success':
+        return success;
+      case 'failure':
+        return failure;
+      case 'cancelled':
+        return cancelled;
+      case 'contains':
+        if (arguments.length < 2) {
+          throw const FormatException('contains needs two arguments');
+        }
+        return text(arguments[0]).contains(text(arguments[1]));
+      case 'startsWith':
+        if (arguments.length < 2) {
+          throw const FormatException('startsWith needs two arguments');
+        }
+        return text(arguments[0]).startsWith(text(arguments[1]));
+      case 'endsWith':
+        if (arguments.length < 2) {
+          throw const FormatException('endsWith needs two arguments');
+        }
+        return text(arguments[0]).endsWith(text(arguments[1]));
+    }
+    throw const _UnknownCondition();
+  }
+
+  /// GitHub compares loosely: a boolean against its `'true'`/`'false'`
+  /// spelling, null against the empty string, and strings case-insensitively
+  /// (`'ABC' == 'abc'` is true there).
+  static bool _looseEquals(Object? left, Object? right) {
+    String text(Object? value) {
+      if (value is bool) return value ? 'true' : 'false';
+      return value?.toString() ?? '';
+    }
+
+    return text(left).toLowerCase() == text(right).toLowerCase();
   }
 }

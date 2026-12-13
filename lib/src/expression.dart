@@ -91,7 +91,7 @@ class ExpressionContext {
       case 'runner.temp':
         return runnerTemp.path;
       case 'runner.os':
-        return 'Linux';
+        return runnerOsName(Platform.operatingSystem);
       case 'strategy.job-index':
         return '0';
       case 'strategy.job-total':

@@ -58,10 +58,15 @@ String renderJson({
   required List<WorkflowPlan> plans,
 }) {
   final total = results.fold<double>(0, (sum, result) => sum + result.seconds);
+  // Mirrors the CLI exit code: `blocking` is what makes the run red (a
+  // continue-on-error failure does not), and an all-off-platform run is
+  // inconclusive (exit 3), never a pass.
+  final allOffPlatform =
+      results.isNotEmpty && results.every((result) => result.offPlatform);
   final payload = <String, Object?>{
     'repo': repoRoot,
     'totalSeconds': total,
-    'passed': results.every((result) => !result.failed),
+    'passed': !allOffPlatform && results.every((result) => !result.blocking),
     'jobs': results
         .map(
           (result) => <String, Object?>{
