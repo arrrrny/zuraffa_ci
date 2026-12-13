@@ -12,16 +12,29 @@
   mutant mass so the shard partition can balance the slices.
 -->
 <mutations version="1.2">
+  
   <files>
+    <file>lib/src/actions.dart</file>
     <file>lib/src/artifacts.dart</file>
     <file>lib/src/cli.dart</file>
+    <file>lib/src/coverage/command.dart</file>
+    <file>lib/src/coverage/exemptions.dart</file>
+    <file>lib/src/coverage/lcov.dart</file>
     <file>lib/src/expression.dart</file>
+    <file>lib/src/janitor/command.dart</file>
+    <file>lib/src/janitor/executor.dart</file>
+    <file>lib/src/janitor/github.dart</file>
+    <file>lib/src/janitor/planner.dart</file>
+    <file>lib/src/janitor/report.dart</file>
+    <file>lib/src/janitor/runs.dart</file>
     <file>lib/src/manifest_check.dart</file>
     <file>lib/src/model.dart</file>
     <file>lib/src/plan.dart</file>
     <file>lib/src/publish_check.dart</file>
     <file>lib/src/report.dart</file>
     <file>lib/src/runner.dart</file>
+    <file>lib/src/script_guard.dart</file>
+    <file>lib/src/secrets.dart</file>
     <file>lib/src/tuning.dart</file>
     <file>lib/src/workflow_loader.dart</file>
     <file>lib/src/workspace.dart</file>
@@ -46,5 +59,10 @@
          covered where it runs. -->
     <regex pattern="Process\.runSync\('sysctl', &lt;String&gt;\['-n', 'hw\.memsize'\]\)" />
     <regex pattern="if \(result\.exitCode != 0\) return null;" />
+    <!-- `mask` returns its input early when there is no needle or no input;
+         the loop below is a no-op in exactly those cases (replaceAll over an
+         empty needle set, or over the empty string), so the `&&` variant
+         changes no observable output (test/secrets_test.dart pins both). -->
+    <regex pattern="if \(_needles\.isEmpty \|\| input\.isEmpty\) return input;" />
   </exclude>
 </mutations>

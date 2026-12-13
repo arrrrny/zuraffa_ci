@@ -108,5 +108,27 @@ void main() {
 
       expect(masker.mask('first second'), '*** ***');
     });
+
+    test('a needle exactly at the 4-char floor is kept', () {
+      // `abcd` is its own raw shape at exactly four characters: a `>` floor
+      // would drop it and leak the value.
+      final masker = SecretMasker(<String>['abcd']);
+
+      expect(masker.mask('x abcd y'), 'x *** y');
+    });
+  });
+
+  group('resolveSecrets prefix', () {
+    test('a key that does not carry a name is ignored', () {
+      // The bare prefix is not a name, and a longer unrelated key is not one
+      // either: `startsWith` and `length` must both hold.
+      expect(
+        resolveSecrets(<String, String>{
+          'LOCAL_CI_SECRET_': 'bare-prefix',
+          'OTHER_LONG_KEY': 'not-a-secret',
+        }),
+        isEmpty,
+      );
+    });
   });
 }

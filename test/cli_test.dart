@@ -160,7 +160,10 @@ void main() {
     });
 
     test('an unknown subcommand still reaches the flat parser', () async {
-      expect(await runLocalCi(<String>['zci']), 2);
+      // `zci` is not a subcommand, so it falls through to the flat parser as a
+      // positional; an unknown FLAG there is what proves it, and it is a usage
+      // error regardless of the workflows this repository itself carries.
+      expect(await runLocalCi(<String>['zci', '--not-a-flag']), 2);
     });
 
     test('janitor --help exits 0 and names both token sources', () async {
