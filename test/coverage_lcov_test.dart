@@ -100,11 +100,15 @@ end_of_record
 
     test('a negative DA entry is a malformed report', () {
       // Coverage counts cannot be negative: a report saying so is corrupt, and
-      // a corrupt report must not be summed into a percentage.
-      expect(
-        () => LcovReport.parse('SF:/a.dart\nDA:-1,1\nend_of_record\n'),
-        throwsA(isA<LcovFormatException>()),
-      );
+      // a corrupt report must not be summed into a percentage. Both halves of
+      // the check are pinned: a negative line number AND negative hits.
+      for (final da in ['DA:-1,1', 'DA:1,-1']) {
+        expect(
+          () => LcovReport.parse('SF:/a.dart\n$da\nend_of_record\n'),
+          throwsA(isA<LcovFormatException>()),
+          reason: da,
+        );
+      }
     });
 
     test('an SF: opened twice before end_of_record is a malformed report', () {

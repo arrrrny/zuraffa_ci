@@ -50,13 +50,17 @@ arithmetic, not a measurement (see `zuraffa`'s note).
 
 The committed floor was measured on macOS (**2,845 / 3,152 = 90.26 %**), but
 this repository's CI enforces it on `ubuntu-latest`, where the PR's own run
-measured **2,843 / 3,152 = 90.20 %** and failed. The two-line spread is the
-platform fork in `lib/src/tuning.dart` (`sysctl` on macOS, `/proc/meminfo` on
-Linux), and the runner also resolved a different stable SDK. The ratchet
-forbids lowering the floor,
-so the fix was tests, not a smaller number: the Linux run now measures
-**2,863 / 3,160 = 90.60 %** through the gate, above the committed 90.26. The
-floor stays at 90.26 and may move up to the Linux figure in a later PR.
+measured **2,843 / 3,152 = 90.20 %** and failed. The two-line spread is
+consistent with the platform fork in `lib/src/tuning.dart` (`sysctl` on macOS,
+`/proc/meminfo` on Linux), and the runner also resolved a different stable SDK.
+The ratchet forbids lowering the floor,
+so the fix was tests, not a smaller number: measured on `linux_x64` with Dart
+3.14.0 (not on `ubuntu-latest` with the runner's stable SDK), the run now
+measures **2,863 / 3,160 = 90.60 %** through the gate, above the committed
+90.26. The denominator moved 3,152 → 3,160 with no `lib/` change in this PR,
+which the added tests alone do not explain on an unchanged SDK. The floor
+stays at 90.26 until an `ubuntu-latest` run confirms the Linux figure, and may
+move up to it in a later PR.
 
 ### `zorphy`'s note
 

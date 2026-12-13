@@ -37,7 +37,11 @@ void main() {
     test('no cores supplied reads this machine', () {
       // The defaults are the whole point of the function: every other test
       // supplies both ceilings, so this pins the fallback to the platform.
-      expect(optimalParallelism(), greaterThanOrEqualTo(1));
+      // The lower bound alone cannot fail (the function clamps to >= 1); the
+      // upper bound is what detects an ignored cores default.
+      final parallelism = optimalParallelism();
+      expect(parallelism, greaterThanOrEqualTo(1));
+      expect(parallelism, lessThanOrEqualTo(Platform.numberOfProcessors));
     });
 
     test('unreadable memory falls back to the core count', () {
