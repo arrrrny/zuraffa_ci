@@ -141,6 +141,17 @@ Future<int> runLocalCi(List<String> arguments) async {
     final event = args['event'] as String;
     final allWorkflows = loader.loadAll();
     var workflows = loader.loadForEvent(event);
+    if (workflows.isEmpty && event == 'pull_request') {
+      // A private repo's CI is parked on `workflow_dispatch` while Actions is
+      // billing-blocked, so an empty `pull_request` set means "run the parked
+      // workflows", not "there is nothing to gate".
+      final parked = loader.loadForEvent('workflow_dispatch');
+      if (parked.isNotEmpty) {
+        stderr.writeln(
+            'local_ci: no pull_request workflow found; falling back to workflow_dispatch (private repo CI is parked)');
+        workflows = parked;
+      }
+    }
     final inactive = allWorkflows
         .where((workflow) => !workflow.triggers.contains(event))
         .toList();
@@ -154,7 +165,7 @@ Future<int> runLocalCi(List<String> arguments) async {
 
     if (workflows.isEmpty) {
       stderr.writeln(
-          'local_ci: no pull_request workflow found under ${p.join(runRoot, '.github/workflows')}');
+          'local_ci: no $event workflow found under ${p.join(runRoot, '.github/workflows')}');
       return 2;
     }
 
@@ -253,7 +264,7 @@ Future<int> runLocalCi(List<String> arguments) async {
     for (final plan in plans) {
       final planResults = await runner.runPlan(plan);
       results.addAll(planResults);
-      if (planResults.any((result) => result.failed)) failedJobs += 1;
+      if (planResults.any((result) => result.blocking)) failedJobs += 1;
     }
 
     if (args['json'] as bool) {
@@ -262,7 +273,11 @@ Future<int> runLocalCi(List<String> arguments) async {
     } else {
       stdout.write(renderResults(results));
     }
-    return failedJobs == 0 ? 0 : 1;
+    if (failedJobs > 0) return 1;
+    if (results.isNotEmpty && results.every((result) => result.offPlatform)) {
+      return 3;
+    }
+    return 0;
   } finally {
     if (mergeWorktree != null && !(args['keep-worktree'] as bool)) {
       _git(repoRoot,

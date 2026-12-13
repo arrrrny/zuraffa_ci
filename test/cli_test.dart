@@ -156,4 +156,63 @@ void main() {
       expect(await runLocalCi(<String>['zci']), 2);
     });
   });
+
+  test('pubspec exposes both executables and stays analyzer-free', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+
+    expect(pubspec, contains('zci: local_ci'));
+    expect(pubspec, contains('local_ci: local_ci'));
+    expect(pubspec, isNot(contains('package:analyzer')));
+    expect(pubspec, isNot(contains('analyzer:')));
+  });
+
+  test('a pull_request run falls back to workflow_dispatch when CI is parked',
+      () async {
+    final repo = Directory.systemTemp.createTempSync('zuraffa_ci_cli_parked_');
+    addTearDown(() => repo.deleteSync(recursive: true));
+    Process.runSync('git', <String>['-C', repo.path, 'init']);
+    final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+      ..createSync(recursive: true);
+    File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
+name: parked
+on:
+  workflow_dispatch:
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo parked
+''');
+
+    expect(
+      await runLocalCi(<String>['--repo', repo.path, '--dry-run']),
+      0,
+      reason: 'a parked private repo must not exit 2 with an empty event set',
+    );
+  });
+
+  test('all matching jobs off-platform exits 3', () async {
+    if (Platform.isWindows) return;
+    final repo = Directory.systemTemp.createTempSync('zuraffa_ci_cli_off_');
+    addTearDown(() => repo.deleteSync(recursive: true));
+    Process.runSync('git', <String>['-C', repo.path, 'init']);
+    final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+      ..createSync(recursive: true);
+    File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
+name: off platform
+on:
+  pull_request:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - run: echo windows only
+''');
+
+    expect(
+      await runLocalCi(<String>['--repo', repo.path, '--quiet']),
+      3,
+      reason: 'every matching job targets another OS',
+    );
+  });
 }

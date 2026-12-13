@@ -175,7 +175,7 @@ void main() {
 
     expect(result.status, 'PARTIAL');
     expect(result.failed, isFalse);
-    expect(result.notes.join('\n'), contains('cannot run locally'));
+    expect(result.notes.join('\n'), contains('is a no-op locally'));
     expect(
         result.notes.join('\n'), contains('github.event.pull_request.number'));
     expect(
@@ -294,6 +294,289 @@ void main() {
             r"steps.absent.outputs.run == 'true'", context),
         isNull,
       );
+    });
+
+    test('a truncated or empty condition is unknown, not a crash', () {
+      expect(LocalCiRunner.evaluateCondition('', context), isNull);
+      expect(
+        LocalCiRunner.evaluateCondition('github.event_name ==', context),
+        isNull,
+      );
+    });
+
+    test('string equality is case-insensitive, as on GitHub', () {
+      expect(
+        LocalCiRunner.evaluateCondition("'ABC' == 'abc'", context),
+        isTrue,
+      );
+    });
+  });
+
+  group('workflow semantics', () {
+    late Directory semanticsRepo;
+    late Directory semanticsTemp;
+    late CiWorkflow semanticsWorkflow;
+
+    const semanticsYaml = '''
+name: semantics
+on:
+  pull_request:
+jobs:
+  skipped:
+    runs-on: ubuntu-latest
+    if: false
+    steps:
+      - name: never
+        run: touch never-if.txt
+  skipped_dep:
+    needs: skipped
+    runs-on: ubuntu-latest
+    steps:
+      - name: must not run after a skipped need
+        run: touch dependent-ran.txt
+  failing:
+    runs-on: ubuntu-latest
+    steps:
+      - name: emit an output then fail
+        id: emit
+        run: |
+          echo "verdict=bad" >> "\$GITHUB_OUTPUT"
+          exit 1
+  needs_output:
+    needs: failing
+    if: always() && needs.failing.outputs.verdict == 'bad'
+    runs-on: ubuntu-latest
+    steps:
+      - name: runs when the need output matches
+        run: touch needs-output-ran.txt
+  advisory_quoted:
+    runs-on: ubuntu-latest
+    continue-on-error: 'true'
+    steps:
+      - name: hard failure
+        run: exit 2
+  advisory_matrix:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        experimental: [false, true]
+    continue-on-error: \${{ matrix.experimental == 'true' }}
+    steps:
+      - name: hard failure
+        run: exit 2
+  sh_pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: sh does not define pipefail
+        shell: sh
+        run: false | true
+  bash_pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: bash keeps pipefail
+        run: false | true
+  advisory_step:
+    runs-on: ubuntu-latest
+    steps:
+      - name: fails but is advisory
+        continue-on-error: true
+        run: exit 4
+      - name: still runs
+        run: touch after-advisory.txt
+  advisory_job:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: hard failure
+        run: exit 2
+  cached:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+      - uses: Swatinem/rust-cache@v2
+      - name: real work
+        run: touch cached-ok.txt
+  toolchain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+      - name: after the toolchain
+        run: touch node-ok.txt
+  mac:
+    runs-on: macos-14
+    steps:
+      - name: mac only
+        run: touch mac-only.txt
+''';
+
+    setUp(() {
+      semanticsRepo = Directory.systemTemp.createTempSync('zuraffa_ci_sem_');
+      semanticsTemp = Directory.systemTemp.createTempSync('zuraffa_ci_semt_');
+      final workflows =
+          Directory(p.join(semanticsRepo.path, '.github', 'workflows'))
+            ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(semanticsYaml);
+      semanticsWorkflow = WorkflowLoader(semanticsRepo.path).loadAll().single;
+    });
+
+    tearDown(() {
+      semanticsRepo.deleteSync(recursive: true);
+      semanticsTemp.deleteSync(recursive: true);
+    });
+
+    LocalCiRunner semanticsRunner({
+      bool Function(String command)? hasExecutable,
+      bool keepGoing = false,
+    }) =>
+        LocalCiRunner(
+          repoRoot: semanticsRepo.path,
+          runnerTemp: semanticsTemp,
+          verbose: false,
+          keepGoing: keepGoing,
+          hasExecutable: hasExecutable ?? (_) => true,
+        );
+
+    WorkflowPlan semanticsPlanAll(Set<String> jobs,
+            {String hostOs = 'linux'}) =>
+        PlanBuilder(
+                includeMutationSweeps: false, hostOs: hostOs, jobFilter: jobs)
+            .buildForWorkflow(semanticsWorkflow);
+
+    WorkflowPlan semanticsPlan(String job, {String hostOs = 'linux'}) =>
+        semanticsPlanAll(<String>{job}, hostOs: hostOs);
+
+    test('a job-level if that is false skips the job without running it',
+        () async {
+      final results = await semanticsRunner().runPlan(semanticsPlan('skipped'));
+
+      expect(results.single.status, 'SKIPPED');
+      expect(File(p.join(semanticsRepo.path, 'never-if.txt')).existsSync(),
+          isFalse);
+    });
+
+    test('continue-on-error on a step keeps the job running and passing',
+        () async {
+      final results =
+          await semanticsRunner().runPlan(semanticsPlan('advisory_step'));
+
+      expect(results.single.status, 'PASS');
+      expect(results.single.steps.first.passed, isFalse);
+      expect(results.single.steps.first.advisory, isTrue);
+      expect(
+          File(p.join(semanticsRepo.path, 'after-advisory.txt')).existsSync(),
+          isTrue);
+    });
+
+    test('continue-on-error on a job keeps the workflow from blocking',
+        () async {
+      final results =
+          await semanticsRunner().runPlan(semanticsPlan('advisory_job'));
+
+      expect(results.single.failed, isTrue);
+      expect(results.single.blocking, isFalse);
+    });
+
+    test('cache actions are clean no-ops, not gaps', () async {
+      final results = await semanticsRunner().runPlan(semanticsPlan('cached'));
+
+      expect(results.single.status, 'PASS');
+      expect(results.single.gaps, isEmpty);
+      expect(File(p.join(semanticsRepo.path, 'cached-ok.txt')).existsSync(),
+          isTrue);
+    });
+
+    test('a toolchain action fails loudly when the tool is missing', () async {
+      final results = await semanticsRunner(hasExecutable: (_) => false)
+          .runPlan(semanticsPlan('toolchain'));
+
+      expect(results.single.status, 'FAIL');
+      expect(File(p.join(semanticsRepo.path, 'node-ok.txt')).existsSync(),
+          isFalse);
+    });
+
+    test('a toolchain action is a clean no-op when the tool is present',
+        () async {
+      final results =
+          await semanticsRunner(hasExecutable: (command) => command == 'node')
+              .runPlan(semanticsPlan('toolchain'));
+
+      expect(results.single.status, 'PASS');
+      expect(
+          File(p.join(semanticsRepo.path, 'node-ok.txt')).existsSync(), isTrue);
+    });
+
+    test('an off-platform job is inconclusive and runs nothing', () async {
+      final results = await semanticsRunner().runPlan(semanticsPlan('mac'));
+
+      expect(results.single.status, 'INCONCLUSIVE-OFF-PLATFORM');
+      expect(results.single.offPlatform, isTrue);
+      expect(File(p.join(semanticsRepo.path, 'mac-only.txt')).existsSync(),
+          isFalse);
+    });
+
+    test('a dependent of an if-skipped job is skipped too', () async {
+      final results = await semanticsRunner()
+          .runPlan(semanticsPlanAll(<String>{'skipped', 'skipped_dep'}));
+
+      // A dependent skipped by `needs` is recorded in the runner's skip set,
+      // not as a result row - what matters is that it never ran.
+      expect(results.map((result) => result.jobId),
+          isNot(contains('skipped_dep')));
+      expect(File(p.join(semanticsRepo.path, 'dependent-ran.txt')).existsSync(),
+          isFalse);
+    });
+
+    test('if: always() after a failed need sees that need’s outputs', () async {
+      await semanticsRunner(keepGoing: true)
+          .runPlan(semanticsPlanAll(<String>{'failing', 'needs_output'}));
+
+      expect(
+          File(p.join(semanticsRepo.path, 'needs-output-ran.txt')).existsSync(),
+          isTrue);
+    });
+
+    test('a quoted continue-on-error is advisory', () async {
+      final results =
+          await semanticsRunner().runPlan(semanticsPlan('advisory_quoted'));
+
+      expect(results.single.failed, isTrue);
+      expect(results.single.blocking, isFalse);
+    });
+
+    test('an expression continue-on-error is expanded per matrix combination',
+        () async {
+      final results = await semanticsRunner(keepGoing: true)
+          .runPlan(semanticsPlan('advisory_matrix'));
+
+      expect(results, hasLength(2));
+      expect(
+        results
+            .where((result) => result.continueOnError)
+            .map((result) => result.matrix['experimental']),
+        <String>['true'],
+      );
+      expect(
+        results
+            .where((result) => result.blocking)
+            .map((result) => result.matrix['experimental']),
+        <String>['false'],
+      );
+    });
+
+    test('shell: sh runs sh -e, without bash’s pipefail', () async {
+      final results =
+          await semanticsRunner().runPlan(semanticsPlan('sh_pipeline'));
+
+      expect(results.single.status, 'PASS');
+    });
+
+    test('the default bash shell keeps pipefail', () async {
+      final results =
+          await semanticsRunner().runPlan(semanticsPlan('bash_pipeline'));
+
+      expect(results.single.status, 'FAIL');
     });
   });
 
