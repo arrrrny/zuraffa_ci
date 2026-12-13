@@ -247,4 +247,16 @@ void main() {
       isFalse,
     );
   });
+
+  test('isLocalAction is exactly the ./ prefix', () {
+    expect(
+      CiStep(name: 'a', uses: './.github/actions/x').isLocalAction,
+      isTrue,
+    );
+    expect(
+      CiStep(name: 'b', uses: 'actions/checkout@v4').isLocalAction,
+      isFalse,
+    );
+    expect(CiStep(name: 'c', uses: null).isLocalAction, isFalse);
+  });
 }
