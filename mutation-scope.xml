@@ -64,5 +64,13 @@
          empty needle set, or over the empty string), so the `&&` variant
          changes no observable output (test/secrets_test.dart pins both). -->
     <regex pattern="if \(_needles\.isEmpty \|\| input\.isEmpty\) return input;" />
+    <!-- Advance past the second `*` of `**`. The mutant sets `i` back to 1
+         instead of advancing: after the emitted `.*` the reprocessed `*`
+         becomes `[^/]*`, which is nullable and preceded by `.*`, so the
+         matched language is unchanged (x[^/]*y after .* equals .*y); and for a
+         `**` not at index 0 the branch re-enters forever, so the mutant can
+         hang but never return a different answer. test/workspace_command_test
+         pins `**` matching. -->
+    <regex pattern="i \+= 1;" />
   </exclude>
 </mutations>

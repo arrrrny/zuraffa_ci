@@ -277,6 +277,25 @@ dev_dependencies:
       ]);
     });
 
+    test('an operation is announced, and a failure prints its output',
+        () async {
+      seedWorkspace();
+      Future<ProcessResult> failing(
+          String executable, List<String> arguments, String directory) async {
+        calls.add(<String>[executable, ...arguments]);
+        return ProcessResult(0, 1, 'boom', 'err');
+      }
+
+      expect(await command(runProcess: failing).run(<String>['format']), 1);
+      expect(
+        lines.first,
+        matches(RegExp(r'^workspace: \S+ \(.*\): dart format --output=none '
+            r'--set-exit-if-changed \.$')),
+      );
+      expect(lines.join('\n'), contains('boom'));
+      expect(lines.last, contains('format failed (exit 1)'));
+    });
+
     test('a failing command fails the run and stops the chain', () async {
       seedWorkspace();
       var seen = 0;
@@ -321,9 +340,9 @@ name: demo
 version: 1.0.0
 workspace:
   - 42
-  - packages/core
+  - vendor/core
 ''');
-      write(root.path, 'packages/core/pubspec.yaml',
+      write(root.path, 'vendor/core/pubspec.yaml',
           'name: core\nversion: 1.0.0\n');
       expect(
         command().discover().map((package) => package.name),
