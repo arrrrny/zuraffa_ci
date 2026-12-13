@@ -14,6 +14,7 @@ class PlannedJob {
     this.workflowEnv = const <String, String>{},
     this.inputs = const <String, String>{},
     this.offPlatform = false,
+    this.foreignOs,
   });
 
   final String workflowFile;
@@ -31,6 +32,11 @@ class PlannedJob {
   /// True when `runs-on:` names an OS this host is not: the job is
   /// inconclusive here rather than faked as a pass or a fail.
   final bool offPlatform;
+
+  /// The OS `runs-on:` targets when it is not this host's, and the run asked
+  /// for it anyway (`--run-off-platform`). The job then runs natively and every
+  /// one of its results carries a note naming what it was written for.
+  final String? foreignOs;
 
   String get label {
     if (matrix.isEmpty) return job.id;
@@ -75,6 +81,7 @@ class PlanBuilder {
     this.jobFilter = const <String>{},
     this.mutationOnly = false,
     this.hostOs,
+    this.runOffPlatform = false,
   });
 
   final bool includeMutationSweeps;
@@ -82,6 +89,17 @@ class PlanBuilder {
   /// The host's OS (`linux`, `macos`, `windows`) for `runs-on:` comparison.
   /// Defaults to this machine; tests pin it.
   final String? hostOs;
+
+  /// Run a job whose `runs-on:` names another OS instead of reporting it
+  /// INCONCLUSIVE-OFF-PLATFORM.
+  ///
+  /// A fleet whose packages are pure Dart gates them on `ubuntu-latest`, so on
+  /// a macOS or Windows host every job used to be inconclusive and the local
+  /// run graded nothing. Opting in executes those jobs on this host and labels
+  /// each result with the OS it was written for: a step that needs the other
+  /// OS's tooling still fails, loudly, and no verdict is presented as though it
+  /// came from that OS.
+  final bool runOffPlatform;
 
   String get _hostOs => hostOs ?? Platform.operatingSystem;
 
@@ -160,6 +178,7 @@ class PlanBuilder {
       visited.add(jobId);
       for (final combination in job.matrixCombinations) {
         final targetOs = runsOnOs(job.runsOn, matrix: combination);
+        final foreign = targetOs != null && targetOs != _hostOs;
         ordered.add(
           PlannedJob(
             workflowFile: workflow.file,
@@ -167,7 +186,8 @@ class PlanBuilder {
             matrix: combination,
             workflowEnv: workflow.env,
             inputs: job.inputs,
-            offPlatform: targetOs != null && targetOs != _hostOs,
+            offPlatform: foreign && !runOffPlatform,
+            foreignOs: foreign ? targetOs : null,
           ),
         );
       }

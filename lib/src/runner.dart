@@ -397,6 +397,7 @@ class LocalCiRunner {
       worktree = Directory(checkout);
     }
     final prefix = isolate ? '[${planned.label}] ' : '';
+    final foreignOs = planned.foreignOs;
     return runJob(
       planned,
       JobWorkspace(
@@ -406,6 +407,12 @@ class LocalCiRunner {
         emit: (line) => _emit('$prefix$line'),
       ),
       needsFailed: needsFailed,
+      extraNotes: foreignOs == null
+          ? const <String>[]
+          : <String>[
+              'runs-on ${planned.job.runsOn.join(', ')} ($foreignOs) ran '
+                  'natively on ${Platform.operatingSystem} (--run-off-platform)',
+            ],
     );
   }
 
@@ -414,9 +421,11 @@ class LocalCiRunner {
     PlannedJob planned,
     JobWorkspace workspace, {
     bool needsFailed = false,
+    List<String> extraNotes = const <String>[],
   }) async {
     final stopwatch = Stopwatch()..start();
     final state = _JobState();
+    state.notes.addAll(extraNotes);
 
     // `env:` declared on the workflow, then on the job: both are visible to a
     // step's `${{ env.X }}` and exported to its process.
