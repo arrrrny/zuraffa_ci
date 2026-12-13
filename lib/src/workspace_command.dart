@@ -53,14 +53,19 @@ class WorkspaceCommand {
     required this.root,
     ProcessStep? runProcess,
     void Function(String)? emit,
+    void Function(String)? emitError,
   })  : runProcess = runProcess ?? _run,
-        emit = emit ?? stdout.writeln;
+        emit = emit ?? stdout.writeln,
+        emitError = emitError ?? stderr.writeln;
 
   /// The workspace root every package path is resolved against.
   final String root;
 
   /// How commands are executed; tests substitute a recorder.
   final ProcessStep runProcess;
+
+  /// Emits one line of diagnostic output (usage errors go to stderr).
+  final void Function(String) emitError;
 
   /// Emits one line of output.
   final void Function(String) emit;
@@ -204,17 +209,17 @@ class WorkspaceCommand {
     try {
       args = parser.parse(arguments);
     } on FormatException catch (error) {
-      stderr.writeln('workspace: ${error.message}\n\n$parser');
+      emitError('workspace: ${error.message}\n\n$parser');
       return 2;
     }
     if (args['help'] as bool) {
-      stdout.writeln(_usage(parser));
+      emit(_usage(parser));
       return 0;
     }
 
     final rest = args.rest;
     if (rest.length != 1 || !operations.contains(rest.single)) {
-      stderr.writeln('workspace: expected one of ${operations.join(', ')}\n\n'
+      emitError('workspace: expected one of ${operations.join(', ')}\n\n'
           '${_usage(parser)}');
       return 2;
     }
@@ -222,13 +227,13 @@ class WorkspaceCommand {
 
     final concurrency = int.tryParse(args['test-concurrency'] as String? ?? '');
     if (concurrency == null || concurrency < 1) {
-      stderr.writeln('workspace: --test-concurrency needs a positive integer');
+      emitError('workspace: --test-concurrency needs a positive integer');
       return 2;
     }
 
     final packages = discover(packagesGlob: args['packages'] as String?);
     if (packages.isEmpty) {
-      stderr.writeln('workspace: no packages discovered under $root');
+      emitError('workspace: no packages discovered under $root');
       return 2;
     }
 

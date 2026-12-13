@@ -14,6 +14,7 @@ void main() {
   late Directory root;
   late List<List<String>> calls;
   late List<String> lines;
+  late List<String> errors;
 
   Future<ProcessResult> fakeRun(
       String executable, List<String> arguments, String directory) async {
@@ -29,12 +30,14 @@ void main() {
         root: root.path,
         runProcess: runProcess ?? fakeRun,
         emit: lines.add,
+        emitError: errors.add,
       );
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('zuraffa_ci_wscmd_');
     calls = <List<String>>[];
     lines = <String>[];
+    errors = <String>[];
   });
 
   tearDown(() => root.deleteSync(recursive: true));
@@ -299,6 +302,187 @@ dev_dependencies:
     test('no pubspec at the root is a config error', () async {
       expect(await command().run(<String>['format']), 2);
       expect(calls, isEmpty);
+    });
+  });
+
+  group('mutation edges', () {
+    test('a dot directory under packages/ is not discovered', () {
+      write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
+      write(root.path, 'packages/.hidden/pubspec.yaml', 'name: hidden\n');
+      expect(
+        command().discover().map((package) => package.name),
+        isNot(contains('hidden')),
+      );
+    });
+
+    test('a non-string workspace entry does not drop the string ones', () {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+workspace:
+  - 42
+  - packages/core
+''');
+      write(root.path, 'packages/core/pubspec.yaml',
+          'name: core\nversion: 1.0.0\n');
+      expect(
+        command().discover().map((package) => package.name),
+        contains('core'),
+      );
+    });
+
+    test('discovery is sorted by path', () {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+workspace:
+  - packages/zeta
+  - packages/alpha
+''');
+      write(root.path, 'packages/zeta/pubspec.yaml', 'name: zeta\n');
+      write(root.path, 'packages/alpha/pubspec.yaml', 'name: alpha\n');
+      expect(
+        command().discover().map((package) => package.path).toList(),
+        <String>['.', 'packages/alpha', 'packages/zeta'],
+      );
+    });
+
+    test('a single star does not cross a slash', () {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+workspace:
+  - packages/ui
+''');
+      write(root.path, 'packages/ui/pubspec.yaml',
+          'name: ui_kit\nversion: 1.0.0\n');
+      expect(command().discover(packagesGlob: 'packages*ui'), isEmpty);
+    });
+
+    test('a question mark does not cross a slash', () {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+workspace:
+  - packages/core
+''');
+      write(root.path, 'packages/core/pubspec.yaml',
+          'name: core\nversion: 1.0.0\n');
+      expect(command().discover(packagesGlob: 'packages?core'), isEmpty);
+    });
+
+    test('a question mark matches an ordinary character', () {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+workspace:
+  - packages/ui
+''');
+      write(root.path, 'packages/ui/pubspec.yaml',
+          'name: ui_kit\nversion: 1.0.0\n');
+      expect(
+        command()
+            .discover(packagesGlob: 'ui?kit')
+            .map((package) => package.name),
+        contains('ui_kit'),
+      );
+    });
+
+    test('double star crosses directories', () {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+workspace:
+  - packages/ui
+''');
+      write(root.path, 'packages/ui/pubspec.yaml',
+          'name: ui_kit\nversion: 1.0.0\n');
+      // `**` at the start of the pattern: the one position where the branch's
+      // index advance is unambiguous.
+      expect(
+        command().discover(packagesGlob: '**ui').map((package) => package.path),
+        contains('packages/ui'),
+      );
+    });
+
+    test('the glob is anchored at both ends', () {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+workspace:
+  - packages/core_extra
+''');
+      write(root.path, 'packages/core_extra/pubspec.yaml',
+          'name: core_extra\nversion: 1.0.0\n');
+      expect(command().discover(packagesGlob: 'core'), isEmpty);
+    });
+
+    test('--help prints the usage', () async {
+      expect(await command().run(<String>['--help']), 0);
+      final text = lines.join('\n');
+      expect(
+        text,
+        contains('Usage: zci workspace <format|analyze|test|all> [options]'),
+      );
+      expect(
+        text,
+        contains("Discovers the workspace's packages - the root pubspec's "
+            'workspace: entries and'),
+      );
+      expect(
+        text,
+        contains('the federated packages/*, *_platform_interface, *_android, '
+            '*_ios, *_macos,'),
+      );
+      expect(
+        text,
+        contains('*_windows, *_linux and *_web directories - orders them by '
+            'internal'),
+      );
+      expect(
+        text,
+        contains('format   dart format --output=none --set-exit-if-changed .'),
+      );
+      expect(text, contains('analyze  dart analyze --fatal-infos'));
+      expect(text, contains('else dart test -j <N>'));
+      expect(
+        text,
+        contains('Concurrent test files/suites (default 2, the fleet cap).'),
+      );
+    });
+
+    test('an unknown flag names the parser error', () async {
+      expect(await command().run(<String>['--nope']), 2);
+      expect(errors.join('\n'), contains('workspace:'));
+    });
+
+    test('an unknown operation prints the usage on the error sink', () async {
+      expect(await command().run(<String>['nope']), 2);
+      expect(
+        errors.join('\n'),
+        contains('workspace: expected one of format, analyze, test, all'),
+      );
+      expect(errors.join('\n'), contains('Usage: zci workspace'));
+    });
+
+    test('a bad --test-concurrency is named', () async {
+      expect(
+        await command().run(<String>['format', '--test-concurrency', '0']),
+        2,
+      );
+      expect(
+        errors.join('\n'),
+        contains('workspace: --test-concurrency needs a positive integer'),
+      );
+    });
+
+    test('no discovered packages is named', () async {
+      // No root pubspec: discovery has nothing to add.
+      expect(await command().run(<String>['format']), 2);
+      expect(
+        errors.join('\n'),
+        contains('workspace: no packages discovered under ${root.path}'),
+      );
     });
   });
 }
