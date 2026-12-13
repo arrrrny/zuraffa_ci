@@ -1,0 +1,17 @@
+[
+  {
+    "name": "zuraffa",
+    "owner": { "login": "arrrrny" },
+    "default_branch": "master"
+  },
+  {
+    "name": "zorphy",
+    "owner": { "login": "arrrrny" },
+    "default_branch": "master"
+  },
+  {
+    "name": "somebody-elses-fork",
+    "owner": { "login": "not-arrrrny" },
+    "default_branch": "master"
+  }
+]

@@ -1,0 +1,313 @@
+import 'dart:convert';
+
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+import 'janitor_fakes.dart';
+
+/// Drives `runJanitor` with a fixture server, a recorded sleep and two sinks,
+/// so every behaviour below is asserted without a single network call.
+class Harness {
+  Harness({
+    FixtureApi? api,
+    this.token = 'test-token',
+    Map<String, List<GitHubReply>>? sequences,
+    bool slowMutations = false,
+    DateTime? clock,
+  })  : api = api ?? FixtureApi(),
+        clock = clock ?? DateTime.utc(2026, 12, 11, 12) {
+    final queued = <String, List<GitHubReply>>{
+      for (final entry in (sequences ?? <String, List<GitHubReply>>{}).entries)
+        entry.key: List<GitHubReply>.of(entry.value),
+    };
+    transport = FakeGitHub((request) async {
+      if (slowMutations && request.method != 'GET') {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      final key = '${request.method} ${request.path}';
+      final pending = queued[key];
+      if (pending != null && pending.isNotEmpty) return pending.removeAt(0);
+      return this.api.respond(request);
+    });
+  }
+
+  final FixtureApi api;
+  final String? token;
+  final DateTime clock;
+  late final FakeGitHub transport;
+  final List<String> report = <String>[];
+  final List<String> emitted = <String>[];
+  final List<Duration> sleeps = <Duration>[];
+
+  Future<int> run(List<String> arguments) => JanitorCommand(
+        transport: transport,
+        resolveToken: () async => token,
+        now: () => clock,
+        sleep: (duration) async => sleeps.add(duration),
+        report: report.add,
+        emit: emitted.add,
+      ).run(arguments);
+
+  Map<String, Object?> get json {
+    expect(emitted, hasLength(1), reason: 'one JSON document on stdout');
+    final decoded = jsonDecode(emitted.single);
+    expect(decoded, isA<Map<String, Object?>>());
+    return decoded as Map<String, Object?>;
+  }
+
+  String get reportText => report.join('\n');
+}
+
+void main() {
+  test('--help exits 0', () async {
+    expect(await Harness().run(<String>['--help']), 0);
+  });
+
+  test('an unknown flag is a usage error', () async {
+    expect(await Harness().run(<String>['--not-a-flag']), 2);
+  });
+
+  test('a missing token names both sources and exits 2', () async {
+    final harness = Harness(token: null);
+    expect(await harness.run(<String>['--dry-run']), 2);
+    expect(harness.reportText, contains('GITHUB_TOKEN'));
+    expect(harness.reportText, contains('gh auth token'));
+    expect(harness.transport.requests, isEmpty,
+        reason: 'no token means no request at all');
+  });
+
+  test('a negative number is a usage error', () async {
+    expect(await Harness().run(<String>['--older-than', '-1']), 2);
+    expect(await Harness().run(<String>['--concurrency', '0']), 2);
+  });
+
+  group('planning', () {
+    test('--dry-run prints the plan and mutates nothing', () async {
+      final harness = Harness();
+      expect(await harness.run(<String>['--dry-run']), 0);
+      expect(harness.api.mutations, isEmpty);
+      expect(harness.reportText, contains('plan: 3 cancel, 5 delete, 9 keep'));
+      expect(harness.reportText, contains('arrrrny/zuraffa'));
+      expect(harness.reportText, contains('arrrrny/zorphy'));
+    });
+
+    test('without --yes the plan is printed and the exit is 2', () async {
+      // The plan is the evidence; a run that mutates on a bare invocation is a
+      // script nobody can review before it acts.
+      final harness = Harness();
+      expect(await harness.run(<String>['--older-than', '30']), 2);
+      expect(harness.api.mutations, isEmpty);
+      expect(harness.reportText, contains('--yes'));
+    });
+
+    test('-v prints one line per planned run, keeps included', () async {
+      final harness = Harness();
+      await harness.run(<String>['--dry-run', '-v']);
+      expect(harness.reportText,
+          contains('cancel arrrrny/zuraffa#490 (feat/x, superseded by 491)'));
+      expect(
+          harness.reportText,
+          contains(
+              'delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)'));
+      expect(harness.reportText, contains('keep arrrrny/zuraffa#470'));
+    });
+
+    test('--json prints the documented document and nothing else on stdout',
+        () async {
+      final harness = Harness();
+      expect(await harness.run(<String>['--dry-run', '--json']), 0);
+      final document = harness.json;
+      expect(
+          document.keys,
+          containsAll(<String>[
+            'cancelled',
+            'deleted',
+            'kept',
+            'failed',
+            'repos',
+            'rateLimit',
+          ]));
+      expect(document['cancelled'], 0);
+      expect(document['kept'], 9);
+      expect((document['repos'] as List<Object?>), hasLength(2));
+      final rate = document['rateLimit'] as Map<String, Object?>;
+      expect(rate['remaining'], isA<int>());
+      expect(rate['resetAt'], isA<String>());
+    });
+
+    test('--repos restricts the set and spends no request on the repo list',
+        () async {
+      final harness = Harness();
+      expect(await harness.run(<String>['--dry-run', '--repos', 'zorphy']), 0);
+      expect(
+        harness.transport.requests.where((request) =>
+            request.path == '/user/repos' ||
+            request.path.startsWith('/users/')),
+        isEmpty,
+      );
+      expect(
+        harness.transport.requests.where(
+            (request) => request.path.contains('/repos/arrrrny/zuraffa/')),
+        isEmpty,
+      );
+      expect(harness.reportText, contains('plan: 2 cancel, 2 delete'));
+    });
+
+    test('--owner skips the authenticated-user read', () async {
+      final harness = Harness();
+      await harness.run(<String>['--dry-run', '--owner', 'arrrrny']);
+      expect(
+        harness.transport.requests.where((request) => request.path == '/user'),
+        isEmpty,
+      );
+      expect(harness.reportText, contains('arrrrny/zuraffa'));
+    });
+  });
+
+  group('execution', () {
+    test('--yes performs the plan and writes one audit line per mutation',
+        () async {
+      final harness = Harness();
+      expect(await harness.run(<String>['--yes', '--concurrency', '1']), 0);
+
+      expect(harness.api.mutations, hasLength(8));
+      expect(
+        harness.report,
+        containsAll(<String>[
+          'cancel arrrrny/zuraffa#490 (feat/x, superseded by 491)',
+          'cancel arrrrny/zorphy#599 (v3.8.0, superseded by 600)',
+          'cancel arrrrny/zorphy#493 (chore/docs, superseded by 494)',
+          'delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)',
+          'delete arrrrny/zuraffa#499 (CI Gate, 2026-09-01T09:00:00Z)',
+          'delete arrrrny/zuraffa#460 (CI Gate, 2026-07-01T08:00:00Z)',
+          'delete arrrrny/zorphy#590 (CI Gate, 2026-10-01T06:00:00Z)',
+          'delete arrrrny/zorphy#570 (CI Gate, 2026-08-01T09:00:00Z)',
+        ]),
+      );
+    });
+
+    test('--yes --json reports the counts it performed', () async {
+      final harness = Harness();
+      expect(await harness.run(<String>['--yes', '--json']), 0);
+      final document = harness.json;
+      expect(document['cancelled'], 3);
+      expect(document['deleted'], 5);
+      expect(document['kept'], 9);
+      expect(document['failed'], 0);
+      expect(document['dryRun'], isFalse);
+    });
+
+    test('a mutation that fails is counted, named and exits 1', () async {
+      final harness = Harness(sequences: <String, List<GitHubReply>>{
+        'DELETE /repos/arrrrny/zuraffa/actions/runs/450': <GitHubReply>[
+          GitHubReply(
+              statusCode: 403,
+              body: '{"message":"Must have admin rights to Repository."}'),
+        ],
+      });
+      expect(await harness.run(<String>['--yes', '--json']), 1);
+      final document = harness.json;
+      expect(document['failed'], 1);
+      expect(document['deleted'], 4);
+      expect(harness.reportText, contains('arrrrny/zuraffa#450'));
+    });
+
+    test('the cap bounds the mutations per invocation', () async {
+      final harness = Harness();
+      expect(await harness.run(<String>['--yes', '--cap', '2']), 0);
+      expect(harness.api.mutations, <String>[
+        'cancel arrrrny/zorphy#599',
+        'cancel arrrrny/zorphy#493',
+      ]);
+    });
+
+    test('concurrency bounds how many mutations are in flight', () async {
+      final serial = Harness(slowMutations: true);
+      expect(await serial.run(<String>['--yes', '--concurrency', '1']), 0);
+      expect(serial.transport.maxInFlight, 1);
+
+      final parallel = Harness(slowMutations: true);
+      expect(await parallel.run(<String>['--yes', '--concurrency', '4']), 0);
+      expect(parallel.transport.maxInFlight, greaterThan(1));
+      expect(parallel.transport.maxInFlight, lessThanOrEqualTo(4));
+      expect(parallel.api.mutations, hasLength(8));
+    });
+
+    test('in_progress runs are cancelled with a POST, not a DELETE', () async {
+      final harness = Harness();
+      await harness.run(<String>['--yes', '--concurrency', '1']);
+      final methods = <String, Set<String>>{};
+      for (final request in harness.transport.requests) {
+        if (request.method == 'GET') continue;
+        methods.putIfAbsent(request.method, () => <String>{}).add(request.path);
+      }
+      expect(methods['POST'], hasLength(3));
+      expect(methods['DELETE'], hasLength(5));
+    });
+  });
+
+  group('the rate floor', () {
+    test('a floor already reached stops the reads and exits 3', () async {
+      final harness = Harness(api: FixtureApi(remaining: 400));
+      expect(await harness.run(<String>['--yes', '--json']), 3);
+      expect(harness.api.mutations, isEmpty);
+      final document = harness.json;
+      expect(document['stoppedByRateFloor'], isTrue);
+      expect(document['cancelled'], 0);
+      expect(harness.reportText, contains('rate floor'));
+    });
+
+    test('a floor reached mid-run stops cleanly and says what it did not do',
+        () async {
+      // Four reads (the user, the repo list, one page per repo) leave 401 of
+      // the 405 the fixture started with; the first mutation spends the last
+      // one above the 400 floor, and the run stops instead of burning on.
+      final harness = Harness(api: FixtureApi(remaining: 405));
+      expect(
+        await harness.run(<String>[
+          '--yes',
+          '--concurrency',
+          '1',
+          '--rate-floor',
+          '400',
+          '--json',
+        ]),
+        3,
+      );
+      final document = harness.json;
+      expect(document['stoppedByRateFloor'], isTrue);
+      expect(document['notRun'], greaterThan(0));
+      expect(document['cancelled'], 1);
+      expect(document['deleted'], 0);
+      expect(harness.api.mutations, <String>['cancel arrrrny/zorphy#599']);
+    });
+
+    test('the floor outranks a failure in the exit code', () async {
+      // Exit 3 means "this did not finish, run it again later"; a single failed
+      // delete that the floor then cut short is still an unfinished run.
+      final harness = Harness(
+        api: FixtureApi(remaining: 405),
+        sequences: <String, List<GitHubReply>>{
+          'POST /repos/arrrrny/zorphy/actions/runs/599/cancel': <GitHubReply>[
+            GitHubReply(
+                statusCode: 403,
+                body: '{"message":"Must have admin rights to Repository."}'),
+          ],
+        },
+      );
+      expect(
+        await harness.run(<String>[
+          '--yes',
+          '--concurrency',
+          '1',
+          '--rate-floor',
+          '400',
+          '--json',
+        ]),
+        3,
+      );
+      expect(harness.json['failed'], 1);
+      expect(harness.json['stoppedByRateFloor'], isTrue);
+    });
+  });
+}

@@ -1,0 +1,283 @@
+/// Decides what an account-level CI cleanup would do, without doing it.
+///
+/// The plan is a pure function of the runs a repo reports plus a clock, which is
+/// what makes the rules below testable on a fixture instead of on 40,000 live
+/// runs:
+///
+/// * **pass 1, cancel.** An `in_progress` / `queued` / `waiting` run is stale
+///   when its own branch has a newer run. `concurrency: cancel-in-progress` only
+///   covers a ref somebody pushed again, so a run left behind by a rebase, a
+///   force-push or a deleted branch sits in the queue holding a runner slot.
+///   The newest run of a branch is never cancelled — it is the run a human is
+///   waiting for.
+/// * **pass 2, delete.** A `completed` run older than the window is dead weight:
+///   GitHub keeps the record and its artifacts, and the artifact store is the
+///   small quota. The newest run of each branch is kept whatever its age, so the
+///   head verdict stays readable, and a run that is not `completed` is never
+///   touched.
+/// * **the cap** bounds the total mutations, and it is spent on cancels first: a
+///   queued run blocking a runner is urgent, a two-year-old record is not.
+library;
+
+import 'runs.dart';
+
+enum JanitorActionKind { cancel, delete }
+
+/// One mutation the plan intends.
+class JanitorAction {
+  JanitorAction({
+    required this.kind,
+    required this.repo,
+    required this.runId,
+    required this.branch,
+    required this.workflow,
+    required this.createdAt,
+    this.supersededBy,
+  });
+
+  final JanitorActionKind kind;
+
+  /// `owner/name`.
+  final String repo;
+  final int runId;
+  final String? branch;
+  final String workflow;
+  final DateTime createdAt;
+
+  /// The newer run of the same branch, for a cancel.
+  final int? supersededBy;
+
+  String get verb => kind == JanitorActionKind.cancel ? 'cancel' : 'delete';
+
+  /// The one line a mutation prints. It is the audit trail: what was touched,
+  /// why, and what made it stale.
+  String get auditLine => kind == JanitorActionKind.cancel
+      ? 'cancel $repo#$runId (${branch ?? '(no branch)'}, superseded by $supersededBy)'
+      : 'delete $repo#$runId ($workflow, ${isoSeconds(createdAt)})';
+
+  /// The same line without the run id, for a report that names the run once.
+  @override
+  String toString() => auditLine;
+}
+
+/// One repo's share of the plan.
+class JanitorRepoPlan {
+  JanitorRepoPlan({
+    required this.repo,
+    required this.totalRuns,
+    required this.cancels,
+    required this.deletes,
+    required this.kept,
+    required this.keptCount,
+    required this.notes,
+  });
+
+  final String repo;
+  final int totalRuns;
+  final List<JanitorAction> cancels;
+  final List<JanitorAction> deletes;
+
+  /// One line per run the plan deliberately leaves alone, each with its reason.
+  final List<String> kept;
+
+  /// How many runs the plan does not mutate — the runs above plus everything the
+  /// cap pushed out of it.
+  final int keptCount;
+
+  final List<String> notes;
+
+  int get mutations => cancels.length + deletes.length;
+}
+
+/// The whole plan: what would be cancelled, what would be deleted, what stays.
+class JanitorPlan {
+  JanitorPlan({
+    required this.repos,
+    required this.cap,
+    required this.capReached,
+    required this.olderThan,
+    required this.now,
+  });
+
+  final List<JanitorRepoPlan> repos;
+  final int cap;
+
+  /// True when the cap cut the plan short — the rest is a later invocation.
+  final bool capReached;
+  final Duration olderThan;
+  final DateTime now;
+
+  List<JanitorAction> get cancels => <JanitorAction>[
+        for (final repo in repos) ...repo.cancels,
+      ];
+
+  List<JanitorAction> get deletes => <JanitorAction>[
+        for (final repo in repos) ...repo.deletes,
+      ];
+
+  /// Cancels first: the urgent pass runs before the housekeeping one.
+  List<JanitorAction> get actions => <JanitorAction>[...cancels, ...deletes];
+
+  int get kept => repos.fold<int>(0, (sum, repo) => sum + repo.keptCount);
+
+  int get totalRuns => repos.fold<int>(0, (sum, repo) => sum + repo.totalRuns);
+}
+
+/// Builds the plan from runs grouped by repo. The input order does not matter:
+/// every list is sorted here, so two invocations over the same runs print the
+/// same plan.
+JanitorPlan planJanitor({
+  required Map<String, List<WorkflowRun>> runsByRepo,
+  required DateTime now,
+  required Duration olderThan,
+  int cap = 1000,
+}) {
+  final cutoff = now.toUtc().subtract(olderThan);
+  final names = runsByRepo.keys.toList()..sort();
+
+  final drafts = <_RepoDraft>[
+    for (final name in names)
+      _draftFor(name, runsByRepo[name]!, cutoff, olderThan),
+  ];
+
+  // The cap: cancels first, across repos in name order, then deletes.
+  var budget = cap;
+  final cancels = <String, List<JanitorAction>>{};
+  final deletes = <String, List<JanitorAction>>{};
+  for (final draft in drafts) {
+    final take = draft.cancels.take(budget).toList();
+    cancels[draft.repo] = take;
+    budget -= take.length;
+  }
+  for (final draft in drafts) {
+    final take = draft.deletes.take(budget).toList();
+    deletes[draft.repo] = take;
+    budget -= take.length;
+  }
+  final capReached = budget == 0 &&
+      drafts.any((draft) =>
+          draft.cancels.length > cancels[draft.repo]!.length ||
+          draft.deletes.length > deletes[draft.repo]!.length);
+
+  final plans = <JanitorRepoPlan>[
+    for (final draft in drafts)
+      JanitorRepoPlan(
+        repo: draft.repo,
+        totalRuns: draft.totalRuns,
+        cancels: cancels[draft.repo]!,
+        deletes: deletes[draft.repo]!,
+        kept: draft.kept,
+        keptCount: draft.totalRuns -
+            cancels[draft.repo]!.length -
+            deletes[draft.repo]!.length,
+        notes: draft.notes,
+      ),
+  ];
+
+  return JanitorPlan(
+    repos: plans,
+    cap: cap,
+    capReached: capReached,
+    olderThan: olderThan,
+    now: now.toUtc(),
+  );
+}
+
+class _RepoDraft {
+  _RepoDraft(this.repo, this.totalRuns);
+  final String repo;
+  final int totalRuns;
+  final List<JanitorAction> cancels = <JanitorAction>[];
+  final List<JanitorAction> deletes = <JanitorAction>[];
+  final List<String> kept = <String>[];
+  final List<String> notes = <String>[];
+}
+
+_RepoDraft _draftFor(
+  String repo,
+  List<WorkflowRun> runs,
+  DateTime cutoff,
+  Duration olderThan,
+) {
+  final draft = _RepoDraft(repo, runs.length);
+  final ordered = <WorkflowRun>[...runs]..sort(_newestFirst);
+
+  // The first run seen for a branch is that branch's head. Runs arrive newest
+  // first, and the sort makes that true even for a fixture written out of
+  // order. A tag build has no branch, so every tag build shares one family.
+  final head = <String, WorkflowRun>{};
+  for (final run in ordered) {
+    head.putIfAbsent(_branchKey(run), () => run);
+  }
+
+  for (final run in ordered) {
+    final newest = head[_branchKey(run)]!;
+    final label = run.headBranch ?? '(no branch)';
+
+    if (run.active) {
+      if (newest.id != run.id) {
+        draft.cancels.add(
+          JanitorAction(
+            kind: JanitorActionKind.cancel,
+            repo: repo,
+            runId: run.id,
+            branch: run.headBranch,
+            workflow: run.name,
+            createdAt: run.createdAt,
+            supersededBy: newest.id,
+          ),
+        );
+      } else {
+        draft.kept.add(
+          'keep $repo#${run.id} ($label: newest run of its branch, so it is the '
+          'verdict someone is waiting for)',
+        );
+      }
+      continue;
+    }
+
+    if (!run.completed) {
+      draft.kept
+          .add('keep $repo#${run.id} ($label: ${run.status}, not completed)');
+      continue;
+    }
+
+    if (newest.id == run.id) {
+      draft.kept.add(
+        'keep $repo#${run.id} ($label: newest run of its branch — the head '
+        'verdict stays readable)',
+      );
+      continue;
+    }
+
+    if (run.createdAt.isAfter(cutoff)) {
+      draft.kept.add(
+        'keep $repo#${run.id} ($label: completed ${isoSeconds(run.createdAt)}, '
+        'inside the ${olderThan.inDays}d window)',
+      );
+      continue;
+    }
+
+    draft.deletes.add(
+      JanitorAction(
+        kind: JanitorActionKind.delete,
+        repo: repo,
+        runId: run.id,
+        branch: run.headBranch,
+        workflow: run.name,
+        createdAt: run.createdAt,
+      ),
+    );
+  }
+
+  draft.notes.add('${draft.totalRuns} run(s) read, '
+      '${draft.cancels.length} superseded, ${draft.deletes.length} past the window');
+  return draft;
+}
+
+String _branchKey(WorkflowRun run) => run.headBranch ?? '\u0000tag';
+
+int _newestFirst(WorkflowRun a, WorkflowRun b) {
+  final byTime = b.createdAt.compareTo(a.createdAt);
+  return byTime != 0 ? byTime : b.id.compareTo(a.id);
+}

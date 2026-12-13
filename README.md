@@ -39,6 +39,56 @@ output as raw text, base64, URL-encoded and per line.
 Each repo wraps it in `scripts/local_ci.sh`, so the adapter is one line and the
 behaviour cannot drift per repository.
 
+## `zci janitor`
+
+An account-level cleanup of an owner's Actions history, in one command. A
+workflow's `concurrency: cancel-in-progress` only covers a ref somebody pushed
+again, so a run left behind by a rebase, a force-push or a deleted branch keeps
+its place in the queue and holds a runner slot — and every run record keeps its
+artifacts, which is what eventually fills the small artifact quota. Measured on
+this account: 53 repos, 3 stale runs to cancel, ~40,000 runs of history
+(zuraffa 12,188, zuraffa_codegen 5,032, pi 3,728, zorphy 3,301), of which a
+5,000 cap deleted 4,992. Both passes are planned and printed before anything is
+touched: a cleanup nobody can review before it acts is a script, not a gate.
+
+- **cancel** an `in_progress` / `queued` / `waiting` run whose own branch has a
+  newer run. The newest run of a branch is never cancelled — it is the run
+  somebody is waiting for.
+- **delete** a `completed` run older than `--older-than` (default 30 days). The
+  newest run of each branch stays whatever its age, so the head verdict is still
+  readable, and a run that is not `completed` is never touched.
+
+```bash
+dart run zuraffa_ci:zci janitor --dry-run -v     # the exact plan, mutate nothing
+dart run zuraffa_ci:zci janitor --yes            # apply it: cap 1000, cancels first
+dart run zuraffa_ci:zci janitor --repos zuraffa_core --yes      # one repo
+dart run zuraffa_ci:zci janitor --older-than 60 --cap 500 --json
+dart run zuraffa_ci:zci janitor --concurrency 8 --rate-floor 800
+```
+
+Auth is `GITHUB_TOKEN`, else `gh auth token` — a run with neither exits 2 and
+names both. Reads are one page of 100 runs per request (one paginated listing
+per repo answers both passes), mutations run `--concurrency` at a time, and the
+run stops before the next request once `X-RateLimit-Remaining` is at or below
+`--rate-floor` (default 500), because that budget is shared with the release
+train and spending the last of it blocks unrelated work for an hour. A rate
+rejection backs off on its `retry-after`, capped at 60 seconds.
+
+Every mutation prints one line, so a log is the audit trail:
+
+```
+cancel arrrrny/zuraffa#490 (feat/x, superseded by 491)
+delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)
+```
+
+`--json` owns stdout (`cancelled`, `deleted`, `kept`, `failed`, `repos`,
+`rateLimit`), and every human line goes to stderr. Exit codes: `0` clean, `1` a
+cancel or delete failed, `2` usage (including a plan printed without `--yes`),
+`3` the rate floor stopped the run early.
+
+Each repo wraps it in `scripts/ci_queue_janitor.sh`, so the adapter is one line
+and the behaviour cannot drift per repository.
+
 ## What it does not do
 
 - It treats `actions/cache` and `Swatinem/rust-cache` as no-ops, and emulates

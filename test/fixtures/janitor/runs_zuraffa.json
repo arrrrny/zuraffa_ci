@@ -1,0 +1,86 @@
+{
+  "total_count": 9,
+  "workflow_runs": [
+    {
+      "id": 500,
+      "name": "CI Gate",
+      "head_branch": "master",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-10T09:00:00Z"
+    },
+    {
+      "id": 496,
+      "name": "CI Gate",
+      "head_branch": "feat/x",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-10T07:30:00Z"
+    },
+    {
+      "id": 491,
+      "name": "CI Gate",
+      "head_branch": "feat/x",
+      "event": "pull_request",
+      "status": "queued",
+      "conclusion": null,
+      "created_at": "2026-12-10T08:30:00Z"
+    },
+    {
+      "id": 490,
+      "name": "CI Gate",
+      "head_branch": "feat/x",
+      "event": "pull_request",
+      "status": "in_progress",
+      "conclusion": null,
+      "created_at": "2026-12-10T08:00:00Z"
+    },
+    {
+      "id": 480,
+      "name": "CI Gate",
+      "head_branch": "feat/gone",
+      "event": "pull_request",
+      "status": "queued",
+      "conclusion": null,
+      "created_at": "2026-11-20T08:00:00Z"
+    },
+    {
+      "id": 470,
+      "name": "CI Gate",
+      "head_branch": "old-branch",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-08-01T08:00:00Z"
+    },
+    {
+      "id": 460,
+      "name": "CI Gate",
+      "head_branch": "old-branch",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-07-01T08:00:00Z"
+    },
+    {
+      "id": 450,
+      "name": "CI Gate",
+      "head_branch": "feat/x",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-09-15T08:00:00Z"
+    },
+    {
+      "id": 499,
+      "name": "CI Gate",
+      "head_branch": "master",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-09-01T09:00:00Z"
+    }
+  ]
+}
