@@ -32,10 +32,12 @@ class ManifestViolation {
 /// The profile decides which rules apply:
 ///
 /// * `kernel` - version lockstep, Zorphy/`.g.dart` and v7 symbol guard,
-///   `proof.v2` header skew.
+///   `proof.v2` header skew, the `zorphy_annotation >=3.8.0` floor and the
+///   committed-`dependency_overrides` ban.
 /// * `ecosystem-dart`, `ecosystem-flutter` - the above plus the banned
 ///   production dependencies (`zuraffa`, `get_it`, `provider`, `flutter_test`).
-/// * `app` - an application may depend on `zuraffa` itself, so only the
+/// * `app` - an application may depend on `zuraffa` itself, and may pin or
+///   override dependencies while it resolves its own lockfile, so only the
 ///   source-level guards and the lockstep/header checks apply.
 class ManifestCheck {
   ManifestCheck({required this.root, void Function(String)? emit})
@@ -90,6 +92,16 @@ class ManifestCheck {
     for (final symbol in bannedSymbols)
       RegExp('\\b${RegExp.escape(symbol)}\\b'),
   ];
+
+  /// The lowest `zorphy_annotation` constraint a non-app package may declare.
+  ///
+  /// A capped emergency pin (`>=3.6.1 <3.7.0`, `3.6.2`) or a stale floor
+  /// (`^3.7.0`) left on `master` blocks every downstream solver alignment, so
+  /// the declared constraint must be a subset of `>=3.8.0`.
+  static final VersionRange _minimumZorphyAnnotation = VersionRange(
+    min: Version(3, 8, 0),
+    includeMin: true,
+  );
 
   static const Set<String> _skippedDirectories = <String>{
     'build',
@@ -151,6 +163,9 @@ class ManifestCheck {
     if (profile == 'ecosystem-dart' || profile == 'ecosystem-flutter') {
       _checkBannedDependencies(packages, violations);
     }
+    if (profile != 'app') {
+      _checkPinnedDependencies(packages, violations);
+    }
     _checkVersionLockstep(violations);
     _checkSources(packages, violations);
     return violations;
@@ -162,10 +177,15 @@ Usage: zci manifest-check --profile <${profiles.join('|')}>
 Scans every pubspec.yaml and lib/ source under the current directory with pure
 YAML + text matching (no package:analyzer).
 
-  kernel             lockstep, zorphy/.g.dart, v7 symbols, proof.v2 skew
+  kernel             lockstep, zorphy/.g.dart, v7 symbols, proof.v2 skew,
+                     zorphy_annotation >=3.8.0, no dependency_overrides
   ecosystem-dart     kernel + banned production dependencies
   ecosystem-flutter  kernel + banned production dependencies
   app                lockstep, v7 symbols, proof.v2 skew
+
+Every profile except app rejects a zorphy_annotation constraint that permits
+versions below 3.8.0 (a stale emergency pin) and any committed non-empty
+dependency_overrides: block. app is exempt from both.
 
 ${parser.usage}''';
 
@@ -208,6 +228,106 @@ ${parser.usage}''';
           ),
         );
       }
+    }
+  }
+
+  /// The non-app fail-closed guards: no stale `zorphy_annotation` pin and no
+  /// committed `dependency_overrides:`.
+  ///
+  /// Both are emergency workarounds that outlive their window (the
+  /// `8.0.0-dev.34` skew pins across `zuraffa_ui`, `zuraffa_vendure`,
+  /// `zuraffa_messaging`): once on `master` they silently block downstream
+  /// solver alignment, so a non-app profile rejects them outright.
+  ///
+  /// Overrides are read from both `pubspec.yaml` and the sibling
+  /// `pubspec_overrides.yaml` pub merges over it, and a map-form
+  /// `zorphy_annotation` entry is checked through its `version` - both are
+  /// valid pubspec shapes that would otherwise bypass these guards.
+  void _checkPinnedDependencies(
+    List<_ManifestPackage> packages,
+    List<ManifestViolation> violations,
+  ) {
+    for (final package in packages) {
+      final dependencies = package.doc['dependencies'];
+      if (dependencies is YamlMap) {
+        final pin = dependencies['zorphy_annotation'];
+        // A bare constraint is a String; the map form
+        // (`zorphy_annotation: {hosted: ..., version: ...}`) carries the same
+        // pin under `version`, and a map without one (path/git) is not a
+        // constraint at all.
+        final pinText = pin is String
+            ? pin
+            : pin is YamlMap && pin['version'] is String
+                ? pin['version'] as String
+                : null;
+        if (pinText != null) {
+          VersionConstraint? constraint;
+          try {
+            constraint = VersionConstraint.parse(pinText);
+          } on FormatException {
+            constraint = null;
+          }
+          if (constraint == null) {
+            violations.add(
+              ManifestViolation(
+                path: package.path,
+                message: "unparseable zorphy_annotation constraint '$pinText'",
+              ),
+            );
+          } else if (!_minimumZorphyAnnotation.allowsAll(constraint)) {
+            violations.add(
+              ManifestViolation(
+                path: package.path,
+                message: "zorphy_annotation constraint '$pinText' must allow "
+                    '>=3.8.0 - a stale emergency pin blocks solver alignment',
+              ),
+            );
+          }
+        }
+      }
+      _checkCommittedOverrides(
+        path: package.path,
+        doc: package.doc,
+        violations: violations,
+      );
+      final overridesFile =
+          File(p.join(package.directory, 'pubspec_overrides.yaml'));
+      if (!overridesFile.existsSync()) continue;
+      final overridesPath = p.relative(overridesFile.path, from: root);
+      final overridesDoc = _readYaml(overridesFile);
+      if (overridesDoc == null) {
+        violations.add(
+          ManifestViolation(
+            path: overridesPath,
+            message: 'pubspec_overrides.yaml is not readable YAML',
+          ),
+        );
+        continue;
+      }
+      _checkCommittedOverrides(
+        path: overridesPath,
+        doc: overridesDoc,
+        violations: violations,
+      );
+    }
+  }
+
+  /// Rejects a committed non-empty `dependency_overrides:` map in [doc].
+  void _checkCommittedOverrides({
+    required String path,
+    required YamlMap doc,
+    required List<ManifestViolation> violations,
+  }) {
+    final overrides = doc['dependency_overrides'];
+    if (overrides is YamlMap && overrides.isNotEmpty) {
+      violations.add(
+        ManifestViolation(
+          path: path,
+          message: 'remove committed dependency_overrides: before merging '
+              '(an app resolving its own lockfile is exempt under '
+              '--profile app)',
+        ),
+      );
     }
   }
 
