@@ -28,16 +28,18 @@ void main() {
 
     setUp(() => built = plan());
 
-    test('cancels exactly the active runs a newer run of their branch replaced',
+    test(
+        'cancels exactly the active runs a newer run of their workflow replaced',
         () {
       // 490 is in_progress on feat/x while 491 is queued on the same branch, and
-      // 599/493 are each older than their branch's tip. The workflow's
+      // 493 is older than its branch's CI Gate tip. The workflow's
       // `concurrency: cancel-in-progress` never reaches these: they were left
-      // behind by a rebase and hold a runner slot.
+      // behind by a rebase and hold a runner slot. 599 is a Release run on
+      // v3.8.0 where the newer run (600) is a CI Gate run — a different
+      // workflow, so it is not a supersession.
       expect(
         refs(built.cancels),
         <String>[
-          'arrrrny/zorphy#599',
           'arrrrny/zorphy#493',
           'arrrrny/zuraffa#490',
         ],
@@ -102,7 +104,7 @@ void main() {
       final kept = built.repos
           .expand((repo) => repo.kept)
           .firstWhere((line) => line.contains('#480'));
-      expect(kept, contains('newest run of its branch'));
+      expect(kept, contains('newest run of its workflow'));
     });
 
     test('a recent completed run is kept although it is not a branch head', () {
@@ -112,11 +114,11 @@ void main() {
     });
 
     test('counts what it leaves alone, per repo and in total', () {
-      expect(built.kept, 9);
+      expect(built.kept, 10);
       expect(built.repos.firstWhere((r) => r.repo == 'arrrrny/zuraffa').kept,
           hasLength(5));
       expect(built.repos.firstWhere((r) => r.repo == 'arrrrny/zorphy').kept,
-          hasLength(4));
+          hasLength(5));
     });
   });
 
@@ -128,7 +130,7 @@ void main() {
       final swept = builtZero();
       expect(refs(swept.deletes), contains('arrrrny/zuraffa#496'));
       expect(refs(swept.deletes), hasLength(6));
-      expect(swept.kept, 8);
+      expect(swept.kept, 9);
     });
   });
 
@@ -145,8 +147,9 @@ void main() {
 
     test('a cap above the cancels spills into the deletes', () {
       final capped = builtFour();
-      expect(refs(capped.cancels), hasLength(3));
-      expect(refs(capped.deletes), <String>['arrrrny/zorphy#590']);
+      expect(refs(capped.cancels), hasLength(2));
+      expect(refs(capped.deletes),
+          <String>['arrrrny/zorphy#590', 'arrrrny/zorphy#570']);
       expect(capped.capReached, isTrue);
     });
 
@@ -157,30 +160,91 @@ void main() {
     });
 
     test('the cap reports how many mutations it dropped', () {
-      // 3 cancels and 5 deletes planned; cap 2 takes two cancels.
+      // 2 cancels and 5 deletes planned; cap 2 takes two cancels.
       final capped = plan(cap: 2);
-      expect(capped.dropped, 6);
+      expect(capped.dropped, 5);
       final lines = renderJanitorPlan(
         plan: capped,
         owner: 'arrrrny',
         rateFloor: 500,
         verbose: false,
       );
-      expect(lines.join('\n'), contains('cap 2 reached: 6 more mutation(s)'));
+      expect(lines.join('\n'), contains('cap 2 reached: 5 more mutation(s)'));
     });
   });
 
   group('the audit line', () {
-    test('a cancel names the branch and the run that superseded it', () {
+    test(
+        'a cancel names the workflow, the branch and the run that superseded it',
+        () {
       final cancel = plan().cancels.first;
-      expect(cancel.auditLine,
-          'cancel arrrrny/zorphy#599 (v3.8.0, superseded by 600)');
+      expect(
+          cancel.auditLine,
+          'cancel arrrrny/zorphy#493 '
+          '(CI Gate, chore/docs, superseded by 494)');
     });
 
     test('a delete names the workflow and the creation time', () {
       final delete = plan().deletes.first;
       expect(delete.auditLine,
           'delete arrrrny/zorphy#590 (CI Gate, 2026-10-01T06:00:00Z)');
+    });
+  });
+
+  group('supersession is scoped by workflow', () {
+    JanitorPlan planOf(List<WorkflowRun> runs) => planJanitor(
+          runsByRepo: <String, List<WorkflowRun>>{'arrrrny/zuraffa': runs},
+          now: now,
+          olderThan: const Duration(days: 30),
+        );
+
+    WorkflowRun run(
+      int id,
+      String name,
+      String branch,
+      String status,
+      int hour, {
+      int? workflowId,
+    }) =>
+        WorkflowRun(
+          id: id,
+          workflowId: workflowId ?? (name == 'CI Gate' ? 1 : name.hashCode),
+          name: name,
+          headBranch: branch,
+          status: status,
+          conclusion: status == 'completed' ? 'success' : null,
+          createdAt: DateTime.utc(2026, 12, 11, hour),
+        );
+
+    test('a newer run of another workflow on the branch does not supersede',
+        () {
+      // A scheduled janitor run is the newest run of master, but it is not a
+      // newer run of the CI Gate workflow: the active CI Gate run is the one
+      // somebody is waiting for and must survive.
+      final built = planOf(<WorkflowRun>[
+        run(602, 'Janitor', 'master', 'in_progress', 6),
+        run(501, 'CI Gate', 'master', 'in_progress', 5),
+      ]);
+      expect(refs(built.cancels), isEmpty);
+    });
+
+    test('a newer run of the same workflow on the branch still supersedes', () {
+      final built = planOf(<WorkflowRun>[
+        run(503, 'CI Gate', 'master', 'queued', 6),
+        run(502, 'CI Gate', 'master', 'in_progress', 5),
+      ]);
+      expect(refs(built.cancels), <String>['arrrrny/zuraffa#502']);
+      expect(built.cancels.single.supersededBy, 503);
+    });
+
+    test('two workflows sharing a display name are not one family', () {
+      // Names are neither unique nor stable: these are two distinct workflow
+      // files both called CI Gate. The id, not the name, decides family.
+      final built = planOf(<WorkflowRun>[
+        run(602, 'CI Gate', 'master', 'in_progress', 6, workflowId: 2),
+        run(501, 'CI Gate', 'master', 'in_progress', 5, workflowId: 1),
+      ]);
+      expect(refs(built.cancels), isEmpty);
     });
   });
 

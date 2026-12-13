@@ -5,10 +5,14 @@
 /// runs:
 ///
 /// * **pass 1, cancel.** An `in_progress` / `queued` / `waiting` run is stale
-///   when its own branch has a newer run. `concurrency: cancel-in-progress` only
+///   when its own branch has a newer run **of the same workflow**.
+///   `concurrency: cancel-in-progress` only
 ///   covers a ref somebody pushed again, so a run left behind by a rebase, a
 ///   force-push or a deleted branch sits in the queue holding a runner slot.
-///   The newest run of a branch is never cancelled — it is the run a human is
+///   Supersession is scoped by (workflow, branch): a scheduled janitor run on
+///   the default branch is the newest run of that branch, but it is not a newer
+///   run of the CI workflow it would otherwise cancel. The newest run of a
+///   workflow on a branch is never cancelled — it is the run a human is
 ///   waiting for.
 /// * **pass 2, delete.** A `completed` run older than the window is dead weight:
 ///   GitHub keeps the record and its artifacts, and the artifact store is the
@@ -44,7 +48,7 @@ class JanitorAction {
   final String workflow;
   final DateTime createdAt;
 
-  /// The newer run of the same branch, for a cancel.
+  /// The newer run of the same workflow on the same branch, for a cancel.
   final int? supersededBy;
 
   String get verb => kind == JanitorActionKind.cancel ? 'cancel' : 'delete';
@@ -52,7 +56,8 @@ class JanitorAction {
   /// The one line a mutation prints. It is the audit trail: what was touched,
   /// why, and what made it stale.
   String get auditLine => kind == JanitorActionKind.cancel
-      ? 'cancel $repo#$runId (${branch ?? '(no branch)'}, superseded by $supersededBy)'
+      ? 'cancel $repo#$runId ($workflow, ${branch ?? '(no branch)'}, '
+          'superseded by $supersededBy)'
       : 'delete $repo#$runId ($workflow, ${isoSeconds(createdAt)})';
 
   /// The same line without the run id, for a report that names the run once.
@@ -215,16 +220,21 @@ _RepoDraft _draftFor(
   // The first run seen for a branch is that branch's head. Runs arrive newest
   // first, and the sort makes that true even for a fixture written out of
   // order. A tag build has no branch, so every tag build shares one family.
+  // The delete pass keeps a branch's head verdict, while cancellation is
+  // scoped to a workflow on a branch: a scheduled janitor run must not cancel
+  // another workflow's active run on the same branch.
   final head = <String, WorkflowRun>{};
+  final workflowHead = <String, WorkflowRun>{};
   for (final run in ordered) {
     head.putIfAbsent(_branchKey(run), () => run);
+    workflowHead.putIfAbsent(_workflowBranchKey(run), () => run);
   }
 
   for (final run in ordered) {
-    final newest = head[_branchKey(run)]!;
     final label = run.headBranch ?? '(no branch)';
 
     if (run.active) {
+      final newest = workflowHead[_workflowBranchKey(run)]!;
       if (newest.id != run.id) {
         draft.cancels.add(
           JanitorAction(
@@ -239,8 +249,8 @@ _RepoDraft _draftFor(
         );
       } else {
         draft.kept.add(
-          'keep $repo#${run.id} ($label: newest run of its branch, so it is the '
-          'verdict someone is waiting for)',
+          'keep $repo#${run.id} ($label: newest run of its workflow on the '
+          'branch, so it is the verdict someone is waiting for)',
         );
       }
       continue;
@@ -252,7 +262,8 @@ _RepoDraft _draftFor(
       continue;
     }
 
-    if (newest.id == run.id) {
+    final branchHead = head[_branchKey(run)]!;
+    if (branchHead.id == run.id) {
       draft.kept.add(
         'keep $repo#${run.id} ($label: newest run of its branch — the head '
         'verdict stays readable)',
@@ -286,6 +297,12 @@ _RepoDraft _draftFor(
 }
 
 String _branchKey(WorkflowRun run) => run.headBranch ?? '\u0000tag';
+
+/// Supersession is scoped to one workflow on one branch: a newer run of a
+/// different workflow on the same branch is not a replacement. The workflow is
+/// its id, not its display name — names are neither unique nor stable.
+String _workflowBranchKey(WorkflowRun run) =>
+    '${run.workflowId ?? run.name}\u0000${run.headBranch ?? '\u0000tag'}';
 
 int _newestFirst(WorkflowRun a, WorkflowRun b) {
   final byTime = b.createdAt.compareTo(a.createdAt);

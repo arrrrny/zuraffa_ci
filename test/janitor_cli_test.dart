@@ -99,7 +99,7 @@ void main() {
       final harness = Harness();
       expect(await harness.run(<String>['--dry-run']), 0);
       expect(harness.api.mutations, isEmpty);
-      expect(harness.reportText, contains('plan: 3 cancel, 5 delete, 9 keep'));
+      expect(harness.reportText, contains('plan: 2 cancel, 5 delete, 10 keep'));
       expect(harness.reportText, contains('arrrrny/zuraffa'));
       expect(harness.reportText, contains('arrrrny/zorphy'));
     });
@@ -116,8 +116,10 @@ void main() {
     test('-v prints one line per planned run, keeps included', () async {
       final harness = Harness();
       await harness.run(<String>['--dry-run', '-v']);
-      expect(harness.reportText,
-          contains('cancel arrrrny/zuraffa#490 (feat/x, superseded by 491)'));
+      expect(
+          harness.reportText,
+          contains(
+              'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)'));
       expect(
           harness.reportText,
           contains(
@@ -141,7 +143,7 @@ void main() {
             'rateLimit',
           ]));
       expect(document['cancelled'], 0);
-      expect(document['kept'], 9);
+      expect(document['kept'], 10);
       expect((document['repos'] as List<Object?>), hasLength(2));
       final rate = document['rateLimit'] as Map<String, Object?>;
       expect(rate['remaining'], isA<int>());
@@ -163,7 +165,7 @@ void main() {
             (request) => request.path.contains('/repos/arrrrny/zuraffa/')),
         isEmpty,
       );
-      expect(harness.reportText, contains('plan: 2 cancel, 2 delete'));
+      expect(harness.reportText, contains('plan: 1 cancel, 2 delete'));
     });
 
     test(
@@ -225,13 +227,12 @@ void main() {
       final harness = Harness();
       expect(await harness.run(<String>['--yes', '--concurrency', '1']), 0);
 
-      expect(harness.api.mutations, hasLength(8));
+      expect(harness.api.mutations, hasLength(7));
       expect(
         harness.report,
         containsAll(<String>[
-          'cancel arrrrny/zuraffa#490 (feat/x, superseded by 491)',
-          'cancel arrrrny/zorphy#599 (v3.8.0, superseded by 600)',
-          'cancel arrrrny/zorphy#493 (chore/docs, superseded by 494)',
+          'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)',
+          'cancel arrrrny/zorphy#493 (CI Gate, chore/docs, superseded by 494)',
           'delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)',
           'delete arrrrny/zuraffa#499 (CI Gate, 2026-09-01T09:00:00Z)',
           'delete arrrrny/zuraffa#460 (CI Gate, 2026-07-01T08:00:00Z)',
@@ -245,9 +246,9 @@ void main() {
       final harness = Harness();
       expect(await harness.run(<String>['--yes', '--json']), 0);
       final document = harness.json;
-      expect(document['cancelled'], 3);
+      expect(document['cancelled'], 2);
       expect(document['deleted'], 5);
-      expect(document['kept'], 9);
+      expect(document['kept'], 10);
       expect(document['failed'], 0);
       expect(document['dryRun'], isFalse);
     });
@@ -271,8 +272,8 @@ void main() {
       final harness = Harness();
       expect(await harness.run(<String>['--yes', '--cap', '2']), 0);
       expect(harness.api.mutations, <String>[
-        'cancel arrrrny/zorphy#599',
         'cancel arrrrny/zorphy#493',
+        'cancel arrrrny/zuraffa#490',
       ]);
     });
 
@@ -285,7 +286,7 @@ void main() {
       expect(await parallel.run(<String>['--yes', '--concurrency', '4']), 0);
       expect(parallel.transport.maxInFlight, greaterThan(1));
       expect(parallel.transport.maxInFlight, lessThanOrEqualTo(4));
-      expect(parallel.api.mutations, hasLength(8));
+      expect(parallel.api.mutations, hasLength(7));
     });
 
     test('in_progress runs are cancelled with a POST, not a DELETE', () async {
@@ -296,7 +297,7 @@ void main() {
         if (request.method == 'GET') continue;
         methods.putIfAbsent(request.method, () => <String>{}).add(request.path);
       }
-      expect(methods['POST'], hasLength(3));
+      expect(methods['POST'], hasLength(2));
       expect(methods['DELETE'], hasLength(5));
     });
   });
@@ -334,7 +335,7 @@ void main() {
       expect(document['notRun'], greaterThan(0));
       expect(document['cancelled'], 1);
       expect(document['deleted'], 0);
-      expect(harness.api.mutations, <String>['cancel arrrrny/zorphy#599']);
+      expect(harness.api.mutations, <String>['cancel arrrrny/zorphy#493']);
     });
 
     test('the floor outranks a failure in the exit code', () async {
@@ -343,7 +344,7 @@ void main() {
       final harness = Harness(
         api: FixtureApi(remaining: 405),
         sequences: <String, List<GitHubReply>>{
-          'POST /repos/arrrrny/zorphy/actions/runs/599/cancel': <GitHubReply>[
+          'POST /repos/arrrrny/zorphy/actions/runs/493/cancel': <GitHubReply>[
             GitHubReply(
                 statusCode: 403,
                 body: '{"message":"Must have admin rights to Repository."}'),

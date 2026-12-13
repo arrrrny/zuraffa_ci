@@ -5,6 +5,7 @@ library;
 class WorkflowRun {
   WorkflowRun({
     required this.id,
+    required this.workflowId,
     required this.name,
     required this.headBranch,
     required this.status,
@@ -13,6 +14,11 @@ class WorkflowRun {
   });
 
   final int id;
+
+  /// The workflow's identity. Two workflow files may share a display name (or
+  /// one may be renamed), so supersession keys on this, never on [name].
+  /// Null only when the payload omits it.
+  final int? workflowId;
 
   /// The workflow's name (`CI Gate`), which is what an audit line should name.
   final String name;
@@ -43,12 +49,14 @@ class WorkflowRun {
     if (id is! int || created is! String) return null;
     final createdAt = DateTime.tryParse(created);
     if (createdAt == null) return null;
+    final workflowId = json['workflow_id'];
     final name = json['name'];
     final branch = json['head_branch'];
     final status = json['status'];
     final conclusion = json['conclusion'];
     return WorkflowRun(
       id: id,
+      workflowId: workflowId is int ? workflowId : null,
       name: name is String && name.isNotEmpty ? name : '(unnamed workflow)',
       headBranch: branch is String && branch.isNotEmpty ? branch : null,
       status: status is String ? status : 'unknown',
