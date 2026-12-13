@@ -44,6 +44,36 @@ void main() {
     );
   });
 
+  test('names the matrix slot and the job total', () {
+    expect(context.expand(r'index=${{ strategy.job-index }}'), 'index=0');
+    expect(context.expand(r'total=${{ strategy.job-total }}'), 'total=1');
+  });
+
+  test('a needs/steps id may carry uppercase letters and digits', () {
+    // The id class is [A-Za-z0-9_-]: a mutation that drops a range still
+    // matches lowercase ids, so the test uses the characters that pin each
+    // range: uppercase B and digit 1.
+    final withOutputs = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      needsOutputs: const <String, Map<String, String>>{
+        'B1': <String, String>{'out1': 'needs-value'},
+      },
+      stepsOutputs: const <String, Map<String, String>>{
+        'B1': <String, String>{'out1': 'steps-value'},
+      },
+    );
+
+    expect(
+      withOutputs.expand(r'${{ needs.B1.outputs.out1 }}'),
+      'needs-value',
+    );
+    expect(
+      withOutputs.expand(r'${{ steps.B1.outputs.out1 }}'),
+      'steps-value',
+    );
+  });
+
   test('runner.os names the host OS, not a hardcoded Linux', () {
     final expected = switch (Platform.operatingSystem) {
       'macos' => 'macOS',
