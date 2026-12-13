@@ -146,8 +146,8 @@ jobs:
 
     Future<JobResult> run({bool allowClean = false}) async {
       final parsed = WorkflowLoader(repo.path).loadAll().single;
-      final plan =
-          PlanBuilder(includeMutationSweeps: false).buildForWorkflow(parsed);
+      final plan = PlanBuilder(includeMutationSweeps: false, hostOs: 'linux')
+          .buildForWorkflow(parsed);
       final results = await LocalCiRunner(
         repoRoot: repo.path,
         runnerTemp: runnerTemp,

@@ -57,6 +57,7 @@ void main() {
   WorkflowPlan planFor(String job) => PlanBuilder(
         includeMutationSweeps: false,
         jobFilter: <String>{job},
+        hostOs: 'linux',
       ).buildForWorkflow(workflow);
 
   test(

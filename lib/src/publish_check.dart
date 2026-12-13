@@ -82,12 +82,23 @@ class PublishCheck {
     final parser = ArgParser()
       ..addOption('package', help: 'Package name to verify.')
       ..addOption('version', help: 'Version that must be publishable/live.')
-      ..addFlag('wait-live',
-          negatable: false,
-          help: 'Poll pub.dev until the version is live and resolvable.')
-      ..addOption('wait-seconds',
-          defaultsTo: '180',
-          help: 'How long --wait-live keeps polling (default 180).')
+      ..addFlag(
+        'wait-live',
+        negatable: false,
+        help: 'Poll pub.dev until the version is live and resolvable.',
+      )
+      ..addOption(
+        'wait-seconds',
+        defaultsTo: '180',
+        help: 'How long --wait-live keeps polling (default 180).',
+      )
+      ..addMultiOption(
+        'check-consumer',
+        valueHelp: 'package',
+        help: 'Materialize a throwaway consumer depending on this published '
+            'package with a local dependency_overrides for the candidate, '
+            'then run `dart pub get` and `dart analyze --fatal-infos`.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false);
     final ArgResults args;
     try {
@@ -104,8 +115,10 @@ class PublishCheck {
     final package = args['package'] as String?;
     final rawVersion = args['version'] as String?;
     if (package == null || package.isEmpty || rawVersion == null) {
-      stderr.writeln('publish-check: --package and --version are required\n\n'
-          '${_usage(parser)}');
+      stderr.writeln(
+        'publish-check: --package and --version are required\n\n'
+        '${_usage(parser)}',
+      );
       return 2;
     }
     final String version;
@@ -121,31 +134,56 @@ class PublishCheck {
       return 2;
     }
 
+    final checkConsumers = (args['check-consumer'] as List<String>)
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty)
+        .toList();
+    for (final consumer in checkConsumers) {
+      if (!_packageNamePattern.hasMatch(consumer)) {
+        stderr.writeln(
+          "publish-check: '--check-consumer $consumer' is not a valid package name",
+        );
+        return 2;
+      }
+    }
+
     return check(
       package: package,
       version: version,
       waitLive: args['wait-live'] as bool,
       waitSeconds: waitSeconds,
+      checkConsumers: checkConsumers,
     );
   }
 
-  /// Runs the clean-worktree dry run, then optionally waits for [version].
+  static final RegExp _packageNamePattern = RegExp(r'^[a-z_][a-z0-9_]*$');
+
+  /// Runs the clean-worktree dry run, optional downstream consumer checks,
+  /// then optionally waits for [version].
   Future<int> check({
     required String package,
     required String version,
     bool waitLive = false,
     int waitSeconds = 180,
+    List<String> checkConsumers = const <String>[],
   }) async {
-    final status =
-        await gitProcess('git', <String>['status', '--porcelain'], root);
+    final status = await gitProcess(
+        'git',
+        <String>[
+          'status',
+          '--porcelain',
+        ],
+        root);
     if (status.exitCode != 0) {
       emit('publish-check: $root is not a git checkout');
       return 1;
     }
     final drift = status.stdout.toString().trimRight();
     if (drift.isNotEmpty) {
-      emit('publish-check: the tree is not clean - commit or stash before '
-          'publishing:');
+      emit(
+        'publish-check: the tree is not clean - commit or stash before '
+        'publishing:',
+      );
       for (final line in drift.split('\n')) {
         emit('  $line');
       }
@@ -155,11 +193,21 @@ class PublishCheck {
     final temp = Directory.systemTemp.createTempSync('zuraffa_ci_publish_');
     final worktree = p.join(temp.path, 'clean');
     try {
-      final added = await gitProcess('git',
-          <String>['worktree', 'add', '--detach', worktree, 'HEAD'], root);
+      final added = await gitProcess(
+          'git',
+          <String>[
+            'worktree',
+            'add',
+            '--detach',
+            worktree,
+            'HEAD',
+          ],
+          root);
       if (added.exitCode != 0) {
-        emit('publish-check: could not create a clean worktree at HEAD\n'
-            '${added.stderr}');
+        emit(
+          'publish-check: could not create a clean worktree at HEAD\n'
+          '${added.stderr}',
+        );
         return 1;
       }
 
@@ -167,8 +215,10 @@ class PublishCheck {
       // its members below the root, and a dry run at the root would check the
       // root package instead of the requested member.
       var packageDirectory = worktree;
-      for (final member
-          in WorkspaceCommand(root: worktree, emit: (_) {}).discover()) {
+      for (final member in WorkspaceCommand(
+        root: worktree,
+        emit: (_) {},
+      ).discover()) {
         if (member.name == package) {
           packageDirectory = member.directory;
           break;
@@ -187,13 +237,21 @@ class PublishCheck {
         return 1;
       }
       if (declaredVersion != version) {
-        emit("publish-check: pubspec version is '$declaredVersion', "
-            "not '$version'");
+        emit(
+          "publish-check: pubspec version is '$declaredVersion', "
+          "not '$version'",
+        );
         return 1;
       }
 
       final dry = await runProcess(
-          'dart', <String>['pub', 'publish', '--dry-run'], packageDirectory);
+          'dart',
+          <String>[
+            'pub',
+            'publish',
+            '--dry-run',
+          ],
+          packageDirectory);
       final output = '${dry.stdout}${dry.stderr}'.trim();
       if (output.isNotEmpty) emit(output);
       if (dry.exitCode != 0) {
@@ -202,17 +260,39 @@ class PublishCheck {
       }
       emit('publish-check: dry-run clean for $package $version');
 
+      final sdkConstraint = _readSdkConstraint(doc);
+      for (final consumer in checkConsumers) {
+        final consumerExit = await _checkConsumer(
+          tempRoot: temp.path,
+          consumer: consumer,
+          candidatePackage: package,
+          candidateVersion: version,
+          candidateDirectory: packageDirectory,
+          sdkConstraint: sdkConstraint,
+        );
+        if (consumerExit != 0) return consumerExit;
+      }
+
       if (!waitLive) return 0;
       return await _waitUntilLive(package, version, waitSeconds);
     } finally {
       final removed = await gitProcess(
-          'git', <String>['worktree', 'remove', '--force', worktree], root);
+          'git',
+          <String>[
+            'worktree',
+            'remove',
+            '--force',
+            worktree,
+          ],
+          root);
       if (removed.exitCode != 0) {
         // A worktree git could not remove leaves metadata pointing at the
         // directory this finally deletes; prune it so later git worktree
         // commands in the user's repo keep working.
-        emit('publish-check: could not remove the clean worktree; '
-            'pruning stale worktree metadata');
+        emit(
+          'publish-check: could not remove the clean worktree; '
+          'pruning stale worktree metadata',
+        );
         await gitProcess('git', <String>['worktree', 'prune'], root);
       }
       try {
@@ -223,8 +303,90 @@ class PublishCheck {
     }
   }
 
+  String _readSdkConstraint(Object? doc) {
+    if (doc is YamlMap) {
+      final env = doc['environment'];
+      if (env is YamlMap && env['sdk'] is String) {
+        return env['sdk'] as String;
+      }
+    }
+    return '^3.5.0';
+  }
+
+  Future<int> _checkConsumer({
+    required String tempRoot,
+    required String consumer,
+    required String candidatePackage,
+    required String candidateVersion,
+    required String candidateDirectory,
+    required String sdkConstraint,
+  }) async {
+    final consumerDir = Directory(p.join(tempRoot, 'consumer_$consumer'))
+      ..createSync();
+    final libDir = Directory(p.join(consumerDir.path, 'lib'))..createSync();
+    File(p.join(consumerDir.path, 'pubspec.yaml')).writeAsStringSync('''
+name: zci_consumer_probe
+publish_to: none
+
+environment:
+  sdk: '${sdkConstraint.replaceAll("'", "''")}'
+
+dependencies:
+  $consumer: any
+
+dependency_overrides:
+  $candidatePackage:
+    path: '${candidateDirectory.replaceAll("'", "''")}'
+''');
+    File(p.join(libDir.path, 'probe.dart'))
+        .writeAsStringSync("export 'package:$consumer/$consumer.dart';\n");
+
+    final pubGet = await runProcess(
+        'dart',
+        <String>[
+          'pub',
+          'get',
+        ],
+        consumerDir.path);
+    final pubGetOut = '${pubGet.stdout}${pubGet.stderr}'.trim();
+    if (pubGetOut.isNotEmpty) emit(pubGetOut);
+    if (pubGet.exitCode != 0) {
+      emit(
+        'publish-check: consumer $consumer pub get failed '
+        '(exit ${pubGet.exitCode})',
+      );
+      return 1;
+    }
+
+    final analyze = await runProcess(
+        'dart',
+        <String>[
+          'analyze',
+          '--fatal-infos',
+        ],
+        consumerDir.path);
+    final analyzeOut = '${analyze.stdout}${analyze.stderr}'.trim();
+    if (analyzeOut.isNotEmpty) emit(analyzeOut);
+    if (analyze.exitCode != 0) {
+      emit(
+        'publish-check: consumer $consumer failed analyze against '
+        '$candidatePackage $candidateVersion (exit ${analyze.exitCode})',
+      );
+      return 1;
+    }
+
+    emit(
+      'publish-check: consumer $consumer clean against '
+      '$candidatePackage $candidateVersion',
+    );
+    return 0;
+  }
+
   Future<int> _waitUntilLive(
-      String package, String version, int waitSeconds) async {
+    String package,
+    String version,
+    int waitSeconds,
+  ) async {
     final deadline = now().add(Duration(seconds: waitSeconds));
     while (true) {
       if (await _isLive(package, version)) {
@@ -232,8 +394,10 @@ class PublishCheck {
         return 0;
       }
       if (!now().add(pollInterval).isBefore(deadline)) {
-        emit('publish-check: timed out after ${waitSeconds}s waiting for '
-            '$package $version on pub.dev');
+        emit(
+          'publish-check: timed out after ${waitSeconds}s waiting for '
+          '$package $version on pub.dev',
+        );
         return 1;
       }
       await sleep(pollInterval);
@@ -243,17 +407,20 @@ class PublishCheck {
   /// True when pub.dev lists [version] AND serves its version document.
   Future<bool> _isLive(String package, String version) async {
     try {
-      final listing =
-          await client.get(Uri.https('pub.dev', '/api/packages/$package'));
+      final listing = await client.get(
+        Uri.https('pub.dev', '/api/packages/$package'),
+      );
       if (listing.statusCode != 200) return false;
       final doc = jsonDecode(listing.body);
       final versions = doc is Map<String, Object?> ? doc['versions'] : null;
       if (versions is! List) return false;
-      final listed =
-          versions.any((entry) => entry is Map && entry['version'] == version);
+      final listed = versions.any(
+        (entry) => entry is Map && entry['version'] == version,
+      );
       if (!listed) return false;
       final resolved = await client.get(
-          Uri.https('pub.dev', '/api/packages/$package/versions/$version'));
+        Uri.https('pub.dev', '/api/packages/$package/versions/$version'),
+      );
       return resolved.statusCode == 200;
     } on http.ClientException {
       return false;
@@ -272,6 +439,9 @@ optionally polls pub.dev until the version is live and resolvable.
 ${parser.usage}''';
 
   static Future<ProcessResult> _run(
-          String executable, List<String> arguments, String workingDirectory) =>
+    String executable,
+    List<String> arguments,
+    String workingDirectory,
+  ) =>
       Process.run(executable, arguments, workingDirectory: workingDirectory);
 }

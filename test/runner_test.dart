@@ -108,6 +108,7 @@ void main() {
   WorkflowPlan planFor(Set<String> jobs) => PlanBuilder(
         includeMutationSweeps: false,
         jobFilter: jobs,
+        hostOs: 'linux',
       ).buildForWorkflow(workflow);
 
   test('a passing job carries its GITHUB_OUTPUT to the dependent job',
@@ -711,6 +712,7 @@ runs:
     WorkflowPlan parallelPlan(Set<String> jobs) => PlanBuilder(
           includeMutationSweeps: false,
           jobFilter: jobs,
+          hostOs: 'linux',
         ).buildForWorkflow(parallelWorkflow);
 
     test('two jobs writing one filename each keep their own copy', () async {

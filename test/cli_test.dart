@@ -28,8 +28,15 @@ void main() {
       Process.runSync('git', <String>['-C', repo.path, 'init']);
       final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
         ..createSync(recursive: true);
+      final hostRunner = Platform.isMacOS
+          ? 'macos-latest'
+          : Platform.isWindows
+              ? 'windows-latest'
+              : 'ubuntu-latest';
       File(p.join(workflows.path, 'pr_ci.yaml')).writeAsStringSync(
-        File('test/fixtures/pr_ci.yaml').readAsStringSync(),
+        File('test/fixtures/pr_ci.yaml')
+            .readAsStringSync()
+            .replaceAll('runs-on: ubuntu-latest', 'runs-on: $hostRunner'),
       );
     });
 

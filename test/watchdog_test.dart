@@ -74,9 +74,16 @@ void main() {
         stepTimeoutSeconds: hard,
       );
 
+  String hostRunner() => Platform.isMacOS
+      ? 'macos-latest'
+      : Platform.isWindows
+          ? 'windows-latest'
+          : 'ubuntu-latest';
+
   WorkflowPlan planFor(String job) => PlanBuilder(
         includeMutationSweeps: false,
         jobFilter: <String>{job},
+        hostOs: 'linux',
       ).buildForWorkflow(workflow);
 
   test('an idle step is killed with its child and grandchild', () async {
@@ -117,7 +124,7 @@ on:
   pull_request:
 jobs:
   hang:
-    runs-on: ubuntu-latest
+    runs-on: ${hostRunner()}
     steps:
       - run: sleep 60
 ''');
@@ -196,7 +203,7 @@ on:
   pull_request:
 jobs:
   quick:
-    runs-on: ubuntu-latest
+    runs-on: ${hostRunner()}
     steps:
       - run: echo ok
 ''');

@@ -8,10 +8,18 @@ void main() {
   late Directory repo;
   late Directory runnerTemp;
 
+  String hostRunner() => Platform.isMacOS
+      ? 'macos-latest'
+      : Platform.isWindows
+          ? 'windows-latest'
+          : 'ubuntu-latest';
+
   void write(String relative, String contents) {
     final file = File(p.join(repo.path, relative));
     file.parent.createSync(recursive: true);
-    file.writeAsStringSync(contents);
+    file.writeAsStringSync(
+      contents.replaceAll('runs-on: ubuntu-latest', 'runs-on: ${hostRunner()}'),
+    );
   }
 
   setUp(() {
