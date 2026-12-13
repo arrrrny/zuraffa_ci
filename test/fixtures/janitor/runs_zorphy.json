@@ -3,6 +3,7 @@
   "workflow_runs": [
     {
       "id": 600,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "v3.8.0",
       "event": "push",
@@ -12,6 +13,7 @@
     },
     {
       "id": 601,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "master",
       "event": "push",
@@ -21,6 +23,7 @@
     },
     {
       "id": 599,
+      "workflow_id": 2,
       "name": "Release",
       "head_branch": "v3.8.0",
       "event": "push",
@@ -30,6 +33,7 @@
     },
     {
       "id": 494,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "chore/docs",
       "event": "pull_request",
@@ -39,6 +43,7 @@
     },
     {
       "id": 493,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "chore/docs",
       "event": "pull_request",
@@ -48,6 +53,7 @@
     },
     {
       "id": 590,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "master",
       "event": "push",
@@ -57,6 +63,7 @@
     },
     {
       "id": 580,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": null,
       "event": "push",
@@ -66,6 +73,7 @@
     },
     {
       "id": 570,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": null,
       "event": "push",

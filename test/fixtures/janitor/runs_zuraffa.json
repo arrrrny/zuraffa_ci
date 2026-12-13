@@ -3,6 +3,7 @@
   "workflow_runs": [
     {
       "id": 500,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "master",
       "event": "push",
@@ -12,6 +13,7 @@
     },
     {
       "id": 496,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "feat/x",
       "event": "pull_request",
@@ -21,6 +23,7 @@
     },
     {
       "id": 491,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "feat/x",
       "event": "pull_request",
@@ -30,6 +33,7 @@
     },
     {
       "id": 490,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "feat/x",
       "event": "pull_request",
@@ -39,6 +43,7 @@
     },
     {
       "id": 480,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "feat/gone",
       "event": "pull_request",
@@ -48,6 +53,7 @@
     },
     {
       "id": 470,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "old-branch",
       "event": "push",
@@ -57,6 +63,7 @@
     },
     {
       "id": 460,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "old-branch",
       "event": "push",
@@ -66,6 +73,7 @@
     },
     {
       "id": 450,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "feat/x",
       "event": "pull_request",
@@ -75,6 +83,7 @@
     },
     {
       "id": 499,
+      "workflow_id": 1,
       "name": "CI Gate",
       "head_branch": "master",
       "event": "push",

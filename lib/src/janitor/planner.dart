@@ -56,7 +56,8 @@ class JanitorAction {
   /// The one line a mutation prints. It is the audit trail: what was touched,
   /// why, and what made it stale.
   String get auditLine => kind == JanitorActionKind.cancel
-      ? 'cancel $repo#$runId (${branch ?? '(no branch)'}, superseded by $supersededBy)'
+      ? 'cancel $repo#$runId ($workflow, ${branch ?? '(no branch)'}, '
+          'superseded by $supersededBy)'
       : 'delete $repo#$runId ($workflow, ${isoSeconds(createdAt)})';
 
   /// The same line without the run id, for a report that names the run once.
@@ -298,9 +299,10 @@ _RepoDraft _draftFor(
 String _branchKey(WorkflowRun run) => run.headBranch ?? '\u0000tag';
 
 /// Supersession is scoped to one workflow on one branch: a newer run of a
-/// different workflow on the same branch is not a replacement.
+/// different workflow on the same branch is not a replacement. The workflow is
+/// its id, not its display name — names are neither unique nor stable.
 String _workflowBranchKey(WorkflowRun run) =>
-    '${run.name}\u0000${run.headBranch ?? '\u0000tag'}';
+    '${run.workflowId ?? run.name}\u0000${run.headBranch ?? '\u0000tag'}';
 
 int _newestFirst(WorkflowRun a, WorkflowRun b) {
   final byTime = b.createdAt.compareTo(a.createdAt);

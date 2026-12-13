@@ -116,8 +116,10 @@ void main() {
     test('-v prints one line per planned run, keeps included', () async {
       final harness = Harness();
       await harness.run(<String>['--dry-run', '-v']);
-      expect(harness.reportText,
-          contains('cancel arrrrny/zuraffa#490 (feat/x, superseded by 491)'));
+      expect(
+          harness.reportText,
+          contains(
+              'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)'));
       expect(
           harness.reportText,
           contains(
@@ -229,8 +231,8 @@ void main() {
       expect(
         harness.report,
         containsAll(<String>[
-          'cancel arrrrny/zuraffa#490 (feat/x, superseded by 491)',
-          'cancel arrrrny/zorphy#493 (chore/docs, superseded by 494)',
+          'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)',
+          'cancel arrrrny/zorphy#493 (CI Gate, chore/docs, superseded by 494)',
           'delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)',
           'delete arrrrny/zuraffa#499 (CI Gate, 2026-09-01T09:00:00Z)',
           'delete arrrrny/zuraffa#460 (CI Gate, 2026-07-01T08:00:00Z)',

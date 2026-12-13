@@ -174,10 +174,14 @@ void main() {
   });
 
   group('the audit line', () {
-    test('a cancel names the branch and the run that superseded it', () {
+    test(
+        'a cancel names the workflow, the branch and the run that superseded it',
+        () {
       final cancel = plan().cancels.first;
-      expect(cancel.auditLine,
-          'cancel arrrrny/zorphy#493 (chore/docs, superseded by 494)');
+      expect(
+          cancel.auditLine,
+          'cancel arrrrny/zorphy#493 '
+          '(CI Gate, chore/docs, superseded by 494)');
     });
 
     test('a delete names the workflow and the creation time', () {
@@ -199,10 +203,12 @@ void main() {
       String name,
       String branch,
       String status,
-      int hour,
-    ) =>
+      int hour, {
+      int? workflowId,
+    }) =>
         WorkflowRun(
           id: id,
+          workflowId: workflowId ?? (name == 'CI Gate' ? 1 : name.hashCode),
           name: name,
           headBranch: branch,
           status: status,
@@ -229,6 +235,16 @@ void main() {
       ]);
       expect(refs(built.cancels), <String>['arrrrny/zuraffa#502']);
       expect(built.cancels.single.supersededBy, 503);
+    });
+
+    test('two workflows sharing a display name are not one family', () {
+      // Names are neither unique nor stable: these are two distinct workflow
+      // files both called CI Gate. The id, not the name, decides family.
+      final built = planOf(<WorkflowRun>[
+        run(602, 'CI Gate', 'master', 'in_progress', 6, workflowId: 2),
+        run(501, 'CI Gate', 'master', 'in_progress', 5, workflowId: 1),
+      ]);
+      expect(refs(built.cancels), isEmpty);
     });
   });
 
