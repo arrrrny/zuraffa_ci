@@ -4,6 +4,11 @@
 # consumer repository three merges later.
 name: CI
 
+# Least privilege: this job only reads the checkout. A write-capable token is
+# not needed by any step, and a build hook in a dependency must not inherit one.
+permissions:
+  contents: read
+
 on:
   pull_request:
   push:

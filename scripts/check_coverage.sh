@@ -41,8 +41,12 @@ MIN=100
 LCOV="coverage/lcov.info"
 while [ $# -gt 0 ]; do
     case "$1" in
-        --min) MIN="$2"; shift 2 ;;
-        --lcov) LCOV="$2"; shift 2 ;;
+        --min|--lcov)
+            # A missing value is a usage error (exit 2), not an unbound
+            # variable abort: the header promises 2 for usage.
+            [ $# -ge 2 ] || { echo "check_coverage: $1 needs a value" >&2; exit 2; }
+            if [ "$1" = --min ]; then MIN="$2"; else LCOV="$2"; fi
+            shift 2 ;;
         -h|--help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "check_coverage: unknown argument: $1" >&2; exit 2 ;;
     esac
