@@ -3,6 +3,36 @@ library;
 
 export 'src/artifacts.dart' show LocalArtifactStore;
 export 'src/cli.dart' show runLocalCi;
+export 'src/janitor/command.dart' show JanitorCommand;
+export 'src/janitor/executor.dart'
+    show
+        JanitorFailure,
+        JanitorOutcome,
+        RepoOutcome,
+        executeJanitorPlan,
+        forEachBounded;
+export 'src/janitor/github.dart'
+    show
+        GitHubClient,
+        GitHubFailure,
+        GitHubReply,
+        GitHubRequest,
+        GitHubTransport,
+        HttpGitHubTransport,
+        RateFloorReached,
+        RateSnapshot,
+        TransportFailure,
+        resolveGithubToken;
+export 'src/janitor/planner.dart'
+    show
+        JanitorAction,
+        JanitorActionKind,
+        JanitorPlan,
+        JanitorRepoPlan,
+        planJanitor;
+export 'src/janitor/report.dart'
+    show renderJanitorJson, renderJanitorPlan, renderJanitorSummary;
+export 'src/janitor/runs.dart' show WorkflowRun, isoSeconds;
 export 'src/manifest_check.dart' show ManifestCheck, ManifestViolation;
 export 'src/publish_check.dart' show PublishCheck;
 export 'src/workspace_command.dart'

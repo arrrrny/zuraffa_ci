@@ -1,3 +1,65 @@
+## [0.4.0] - 2026-12-13
+
+### Added
+
+- **`zci janitor` — the account-level CI cleanup, as one command with a
+  plan/execute split.** Two hand-run scripts (`ci_cancel_stale.sh`,
+  `ci_delete_old_runs.py`) did this on one machine; the fleet gets one
+  implementation and a one-line adapter per repo. It is two passes: **cancel**
+  an `in_progress` / `queued` / `waiting` run whose own branch has a newer run
+  (`concurrency: cancel-in-progress` only covers a ref somebody pushed again, so
+  a run left behind by a rebase, a force-push or a deleted branch keeps its
+  runner slot), and **delete** a `completed` run older than `--older-than`
+  (default 30 days), because the record and its artifacts fill the small
+  artifact quota. The newest run of every branch is never touched, whatever its
+  age: the head verdict has to stay readable. Measured on this account: 53
+  repos, 3 cancellations, and ~40,000 runs of history (zuraffa 12,188,
+  zuraffa_codegen 5,032, pi 3,728, zorphy 3,301) of which a 5,000 cap deleted
+  4,992.
+- **The rate budget is watched, not discovered.** That scratch run spent the
+  whole 5,000-request budget and the 403/429s that followed blocked unrelated
+  work for an hour, and 8 "HTTP 403"s turned out to be the primary limit rather
+  than a permissions problem. So reads are one page of 100 runs per request (one
+  paginated listing per repo answers both passes, where the scratch version
+  asked for a branch's tip once per active run), mutations run at
+  `--concurrency` (default 4), a rate rejection backs off on `retry-after` with
+  a 60-second cap, and the run stops before the next request once
+  `X-RateLimit-Remaining` is at or below `--rate-floor` (default 500) and says
+  so. `--cap` (default 1000) bounds the mutations per invocation, cancels first.
+- **A plan is printed before anything is mutated.** `--dry-run` prints it and
+  mutates nothing; without `--yes` the plan is printed and the exit is 2. Each
+  mutation then prints one audit line — `cancel owner/repo#<run> (<branch>,
+  superseded by <newer>)`, `delete owner/repo#<run> (<workflow>, <created>)` —
+  so the log is the record of what a run touched. `--json` owns stdout and every
+  human line goes to stderr. Exit codes: 0 clean, 1 a mutation failed, 2 usage,
+  3 the rate floor stopped the run early.
+- **`bin/zci.dart`, so `dart run zuraffa_ci:zci <command>` resolves.** The
+  `executables:` map only covers the globally-activated `zci` binary; `dart run`
+  looks for the file. Both entrypoints call the same dispatcher.
+
+### First published in 0.4.0
+
+These landed on `master` after 0.3.0 shipped and appear here for the first time;
+0.4.0 is the first release to carry them:
+
+- `zci workspace|manifest-check|publish-check`: multi-package format/analyze/
+  test runs, a pure-YAML manifest scanner per profile, and a publish dry run
+  that can wait for a version to go live.
+- `secrets.*` reaches a local run from `LOCAL_CI_SECRET_<NAME>` (or
+  `LOCAL_CI_SECRETS` as JSON), an unset secret is a neutral
+  `SKIPPED-SECRET-UNSET` rather than a `PARTIAL`, and active secrets are masked
+  in output.
+- Repo-local composite actions and reusable workflows run, with `inputs.*` and
+  `github.action_path` bound and nesting capped at 5; a cycle or a deeper chain
+  is a configuration error (exit 2).
+- Each step runs in its own process group with an idle watchdog
+  (`--idle-timeout`, exit 4 `INCONCLUSIVE_HUNG`), a hard `--step-timeout`
+  ceiling, and a `--min-free-mb` disk floor (exit 4).
+- `--jobs` as an alias of `--parallel`, `--test-concurrency` for the bare
+  `dart test` / `flutter test` steps, and a standalone `flutter clean` /
+  `dart pub cache clean` line skipped (with `--allow-clean` to run it) instead
+  of wiping the host cache.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

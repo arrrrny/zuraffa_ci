@@ -7,6 +7,7 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import 'model.dart';
+import 'janitor/command.dart';
 import 'manifest_check.dart';
 import 'plan.dart';
 import 'publish_check.dart';
@@ -29,6 +30,8 @@ Future<int> runLocalCi(List<String> arguments) async {
         return ManifestCheck(root: root).run(arguments.sublist(1));
       case 'publish-check':
         return PublishCheck(root: root).run(arguments.sublist(1));
+      case 'janitor':
+        return JanitorCommand().run(arguments.sublist(1));
     }
   }
 
@@ -465,4 +468,6 @@ const String _subcommandsHelp = '''
 Subcommands (zci <command> --help for each):
   workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
-  publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]''';
+  publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
+  janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
+          [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]''';

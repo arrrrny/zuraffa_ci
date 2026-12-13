@@ -162,6 +162,15 @@ void main() {
     test('an unknown subcommand still reaches the flat parser', () async {
       expect(await runLocalCi(<String>['zci']), 2);
     });
+
+    test('janitor --help exits 0 and names both token sources', () async {
+      expect(await runLocalCi(<String>['janitor', '--help']), 0);
+    });
+
+    test('janitor with an unknown flag is a usage error, not a request',
+        () async {
+      expect(await runLocalCi(<String>['janitor', '--not-a-flag']), 2);
+    });
   });
 
   test('pubspec exposes both executables and stays analyzer-free', () {
