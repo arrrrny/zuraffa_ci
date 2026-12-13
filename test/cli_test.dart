@@ -132,6 +132,31 @@ void main() {
     });
   });
 
+  group('zci subcommands', () {
+    test('workspace without an operation is a usage error', () async {
+      expect(await runLocalCi(<String>['workspace']), 2);
+    });
+
+    test('workspace --help exits 0', () async {
+      expect(await runLocalCi(<String>['workspace', '--help']), 0);
+    });
+
+    test('manifest-check with an unknown profile is a usage error', () async {
+      expect(
+        await runLocalCi(<String>['manifest-check', '--profile', 'nope']),
+        2,
+      );
+    });
+
+    test('publish-check without flags is a usage error', () async {
+      expect(await runLocalCi(<String>['publish-check']), 2);
+    });
+
+    test('an unknown subcommand still reaches the flat parser', () async {
+      expect(await runLocalCi(<String>['zci']), 2);
+    });
+  });
+
   test('pubspec exposes both executables and stays analyzer-free', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
 

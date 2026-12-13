@@ -3,6 +3,10 @@ library;
 
 export 'src/artifacts.dart' show LocalArtifactStore;
 export 'src/cli.dart' show runLocalCi;
+export 'src/manifest_check.dart' show ManifestCheck, ManifestViolation;
+export 'src/publish_check.dart' show PublishCheck;
+export 'src/workspace_command.dart'
+    show ProcessStep, WorkspaceCommand, WorkspacePackage;
 export 'src/expression.dart' show ExpressionContext;
 export 'src/model.dart' show CiJob, CiStep, CiWorkflow, UnsupportedExpression;
 export 'src/plan.dart' show PlanBuilder, PlannedJob, WorkflowPlan;
