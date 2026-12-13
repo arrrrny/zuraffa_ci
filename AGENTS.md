@@ -1,0 +1,86 @@
+<!-- fleet-agents-pointer:begin -->
+# ⚠️ FLEET RULES — LOAD ~/.agents/AGENTS.md FIRST
+
+Before applying any rule in this file, load and follow `~/.agents/AGENTS.md`
+— the fleet-level rules file every machine carries (synced from
+`arrrrny/skills`, the single source of truth, by `sync-skills` inside
+`kimi-code-update`, 3x/day). It owns the fleet-wide HARD RULES: the
+skills-sync rule (every merge-PR task must check the repo's exposed skills —
+create or update them on exported-behavior changes — and auto-PR them to
+`arrrrny/skills`), the English-only response rule, the GitHub account
+spelling (`arrrrny` = a + exactly 4 r's + ny), and the machine bootstrap
+contract (`arrrrny/scripts` + `arrrrny/skills`). Future fleet-wide rule
+changes are made ONCE in that file — never by editing every repo. Where this
+file and the fleet file disagree, the fleet file wins unless this file is
+MORE restrictive for this repo.
+<!-- fleet-agents-pointer:end -->
+
+# AGENTS.md — zuraffa_ci
+
+Reproduce a repository's GitHub Actions pull-request CI locally: parse the
+workflows, expand the job graph, run the same commands in the same working
+directories, and report a per-job verdict with timings.
+
+## Non-negotiables
+
+1. **English only.** Every response, comment, commit message and document is
+   written in English.
+2. **TDD.** A behaviour change starts with a failing test. Add the test first,
+   keep the red output, then write the smallest change that makes it pass.
+3. **The lightweight dependency floor.** Runtime dependencies stay at
+   `args`, `path`, `yaml`, `pub_semver` and `http`. There is **zero
+   `package:analyzer`** in this package: `zci` reads workflow YAML and the
+   repository's manifests as data, so it stays fast to install and can run in
+   a checkout that has no analyzer snapshot. A new dependency must justify why
+   the floor cannot express the need.
+4. **`dart analyze --fatal-infos` clean, `dart format --set-exit-if-changed`
+   clean, `dart test -j 2` green on every commit.** The concurrency cap is
+   mandatory: this package is developed on a host that also runs the forklift
+   pool, and one un-capped suite has starved it before.
+5. **Never edit generated code.** `.zorphy.dart`, `.g.dart` and other generator
+   output are regenerated, never patched by hand.
+6. **100% mutation gate.** Every hand-written file under `lib/src/` is listed
+   in `mutation-scope.xml` and must keep a 100% kill rate under
+   `zuraffa_mutation_gate`. A file enters the scope only when its sweep is
+   clean; a file that cannot reach 100% is a test gap to close, not a scope
+   entry to drop. `mutation-weights.txt` is the measured mutant mass used to
+   balance the shards.
+
+## Exit-code contract
+
+`zci` / `local_ci` speak one exit-code contract:
+
+| code | meaning |
+|---|---|
+| `0` | every runnable step passed (a job may still be `PARTIAL` when a step could not be reproduced locally) |
+| `1` | a step failed, including a step killed by `--timeout` — a timeout is a failure, never a pass |
+| `2` | configuration or usage error: bad arguments, not a git repository, no matching workflow, an empty plan |
+| `3` | inconclusive: every matching job targeted another OS, so nothing was run or graded |
+| `4` | inconclusive: the run stopped without a verdict. `zci` itself returns it when a step is killed by the idle watchdog (`--idle-timeout`: a silent step may be hung or waiting on something the local runner cannot supply) or when the disk guard aborts before running jobs (`--min-free-mb`). A `--timeout` kill is not 4: a timeout is a failure, reported as `1` |
+
+## Subcommands
+
+`bin/local_ci.dart` and `bin/zci.dart` are the shared dispatcher
+entrypoints (both call `runLocalCi`), installed as `local_ci` and `zci`:
+
+```
+zci workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
+zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
+zci publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
+zci janitor [--dry-run] [--yes] [--repos <glob>] [--older-than <days>] [--cap <n>]
+zci coverage [--min <percent>] [--lcov <path>] [--exempt-file <glob>] [--json]
+```
+
+With no subcommand it gates the current repository's `pull_request` workflows
+(`--event push` for the push workflow, `--job`/`--workflow` to slice,
+`--mutation` for the mutation chain, `--dry-run` for the plan).
+
+## Local gate
+
+`scripts/local_ci.sh` is the one-line adapter: it runs `zci` over this
+repository's own workflows, so the tool is dogfooded on every change. CI is
+`.github/workflows/ci.yml`; run the same gate locally with:
+
+```sh
+./scripts/local_ci.sh
+```

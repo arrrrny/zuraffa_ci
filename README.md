@@ -37,7 +37,39 @@ Secrets reach a local run through the environment: `LOCAL_CI_SECRET_<NAME>`
 output as raw text, base64, URL-encoded and per line.
 
 Each repo wraps it in `scripts/local_ci.sh`, so the adapter is one line and the
-behaviour cannot drift per repository.
+behaviour cannot drift per repository. The same entrypoint is installed as
+`zci`:
+
+```bash
+zci workspace all --packages 'packages/*'    # format/analyze/test every package
+zci manifest-check --profile ecosystem-dart  # the package manifest contract
+zci publish-check --package zuraffa_ci --version 1.0.0 --wait-live
+```
+
+Exit codes: `0` pass, `1` a step failed, `2` configuration/usage error, `3`
+inconclusive (every matching job was off-platform), `4` a step was killed by
+the wrapper's idle watchdog.
+
+## Development gate
+
+This repository is gated by itself: `.github/workflows/ci.yml` runs the
+analyze/test jobs through `scripts/local_ci.sh`, and a 100% mutation gate
+(`mutation-scope.xml` + `mutation-weights.txt`, driven by
+`zuraffa_mutation_gate`) covers every hand-written file under `lib/src/`.
+
+```bash
+./scripts/local_ci.sh                 # the same CI, locally
+dart test -j 2                        # the suite (concurrency is capped on purpose)
+dart run zuraffa_mutation_gate:zmutation_gate \
+  --config mutation-scope.xml --weights mutation-weights.txt
+```
+
+Development needs **Dart 3.14+**: the committed `pubspec.lock` resolves
+`xml 7` through the dev-only `zuraffa_mutation_gate` and `mutation_test`,
+and that package's SDK floor is 3.14. `environment.sdk` stays `^3.5.0` on
+purpose — it describes the published package, whose runtime dependencies
+support it; the lock is a dev artifact and the dev toolchain is what needs
+the newer SDK.
 
 ## `zci janitor`
 

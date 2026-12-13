@@ -134,4 +134,66 @@ void main() {
     );
     expect(artifacts.names, isEmpty);
   });
+
+  test('`**` crosses directories while `*` stays in one segment', () {
+    write('mutation-out/a.xml', '<a/>');
+    write('mutation-out/nested/b.xml', '<b/>');
+    write('mutation-out/x/y/c.xml', '<c/>');
+
+    final deep = artifacts.upload(
+      name: 'deep',
+      paths: <String>['mutation-out/**/*.xml'],
+      repoRoot: repo.path,
+    );
+    expect(deep, hasLength(2), reason: '** must cross x/y');
+
+    final shallow = artifacts.upload(
+      name: 'shallow',
+      paths: <String>['mutation-out/*.xml'],
+      repoRoot: repo.path,
+    );
+    expect(shallow, <String>['mutation-out/a.xml']);
+  });
+
+  test('a wildcard does not match a literal star in a file name', () {
+    // `*` compiles to [^/]*, not [^*]*: a file whose name carries a star is
+    // still one path segment.
+    write('mutation-out/a*b.txt', 'x');
+    expect(
+      artifacts.upload(
+        name: 'star',
+        paths: <String>['mutation-out/a*b.txt'],
+        repoRoot: repo.path,
+      ),
+      <String>['mutation-out/a*b.txt'],
+    );
+  });
+
+  test('`?` matches exactly one character and the glob is anchored', () {
+    write('mutation-out/a.xml', '<a/>');
+    write('mutation-out/ab.xml', '<ab/>');
+    write('mutation-out/a.xml.bak', 'trailing');
+
+    expect(
+      artifacts.upload(
+        name: 'one',
+        paths: <String>['mutation-out/?.xml'],
+        repoRoot: repo.path,
+      ),
+      <String>['mutation-out/a.xml'],
+      reason: 'without the trailing \$ the pattern would also match a.xml.bak',
+    );
+  });
+
+  test('an artifact name is sanitised to a filesystem-safe directory', () {
+    write('mutation-out/a.xml', '<a/>');
+    artifacts.upload(
+      name: 'a+b c',
+      paths: <String>['mutation-out/a.xml'],
+      repoRoot: repo.path,
+    );
+
+    expect(artifacts.names, <String>['a_b_c'],
+        reason: 'only [A-Za-z0-9._-] survives');
+  });
 }

@@ -118,6 +118,22 @@ void main() {
       expect(text, isNot(contains('PASS')));
     });
 
+    test('renders the exact table: leading blank line, header, rule, rows', () {
+      // Exact lines, not `contains`: every separator and blank line is part of
+      // the contract this output has with a human reading a red run.
+      final lines = renderResults(<JobResult>[
+        result(jobId: 'analyze', seconds: 30),
+      ]).split('\n');
+
+      expect(lines[0], '');
+      expect(lines[1], 'job      verdict  duration');
+      expect(lines[2], '-------  -------  --------');
+      expect(lines[3], 'analyze  PASS     30.0s');
+      expect(lines[4], '');
+      expect(lines[5], 'local CI total: 30.0s');
+      expect(lines[6], '');
+    });
+
     test('an empty run says so instead of printing an empty table', () {
       expect(renderResults(const <JobResult>[]), contains('no jobs ran'));
     });
@@ -169,6 +185,40 @@ void main() {
           reason: 'the CLI exits 0 when only advisory jobs fail');
     });
 
+    test('a skipped step carries its reason, a run step carries no key', () {
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[
+            result(jobId: 'mixed'),
+            JobResult(
+              workflowFile: 'ci.yaml',
+              jobId: 'skipped',
+              matrix: const <String, String>{},
+              notes: const <String>[],
+              seconds: 0,
+              steps: <StepResult>[
+                StepResult(
+                  name: 'skipped step',
+                  seconds: 0,
+                  exitCode: null,
+                  skippedReason: 'if: false',
+                ),
+              ],
+            ),
+          ],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
+
+      final jobs = decoded['jobs'] as List<Object?>;
+      final ran = (jobs[0] as Map<String, Object?>)['steps'] as List<Object?>;
+      expect(ran.single, isNot(contains('skipped')));
+      final skipped =
+          (jobs[1] as Map<String, Object?>)['steps'] as List<Object?>;
+      expect(skipped.single, containsPair('skipped', 'if: false'));
+    });
+
     test('an all-off-platform run is inconclusive, not a pass', () {
       final decoded = jsonDecode(
         renderJson(
@@ -216,6 +266,37 @@ void main() {
       expect(text, contains('ci.yaml (1 job run(s))'));
       expect(text, contains('~hours'));
       expect(text, contains('! test: skipped'));
+    });
+
+    test('the plan line keeps its exact bullet and tilde', () {
+      final workflow = CiWorkflow(
+        file: 'ci.yaml',
+        name: 'ci',
+        triggers: const <String>['pull_request'],
+        jobs: const <String, CiJob>{},
+      );
+      final plan = WorkflowPlan(
+        workflow: workflow,
+        jobs: <PlannedJob>[
+          PlannedJob(
+            workflowFile: 'ci.yaml',
+            matrix: const <String, String>{},
+            job: CiJob(
+              id: 'analyze',
+              name: 'analyze',
+              needs: const <String>[],
+              matrix: const <String, List<String>>{},
+              steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
+            ),
+          ),
+        ],
+        notes: const <String>[],
+      );
+
+      expect(
+        renderPlan(<WorkflowPlan>[plan]),
+        'ci.yaml (1 job run(s))\n  - analyze  ~under a minute to a few minutes\n',
+      );
     });
 
     test('a workflow left out of the plan is named', () {

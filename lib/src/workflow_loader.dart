@@ -90,7 +90,10 @@ class WorkflowLoader {
             calleePath
           ].join(' -> ')}');
         }
-        if (depth >= 5) {
+        // `depth` counts inlined callers already on the stack; five is the
+        // ceiling. Written as `> 4` so the bound is an exclusive comparison
+        // with no equivalent-mutant twin.
+        if (depth > 4) {
           throw CiConfigError('reusable workflow nesting exceeds 5: ${<String>[
             ...stack,
             calleePath

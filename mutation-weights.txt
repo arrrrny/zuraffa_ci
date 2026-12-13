@@ -1,0 +1,27 @@
+# Mutant-mass weights for zmutation_gate
+# <repo-relative path> <mutant count>
+lib/src/actions.dart 20
+lib/src/artifacts.dart 28
+lib/src/cli.dart 271
+lib/src/coverage/command.dart 188
+lib/src/coverage/exemptions.dart 241
+lib/src/coverage/lcov.dart 44
+lib/src/expression.dart 50
+lib/src/janitor/command.dart 128
+lib/src/janitor/executor.dart 26
+lib/src/janitor/github.dart 116
+lib/src/janitor/planner.dart 26
+lib/src/janitor/report.dart 11
+lib/src/janitor/runs.dart 21
+lib/src/manifest_check.dart 113
+lib/src/model.dart 78
+lib/src/plan.dart 58
+lib/src/publish_check.dart 41
+lib/src/report.dart 28
+lib/src/runner.dart 419
+lib/src/script_guard.dart 161
+lib/src/secrets.dart 19
+lib/src/tuning.dart 45
+lib/src/workflow_loader.dart 112
+lib/src/workspace.dart 28
+lib/src/workspace_command.dart 133

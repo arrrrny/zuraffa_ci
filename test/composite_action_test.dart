@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/actions.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
 void main() {
@@ -169,5 +170,42 @@ jobs:
       await runLocalCi(<String>['--repo', repo.path, '--quiet']),
       2,
     );
+  });
+  group('loadCompositeAction', () {
+    late Directory root;
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('zuraffa_ci_action_');
+      Directory(p.join(root.path, '.github/actions/x'))
+          .createSync(recursive: true);
+    });
+
+    void writeAction(String contents) {
+      File(p.join(root.path, '.github/actions/x/action.yml'))
+          .writeAsStringSync(contents);
+    }
+
+    test('a runs node that is not a map is not a composite action', () {
+      writeAction('name: x\nruns: not-a-map\n');
+
+      expect(loadCompositeAction(root.path, './.github/actions/x'), isNull);
+    });
+
+    test('a scalar outputs entry is skipped, not a crash', () {
+      writeAction('''
+name: x
+runs:
+  using: composite
+  steps:
+    - run: echo hi
+      shell: bash
+outputs:
+  BAD: not-a-map
+  GOOD:
+    value: fine
+''');
+
+      final action = loadCompositeAction(root.path, './.github/actions/x')!;
+      expect(action.outputs, <String, String>{'GOOD': 'fine'});
+    });
   });
 }

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  mutation-scope.xml — the 100% mutation gate for zuraffa_ci.
+
+  Every hand-written source under lib/src/ is scoped: the gate we dogfood is
+  the gate we live under. `lib/zuraffa_ci.dart` is an export-only barrel (no
+  behaviour to flip) and `bin/local_ci.dart` is process glue whose behaviour
+  lives in `runLocalCi` (lib/src/cli.dart), which is scoped.
+
+  The sweep command is the repository's own suite: a mutant is killed only if
+  the tests we ship can see it. `mutation-weights.txt` carries the measured
+  mutant mass so the shard partition can balance the slices.
+-->
+<mutations version="1.2">
+  
+  <files>
+    <file>lib/src/actions.dart</file>
+    <file>lib/src/artifacts.dart</file>
+    <file>lib/src/cli.dart</file>
+    <file>lib/src/coverage/command.dart</file>
+    <file>lib/src/coverage/exemptions.dart</file>
+    <file>lib/src/coverage/lcov.dart</file>
+    <file>lib/src/expression.dart</file>
+    <file>lib/src/janitor/command.dart</file>
+    <file>lib/src/janitor/executor.dart</file>
+    <file>lib/src/janitor/github.dart</file>
+    <file>lib/src/janitor/planner.dart</file>
+    <file>lib/src/janitor/report.dart</file>
+    <file>lib/src/janitor/runs.dart</file>
+    <file>lib/src/manifest_check.dart</file>
+    <file>lib/src/model.dart</file>
+    <file>lib/src/plan.dart</file>
+    <file>lib/src/publish_check.dart</file>
+    <file>lib/src/report.dart</file>
+    <file>lib/src/runner.dart</file>
+    <file>lib/src/script_guard.dart</file>
+    <file>lib/src/secrets.dart</file>
+    <file>lib/src/tuning.dart</file>
+    <file>lib/src/workflow_loader.dart</file>
+    <file>lib/src/workspace.dart</file>
+    <file>lib/src/workspace_command.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
+  </commands>
+  <exclude>
+    <!-- Equivalent-mutant proofs, each with the reason it cannot be killed. -->
+    <!-- `visiting` is a cycle guard; `visited` already prevents a second
+         planning of the same job, so dropping the removal only grows the
+         guard set and changes no plan (test/plan_test.dart pins cycles and
+         diamonds). -->
+    <regex pattern="visiting\.remove\(jobId\);" />
+    <!-- Both call sites normalise `_` to `-` only to look for the words
+         `mutation` and `shard`, neither of which contains an underscore: the
+         separator choice cannot change the answer. Each pattern is anchored
+         to its call site, so the proof covers one mutant rather than every
+         `replaceAll('_', '-')` statement shape in the tree. -->
+    <regex pattern="replaceAll\('_', '-'\)\.contains\('mutation'\)" />
+    <regex pattern="final normalised = id\.toLowerCase\(\)\.replaceAll\('_', '-'\);" />
+    <!-- The sysctl branch only runs on macOS. This host is Linux, so the
+         command and its exit check are unreachable here; the macOS branch is
+         covered where it runs. The pattern spans both lines it proves, so it
+         cannot mask an `exitCode != 0` check elsewhere. -->
+    <regex pattern="Process\.runSync\('sysctl', &lt;String&gt;\['-n', 'hw\.memsize'\]\);\n\s*if \(result\.exitCode != 0\) return null;" />
+    <!-- `mask` returns its input early when there is no needle or no input;
+         the loop below is a no-op in exactly those cases (replaceAll over an
+         empty needle set, or over the empty string), so the `&&` variant
+         changes no observable output (test/secrets_test.dart pins both). -->
+    <regex pattern="if \(_needles\.isEmpty \|\| input\.isEmpty\) return input;" />
+    <!-- Advance past the second `*` of `**`. The mutant sets `i` back to 1
+         instead of advancing: after the emitted `.*` the reprocessed `*`
+         becomes `[^/]*`, which is nullable and preceded by `.*`, so the
+         matched language is unchanged (x[^/]*y after .* equals .*y); and for a
+         `**` not at index 0 the branch re-enters forever, so the mutant can
+         hang but never return a different answer. test/workspace_command_test
+         pins `**` matching. The pattern is anchored on the emitted `.*` so it
+         covers this one advance, not every `i += 1;` in the tree. -->
+    <regex pattern="buffer\.write\('\.\*'\);\n\s*i \+= 1;" />
+  </exclude>
+</mutations>

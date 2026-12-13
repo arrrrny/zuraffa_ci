@@ -1,0 +1,184 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+/// Edge cases of the workflow loader that the fixture-driven suite does not
+/// reach: counters, truncation, advisory/if combination and the reusable
+/// caller's rewritten needs.
+void main() {
+  late Directory repo;
+
+  setUp(() {
+    repo = Directory.systemTemp.createTempSync('zuraffa_ci_wfe_');
+    Directory(p.join(repo.path, '.github', 'workflows'))
+        .createSync(recursive: true);
+    Process.runSync('git', <String>['-C', repo.path, 'init', '-q']);
+  });
+
+  tearDown(() => repo.deleteSync(recursive: true));
+
+  void write(String name, String contents) =>
+      File(p.join(repo.path, '.github', 'workflows', name))
+          .writeAsStringSync(contents);
+
+  CiWorkflow load([String file = 'w.yaml']) => WorkflowLoader(repo.path)
+      .loadAll()
+      .firstWhere((workflow) => workflow.file == file);
+
+  Future<ProcessResult> runCli() => Process.run(
+        Platform.resolvedExecutable,
+        <String>['run', 'bin/local_ci.dart', '--repo', repo.path, '--quiet'],
+      );
+
+  test('step indexes count every entry, including unnamed ones', () {
+    write('w.yaml', '''
+on: [pull_request]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - {}
+      - {}
+      - {}
+''');
+
+    expect(
+      load().jobs['a']!.steps.map((step) => step.name),
+      <String>['step 1', 'step 2', 'step 3'],
+    );
+  });
+
+  test('a long first command line is truncated to 60 chars for the name', () {
+    final line = 'echo ${'x' * 80}';
+    write('w.yaml', '''
+on: [pull_request]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: $line
+''');
+
+    final name = load().jobs['a']!.steps.single.name;
+    expect(name, '${line.substring(0, 60)}…');
+    expect(name.length, 61);
+  });
+
+  test('job timeout-minutes is read', () {
+    write('w.yaml', '''
+on: [pull_request]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: echo hi
+''');
+
+    expect(load().jobs['a']!.timeoutMinutes, 15);
+  });
+
+  test('job-level continue-on-error is kept verbatim', () {
+    write('w.yaml', '''
+on: [pull_request]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - run: echo hi
+''');
+
+    expect(load().jobs['a']!.continueOnError, 'true');
+  });
+
+  test('a reusable caller keeps its if and advisory, combined', () {
+    write('caller.yaml', r'''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    if: ${{ always() }}
+    continue-on-error: true
+''');
+    write('callee.yml', r'''
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    if: ${{ success() }}
+    continue-on-error: false
+    steps:
+      - run: echo hi
+''');
+
+    final job = load('caller.yaml').jobs['call__inner']!;
+    expect(job.ifCondition, r'${{ always() && success() }}');
+    expect(job.continueOnError, r'${{ true || false }}');
+  });
+
+  test('a job needing a reusable caller depends on every inlined job', () {
+    write('caller.yaml', '''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+  after:
+    needs: [call]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo after
+''');
+    write('callee.yml', '''
+on: [workflow_call]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps: [{run: echo a}]
+  b:
+    needs: [a]
+    runs-on: ubuntu-latest
+    steps: [{run: echo b}]
+''');
+
+    final jobs = load('caller.yaml').jobs;
+    expect(jobs['after']!.needs, containsAll(<String>['call__a', 'call__b']));
+    expect(jobs['after']!.needs, isNot(contains('call')));
+  });
+
+  test('an unsupported local uses: path is named', () async {
+    write('caller.yaml', '''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./actions/checkout
+''');
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
+  });
+
+  test('a reusable caller matrix is named as a gap', () async {
+    write('caller.yaml', '''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    strategy:
+      matrix:
+        sdk: [3.5, 3.6]
+''');
+    write('callee.yml', '''
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+''');
+
+    final result = await runCli();
+    expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
+  });
+}

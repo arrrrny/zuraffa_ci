@@ -44,6 +44,36 @@ void main() {
     );
   });
 
+  test('names the matrix slot and the job total', () {
+    expect(context.expand(r'index=${{ strategy.job-index }}'), 'index=0');
+    expect(context.expand(r'total=${{ strategy.job-total }}'), 'total=1');
+  });
+
+  test('a needs/steps id may carry uppercase letters and digits', () {
+    // The id class is [A-Za-z0-9_-]: a mutation that drops a range still
+    // matches lowercase ids, so the test uses the characters that pin each
+    // range: uppercase B and digit 1.
+    final withOutputs = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      needsOutputs: const <String, Map<String, String>>{
+        'B1': <String, String>{'out1': 'needs-value'},
+      },
+      stepsOutputs: const <String, Map<String, String>>{
+        'B1': <String, String>{'out1': 'steps-value'},
+      },
+    );
+
+    expect(
+      withOutputs.expand(r'${{ needs.B1.outputs.out1 }}'),
+      'needs-value',
+    );
+    expect(
+      withOutputs.expand(r'${{ steps.B1.outputs.out1 }}'),
+      'steps-value',
+    );
+  });
+
   test('runner.os names the host OS, not a hardcoded Linux', () {
     final expected = switch (Platform.operatingSystem) {
       'macos' => 'macOS',
@@ -114,10 +144,73 @@ void main() {
     );
   });
 
+  test('an id containing + is not a valid needs/steps id', () {
+    // The id class is [A-Za-z0-9_-]: a mutation that widens it to include `+`
+    // would resolve this key, so the key exists and must stay unreachable.
+    final tricky = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      needsOutputs: const <String, Map<String, String>>{
+        'a+b': <String, String>{'k': 'v'},
+      },
+      stepsOutputs: const <String, Map<String, String>>{
+        'a+b': <String, String>{'k': 'v'},
+      },
+    );
+
+    expect(
+      () => tricky.expand(r'${{ needs.a+b.outputs.k }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+    expect(
+      () => tricky.expand(r'${{ steps.a+b.outputs.k }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+  });
+
   test('expands several expressions in one string', () {
     expect(
       context.expand(r'${{ github.base_ref }}/${{ matrix.sdk }}'),
       'master/3.5',
     );
+  });
+
+  test('action_path exists only inside a composite action', () {
+    expect(
+      () => context.expand(r'${{ github.action_path }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+    final inside = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      actionPath: '/repo/.github/actions/x',
+    );
+    expect(
+      inside.expand(r'${{ github.action_path }}'),
+      '/repo/.github/actions/x',
+    );
+  });
+
+  test('inputs resolve, and an unsupplied one is the empty string', () {
+    final withInputs = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      inputs: const <String, String>{'name': 'value'},
+    );
+    expect(withInputs.expand(r'${{ inputs.name }}'), 'value');
+    expect(withInputs.expand(r'${{ inputs.missing }}'), '');
+  });
+
+  test('secrets resolve, and an unset one is recorded', () {
+    expect(context.expand(r'${{ secrets.MISSING }}'), '');
+    expect(context.unsetSecretsRead, contains('MISSING'));
+
+    final withSecret = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      secrets: const <String, String>{'TOKEN': 'abc'},
+    );
+    expect(withSecret.expand(r'${{ secrets.TOKEN }}'), 'abc');
+    expect(withSecret.unsetSecretsRead, isEmpty);
   });
 }

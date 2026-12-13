@@ -32,7 +32,7 @@ none of which an adapter re-implements:
 | `zuraffa_codegen` | **not measured yet — red suite, see the note** | none yet | yes (ready on the branch) | not wired yet | blocked |
 | `zuraffa` | **1,480 / 2,468 = 59.97 %** on macOS, **1,478 / 2,468 = 59.89 %** on `linux_x64` — both measured through the gate, see the note | **58.87** committed; **59.88** raises it in `zuraffa#2451` | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
 | `zuraffa_flutter` | — | — | **none — exempt, by name** | none | exemption below |
-| `zuraffa_ci` | **2,863 / 3,160 = 90.60 %** on `linux_x64` (measured through the gate; see the note) | **90.26** | yes (it runs its own `bin/zci.dart`) | `ci.yaml` → `verify` job (this repository's first workflow) | floor file |
+| `zuraffa_ci` | **2,863 / 3,160 = 90.60 %** on `linux_x64` (measured through the gate; see the note) | **90.26** | yes (it runs its own `bin/zci.dart`) | `ci.yml` → `test` job | floor file |
 
 Every percentage above comes from a `zci coverage --json` run — `covered`,
 `lines` and `percent` as printed, not arithmetic on a test count. A floor is the

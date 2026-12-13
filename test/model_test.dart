@@ -1,4 +1,5 @@
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/model.dart' as model;
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
 void main() {
@@ -174,5 +175,88 @@ void main() {
         reason: 'the scope check is a census, not a sweep');
     expect(job('mutation-gate').isMutationSweep, isFalse);
     expect(job('test').isMutationSweep, isFalse);
+  });
+
+  group('runsOnOs', () {
+    test('classifies every OS label the fleet uses', () {
+      expect(model.runsOnOs(<String>['macos-14']), 'macos');
+      expect(model.runsOnOs(<String>['mac']), 'macos');
+      expect(model.runsOnOs(<String>['windows-latest']), 'windows');
+      expect(model.runsOnOs(<String>['ubuntu-latest']), 'linux');
+      expect(model.runsOnOs(<String>['linux']), 'linux');
+      expect(model.runsOnOs(<String>['self-hosted']), isNull);
+    });
+
+    test('expands a matrix value, including spaced and dashed ids', () {
+      expect(
+        model.runsOnOs(<String>[r'${{ matrix.os }}'],
+            matrix: const <String, String>{'os': 'ubuntu-latest'}),
+        'linux',
+      );
+      expect(
+        model.runsOnOs(<String>[r'${{  matrix.sdk-version  }}'],
+            matrix: const <String, String>{'sdk-version': 'linux'}),
+        'linux',
+      );
+      expect(
+        model.runsOnOs(<String>[r'${{ matrix.B1 }}'],
+            matrix: const <String, String>{'B1': 'macos-14'}),
+        'macos',
+      );
+    });
+  });
+
+  group('CiJob.isParameterised', () {
+    CiJob job({
+      Map<String, List<String>> matrix = const <String, List<String>>{},
+      List<Map<String, String>> include = const <Map<String, String>>[],
+    }) =>
+        CiJob(
+          id: 'x',
+          name: 'x',
+          needs: const <String>[],
+          matrix: matrix,
+          matrixInclude: include,
+          steps: const <CiStep>[],
+        );
+
+    test('a dimension alone or an include alone is enough', () {
+      expect(
+          job(matrix: const <String, List<String>>{
+            'os': <String>['linux'],
+          }).isParameterised,
+          isTrue);
+      expect(
+          job(include: const <Map<String, String>>[
+            <String, String>{'os': 'linux'},
+          ]).isParameterised,
+          isTrue);
+      expect(job().isParameterised, isFalse);
+    });
+  });
+
+  test('an unknown action is unsupported; a toolchain action is not', () {
+    expect(CiStep(name: 'none').isUnsupportedAction, isFalse);
+    expect(
+      CiStep(name: 'unknown', uses: 'some/unknown-action@v1')
+          .isUnsupportedAction,
+      isTrue,
+    );
+    expect(
+      CiStep(name: 'checkout', uses: 'actions/checkout@v4').isUnsupportedAction,
+      isFalse,
+    );
+  });
+
+  test('isLocalAction is exactly the ./ prefix', () {
+    expect(
+      CiStep(name: 'a', uses: './.github/actions/x').isLocalAction,
+      isTrue,
+    );
+    expect(
+      CiStep(name: 'b', uses: 'actions/checkout@v4').isLocalAction,
+      isFalse,
+    );
+    expect(CiStep(name: 'c', uses: null).isLocalAction, isFalse);
   });
 }

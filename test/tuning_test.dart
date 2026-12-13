@@ -78,4 +78,38 @@ void main() {
       }
     });
   });
+
+  group('freeDiskMb', () {
+    test('reads the volume holding a real path', () {
+      final mb = freeDiskMb(Directory.systemTemp.path);
+      expect(mb, isNotNull);
+      expect(mb! > 0, isTrue);
+    });
+
+    test('a path df cannot answer for is null, not a guess', () {
+      expect(freeDiskMb('/definitely/not/a/path/here'), isNull);
+    });
+  });
+
+  group('parseDurationSeconds', () {
+    test('a bare number is seconds', () {
+      expect(parseDurationSeconds('90'), 90);
+      expect(parseDurationSeconds(' 90 '), 90);
+      expect(parseDurationSeconds('0'), 0);
+    });
+
+    test('suffixes multiply: s, m, h', () {
+      expect(parseDurationSeconds('90s'), 90);
+      expect(parseDurationSeconds('15m'), 900);
+      expect(parseDurationSeconds('2h'), 7200);
+    });
+
+    test('anything else is null, so the CLI can report usage', () {
+      expect(parseDurationSeconds(''), isNull);
+      expect(parseDurationSeconds('abc'), isNull);
+      expect(parseDurationSeconds('1d'), isNull);
+      expect(parseDurationSeconds('-1'), isNull);
+      expect(parseDurationSeconds('1.5m'), isNull);
+    });
+  });
 }

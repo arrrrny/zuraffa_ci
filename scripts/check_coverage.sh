@@ -28,7 +28,7 @@
 # `--min` defaults to 100. The committed floor is `coverage-floor.txt`; CI reads
 # it — `bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"` — and
 # `test/coverage_floor_ratchet_test.dart` is the ratchet that keeps that number
-# from going down. `docs/coverage-fleet.md` is the record of every repository's
+# from going down. `doc/coverage-fleet.md` is the record of every repository's
 # measured percentage and floor.
 #
 # Exit codes: 0 pass (or nothing to cover yet), 1 below --min, 2 usage, 3 the

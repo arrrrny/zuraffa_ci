@@ -286,4 +286,104 @@ void main() {
             .build(<CiWorkflow>[onlySweep]),
         isEmpty);
   });
+
+  CiJob plainJob(String id, {List<String> needs = const <String>[]}) => CiJob(
+        id: id,
+        name: id,
+        needs: needs,
+        matrix: const <String, List<String>>{},
+        steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
+      );
+
+  PlannedJob planned(String id) => PlannedJob(
+        workflowFile: 'ci.yaml',
+        job: plainJob(id),
+        matrix: const <String, String>{},
+      );
+
+  test('every cost-hint branch is reached by its own keyword', () {
+    expect(planned('mutation_scope').costHint, 'tens of minutes');
+    expect(planned('coverage_report').costHint, 'tens of minutes');
+    expect(planned('scaffold_app').costHint, 'minutes (spawns compilers)');
+    expect(planned('compiles_demo').costHint, 'minutes (spawns compilers)');
+    expect(planned('smoke_check').costHint, 'minutes (spawns compilers)');
+    expect(
+      planned('unit_tests').costHint,
+      'under a minute to a few minutes',
+    );
+  });
+
+  test('a needs cycle terminates and plans every job exactly once', () {
+    final cyclic = CiWorkflow(
+      file: 'ci.yaml',
+      name: 'ci',
+      triggers: const <String>['pull_request'],
+      jobs: <String, CiJob>{
+        'a': plainJob('a', needs: <String>['b']),
+        'b': plainJob('b', needs: <String>['a']),
+      },
+    );
+
+    final plan =
+        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(cyclic);
+
+    expect(plan.jobs.map((job) => job.job.id).toList()..sort(),
+        <String>['a', 'b']);
+  });
+
+  test('a need is visited before the job that needs it', () {
+    final ordered = CiWorkflow(
+      file: 'ci.yaml',
+      name: 'ci',
+      triggers: const <String>['pull_request'],
+      jobs: <String, CiJob>{
+        'app': plainJob('app', needs: <String>['lib']),
+        'lib': plainJob('lib'),
+      },
+    );
+
+    final plan =
+        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(ordered);
+
+    expect(
+      plan.jobs.map((job) => job.job.id).toList(),
+      <String>['lib', 'app'],
+    );
+  });
+
+  test('a job with no runnable step is skipped with a note', () {
+    final empty = CiWorkflow(
+      file: 'ci.yaml',
+      name: 'ci',
+      triggers: const <String>['pull_request'],
+      jobs: <String, CiJob>{
+        'noop': CiJob(
+          id: 'noop',
+          name: 'noop',
+          needs: const <String>[],
+          matrix: const <String, List<String>>{},
+          steps: <CiStep>[CiStep(name: 'uses', uses: 'actions/checkout@v4')],
+        ),
+      },
+    );
+
+    final plan =
+        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(empty);
+
+    expect(plan.jobs, isEmpty);
+    expect(plan.notes, <String>['noop: skipped (no runnable step)']);
+  });
+
+  test('the sweep-skip note names the exact flag', () {
+    final plan =
+        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+
+    expect(
+      plan.notes,
+      contains(
+        'mutation_gate_shards: skipped (mutation sweep — pass '
+        '--include-mutation to run it)',
+      ),
+    );
+  });
 }

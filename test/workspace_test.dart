@@ -98,6 +98,45 @@ void main() {
       expect(JobWorktrees.slug('mutation_gate_shards [shard=0]'),
           'mutation_gate_shards-shard-0-');
       expect(JobWorktrees.slug('test'), 'test');
+      expect(JobWorktrees.slug('a/b:c d'), 'a-b-c-d');
+    });
+
+    test('a checkout git refused is null', () {
+      final notRepo = Directory.systemTemp.createTempSync('zuraffa_ci_nr_');
+      addTearDown(() => notRepo.deleteSync(recursive: true));
+
+      final worktrees = JobWorktrees(repoRoot: notRepo.path, runnerTemp: temp);
+
+      expect(worktrees.checkout('job a'), isNull);
+    });
+
+    test('a failed git status is treated as dirty', () {
+      final notRepo = Directory.systemTemp.createTempSync('zuraffa_ci_nr2_');
+      addTearDown(() => notRepo.deleteSync(recursive: true));
+
+      final worktrees = JobWorktrees(repoRoot: notRepo.path, runnerTemp: temp);
+
+      expect(worktrees.hasUncommittedChanges, isTrue);
+    });
+
+    test('a repeated checkout replaces the directory it made before', () {
+      final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
+      final first = worktrees.checkout('job a')!;
+      File(p.join(first, 'stale.txt')).writeAsStringSync('x');
+
+      final second = worktrees.checkout('job a')!;
+
+      expect(second, first);
+      expect(File(p.join(second, 'stale.txt')).existsSync(), isFalse);
+      expect(File(p.join(second, 'tracked.txt')).existsSync(), isTrue);
+    });
+
+    test('dispose is safe to call twice', () {
+      final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
+      worktrees.checkout('job a');
+      worktrees.dispose();
+
+      expect(worktrees.dispose, returnsNormally);
     });
   });
 }

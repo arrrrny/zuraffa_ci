@@ -188,4 +188,106 @@ jobs:
 
     expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
   });
+
+  test('a cycle message names the whole chain, in order', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/a.yml
+''');
+    write('.github/workflows/a.yml', r'''
+on: [workflow_call]
+jobs:
+  next:
+    uses: ./.github/workflows/b.yml
+''');
+    write('.github/workflows/b.yml', r'''
+on: [workflow_call]
+jobs:
+  back:
+    uses: ./.github/workflows/a.yml
+''');
+
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      <String>['run', 'bin/local_ci.dart', '--repo', repo.path, '--quiet'],
+    );
+
+    expect(result.exitCode, 2);
+    expect(result.stderr, contains('reusable workflow cycle:'));
+    expect(
+        result.stderr,
+        contains('a.yml -> ${p.join(repo.path, '.github/workflows/b.yml')} -> '
+            '${p.join(repo.path, '.github/workflows/a.yml')}'));
+  });
+
+  test('a chain of five inlined workflows still runs', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on:
+  pull_request
+jobs:
+  call:
+    uses: ./.github/workflows/l0.yml
+''');
+    for (var level = 0; level <= 4; level++) {
+      write(
+          '.github/workflows/l$level.yml',
+          level == 4
+              ? '''
+on: [workflow_call]
+jobs:
+  bottom:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo bottom
+'''
+              : '''
+on: [workflow_call]
+jobs:
+  call:
+    uses: ./.github/workflows/l${level + 1}.yml
+''');
+    }
+
+    expect(
+      await runLocalCi(<String>['--repo', repo.path, '--quiet']),
+      0,
+    );
+  });
+
+  test('a chain of six inlined workflows is already too deep', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on:
+  pull_request
+jobs:
+  call:
+    uses: ./.github/workflows/l0.yml
+''');
+    for (var level = 0; level <= 5; level++) {
+      write(
+          '.github/workflows/l$level.yml',
+          level == 5
+              ? '''
+on: [workflow_call]
+jobs:
+  bottom:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo bottom
+'''
+              : '''
+on: [workflow_call]
+jobs:
+  call:
+    uses: ./.github/workflows/l${level + 1}.yml
+''');
+    }
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
+  });
 }

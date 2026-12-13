@@ -108,7 +108,7 @@ class PublishCheck {
       return 2;
     }
     if (args['help'] as bool) {
-      stdout.writeln(_usage(parser));
+      emit(_usage(parser));
       return 0;
     }
 

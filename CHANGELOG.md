@@ -1,3 +1,22 @@
+## [1.0.0] - 2026-12-13
+
+First stable release. `zuraffa_ci` is the fleet's local CI gate: it parses a
+repository's GitHub Actions workflows, expands the job graph, runs the same
+commands in the same working directories, and reports a per-job verdict.
+
+### Added
+
+- **`AGENTS.md`** documenting the lightweight dependency floor (`args`,
+  `path`, `yaml`, `pub_semver`, `http`; zero `package:analyzer`), the
+  `0..4` exit-code contract, the `zci` subcommands, and the 100% mutation
+  gate rule.
+- **The 100% mutation gate**: `mutation-scope.xml` covers every hand-written
+  file under `lib/src/`, `mutation-weights.txt` carries the measured mutant
+  mass, and `zuraffa_mutation_gate` + `mutation_test` are dev dependencies.
+  A surviving mutant fails the gate.
+- **`.github/workflows/ci.yml`** (analyze, test, self-dogfooding and the
+  sharded mutation gate) and the one-line **`scripts/local_ci.sh`** adapter
+  that dogfoods `zci` on `zuraffa_ci` itself.
 ## [0.5.1] - 2026-12-13
 
 ### Fixed

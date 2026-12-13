@@ -265,4 +265,40 @@ void main() {
       );
     });
   });
+
+  group('WorkflowRun', () {
+    WorkflowRun run(String status) => WorkflowRun(
+          id: 1,
+          name: 'CI',
+          headBranch: 'main',
+          status: status,
+          conclusion: null,
+          createdAt: DateTime.utc(2026, 9, 15, 8),
+        );
+
+    test('active is exactly the three holding statuses', () {
+      for (final status in <String>['queued', 'in_progress', 'waiting']) {
+        expect(run(status).active, isTrue, reason: status);
+      }
+      for (final status in <String>['completed', 'unknown', '']) {
+        expect(run(status).active, isFalse, reason: status);
+      }
+    });
+
+    test('completed means exactly completed', () {
+      expect(run('completed').completed, isTrue);
+      expect(run('in_progress').completed, isFalse);
+    });
+  });
+
+  test('isoSeconds is second-stable UTC with a Z', () {
+    expect(
+      isoSeconds(DateTime.utc(2026, 9, 15, 8, 0, 0, 123)),
+      '2026-09-15T08:00:00Z',
+    );
+    expect(
+      isoSeconds(DateTime.parse('2026-09-15T10:00:00+02:00')),
+      '2026-09-15T08:00:00Z',
+    );
+  });
 }

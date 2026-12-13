@@ -19,7 +19,7 @@
 ///
 ///   * some workflow actually runs the gate against the committed floor — a
 ///     number nothing checks is a comment with a decimal point;
-///   * the fleet record (`docs/coverage-fleet.md`, in `zuraffa_ci`) accounts for
+///   * the fleet record (`doc/coverage-fleet.md`, in `zuraffa_ci`) accounts for
 ///     every repository, including the one that is exempt and why.
 ///
 /// The gate's own behaviour is covered by `zuraffa_ci`'s suite; this test only
@@ -178,7 +178,7 @@ void main() {
   });
 
   test('the fleet record accounts for every repository', () {
-    final record = File('docs/coverage-fleet.md');
+    final record = File('doc/coverage-fleet.md');
     if (!record.existsSync()) {
       // Only `zuraffa_ci` carries the fleet record; the other repositories
       // point at it. Presence is asserted where it lives.
@@ -189,7 +189,7 @@ void main() {
       expect(
         text,
         contains(repo),
-        reason: '$repo is missing from docs/coverage-fleet.md, so the record '
+        reason: '$repo is missing from doc/coverage-fleet.md, so the record '
             'cannot answer "is 100% enforced everywhere?". Every repository is '
             'either gated with a measured percentage and a floor, or named as '
             'exempt with the reason.',
