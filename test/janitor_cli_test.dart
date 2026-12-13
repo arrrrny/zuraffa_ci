@@ -393,4 +393,138 @@ void main() {
       expect(document['deleted'], 4);
     });
   });
+
+  group('executeJanitorPlan', () {
+    JanitorAction action(JanitorActionKind kind, int id) => JanitorAction(
+          kind: kind,
+          repo: 'o/r',
+          runId: id,
+          branch: 'b',
+          workflow: 'CI',
+          createdAt: DateTime.utc(2026, 9, 15),
+        );
+
+    JanitorPlan planOf(List<JanitorAction> actions) => JanitorPlan(
+          repos: <JanitorRepoPlan>[
+            JanitorRepoPlan(
+              repo: 'o/r',
+              totalRuns: actions.length,
+              cancels: actions
+                  .where((a) => a.kind == JanitorActionKind.cancel)
+                  .toList(),
+              deletes: actions
+                  .where((a) => a.kind == JanitorActionKind.delete)
+                  .toList(),
+              kept: const <String>[],
+              keptCount: 0,
+              notes: const <String>[],
+            ),
+          ],
+          cap: 1000,
+          capReached: false,
+          dropped: 0,
+          olderThan: Duration.zero,
+          now: DateTime.utc(2026, 12, 11),
+        );
+
+    GitHubClient client(FakeHandler handler) =>
+        GitHubClient(FakeGitHub(handler), rateFloor: 0);
+
+    test('counters accumulate per outcome and per repo', () async {
+      final outcome = await executeJanitorPlan(
+        planOf(<JanitorAction>[
+          action(JanitorActionKind.cancel, 1),
+          action(JanitorActionKind.cancel, 2),
+          action(JanitorActionKind.delete, 3),
+          action(JanitorActionKind.delete, 4),
+        ]),
+        client((_) async => GitHubReply(statusCode: 200)),
+        concurrency: 1,
+      );
+
+      expect(outcome.cancelled, 2);
+      expect(outcome.deleted, 2);
+      expect(outcome.mutated, 4);
+      expect(outcome.forRepo('o/r').cancelled, 2);
+      expect(outcome.forRepo('o/r').deleted, 2);
+    });
+
+    test('a refused mutation is counted and recorded', () async {
+      final outcome = await executeJanitorPlan(
+        planOf(<JanitorAction>[
+          action(JanitorActionKind.cancel, 1),
+          action(JanitorActionKind.cancel, 2),
+        ]),
+        client((_) async => GitHubReply(statusCode: 403, body: 'forbidden')),
+        concurrency: 1,
+      );
+
+      expect(outcome.failed, 2);
+      expect(outcome.forRepo('o/r').failed, 2);
+      expect(outcome.failures, hasLength(2));
+    });
+
+    test('a dead connection is a recorded failure, not a lost action',
+        () async {
+      final outcome = await executeJanitorPlan(
+        planOf(<JanitorAction>[
+          action(JanitorActionKind.cancel, 1),
+          action(JanitorActionKind.cancel, 2),
+        ]),
+        client((request) async => throw TransportFailure(request, 'reset')),
+        concurrency: 1,
+      );
+
+      expect(outcome.failed, 2);
+      expect(outcome.forRepo('o/r').failed, 2);
+      expect(outcome.failures, hasLength(2));
+      expect(outcome.failures.first.message, contains('transport failed'));
+    });
+
+    test('the rate floor stops the run and counts what was not run', () async {
+      final requests = <GitHubRequest>[];
+      final outcome = await executeJanitorPlan(
+        planOf(<JanitorAction>[
+          action(JanitorActionKind.cancel, 1),
+          action(JanitorActionKind.cancel, 2),
+          action(JanitorActionKind.delete, 3),
+          action(JanitorActionKind.delete, 4),
+          action(JanitorActionKind.delete, 5),
+        ]),
+        GitHubClient(
+          FakeGitHub((request) async {
+            requests.add(request);
+            return switch (requests.length) {
+              1 || 2 || 3 => GitHubReply(statusCode: 200),
+              4 => throw TransportFailure(request, 'reset'),
+              _ => throw RateFloorReached(null, null, 500),
+            };
+          }),
+          rateFloor: 0,
+          maxAttempts: 1,
+        ),
+        concurrency: 1,
+      );
+
+      expect(outcome.cancelled, 2);
+      expect(outcome.deleted, 1);
+      expect(outcome.failed, 1);
+      expect(outcome.stoppedByRateFloor, isTrue);
+      expect(outcome.notRun, 1);
+    });
+
+    test('a failure message is the first line, truncated to 200 chars',
+        () async {
+      final body = '${'x' * 300}\nsecond line';
+      final outcome = await executeJanitorPlan(
+        planOf(<JanitorAction>[action(JanitorActionKind.cancel, 1)]),
+        client((_) async => GitHubReply(statusCode: 500, body: body)),
+        concurrency: 1,
+      );
+
+      final message = outcome.failures.single.message;
+      expect(message, endsWith('…'));
+      expect(message.length, 201);
+    });
+  });
 }
