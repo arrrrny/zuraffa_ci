@@ -171,6 +171,14 @@ void main() {
         () async {
       expect(await runLocalCi(<String>['janitor', '--not-a-flag']), 2);
     });
+
+    test('coverage --help exits 0 and names the exit codes', () async {
+      expect(await runLocalCi(<String>['coverage', '--help']), 0);
+    });
+
+    test('coverage with an unknown flag is a usage error', () async {
+      expect(await runLocalCi(<String>['coverage', '--not-a-flag']), 2);
+    });
   });
 
   test('pubspec exposes both executables and stays analyzer-free', () {

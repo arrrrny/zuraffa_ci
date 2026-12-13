@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
+import 'coverage/command.dart';
 import 'model.dart';
 import 'janitor/command.dart';
 import 'manifest_check.dart';
@@ -32,6 +33,8 @@ Future<int> runLocalCi(List<String> arguments) async {
         return PublishCheck(root: root).run(arguments.sublist(1));
       case 'janitor':
         return JanitorCommand().run(arguments.sublist(1));
+      case 'coverage':
+        return CoverageCommand(root: root).run(arguments.sublist(1));
     }
   }
 
@@ -470,4 +473,6 @@ Subcommands (zci <command> --help for each):
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
   publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
   janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
-          [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]''';
+          [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
+  coverage [--min 100] [--lcov <path>] [--exempt-file <glob>]
+           [--exempt-declaration <regex>] [--json]''';
