@@ -1,3 +1,40 @@
+## [0.5.0] - 2026-12-13
+
+### Added
+
+- **`zci coverage` — the 100% line-coverage gate, generalised for any Dart
+  package.** `zuraffa_core` implemented it as a ~120-line repository script
+  (`scripts/check_coverage.sh`); the fleet now has one implementation and a
+  one-line adapter. It runs the suite with coverage, formats lcov, and measures
+  **only the package's own `lib/`** — the lcov also carries every pub-cache
+  dependency and the test files themselves, which is why a gate that sums the
+  whole report measures nothing. `--min` (default 100), every uncovered line
+  named with its file, and `--json` on stdout with the human report on stderr.
+- **Coverage completeness, without ever touching the checkout.**
+  `dart test --coverage` records only the files that were COMPILED, so a lib
+  source no test imports is absent from the report and passes vacuously.
+  A throwaway bootstrap test importing every non-generated, non-`part of` lib
+  source is run in the same invocation, and it lives in a temp directory rather
+  than in `test/` as the repository script did. Two measured details make that
+  work: the suite has to be named relative to the package (`dart test
+  --coverage=DIR` writes a suite's coverage *beside* the suite when the path is
+  absolute — the first version left 21 `*.vm.json` files in the checkout and
+  measured 0 lines), and the bootstrap's own record is folded back into the
+  report directory, because it is the only place the lib sources no test
+  imports appear. `test/coverage_command_test.dart` asserts the tree is
+  byte-identical before and after.
+- **A red suite is not a verdict: exit 3.** Coverage of a red suite cannot be
+  trusted, because some lines did not run for the wrong reason. Exit codes: 0
+  pass (or nothing to cover yet), 1 below `--min`, 2 usage, 3 the suite failed.
+- **One narrow, loud exemption**, ported from zuraffa_core's
+  `tool/exempt_generator_input.dart` (zuraffa_core#94) and generalised:
+  `--exempt-declaration` leaves out the body of any top-level declaration whose
+  name matches (default `^\$`, the zorphy generator-input archetypes) and
+  `--exempt-file` leaves out a whole path. Comments and string literals are
+  masked before the scanner looks, every exempted line is printed with its
+  owning declaration, and an unreadable source or an unbounded range is a hard
+  error — the exemption cannot become a silent green.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
