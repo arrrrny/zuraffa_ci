@@ -20,9 +20,14 @@ int optimalParallelism({
   int? cores,
   int? memoryBytes,
   int perJobBytes = 2 * 1024 * 1024 * 1024,
+  int testConcurrency = 1,
 }) {
   final available = cores ?? Platform.numberOfProcessors;
-  final byCore = available - 1;
+  // Each job may fan its own test suite out to [testConcurrency] processes,
+  // so the core budget is divided, not merely counted once (forklift#176:
+  // an un-capped fan starved the shared host).
+  final budget = testConcurrency < 1 ? 1 : testConcurrency;
+  final byCore = (available - 1) ~/ budget;
   final memory = memoryBytes ?? totalMemoryBytes();
   final byMemory = memory == null ? null : memory ~/ perJobBytes;
 
@@ -56,4 +61,46 @@ int? totalMemoryBytes() {
     return null;
   }
   return null;
+}
+
+/// Free space in megabytes on the volume holding [path], or null when `df`
+/// cannot answer.
+///
+/// `df -Pm` is the POSIX shape (`-P` one line per filesystem, `-m` megabytes),
+/// so the available column is the fourth field on Linux and macOS alike.
+int? freeDiskMb(String path) {
+  try {
+    final result = Process.runSync('df', <String>['-Pm', path]);
+    if (result.exitCode != 0) return null;
+    final lines = result.stdout
+        .toString()
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    if (lines.length < 2) return null;
+    final fields = lines.last.split(RegExp(r'\s+'));
+    if (fields.length < 4) return null;
+    return int.tryParse(fields[3]);
+  } on ProcessException {
+    return null;
+  }
+}
+
+/// Parses a duration such as `90`, `90s`, `15m` or `2h` into seconds.
+///
+/// A bare number is seconds, matching the existing `--timeout`. Returns null
+/// for anything else, so the CLI can report a usage error instead of guessing.
+int? parseDurationSeconds(String value) {
+  final match = RegExp(r'^(\d+)\s*([smh]?)$').firstMatch(value.trim());
+  if (match == null) return null;
+  final amount = int.parse(match.group(1)!);
+  switch (match.group(2)) {
+    case 'm':
+      return amount * 60;
+    case 'h':
+      return amount * 60 * 60;
+    default:
+      return amount;
+  }
 }

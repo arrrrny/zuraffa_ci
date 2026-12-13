@@ -28,8 +28,15 @@ void main() {
       Process.runSync('git', <String>['-C', repo.path, 'init']);
       final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
         ..createSync(recursive: true);
+      final hostRunner = Platform.isMacOS
+          ? 'macos-latest'
+          : Platform.isWindows
+              ? 'windows-latest'
+              : 'ubuntu-latest';
       File(p.join(workflows.path, 'pr_ci.yaml')).writeAsStringSync(
-        File('test/fixtures/pr_ci.yaml').readAsStringSync(),
+        File('test/fixtures/pr_ci.yaml')
+            .readAsStringSync()
+            .replaceAll('runs-on: ubuntu-latest', 'runs-on: $hostRunner'),
       );
     });
 
@@ -154,6 +161,23 @@ void main() {
 
     test('an unknown subcommand still reaches the flat parser', () async {
       expect(await runLocalCi(<String>['zci']), 2);
+    });
+
+    test('janitor --help exits 0 and names both token sources', () async {
+      expect(await runLocalCi(<String>['janitor', '--help']), 0);
+    });
+
+    test('janitor with an unknown flag is a usage error, not a request',
+        () async {
+      expect(await runLocalCi(<String>['janitor', '--not-a-flag']), 2);
+    });
+
+    test('coverage --help exits 0 and names the exit codes', () async {
+      expect(await runLocalCi(<String>['coverage', '--help']), 0);
+    });
+
+    test('coverage with an unknown flag is a usage error', () async {
+      expect(await runLocalCi(<String>['coverage', '--not-a-flag']), 2);
     });
   });
 

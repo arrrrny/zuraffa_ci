@@ -52,7 +52,8 @@ class ManifestCheck {
   /// Production dependencies no ecosystem package may carry.
   static const Map<String, String> bannedDependencies = <String, String>{
     'zuraffa': "use 'zuraffa_core' instead of 'zuraffa'",
-    'get_it': "get_it is banned; use zuraffa_core's service locator",
+    'get_it':
+        'get_it is banned; wire dependencies via compile-time AppCompositionFactory and ZfaModule',
     'provider': "provider is banned; use zuraffa_core's state",
     'flutter_test': 'flutter_test belongs in dev_dependencies, not production',
   };
@@ -62,14 +63,22 @@ class ManifestCheck {
   /// Each token is split across adjacent literals so this scanner's own source
   /// never carries the sequence it bans - a self-check must pass itself.
   static const List<String> bannedSymbols = <String>[
-    'package:get' '_it',
-    'package:pro' 'vider',
-    'GetIt.' 'instance',
-    'Cancel' 'Token',
-    'Query' 'Params',
-    'Result.' 'success',
-    'Result.' 'failure',
-    'Unauthorized' 'Failure',
+    'package:get'
+        '_it',
+    'package:pro'
+        'vider',
+    'GetIt.'
+        'instance',
+    'Cancel'
+        'Token',
+    'Query'
+        'Params',
+    'Result.'
+        'success',
+    'Result.'
+        'failure',
+    'Unauthorized'
+        'Failure',
   ];
 
   /// [bannedSymbols] as whole-token patterns.
@@ -112,8 +121,10 @@ class ManifestCheck {
     }
     final profile = args['profile'] as String?;
     if (profile == null) {
-      stderr.writeln('manifest-check: --profile is required\n\n'
-          '${_usage(parser)}');
+      stderr.writeln(
+        'manifest-check: --profile is required\n\n'
+        '${_usage(parser)}',
+      );
       return 2;
     }
 
@@ -165,31 +176,37 @@ ${parser.usage}''';
       final relative = p.relative(file.path, from: root);
       final doc = _readYaml(file);
       if (doc == null) {
-        violations.add(ManifestViolation(
-            path: relative, message: 'pubspec.yaml is not readable YAML'));
+        violations.add(
+          ManifestViolation(
+            path: relative,
+            message: 'pubspec.yaml is not readable YAML',
+          ),
+        );
         continue;
       }
-      packages.add(_ManifestPackage(
-        path: relative,
-        directory: file.parent.path,
-        doc: doc,
-      ));
+      packages.add(
+        _ManifestPackage(path: relative, directory: file.parent.path, doc: doc),
+      );
     }
     return packages;
   }
 
   void _checkBannedDependencies(
-      List<_ManifestPackage> packages, List<ManifestViolation> violations) {
+    List<_ManifestPackage> packages,
+    List<ManifestViolation> violations,
+  ) {
     for (final package in packages) {
       final dependencies = package.doc['dependencies'];
       if (dependencies is! YamlMap) continue;
       for (final banned in bannedDependencies.entries) {
         if (!dependencies.containsKey(banned.key)) continue;
-        violations.add(ManifestViolation(
-          path: package.path,
-          message: "production dependencies must not contain "
-              "'${banned.key}' - ${banned.value}",
-        ));
+        violations.add(
+          ManifestViolation(
+            path: package.path,
+            message: "production dependencies must not contain "
+                "'${banned.key}' - ${banned.value}",
+          ),
+        );
       }
     }
   }
@@ -218,11 +235,13 @@ ${parser.usage}''';
       for (final member in members) {
         final version = docs[member.path]?['version'];
         if (version is! String || version == expected) continue;
-        violations.add(ManifestViolation(
-          path: _pubspecPath(member),
-          message: "workspace member '${member.name}' is at version "
-              "'$version', out of lockstep with '$expected'",
-        ));
+        violations.add(
+          ManifestViolation(
+            path: _pubspecPath(member),
+            message: "workspace member '${member.name}' is at version "
+                "'$version', out of lockstep with '$expected'",
+          ),
+        );
       }
     }
 
@@ -252,19 +271,23 @@ ${parser.usage}''';
           try {
             constraint = VersionConstraint.parse(value);
           } on FormatException {
-            violations.add(ManifestViolation(
-              path: member.path,
-              message: "unparseable constraint '$value' on internal "
-                  "dependency '$name'",
-            ));
+            violations.add(
+              ManifestViolation(
+                path: member.path,
+                message: "unparseable constraint '$value' on internal "
+                    "dependency '$name'",
+              ),
+            );
             continue;
           }
           if (!constraint.allows(Version.parse(resolved))) {
-            violations.add(ManifestViolation(
-              path: member.path,
-              message: "internal constraint '$name: $value' excludes "
-                  "$name $resolved",
-            ));
+            violations.add(
+              ManifestViolation(
+                path: member.path,
+                message: "internal constraint '$name: $value' excludes "
+                    "$name $resolved",
+              ),
+            );
           }
         }
       }
@@ -275,8 +298,11 @@ ${parser.usage}''';
   ///
   /// The root package's version when it declares one; otherwise the version
   /// the most members carry (ties go to the first discovered).
-  String _expectedVersion(List<WorkspacePackage> members,
-      Map<String, YamlMap?> docs, Map<String, List<String>> versions) {
+  String _expectedVersion(
+    List<WorkspacePackage> members,
+    Map<String, YamlMap?> docs,
+    Map<String, List<String>> versions,
+  ) {
     for (final member in members) {
       if (member.path != '.') continue;
       final version = docs[member.path]?['version'];
@@ -297,10 +323,15 @@ ${parser.usage}''';
       p.relative(p.join(member.directory, 'pubspec.yaml'), from: root);
 
   void _checkSources(
-      List<_ManifestPackage> packages, List<ManifestViolation> violations) {
+    List<_ManifestPackage> packages,
+    List<ManifestViolation> violations,
+  ) {
     final partDirective = RegExp(r"""part\s+['"][^'"]*\.g\.dart['"]\s*;""");
     // Split like the banned-symbol table: the scanner must not match itself.
-    final header = RegExp(r'source:zuraffa' r'_core@([^\s|]+)');
+    final header = RegExp(
+      r'source:zuraffa'
+      r'_core@([^\s|]+)',
+    );
     final resolved = _resolvedZuraffaCore();
     for (final package in packages) {
       // One walk and one read per file feeds both source scanners.
@@ -309,34 +340,42 @@ ${parser.usage}''';
         if (content == null) continue;
         final relative = p.relative(file.path, from: root);
         if (content.contains('@Zorphy') && partDirective.hasMatch(content)) {
-          violations.add(ManifestViolation(
-            path: relative,
-            message: 'a @Zorphy class must not generate a part .g.dart file '
-                '(use the zorphy generator output, not part)',
-          ));
+          violations.add(
+            ManifestViolation(
+              path: relative,
+              message: 'a @Zorphy class must not generate a part .g.dart file '
+                  '(use the zorphy generator output, not part)',
+            ),
+          );
         }
         for (var i = 0; i < bannedSymbols.length; i++) {
           if (_bannedSymbolPatterns[i].hasMatch(content)) {
-            violations.add(ManifestViolation(
-              path: relative,
-              message: "banned symbol '${bannedSymbols[i]}'",
-            ));
+            violations.add(
+              ManifestViolation(
+                path: relative,
+                message: "banned symbol '${bannedSymbols[i]}'",
+              ),
+            );
           }
         }
         for (final match in header.allMatches(content)) {
           final claimed = match.group(1)!;
           if (resolved == null) {
-            violations.add(ManifestViolation(
-              path: relative,
-              message: 'proof.v2 header names zuraffa_core@$claimed but '
-                  'pubspec.lock does not resolve zuraffa_core',
-            ));
+            violations.add(
+              ManifestViolation(
+                path: relative,
+                message: 'proof.v2 header names zuraffa_core@$claimed but '
+                    'pubspec.lock does not resolve zuraffa_core',
+              ),
+            );
           } else if (!_sameVersion(claimed, resolved)) {
-            violations.add(ManifestViolation(
-              path: relative,
-              message: 'proof.v2 header names zuraffa_core@$claimed but '
-                  'pubspec.lock resolves zuraffa_core $resolved',
-            ));
+            violations.add(
+              ManifestViolation(
+                path: relative,
+                message: 'proof.v2 header names zuraffa_core@$claimed but '
+                    'pubspec.lock resolves zuraffa_core $resolved',
+              ),
+            );
           }
         }
       }

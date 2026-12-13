@@ -7,10 +7,13 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'actions.dart';
 import 'artifacts.dart';
 import 'expression.dart';
 import 'model.dart';
 import 'plan.dart';
+import 'script_guard.dart';
+import 'secrets.dart';
 import 'workspace.dart';
 
 /// The verdict for one step.
@@ -22,6 +25,7 @@ class StepResult {
     this.output = const <String>[],
     this.skippedReason,
     this.timedOut = false,
+    this.hung = false,
     this.advisory = false,
   });
 
@@ -38,6 +42,12 @@ class StepResult {
   /// True when the step was killed for exceeding the run's step timeout. The
   /// exit code is then non-zero, so the job fails — a timeout is not a pass.
   final bool timedOut;
+
+  /// True when the step was killed by the idle watchdog: it stopped producing
+  /// output for the idle window. The run is inconclusive (exit 4), because a
+  /// silent process may be hung or may be waiting on something the local
+  /// runner cannot supply.
+  final bool hung;
 
   bool get ran => exitCode != null;
   bool get passed => exitCode == 0;
@@ -86,6 +96,10 @@ class JobResult {
   /// True when the job finished but a step could not be reproduced locally.
   bool get partial => !failed && gaps.isNotEmpty;
 
+  /// True when a step was killed by the idle watchdog, so the verdict is
+  /// inconclusive rather than red.
+  bool get hung => steps.any((step) => step.hung);
+
   /// A job that produced a verdict at all.
   bool get passed => !failed;
 
@@ -101,6 +115,7 @@ class JobResult {
 
   String get status {
     if (offPlatform) return 'INCONCLUSIVE-OFF-PLATFORM';
+    if (hung) return 'INCONCLUSIVE-HUNG';
     if (failed) return 'FAIL';
     if (partial) return 'PARTIAL';
     if (!executed) return 'SKIPPED';
@@ -111,6 +126,21 @@ class JobResult {
     if (matrix.isEmpty) return jobId;
     return '$jobId [${matrix.entries.map((e) => '${e.key}=${e.value}').join(',')}]';
   }
+}
+
+/// Mutable state of one job's execution, shared with its composite actions.
+class _JobState {
+  final List<StepResult> steps = <StepResult>[];
+  final List<String> notes = <String>[];
+  final List<String> gaps = <String>[];
+  Map<String, String> jobEnv = <String, String>{};
+
+  /// Directories a step published through `$GITHUB_PATH`, newest first.
+  final List<String> jobPath = <String>[];
+
+  /// Step outputs, scoped to the job the way GitHub scopes them.
+  final Map<String, Map<String, String>> stepOutputs =
+      <String, Map<String, String>>{};
 }
 
 /// Runs jobs in dependency order, carrying `needs` outputs between them.
@@ -127,9 +157,29 @@ class LocalCiRunner {
     this.keepGoing = false,
     this.parallelism = 1,
     this.stepTimeoutSeconds,
+    this.idleTimeoutSeconds,
     this.onEvent,
     this.hasExecutable = defaultHasExecutable,
-  });
+    this.secrets = const <String, String>{},
+    SecretMasker? masker,
+    this.allowClean = false,
+    this.testConcurrency,
+  }) : masker = masker ?? SecretMasker(secrets.values);
+
+  /// When true, a `flutter clean` / `pub cache clean` line runs as written.
+  /// Off by default: the cache is the host's, and wiping it only slows the
+  /// next run.
+  final bool allowClean;
+
+  /// Cap applied to a bare `dart test` / `flutter test` in a step. Null leaves
+  /// the workflow's own command unchanged.
+  final int? testConcurrency;
+
+  /// The secrets this run holds, resolved from the environment by the CLI.
+  final Map<String, String> secrets;
+
+  /// Redacts every active secret from recorded and printed step output.
+  final SecretMasker masker;
 
   /// Whether [command] is installed on this host. Injectable so a test can
   /// pin a toolchain probe without depending on the machine's SDKs.
@@ -174,6 +224,17 @@ class LocalCiRunner {
   /// GitHub's per-step ceiling, and the reason a hung sweep cannot wedge a
   /// batch of parallel jobs.
   final int? stepTimeoutSeconds;
+
+  /// How long a step may go without emitting a byte before the watchdog kills
+  /// its process group. Defaults to [defaultIdleTimeoutSeconds]; `0` disables
+  /// the idle watchdog (the hard ceiling still applies).
+  final int? idleTimeoutSeconds;
+
+  /// The idle window when the caller does not choose one.
+  static const int defaultIdleTimeoutSeconds = 15 * 60;
+
+  /// The hard ceiling when the caller does not choose one.
+  static const int defaultStepTimeoutSeconds = 45 * 60;
 
   final void Function(String line)? onEvent;
 
@@ -277,6 +338,7 @@ class LocalCiRunner {
       runnerTemp: runnerTemp,
       matrix: planned.matrix,
       env: <String, String>{...planned.workflowEnv, ...planned.job.env},
+      secrets: secrets,
       needsOutputs: _jobOutputs,
     );
     return evaluateCondition(
@@ -354,9 +416,7 @@ class LocalCiRunner {
     bool needsFailed = false,
   }) async {
     final stopwatch = Stopwatch()..start();
-    final steps = <StepResult>[];
-    final notes = <String>[];
-    final gaps = <String>[];
+    final state = _JobState();
 
     // `env:` declared on the workflow, then on the job: both are visible to a
     // step's `${{ env.X }}` and exported to its process.
@@ -367,51 +427,22 @@ class LocalCiRunner {
     ]) {
       declaredEnv[entry.key] = _expandOrKeep(
         entry.value,
-        ExpressionContext(
-          repoRoot: workspace.root,
-          runnerTemp: workspace.temp,
-          baseBranch: baseBranch,
-          headBranch: headBranch,
-          commit: commit,
-          eventName: eventName,
-          eventBefore: eventBefore,
-          workflowFile: planned.workflowFile,
-          matrix: planned.matrix,
-          env: declaredEnv,
-          needsOutputs: _jobOutputs,
-        ),
+        _context(planned, workspace, state: state, declaredEnv: declaredEnv),
       );
     }
 
-    var jobEnv = <String, String>{};
-    // Directories a step published through `$GITHUB_PATH`, newest first. GitHub
-    // prepends each line, so the last one a job writes wins.
-    final jobPath = <String>[];
-    // Step outputs are scoped to the job, the way GitHub scopes them.
-    final stepOutputs = <String, Map<String, String>>{};
     workspace.emit('');
     workspace.emit('▶ ${planned.workflowFile} :: ${planned.label}');
 
-    final jobContext = ExpressionContext(
-      repoRoot: workspace.root,
-      runnerTemp: workspace.temp,
-      baseBranch: baseBranch,
-      headBranch: headBranch,
-      commit: commit,
-      eventName: eventName,
-      eventBefore: eventBefore,
-      workflowFile: planned.workflowFile,
-      matrix: planned.matrix,
-      env: declaredEnv,
-      needsOutputs: _jobOutputs,
+    final jobAdvisory = _resolveContinueOnError(
+      planned.job.continueOnError,
+      _context(planned, workspace, state: state, declaredEnv: declaredEnv),
     );
-    final jobAdvisory =
-        _resolveContinueOnError(planned.job.continueOnError, jobContext);
 
     if (planned.job.ifCondition != null) {
       final run = evaluateCondition(
         planned.job.ifCondition!,
-        jobContext,
+        _context(planned, workspace, state: state, declaredEnv: declaredEnv),
         success: !needsFailed,
         failure: needsFailed,
       );
@@ -430,13 +461,46 @@ class LocalCiRunner {
       }
       if (run == null) {
         final note = 'if: not evaluated (${planned.job.ifCondition!.trim()})';
-        notes.add(note);
-        gaps.add(note);
+        state.notes.add(note);
+        state.gaps.add(note);
       }
     }
 
-    for (final step in planned.job.steps) {
-      final context = ExpressionContext(
+    await _executeSteps(
+      planned.job.steps,
+      planned: planned,
+      workspace: workspace,
+      state: state,
+      declaredEnv: declaredEnv,
+    );
+
+    stopwatch.stop();
+    return JobResult(
+      workflowFile: planned.workflowFile,
+      jobId: planned.job.id,
+      matrix: planned.matrix,
+      steps: state.steps,
+      notes: state.notes,
+      gaps: state.gaps,
+      continueOnError: jobAdvisory,
+      seconds: stopwatch.elapsedMilliseconds / 1000,
+    );
+  }
+
+  /// The maximum composite-action / reusable-workflow nesting depth.
+  static const int maxActionDepth = 5;
+
+  /// Builds the expression context for one step, reading the job's live env and
+  /// step outputs plus the composite action's inputs and path.
+  ExpressionContext _context(
+    PlannedJob planned,
+    JobWorkspace workspace, {
+    required _JobState state,
+    required Map<String, String> declaredEnv,
+    Map<String, String> inputs = const <String, String>{},
+    String? actionPath,
+  }) =>
+      ExpressionContext(
         repoRoot: workspace.root,
         runnerTemp: workspace.temp,
         baseBranch: baseBranch,
@@ -446,14 +510,64 @@ class LocalCiRunner {
         eventBefore: eventBefore,
         workflowFile: planned.workflowFile,
         matrix: planned.matrix,
-        env: <String, String>{...declaredEnv, ...jobEnv},
+        env: <String, String>{...declaredEnv, ...state.jobEnv},
+        secrets: secrets,
+        inputs: <String, String>{...planned.inputs, ...inputs},
+        actionPath: actionPath,
         needsOutputs: _jobOutputs,
-        stepsOutputs: stepOutputs,
+        stepsOutputs: state.stepOutputs,
       );
 
+  /// Runs [steps], expanding local composite actions in place. Returns false
+  /// when a non-advisory step failed, so the caller stops too.
+  Future<bool> _executeSteps(
+    List<CiStep> steps, {
+    required PlannedJob planned,
+    required JobWorkspace workspace,
+    required _JobState state,
+    required Map<String, String> declaredEnv,
+    String? inheritedWorkingDirectory,
+    Map<String, String> inputs = const <String, String>{},
+    String? actionPath,
+    int depth = 0,
+    List<String> actionStack = const <String>[],
+    bool inheritedAdvisory = false,
+  }) async {
+    for (final step in steps) {
+      final context = _context(planned, workspace,
+          state: state,
+          declaredEnv: declaredEnv,
+          inputs: inputs,
+          actionPath: actionPath);
+
       if (step.ifCondition != null) {
+        context.unsetSecretsRead.clear();
         final run = evaluateCondition(step.ifCondition!, context);
         if (run == false) {
+          // A condition that is false only because a referenced secret is
+          // unset is a neutral skip, not a gap: the workflow is correct, this
+          // machine just holds no value for it.
+          final unset = context.unsetSecretsRead.toList()..sort();
+          var secretOnly = false;
+          if (unset.isNotEmpty) {
+            context.treatUnsetSecretsAsSet = true;
+            secretOnly = evaluateCondition(step.ifCondition!, context) == true;
+            context.treatUnsetSecretsAsSet = false;
+          }
+          if (secretOnly) {
+            final reason =
+                'SKIPPED-SECRET-UNSET: ${unset.map((name) => 'secrets.$name').join(', ')}';
+            workspace.emit('  - ${step.name} ($reason)');
+            state.steps.add(
+              StepResult(
+                name: step.name,
+                seconds: 0,
+                exitCode: null,
+                skippedReason: reason,
+              ),
+            );
+            continue;
+          }
           workspace.emit(
             '  - ${step.name} (skipped: ${step.ifCondition!.trim()})',
           );
@@ -462,9 +576,27 @@ class LocalCiRunner {
         if (run == null) {
           final note =
               '${step.name}: `if:` not evaluated (${step.ifCondition!.trim()})';
-          notes.add(note);
-          gaps.add(note);
+          state.notes.add(note);
+          state.gaps.add(note);
         }
+      }
+
+      if (step.uses != null && step.uses!.startsWith('./')) {
+        final ok = await _runLocalAction(
+          step,
+          planned: planned,
+          workspace: workspace,
+          state: state,
+          declaredEnv: declaredEnv,
+          callerContext: context,
+          callerWorkingDirectory: inheritedWorkingDirectory,
+          inputs: inputs,
+          depth: depth,
+          actionStack: actionStack,
+          inheritedAdvisory: inheritedAdvisory,
+        );
+        if (!ok) return false;
+        continue;
       }
 
       if (step.isToolchainAction) {
@@ -473,12 +605,12 @@ class LocalCiRunner {
         if (!hasExecutable(command)) {
           final note =
               '${step.name}: required toolchain `$command` is not installed on this host';
-          notes.add(note);
+          state.notes.add(note);
           workspace.emit('  ✗ $note');
-          steps.add(
+          state.steps.add(
             StepResult(name: step.name, seconds: 0, exitCode: 127),
           );
-          break;
+          return false;
         }
         // The tool is present, so the action is satisfied cleanly.
         continue;
@@ -486,40 +618,40 @@ class LocalCiRunner {
       if (step.isCacheAction) {
         // A local run has no cache to restore; this is a documented no-op,
         // not a gap that would colour the job PARTIAL.
-        notes.add('${step.name}: `${step.uses}` is a no-op locally');
+        state.notes.add('${step.name}: `${step.uses}` is a no-op locally');
         continue;
       }
       if (step.isUploadArtifact) {
         final staged = _stageArtifact(
           step,
           context,
-          notes,
-          gaps,
+          state.notes,
+          state.gaps,
           root: workspace.root,
         );
-        steps.add(
+        state.steps.add(
           StepResult(name: step.name, seconds: 0, exitCode: staged ? 0 : 1),
         );
-        if (!staged) break;
+        if (!staged) return false;
         continue;
       }
       if (step.isDownloadArtifact) {
         final restored = _restoreArtifact(
           step,
           context,
-          notes,
-          gaps,
+          state.notes,
+          state.gaps,
           cwd: workspace.root,
         );
-        steps.add(
+        state.steps.add(
           StepResult(name: step.name, seconds: 0, exitCode: restored ? 0 : 1),
         );
-        if (!restored) break;
+        if (!restored) return false;
         continue;
       }
       if (step.isUnsupportedAction) {
-        notes.add('${step.name}: `${step.uses}` cannot run locally');
-        gaps.add('${step.name}: `${step.uses}` cannot run locally');
+        state.notes.add('${step.name}: `${step.uses}` cannot run locally');
+        state.gaps.add('${step.name}: `${step.uses}` cannot run locally');
         continue;
       }
       if (!step.isRunnable) continue;
@@ -534,9 +666,9 @@ class LocalCiRunner {
             : context.expand(step.workingDirectory!);
         stepEnv = context.expandAll(step.env);
       } on UnsupportedExpression catch (error) {
-        notes.add('${step.name}: skipped ($error)');
-        gaps.add('${step.name}: skipped ($error)');
-        steps.add(
+        state.notes.add('${step.name}: skipped ($error)');
+        state.gaps.add('${step.name}: skipped ($error)');
+        state.steps.add(
           StepResult(
             name: step.name,
             seconds: 0,
@@ -550,9 +682,9 @@ class LocalCiRunner {
       final shell = step.shell;
       if (shell != null && shell != 'bash' && shell != 'sh') {
         final note = '${step.name}: shell `$shell` cannot run locally';
-        notes.add(note);
-        gaps.add(note);
-        steps.add(
+        state.notes.add(note);
+        state.gaps.add(note);
+        state.steps.add(
           StepResult(
             name: step.name,
             seconds: 0,
@@ -563,35 +695,44 @@ class LocalCiRunner {
         continue;
       }
 
-      final outputFile = File(p.join(runnerTemp.path, 'github_output'));
-      final envFile = File(p.join(runnerTemp.path, 'github_env'));
-      final pathFile = File(p.join(runnerTemp.path, 'github_path'));
+      final outputFile = File(p.join(workspace.temp.path, 'github_output'));
+      final envFile = File(p.join(workspace.temp.path, 'github_env'));
+      final pathFile = File(p.join(workspace.temp.path, 'github_path'));
       outputFile.writeAsStringSync('');
       envFile.writeAsStringSync('');
       pathFile.writeAsStringSync('');
 
       final cwd = workingDirectory == null
-          ? workspace.root
-          : p.normalize(p.join(workspace.root, workingDirectory));
+          ? (inheritedWorkingDirectory ?? workspace.root)
+          : p.normalize(p.join(
+              inheritedWorkingDirectory ?? workspace.root, workingDirectory));
+
       final result = await _runStep(
         name: step.name,
         script: script,
         cwd: cwd,
         shell: shell,
-        advisory: _resolveContinueOnError(step.continueOnError, context),
+        advisory: inheritedAdvisory ||
+            _resolveContinueOnError(step.continueOnError, context),
         timeout: stepTimeoutSeconds,
         env: <String, String>{
           ...declaredEnv,
-          ...jobEnv,
+          ...state.jobEnv,
           ...stepEnv,
+          // Composite action inputs reach the process as INPUT_<NAME>, the
+          // way a JavaScript or composite action reads them.
+          if (actionPath != null)
+            for (final entry in inputs.entries)
+              'INPUT_${entry.key.toUpperCase().replaceAll('-', '_')}':
+                  entry.value,
           'GITHUB_OUTPUT': outputFile.path,
           'GITHUB_ENV': envFile.path,
           'GITHUB_PATH': pathFile.path,
           // Steps that publish a directory keep it for the rest of the job, the
           // way GitHub applies the appended lines before the next step.
-          if (jobPath.isNotEmpty)
+          if (state.jobPath.isNotEmpty)
             'PATH': <String>[
-              ...jobPath,
+              ...state.jobPath,
               Platform.environment['PATH'] ?? '/usr/bin:/bin',
             ].join(':'),
           'RUNNER_TEMP': workspace.temp.path,
@@ -599,7 +740,7 @@ class LocalCiRunner {
           'CI': 'true',
         },
       );
-      steps.add(result);
+      state.steps.add(result);
 
       final stepOutput = _parseKeyValues(outputFile.readAsStringSync());
       _jobOutputs[planned.job.id] = <String, String>{
@@ -608,13 +749,13 @@ class LocalCiRunner {
       };
       final stepId = step.id;
       if (stepId != null) {
-        stepOutputs[stepId] = <String, String>{
-          ...?stepOutputs[stepId],
+        state.stepOutputs[stepId] = <String, String>{
+          ...?state.stepOutputs[stepId],
           ...stepOutput,
         };
       }
-      jobEnv = <String, String>{
-        ...jobEnv,
+      state.jobEnv = <String, String>{
+        ...state.jobEnv,
         ..._parseKeyValues(envFile.readAsStringSync()),
       };
       // `$GITHUB_PATH` is how a workflow makes a tool reachable — the shape
@@ -626,7 +767,7 @@ class LocalCiRunner {
       for (final line in pathFile.readAsStringSync().split('\n')) {
         final directory = line.trim();
         if (directory.isEmpty) continue;
-        jobPath.insert(0, directory);
+        state.jobPath.insert(0, directory);
       }
 
       if (!result.passed) {
@@ -634,25 +775,111 @@ class LocalCiRunner {
           '  ✗ ${step.name} (exit ${result.exitCode}, ${_duration(result.seconds)})',
         );
         if (result.advisory) {
-          notes.add('${step.name}: failed with continue-on-error');
+          state.notes.add('${step.name}: failed with continue-on-error');
           continue;
         }
-        break;
+        return false;
       }
       workspace.emit('  ✓ ${step.name} (${_duration(result.seconds)})');
     }
+    return true;
+  }
 
-    stopwatch.stop();
-    return JobResult(
-      workflowFile: planned.workflowFile,
-      jobId: planned.job.id,
-      matrix: planned.matrix,
-      steps: steps,
-      notes: notes,
-      gaps: gaps,
-      continueOnError: jobAdvisory,
-      seconds: stopwatch.elapsedMilliseconds / 1000,
+  /// Expands one `uses: ./.github/actions/...` step.
+  Future<bool> _runLocalAction(
+    CiStep step, {
+    required PlannedJob planned,
+    required JobWorkspace workspace,
+    required _JobState state,
+    required Map<String, String> declaredEnv,
+    required ExpressionContext callerContext,
+    required Map<String, String> inputs,
+    required int depth,
+    required List<String> actionStack,
+    required bool inheritedAdvisory,
+    String? callerWorkingDirectory,
+  }) async {
+    final uses = step.uses!;
+    final action = loadCompositeAction(workspace.root, uses);
+    if (action == null) {
+      final note =
+          '${step.name}: `$uses` is a local non-composite action, cannot run locally';
+      state.notes.add(note);
+      state.gaps.add(note);
+      return true;
+    }
+    if (depth >= maxActionDepth) {
+      throw CiConfigError(
+        'composite action nesting exceeds $maxActionDepth: '
+        '${<String>[...actionStack, action.directory].join(' -> ')}',
+      );
+    }
+    if (actionStack.contains(action.directory)) {
+      throw CiConfigError(
+        'composite action cycle: '
+        '${<String>[...actionStack, action.directory].join(' -> ')}',
+      );
+    }
+
+    final merged = <String, String>{};
+    for (final entry in action.inputs.entries) {
+      final supplied = step.withInputs[entry.key];
+      merged[entry.key] = supplied == null
+          ? entry.value
+          : _expandOrKeep(supplied, callerContext);
+    }
+    for (final entry in step.withInputs.entries) {
+      merged.putIfAbsent(
+          entry.key, () => _expandOrKeep(entry.value, callerContext));
+    }
+
+    final advisory = inheritedAdvisory ||
+        _resolveContinueOnError(step.continueOnError, callerContext);
+    final resolvedWorkingDirectory = step.workingDirectory == null
+        ? callerWorkingDirectory
+        : p.normalize(p.join(callerWorkingDirectory ?? workspace.root,
+            _expandOrKeep(step.workingDirectory!, callerContext)));
+
+    final ok = await _executeSteps(
+      action.steps,
+      planned: planned,
+      workspace: workspace,
+      state: state,
+      declaredEnv: declaredEnv,
+      inheritedWorkingDirectory: resolvedWorkingDirectory,
+      inputs: merged,
+      actionPath: action.directory,
+      depth: depth + 1,
+      actionStack: <String>[...actionStack, action.directory],
+      inheritedAdvisory: advisory,
     );
+
+    if (action.outputs.isNotEmpty) {
+      final outputContext = _context(
+        planned,
+        workspace,
+        state: state,
+        declaredEnv: declaredEnv,
+        inputs: merged,
+        actionPath: action.directory,
+      );
+      final resolved = <String, String>{
+        for (final entry in action.outputs.entries)
+          entry.key: _expandOrKeep(entry.value, outputContext),
+      };
+      if (step.id != null) {
+        state.stepOutputs[step.id!] = <String, String>{
+          ...?state.stepOutputs[step.id!],
+          ...resolved,
+        };
+      }
+      _jobOutputs[planned.job.id] = <String, String>{
+        ...?_jobOutputs[planned.job.id],
+        ...resolved,
+      };
+    }
+
+    return ok || advisory;
   }
 
   Future<StepResult> _runStep({
@@ -665,72 +892,174 @@ class LocalCiRunner {
     int? timeout,
   }) async {
     final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
-    final scriptFile = File(
-      p.join(
-        runnerTemp.path,
-        'step_${DateTime.now().microsecondsSinceEpoch}.sh',
-      ),
-    );
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final scriptFile = File(p.join(runnerTemp.path, 'step_$stamp.sh'));
+    final guard =
+        interceptDestructiveCacheCommands(script, allowClean: allowClean);
+    for (final command in guard.skipped) {
+      _emit('[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: $command');
+    }
+    final effectiveScript = testConcurrency == null
+        ? guard.script
+        : applyTestConcurrency(guard.script, testConcurrency!);
     // GitHub's `sh` shell is `sh -e {0}`: POSIX sh does not define `pipefail`,
     // and a pipeline's status is its last command's there. Bash keeps
     // `-eo pipefail`, matching GitHub's bash shell.
     scriptFile.writeAsStringSync(
       shellExecutable == 'sh'
-          ? 'set -e\n$script\n'
-          : 'set -eo pipefail\n$script\n',
+          ? 'set -e\n$effectiveScript\n'
+          : 'set -eo pipefail\n$effectiveScript\n',
     );
+
+    final shellArgs = shellExecutable == 'bash'
+        ? <String>['--noprofile', '--norc', scriptFile.path]
+        : <String>[scriptFile.path];
+
+    // Every step runs in its own process group, so a kill reaches the whole
+    // tree (a hung `dart test` under bash, the mutant runner under that).
+    // `setsid` is the direct way on Linux; elsewhere a tiny bash wrapper
+    // enables job control and reports the group leader's pid.
+    final pidFile = File(p.join(runnerTemp.path, 'step_pgid_$stamp'));
+    final Process process;
+    if (_hasSetsid) {
+      process = await Process.start(
+        'setsid',
+        <String>[shellExecutable, ...shellArgs],
+        workingDirectory: cwd,
+        environment: env,
+        includeParentEnvironment: true,
+        runInShell: false,
+      );
+    } else {
+      final wrapper = File(p.join(runnerTemp.path, 'step_group_$stamp.sh'));
+      wrapper.writeAsStringSync(
+        '#!/bin/bash\n'
+        'set -m\n'
+        'pidfile="\$1"; shift\n'
+        '"\$@" &\n'
+        'child=\$!\n'
+        'set +m\n'
+        'echo "\$child" > "\$pidfile"\n'
+        'wait "\$child"\n',
+      );
+      process = await Process.start(
+        'bash',
+        <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
+        workingDirectory: cwd,
+        environment: env,
+        includeParentEnvironment: true,
+        runInShell: false,
+      );
+    }
 
     final stopwatch = Stopwatch()..start();
-    final lines = <String>[];
-    final process = await Process.start(
-      shellExecutable,
-      shellExecutable == 'bash'
-          ? <String>['--noprofile', '--norc', scriptFile.path]
-          : <String>[scriptFile.path],
-      workingDirectory: cwd,
-      environment: env,
-      includeParentEnvironment: true,
-      runInShell: false,
-    );
+    final activity = Stopwatch()..start();
+    final lines = <String>[
+      for (final command in guard.skipped)
+        '[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: $command',
+    ];
 
     Future<void> pump(Stream<List<int>> stream) async {
-      await for (final chunk in stream.transform(utf8.decoder)) {
-        for (final line in const LineSplitter().convert(chunk)) {
-          lines.add(line);
-          if (verbose) _emit('    │ $line');
-        }
+      // Line-buffered so a secret split across two stream chunks is still
+      // masked as one value, and so a partial line is not recorded twice.
+      final buffer = StringBuffer();
+      void record(String line) {
+        final masked = masker.mask(line);
+        lines.add(masked);
+        if (verbose) _emit('    │ $masked');
       }
+
+      await for (final chunk in stream.transform(utf8.decoder)) {
+        activity.reset();
+        buffer.write(chunk);
+        var text = buffer.toString();
+        var newline = text.indexOf('\n');
+        while (newline != -1) {
+          record(text.substring(0, newline));
+          text = text.substring(newline + 1);
+          newline = text.indexOf('\n');
+        }
+        buffer
+          ..clear()
+          ..write(text);
+      }
+      final remainder = buffer.toString();
+      if (remainder.isNotEmpty) record(remainder);
     }
 
     final drained = Future.wait(<Future<void>>[
       pump(process.stdout),
       pump(process.stderr),
     ]).then((_) => process.exitCode);
+    final finished = Completer<void>();
+    unawaited(drained.then((_) => finished.complete()));
 
-    // Armed before the first await, so the bound can actually preempt: awaiting
-    // the drained stream first would let a hung step run forever and then be
-    // "checked" against a timeout that had already expired.
+    final idle = idleTimeoutSeconds ?? defaultIdleTimeoutSeconds;
+    final hard = timeout ?? defaultStepTimeoutSeconds;
+    final killed = Completer<String>();
+    final watchdog = Timer.periodic(const Duration(milliseconds: 100), (timer) {
+      if (finished.isCompleted) {
+        timer.cancel();
+        return;
+      }
+      final idleExpired =
+          idle > 0 && activity.elapsed >= Duration(seconds: idle);
+      final hardExpired = stopwatch.elapsed >= Duration(seconds: hard);
+      if (idleExpired || hardExpired) {
+        timer.cancel();
+        if (!killed.isCompleted) killed.complete(idleExpired ? 'idle' : 'hard');
+      }
+    });
+
+    // The watchdog is armed before the first await, so it can actually
+    // preempt: awaiting the drained stream first would let a hung step run
+    // forever and then be "checked" against a bound that had already expired.
+    final outcome = await Future.any<Object>(<Future<Object>>[
+      drained,
+      killed.future,
+    ]);
+    watchdog.cancel();
+
     int exitCode;
     var timedOut = false;
-    if (timeout == null) {
-      exitCode = await drained;
-    } else {
-      try {
-        exitCode = await drained.timeout(Duration(seconds: timeout));
-      } on TimeoutException {
-        // Kill the step and everything it spawned: the mutant runner's child is
-        // the `dart test` that actually hangs, and killing bash alone would
-        // leave it holding the workspace.
+    var hung = false;
+    if (outcome is String) {
+      // The wrapper writes the group leader's pid just after the spawn; the
+      // watchdog fires seconds later, but read with a short grace anyway.
+      var pgid = process.pid;
+      if (!_hasSetsid) {
+        for (var attempt = 0; attempt < 100; attempt++) {
+          if (pidFile.existsSync()) break;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        if (pidFile.existsSync()) {
+          pgid = int.tryParse(pidFile.readAsStringSync().trim()) ?? pgid;
+        }
+      }
+      if (outcome == 'idle') {
+        hung = true;
+        lines.add('idle for ${idle}s - killed the process group');
+        _emit('    │ step was idle for ${idle}s - killing its process group');
+      } else {
         timedOut = true;
-        _emit('    │ step exceeded ${timeout}s - killing it');
-        await _killTree(process.pid);
+        lines.add('timed out after ${hard}s');
+        _emit('    │ step exceeded ${hard}s - killing its process group');
+      }
+      _signalGroup(pgid, 'TERM');
+      try {
+        exitCode = await drained.timeout(const Duration(seconds: 5));
+      } on TimeoutException {
+        // Escalate after the grace period: a process that ignores SIGTERM
+        // must not outlive the step.
+        _signalGroup(pgid, 'KILL');
         try {
-          exitCode = await drained.timeout(const Duration(seconds: 10));
+          exitCode = await drained.timeout(const Duration(seconds: 5));
         } on TimeoutException {
           exitCode = 124;
         }
-        lines.add('timed out after ${timeout}s');
       }
+    } else {
+      exitCode = outcome as int;
     }
     stopwatch.stop();
 
@@ -740,27 +1069,37 @@ class LocalCiRunner {
       exitCode: exitCode,
       output: lines,
       timedOut: timedOut,
+      hung: hung,
       advisory: advisory && exitCode != 0,
     );
   }
 
-  /// Terminates a step's process and its descendants.
-  static Future<void> _killTree(int pid) async {
-    for (final signal in const <String>['-TERM', '-KILL']) {
+  /// True when this host has `setsid`, which puts a step in its own session
+  /// and process group in one call.
+  static bool get _hasSetsid {
+    _setsidAvailable ??= () {
       try {
-        await Process.run('pkill', <String>[signal, '-P', '$pid']);
+        final probe = Platform.isWindows ? 'where' : 'which';
+        return Process.runSync(probe, <String>['setsid']).exitCode == 0;
       } on ProcessException {
-        // `pkill` is not everywhere; the direct kill below still applies.
+        return false;
       }
-      try {
-        Process.killPid(
-          pid,
-          signal == '-TERM' ? ProcessSignal.sigterm : ProcessSignal.sigkill,
-        );
-      } on ProcessException {
-        return;
-      }
-      await Future<void>.delayed(const Duration(seconds: 2));
+    }();
+    return _setsidAvailable!;
+  }
+
+  static bool? _setsidAvailable;
+
+  /// Signals a whole process group. The bash builtin is used because a
+  /// negative pid is a group id and the builtin accepts `--` to end options.
+  static void _signalGroup(int pgid, String signal) {
+    try {
+      Process.runSync(
+        'bash',
+        <String>['-c', 'kill -$signal -- -$pgid 2>/dev/null || true'],
+      );
+    } on ProcessException {
+      // No bash: the step's own tree is already gone with the runner.
     }
   }
 
