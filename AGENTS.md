@@ -50,6 +50,8 @@ directories, and report a per-job verdict with timings.
 zci workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
 zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
 zci publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
+zci janitor [--dry-run] [--yes] [--repos <glob>] [--older-than <days>] [--cap <n>]
+zci coverage [--min <percent>] [--lcov <path>] [--exempt-file <glob>] [--json]
 ```
 
 With no subcommand it gates the current repository's `pull_request` workflows
