@@ -399,6 +399,69 @@ dependency_overrides: {}
             reason: '$profile: ${output()}');
       }
     });
+
+    test('a map-form zorphy_annotation pin is checked through its version',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zorphy_annotation:
+    hosted: https://pub.dev
+    version: 3.6.2
+''');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('zorphy_annotation'));
+      expect(output(), contains('3.6.2'));
+    });
+
+    test('a clean map-form zorphy_annotation pin passes every profile',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zorphy_annotation:
+    hosted: https://pub.dev
+    version: ^3.8.0
+''');
+
+      for (final profile in ManifestCheck.profiles) {
+        lines.clear();
+        expect(await check().run(<String>['--profile', profile]), 0,
+            reason: '$profile: ${output()}');
+      }
+    });
+
+    test(
+        'a committed pubspec_overrides.yaml override fails every non-app '
+        'profile', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'pubspec_overrides.yaml', '''
+dependency_overrides:
+  zorphy_annotation: 3.6.2
+''');
+
+      for (final profile in nonAppProfiles) {
+        lines.clear();
+        expect(await check().run(<String>['--profile', profile]), 1,
+            reason: profile);
+        expect(output(), contains('dependency_overrides'), reason: profile);
+        expect(output(), contains('pubspec_overrides.yaml'), reason: profile);
+      }
+      lines.clear();
+      expect(await check().run(<String>['--profile', 'app']), 0);
+    });
+
+    test('an empty pubspec_overrides.yaml override is clean', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'pubspec_overrides.yaml', 'dependency_overrides: {}\n');
+
+      for (final profile in nonAppProfiles) {
+        lines.clear();
+        expect(await check().run(<String>['--profile', profile]), 0,
+            reason: '$profile: ${output()}');
+      }
+    });
   });
 
   group('usage', () {

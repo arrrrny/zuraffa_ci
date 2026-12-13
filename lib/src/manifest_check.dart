@@ -238,6 +238,11 @@ ${parser.usage}''';
   /// `8.0.0-dev.34` skew pins across `zuraffa_ui`, `zuraffa_vendure`,
   /// `zuraffa_messaging`): once on `master` they silently block downstream
   /// solver alignment, so a non-app profile rejects them outright.
+  ///
+  /// Overrides are read from both `pubspec.yaml` and the sibling
+  /// `pubspec_overrides.yaml` pub merges over it, and a map-form
+  /// `zorphy_annotation` entry is checked through its `version` - both are
+  /// valid pubspec shapes that would otherwise bypass these guards.
   void _checkPinnedDependencies(
     List<_ManifestPackage> packages,
     List<ManifestViolation> violations,
@@ -246,10 +251,19 @@ ${parser.usage}''';
       final dependencies = package.doc['dependencies'];
       if (dependencies is YamlMap) {
         final pin = dependencies['zorphy_annotation'];
-        if (pin is String) {
+        // A bare constraint is a String; the map form
+        // (`zorphy_annotation: {hosted: ..., version: ...}`) carries the same
+        // pin under `version`, and a map without one (path/git) is not a
+        // constraint at all.
+        final pinText = pin is String
+            ? pin
+            : pin is YamlMap && pin['version'] is String
+                ? pin['version'] as String
+                : null;
+        if (pinText != null) {
           VersionConstraint? constraint;
           try {
-            constraint = VersionConstraint.parse(pin);
+            constraint = VersionConstraint.parse(pinText);
           } on FormatException {
             constraint = null;
           }
@@ -257,31 +271,63 @@ ${parser.usage}''';
             violations.add(
               ManifestViolation(
                 path: package.path,
-                message: "unparseable zorphy_annotation constraint '$pin'",
+                message: "unparseable zorphy_annotation constraint '$pinText'",
               ),
             );
           } else if (!_minimumZorphyAnnotation.allowsAll(constraint)) {
             violations.add(
               ManifestViolation(
                 path: package.path,
-                message: "zorphy_annotation constraint '$pin' must allow "
+                message: "zorphy_annotation constraint '$pinText' must allow "
                     '>=3.8.0 - a stale emergency pin blocks solver alignment',
               ),
             );
           }
         }
       }
-      final overrides = package.doc['dependency_overrides'];
-      if (overrides is YamlMap && overrides.isNotEmpty) {
+      _checkCommittedOverrides(
+        path: package.path,
+        doc: package.doc,
+        violations: violations,
+      );
+      final overridesFile =
+          File(p.join(package.directory, 'pubspec_overrides.yaml'));
+      if (!overridesFile.existsSync()) continue;
+      final overridesPath = p.relative(overridesFile.path, from: root);
+      final overridesDoc = _readYaml(overridesFile);
+      if (overridesDoc == null) {
         violations.add(
           ManifestViolation(
-            path: package.path,
-            message: 'remove committed dependency_overrides: before merging '
-                '(an app resolving its own lockfile is exempt under '
-                '--profile app)',
+            path: overridesPath,
+            message: 'pubspec_overrides.yaml is not readable YAML',
           ),
         );
+        continue;
       }
+      _checkCommittedOverrides(
+        path: overridesPath,
+        doc: overridesDoc,
+        violations: violations,
+      );
+    }
+  }
+
+  /// Rejects a committed non-empty `dependency_overrides:` map in [doc].
+  void _checkCommittedOverrides({
+    required String path,
+    required YamlMap doc,
+    required List<ManifestViolation> violations,
+  }) {
+    final overrides = doc['dependency_overrides'];
+    if (overrides is YamlMap && overrides.isNotEmpty) {
+      violations.add(
+        ManifestViolation(
+          path: path,
+          message: 'remove committed dependency_overrides: before merging '
+              '(an app resolving its own lockfile is exempt under '
+              '--profile app)',
+        ),
+      );
     }
   }
 
