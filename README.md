@@ -52,8 +52,10 @@ this account: 53 repos, 3 stale runs to cancel, ~40,000 runs of history
 touched: a cleanup nobody can review before it acts is a script, not a gate.
 
 - **cancel** an `in_progress` / `queued` / `waiting` run whose own branch has a
-  newer run. The newest run of a branch is never cancelled — it is the run
-  somebody is waiting for.
+  newer run **of the same workflow** — a scheduled janitor run on the default
+  branch is not a supersession of another workflow's active run. The newest run
+  of a workflow on a branch is never cancelled — it is the run somebody is
+  waiting for.
 - **delete** a `completed` run older than `--older-than` (default 30 days). The
   newest run of each branch stays whatever its age, so the head verdict is still
   readable, and a run that is not `completed` is never touched.
