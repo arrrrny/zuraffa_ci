@@ -39,7 +39,7 @@ directories, and report a per-job verdict with timings.
 | `1` | a step failed, including a step killed by `--timeout` — a timeout is a failure, never a pass |
 | `2` | configuration or usage error: bad arguments, not a git repository, no matching workflow, an empty plan |
 | `3` | inconclusive: every matching job targeted another OS, so nothing was run or graded |
-| `4` | a step stopped producing output and was killed by the wrapper's idle watchdog (the `local_ci.sh` adapter owns this class) |
+| `4` | a step stopped producing output and was killed by an idle watchdog; reserved by the fleet's `local_ci.sh` wrapper — `zci` itself reports a `--timeout` kill as `1`, because a timeout is a failure |
 
 ## Subcommands
 

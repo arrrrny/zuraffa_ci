@@ -306,4 +306,130 @@ packages:
     expect(await self.run(<String>['--profile', 'kernel']), 0,
         reason: local.join('\n'));
   });
+
+  group('emitted verdict lines', () {
+    test('a clean tree emits the OK line', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
+      expect(await check().run(<String>['--profile', 'kernel']), 0);
+      expect(lines, <String>['manifest-check[kernel]: OK']);
+    });
+
+    test('a failing tree emits the count then each violation', () async {
+      write(root.path, 'pubspec.yaml',
+          'name: demo\ndependencies:\n  get_it: ^7.0.0\n');
+      expect(await check().run(<String>['--profile', 'ecosystem-dart']), 1);
+      expect(lines.first, 'manifest-check[ecosystem-dart]: 1 violation(s)');
+      expect(lines[1], contains("'get_it' - "));
+    });
+  });
+
+  group('CLI surface', () {
+    Future<ProcessResult> runCli(List<String> arguments) => Process.run(
+          Platform.resolvedExecutable,
+          <String>['run', 'bin/local_ci.dart', ...arguments],
+        );
+
+    test('--help prints the usage text', () async {
+      final result = await runCli(<String>['manifest-check', '--help']);
+      final out = result.stdout.toString();
+
+      expect(result.exitCode, 0);
+      expect(out, contains('Usage: zci manifest-check --profile'));
+      expect(out, contains('Scans every pubspec.yaml and lib/ source'));
+      expect(out, contains('YAML + text matching'));
+      expect(out, contains('kernel             lockstep, zorphy/.g.dart'));
+      expect(out, contains('ecosystem-dart     kernel + banned'));
+      expect(out, contains('ecosystem-flutter  kernel + banned'));
+    });
+
+    test('a missing profile writes the error and the usage to stderr',
+        () async {
+      final result = await runCli(<String>['manifest-check']);
+      final err = result.stderr.toString();
+
+      expect(result.exitCode, 2);
+      expect(err, contains('manifest-check: --profile is required'));
+      expect(err, contains('Usage: zci manifest-check --profile'));
+    });
+
+    test('a malformed argument names the bad option on stderr', () async {
+      final result = await runCli(<String>['manifest-check', '--bogus']);
+
+      expect(result.exitCode, 2);
+      expect(result.stderr.toString(), contains('manifest-check:'));
+      expect(result.stderr.toString(), contains('bogus'));
+    });
+  });
+
+  test('check() rejects a profile outside the matrix', () {
+    expect(
+      () => check().check('nope'),
+      throwsA(isA<ArgumentError>()
+          .having((error) => error.name, 'name', 'profile')
+          .having((error) => error.invalidValue, 'invalidValue', 'nope')
+          .having((error) => error.message, 'message', 'unknown profile')),
+    );
+  });
+
+  group('scan boundaries', () {
+    test('dot and build directories are not scanned', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'lib/.hidden/a.dart', 'final t = CancelToken();\n');
+      write(root.path, 'lib/build/b.dart', 'final t = CancelToken();\n');
+      write(root.path, 'lib/ok.dart', 'int answer() => 42;\n');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 0,
+          reason: output());
+    });
+  });
+
+  group('version lockstep edge cases', () {
+    test('the root version is the reference even when outvoted', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 9.9.9
+workspace:
+  - packages/a
+  - packages/b
+''');
+      write(root.path, 'packages/a/pubspec.yaml', 'name: a\nversion: 1.0.0\n');
+      write(root.path, 'packages/b/pubspec.yaml', 'name: b\nversion: 1.0.0\n');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains("with '9.9.9'"));
+      expect(output(), isNot(contains("with '1.0.0'")));
+    });
+
+    test('with no root version the most common version wins', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+workspace:
+  - packages/a
+  - packages/b
+  - packages/c
+''');
+      write(root.path, 'packages/a/pubspec.yaml', 'name: a\nversion: 1.0.0\n');
+      write(root.path, 'packages/b/pubspec.yaml', 'name: b\nversion: 1.0.0\n');
+      write(root.path, 'packages/c/pubspec.yaml', 'name: c\nversion: 2.0.0\n');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains("with '1.0.0'"));
+      expect(output(), contains('packages/c/pubspec.yaml'));
+      expect(output(), isNot(contains('packages/a/pubspec.yaml')));
+    });
+
+    test('two unparseable versions compare as text', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'pubspec.lock', '''
+packages:
+  zuraffa_core:
+    version: "not-a-version"
+''');
+      write(root.path, 'lib/gen.dart',
+          '// proof.v2 | abc123 | source:zuraffa_core@not-a-version\n');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 0,
+          reason: output());
+    });
+  });
 }
