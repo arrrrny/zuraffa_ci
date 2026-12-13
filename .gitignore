@@ -4,3 +4,7 @@ pubspec_overrides.yaml
 
 mutation-out/
 mutation-test-report/
+# `scripts/check_coverage.sh` writes its lcov here (the gate's default
+# `--lcov coverage/lcov.info`); the report is evidence for the run that wrote
+# it, never a committed claim.
+coverage/

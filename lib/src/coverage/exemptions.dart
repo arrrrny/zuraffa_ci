@@ -204,9 +204,18 @@ class ExemptionPolicy {
 
 /// [source] with every character outside code positions (comments and string
 /// literals) replaced by a space; newlines are preserved so line numbers stay
-/// meaningful. Escapes and triple-quoted strings are handled; nested
-/// string-literal interpolation is out of scope, and a source in this fleet
-/// that used it would fail the brace scanner rather than pass silently.
+/// meaningful.
+///
+/// Escapes, triple-quoted strings, `$identifier` interpolation and **nested
+/// string literals inside `${…}`** are handled. The last one is not decoration:
+/// `'$name<${names.join(', ')}>'` is a single-quoted string holding a
+/// single-quoted string, and a scanner that closes the outer literal at the
+/// first inner quote reads the rest of the file as code and finally reports an
+/// unterminated string. Two of this fleet's packages (zuraffa_codegen's
+/// `route_plugin.dart`, zorphy's `intent_emitter.dart`) hand two of their
+/// suites their arg lists exactly that way, so the nesting is followed rather
+/// than declared out of scope. A source that really is unterminated still
+/// fails loudly.
 String maskNonCode(String source) {
   final out = StringBuffer();
   var i = 0;
@@ -215,93 +224,21 @@ String maskNonCode(String source) {
     final next = i + 1 < source.length ? source.codeUnitAt(i + 1) : -1;
 
     // Line comment: mask to end of line (the newline itself stays).
-    if (here == 0x2F && next == 0x2F) {
-      while (i < source.length && source.codeUnitAt(i) != 0x0A) {
-        out.write(' ');
-        i += 1;
-      }
+    if (here == _slash && next == _slash) {
+      i = _maskLineComment(source, i, out);
       continue;
     }
 
     // Block comment (Dart block comments nest).
-    if (here == 0x2F && next == 0x2A) {
-      var depth = 0;
-      while (i < source.length) {
-        final unit = source.codeUnitAt(i);
-        final after = i + 1 < source.length ? source.codeUnitAt(i + 1) : -1;
-        if (unit == 0x2F && after == 0x2A) {
-          depth += 1;
-          out.write('  ');
-          i += 2;
-          continue;
-        }
-        if (unit == 0x2A && after == 0x2F && depth > 0) {
-          depth -= 1;
-          out.write('  ');
-          i += 2;
-          continue;
-        }
-        out.write(unit == 0x0A ? '\n' : ' ');
-        i += 1;
-      }
+    if (here == _slash && next == _star) {
+      i = _maskBlockComment(source, i, out);
       continue;
     }
 
     // String literal: '…', "…", '''…''', """…""", with an optional r prefix.
-    var quoteOffset = -1;
-    var isRaw = false;
-    if (here == 0x27 || here == 0x22) {
-      quoteOffset = i;
-    } else if (here == 0x72 && (next == 0x27 || next == 0x22)) {
-      quoteOffset = i + 1;
-      isRaw = true;
-    }
-    if (quoteOffset >= 0) {
-      final quote = source.codeUnitAt(quoteOffset);
-      final triple = quoteOffset + 2 < source.length &&
-          source.codeUnitAt(quoteOffset + 1) == quote &&
-          source.codeUnitAt(quoteOffset + 2) == quote;
-      out.write(' ' * (quoteOffset - i + (triple ? 3 : 1)));
-      i = quoteOffset + (triple ? 3 : 1);
-      var closed = false;
-      while (i < source.length) {
-        final unit = source.codeUnitAt(i);
-        if (!isRaw && unit == 0x5C) {
-          // Escape pair: mask it, but a newline stays a newline so line numbers
-          // never shift (a line continuation inside a multiline string is legal
-          // Dart).
-          out.write(' ');
-          i += 1;
-          if (i < source.length) {
-            final escaped = source.codeUnitAt(i);
-            out.write(escaped == 0x0A ? '\n' : ' ');
-            i += 1;
-          }
-          continue;
-        }
-        if (triple) {
-          if (unit == quote &&
-              i + 2 < source.length &&
-              source.codeUnitAt(i + 1) == quote &&
-              source.codeUnitAt(i + 2) == quote) {
-            out.write('   ');
-            i += 3;
-            closed = true;
-            break;
-          }
-        } else if (unit == quote) {
-          out.write(' ');
-          i += 1;
-          closed = true;
-          break;
-        }
-        out.write(unit == 0x0A ? '\n' : ' ');
-        i += 1;
-      }
-      if (!closed) {
-        throw ExemptionException('unterminated string literal in a measured '
-            'source');
-      }
+    final quote = _quoteOffsetAt(source, i);
+    if (quote != null) {
+      i = _maskString(source, i, quote.offset, quote.isRaw, out);
       continue;
     }
 
@@ -310,3 +247,203 @@ String maskNonCode(String source) {
   }
   return out.toString();
 }
+
+/// Where a string literal starts at [index], if one does.
+///
+/// [offset] is the index of the opening quote (one past an `r` prefix) and
+/// [isRaw] is whether that prefix makes the literal raw — a raw literal has no
+/// escapes and no interpolation, so a Windows path in a raw literal ends at
+/// its closing quote rather than swallowing it as an escape.
+({int offset, bool isRaw})? _quoteOffsetAt(String source, int index) {
+  final here = source.codeUnitAt(index);
+  final next = index + 1 < source.length ? source.codeUnitAt(index + 1) : -1;
+  if (here == _singleQuote || here == _doubleQuote) {
+    return (offset: index, isRaw: false);
+  }
+  if (here == _smallR && (next == _singleQuote || next == _doubleQuote)) {
+    return (offset: index + 1, isRaw: true);
+  }
+  return null;
+}
+
+/// Masks the string literal opening at [quoteOffset] (the call site starts at
+/// [start], which includes any `r` prefix) and returns the index just past its
+/// closing quote.
+int _maskString(
+  String source,
+  int start,
+  int quoteOffset,
+  bool isRaw,
+  StringBuffer out,
+) {
+  final quote = source.codeUnitAt(quoteOffset);
+  final triple = quoteOffset + 2 < source.length &&
+      source.codeUnitAt(quoteOffset + 1) == quote &&
+      source.codeUnitAt(quoteOffset + 2) == quote;
+  out.write(' ' * (quoteOffset - start + (triple ? 3 : 1)));
+  var i = quoteOffset + (triple ? 3 : 1);
+  while (i < source.length) {
+    final unit = source.codeUnitAt(i);
+    if (!isRaw && unit == _backslash) {
+      // Escape pair: mask it, but a newline stays a newline so line numbers
+      // never shift (a line continuation inside a multiline string is legal
+      // Dart).
+      out.write(' ');
+      i += 1;
+      if (i < source.length) {
+        out.write(source.codeUnitAt(i) == _newline ? '\n' : ' ');
+        i += 1;
+      }
+      continue;
+    }
+    if (!isRaw && unit == _dollar) {
+      final after = i + 1 < source.length ? source.codeUnitAt(i + 1) : -1;
+      if (after == _openBrace) {
+        out.write('  ');
+        i = _maskInterpolation(source, i + 2, out);
+        continue;
+      }
+      if (_isIdentifierStart(after)) {
+        out.write(' ');
+        i += 1;
+        while (i < source.length && _isIdentifierPart(source.codeUnitAt(i))) {
+          out.write(' ');
+          i += 1;
+        }
+        continue;
+      }
+    }
+    if (triple) {
+      if (unit == quote &&
+          i + 2 < source.length &&
+          source.codeUnitAt(i + 1) == quote &&
+          source.codeUnitAt(i + 2) == quote) {
+        out.write('   ');
+        return i + 3;
+      }
+    } else if (unit == quote) {
+      out.write(' ');
+      return i + 1;
+    }
+    out.write(unit == _newline ? '\n' : ' ');
+    i += 1;
+  }
+  throw ExemptionException('unterminated string literal in a measured source');
+}
+
+/// Masks the code of a `${…}` interpolation, from just past its `{` to just
+/// past its matching `}`.
+///
+/// The body is CODE, so a string literal inside it opens and closes a literal
+/// of its own — which is the whole reason this function exists, and why it
+/// recurses through [_maskString]. Braces are balanced here rather than in the
+/// caller so `'${a ? '${b}' : '{'}'` cannot end the interpolation early.
+int _maskInterpolation(String source, int start, StringBuffer out) {
+  var i = start;
+  var depth = 1;
+  while (i < source.length) {
+    final here = source.codeUnitAt(i);
+    final next = i + 1 < source.length ? source.codeUnitAt(i + 1) : -1;
+    if (here == _openBrace) {
+      depth += 1;
+      out.write(' ');
+      i += 1;
+      continue;
+    }
+    if (here == _closeBrace) {
+      depth -= 1;
+      out.write(' ');
+      i += 1;
+      if (depth == 0) return i;
+      continue;
+    }
+    if (here == _slash && next == _slash) {
+      i = _maskLineComment(source, i, out);
+      continue;
+    }
+    if (here == _slash && next == _star) {
+      i = _maskBlockComment(source, i, out);
+      continue;
+    }
+    final quote = _quoteOffsetAt(source, i);
+    if (quote != null) {
+      i = _maskString(source, i, quote.offset, quote.isRaw, out);
+      continue;
+    }
+    out.write(here == _newline ? '\n' : ' ');
+    i += 1;
+  }
+  throw ExemptionException(
+      'unterminated \${…} interpolation in a measured source');
+}
+
+/// Masks a `//` comment through (not including) its newline.
+int _maskLineComment(String source, int start, StringBuffer out) {
+  var i = start;
+  while (i < source.length && source.codeUnitAt(i) != _newline) {
+    out.write(' ');
+    i += 1;
+  }
+  return i;
+}
+
+/// Masks a `/* … */` comment, honouring Dart's nesting, and returns the index
+/// just past the closing `*/`.
+///
+/// The return matters: the ported scanner masked from the opening `/*` to the
+/// end of the file, because the closing-token branch decremented the nesting
+/// depth without ever leaving the loop. Nothing masked after a block comment
+/// means nothing SCANNED after it either, so a `$`-archetype declared below one
+/// was silently not exempted and the gate demanded coverage for a body that
+/// never runs. A comment left unterminated masks to end of file — the source is
+/// not valid Dart, and the brace scanner still fails closed on it.
+int _maskBlockComment(String source, int start, StringBuffer out) {
+  var i = start;
+  var depth = 0;
+  while (i < source.length) {
+    final unit = source.codeUnitAt(i);
+    final after = i + 1 < source.length ? source.codeUnitAt(i + 1) : -1;
+    if (unit == _slash && after == _star) {
+      depth += 1;
+      out.write('  ');
+      i += 2;
+      continue;
+    }
+    if (unit == _star && after == _slash && depth > 0) {
+      depth -= 1;
+      out.write('  ');
+      i += 2;
+      if (depth == 0) return i;
+      continue;
+    }
+    out.write(unit == _newline ? '\n' : ' ');
+    i += 1;
+  }
+  return i;
+}
+
+bool _isIdentifierStart(int unit) =>
+    (unit >= _upperA && unit <= _upperZ) ||
+    (unit >= _lowerA && unit <= _lowerZ) ||
+    unit == _underscore;
+
+bool _isIdentifierPart(int unit) =>
+    _isIdentifierStart(unit) || (unit >= _zero && unit <= _nine);
+
+const int _newline = 0x0A;
+const int _backslash = 0x5C;
+const int _dollar = 0x24;
+const int _openBrace = 0x7B;
+const int _closeBrace = 0x7D;
+const int _singleQuote = 0x27;
+const int _doubleQuote = 0x22;
+const int _slash = 0x2F;
+const int _star = 0x2A;
+const int _smallR = 0x72;
+const int _underscore = 0x5F;
+const int _zero = 0x30;
+const int _nine = 0x39;
+const int _upperA = 0x41;
+const int _upperZ = 0x5A;
+const int _lowerA = 0x61;
+const int _lowerZ = 0x7A;

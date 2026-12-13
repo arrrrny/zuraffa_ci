@@ -124,6 +124,31 @@ void main() {
     );
   });
 
+  test('a forced off-platform job runs natively and says which OS it targeted',
+      () async {
+    // `--run-off-platform` exists because the fleet's packages gate on
+    // `ubuntu-latest`: without it every job on a macOS host is
+    // INCONCLUSIVE-OFF-PLATFORM and a local run grades nothing. The job must
+    // run, and the verdict must carry the OS it was written for so nobody
+    // reports a macOS run as a Linux pass.
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+      jobFilter: <String>{'envjob'},
+      hostOs: 'windows',
+      runOffPlatform: true,
+    ).buildForWorkflow(workflow);
+
+    final result = (await runner().runPlan(plan)).single;
+
+    expect(result.status, 'PASS');
+    expect(result.offPlatform, isFalse);
+    expect(
+      result.notes.join('\n'),
+      allOf(contains('ran natively'), contains('(linux)')),
+      reason: 'a forced job must name the OS it targets and this host',
+    );
+  });
+
   test(r'a step can put a directory on PATH for the steps after it', () async {
     // `$GITHUB_PATH` is how a workflow makes a tool reachable: the shape
     // `dart pub global activate zorphy` + `echo "$HOME/.pub-cache/bin" >>

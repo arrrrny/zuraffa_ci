@@ -75,6 +75,12 @@ Future<int> runLocalCi(List<String> arguments) async {
         negatable: false,
         help: 'Run only the mutation chain: the scope census, the shards and '
             'the grader that consumes their reports.')
+    ..addFlag('run-off-platform',
+        negatable: false,
+        help: 'Run jobs whose `runs-on:` names another OS instead of '
+            'reporting them INCONCLUSIVE-OFF-PLATFORM. Each such job runs '
+            'natively here and every verdict carries the OS it was written '
+            'for; a step needing that OS\'s tooling fails honestly.')
     ..addFlag('dry-run',
         negatable: false,
         help: 'Print the plan and its cost hints, run nothing.')
@@ -213,6 +219,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       includeMutationSweeps: (args['include-mutation'] as bool) || mutationOnly,
       jobFilter: _splitAll(args['job'] as List<String>),
       mutationOnly: mutationOnly,
+      runOffPlatform: args['run-off-platform'] as bool,
     ).build(workflows);
 
     if (plans.isEmpty) {

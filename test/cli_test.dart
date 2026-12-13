@@ -160,10 +160,24 @@ void main() {
     });
 
     test('an unknown subcommand still reaches the flat parser', () async {
-      // `zci` is not a subcommand, so it falls through to the flat parser as a
-      // positional; an unknown FLAG there is what proves it, and it is a usage
-      // error regardless of the workflows this repository itself carries.
-      expect(await runLocalCi(<String>['zci', '--not-a-flag']), 2);
+      // `zci` is not a subcommand — the pubspec maps `zci` to this same
+      // `local_ci` entrypoint — so it falls through the dispatch switch, lands
+      // in the flat parser as a positional it ignores, and the flat parser then
+      // gates the repository it was pointed at.
+      //
+      // It is pointed at a throwaway git repository with no workflows, because
+      // THAT is the assertion: a repository with nothing to gate is a usage
+      // error (2). Running the same call against `Directory.current` made this
+      // test pass for the wrong reason — it was true only while this
+      // repository had no CI workflow of its own. The moment it gained one
+      // (`.github/workflows/ci.yaml`, the coverage gate), the call planned a
+      // real job and the exit code stopped being 2, failing a test that was
+      // never about this repository's own workflows.
+      final repo = Directory.systemTemp.createTempSync('zuraffa_ci_flat_');
+      addTearDown(() => repo.deleteSync(recursive: true));
+      Process.runSync('git', <String>['-C', repo.path, 'init']);
+
+      expect(await runLocalCi(<String>['--repo', repo.path, 'zci']), 2);
     });
 
     test('janitor --help exits 0 and names both token sources', () async {

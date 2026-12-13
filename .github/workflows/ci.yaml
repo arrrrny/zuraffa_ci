@@ -1,0 +1,52 @@
+# The engine's own gate. Until this workflow existed, `zuraffa_ci` — the package
+# the rest of the fleet runs its janitor and coverage gates THROUGH — shipped
+# without a single job of its own, so a red engine could only be discovered by a
+# consumer repository three merges later.
+name: CI
+
+# Least privilege: this job only reads the checkout. A write-capable token is
+# not needed by any step, and a build hook in a dependency must not inherit one.
+permissions:
+  contents: read
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# One run per ref: a PR push supersedes its predecessor, and a push to master
+# keeps running so a commit gets verified.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    # Resolve, format, analyze, and hold `lib/` to the committed coverage floor.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Get dependencies
+        run: dart pub get
+
+      - name: Formatter
+        run: dart format --set-exit-if-changed lib bin test
+
+      - name: Analyze
+        run: dart analyze lib bin test --fatal-infos
+
+      - name: Suite + coverage floor
+        # One suite run, two verdicts. `zci coverage` drives this package's own
+        # `dart test` suite and exits 3 when the suite is red — coverage of a red
+        # suite is not a verdict, so the suite gate is not weakened by folding it
+        # in here. The floor is committed at `coverage-floor.txt` and only ever
+        # rises: `test/coverage_floor_ratchet_test.dart` fails on a lowered one,
+        # and `docs/coverage-fleet.md` records every repository's number.
+        run: bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"
