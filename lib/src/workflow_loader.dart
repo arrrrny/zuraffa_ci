@@ -191,7 +191,7 @@ class WorkflowLoader {
     if (matrixNode != null) {
       for (final entry in matrixNode.entries) {
         final key = entry.key.toString();
-        if (key != 'include') {
+        if (key == 'include') {
           matrixInclude.addAll(_parseMatrixEntries(entry.value));
           continue;
         }

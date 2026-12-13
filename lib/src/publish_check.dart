@@ -393,7 +393,7 @@ dependency_overrides:
         emit('publish-check: $package $version is live on pub.dev');
         return 0;
       }
-      if (!(!now().add(pollInterval).isBefore(deadline))) {
+      if (!now().add(pollInterval).isBefore(deadline)) {
         emit(
           'publish-check: timed out after ${waitSeconds}s waiting for '
           '$package $version on pub.dev',
