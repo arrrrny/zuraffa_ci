@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'model.dart';
 import 'plan.dart';
 import 'report.dart';
+import 'secrets.dart';
 import 'tuning.dart';
 import 'workspace.dart';
 import 'runner.dart';
@@ -74,6 +75,12 @@ Future<int> runLocalCi(List<String> arguments) async {
         defaultsTo: '1',
         help: 'How many jobs to run at once. Above 1, each job gets its own '
             'worktree so two jobs cannot write the same working files.')
+    ..addOption('jobs',
+        help: 'Alias of --parallel: how many jobs to run at once.')
+    ..addOption('test-concurrency',
+        help: 'Cap the concurrency of a bare `dart test` / `flutter test` in '
+            'every step (env LOCAL_CI_TEST_CONCURRENCY). --optimal defaults '
+            'it to 2, the shared-host cap.')
     ..addFlag('optimal',
         negatable: false,
         help: 'Choose --parallel from this machine: one job per core, one core '
@@ -81,6 +88,21 @@ Future<int> runLocalCi(List<String> arguments) async {
     ..addOption('timeout',
         help: 'Kill any step still running after this many seconds. A killed '
             'step fails the job, naming the timeout.')
+    ..addOption('step-timeout',
+        help: 'The hard ceiling for one step (default 45m). Accepts seconds '
+            'or a duration such as 45m; --timeout is its old spelling.')
+    ..addOption('idle-timeout',
+        help: 'Kill a step that emits no output for this long (default 15m, '
+            'env LOCAL_CI_STEP_IDLE_MINUTES). The run then exits 4, because a '
+            'silent step is inconclusive, not red.')
+    ..addOption('min-free-mb',
+        help: 'Abort with exit 4 before running jobs when the volume has less '
+            'than this many MB free (default 256, env LOCAL_CI_MIN_FREE_MB; '
+            '0 disables the guard).')
+    ..addFlag('allow-clean',
+        negatable: false,
+        help: 'Run `flutter clean` / `pub cache clean` lines instead of '
+            'skipping them. Off by default: the cache is the host\'s.')
     ..addFlag('keep-worktree',
         negatable: false,
         help: 'Leave the throwaway merge and per-job worktrees on disk.')
@@ -177,23 +199,58 @@ Future<int> runLocalCi(List<String> arguments) async {
       return 2;
     }
 
-    final requested = int.tryParse(args['parallel'] as String? ?? '1');
+    final requested = int.tryParse(
+        (args['jobs'] as String?) ?? (args['parallel'] as String? ?? '1'));
     if (requested == null || requested < 1) {
-      stderr.writeln('local_ci: --parallel needs a positive integer');
+      stderr.writeln('local_ci: --parallel/--jobs needs a positive integer');
+      return 2;
+    }
+    final testConcurrencyArg = (args['test-concurrency'] as String?) ??
+        Platform.environment['LOCAL_CI_TEST_CONCURRENCY'];
+    final testConcurrency = testConcurrencyArg != null
+        ? int.tryParse(testConcurrencyArg)
+        : (args['optimal'] as bool ? 2 : null);
+    if (testConcurrencyArg != null &&
+        (testConcurrency == null || testConcurrency < 1)) {
+      stderr.writeln('local_ci: --test-concurrency needs a positive integer');
       return 2;
     }
     var parallelism = requested;
     if (args['optimal'] as bool) {
-      parallelism = optimalParallelism();
+      parallelism = optimalParallelism(testConcurrency: testConcurrency ?? 1);
       stderr.writeln('local_ci: --optimal chose --parallel $parallelism '
           '(${Platform.numberOfProcessors} cores, '
-          '${_describeMemory()})');
+          '${_describeMemory()}, '
+          'test concurrency ${testConcurrency ?? 1})');
     }
-    final timeout = args['timeout'] as String?;
-    final stepTimeout = timeout == null ? null : int.tryParse(timeout);
+    final timeout =
+        (args['step-timeout'] as String?) ?? args['timeout'] as String?;
+    final stepTimeout = timeout == null ? null : parseDurationSeconds(timeout);
     if (timeout != null && (stepTimeout == null || stepTimeout < 1)) {
-      stderr.writeln('local_ci: --timeout needs a positive integer');
+      stderr.writeln(
+          'local_ci: --timeout/--step-timeout needs a positive duration');
       return 2;
+    }
+    final idleArg = args['idle-timeout'] as String?;
+    int? idleTimeout;
+    if (idleArg != null) {
+      idleTimeout = parseDurationSeconds(idleArg);
+      if (idleTimeout == null || idleTimeout < 1) {
+        stderr.writeln('local_ci: --idle-timeout needs a positive duration');
+        return 2;
+      }
+    } else {
+      final raw = Platform.environment['LOCAL_CI_STEP_IDLE_MINUTES'];
+      final minutes = raw == null ? null : int.tryParse(raw.trim());
+      if (minutes != null && minutes < 0) {
+        stderr.writeln(
+            'local_ci: LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer');
+        return 2;
+      }
+      if (minutes != null) {
+        // 0 disables the idle watchdog; unset keeps the runner's 15m default.
+        idleTimeout = minutes == 0 ? 0 : minutes * 60;
+      }
     }
 
     if ((args['dry-run'] as bool) || (args['plan'] as bool)) {
@@ -203,7 +260,29 @@ Future<int> runLocalCi(List<String> arguments) async {
       return 0;
     }
 
+    final minFreeRaw = (args['min-free-mb'] as String?) ??
+        Platform.environment['LOCAL_CI_MIN_FREE_MB'] ??
+        '256';
+    final minFreeMb = int.tryParse(minFreeRaw);
+    if (minFreeMb == null || minFreeMb < 0) {
+      stderr.writeln('local_ci: --min-free-mb needs a non-negative integer');
+      return 2;
+    }
+    if (minFreeMb > 0) {
+      final free = freeDiskMb(runRoot);
+      if (free != null && free < minFreeMb) {
+        stderr.writeln(
+            '[zuraffa_ci] DISK-FULL: ${free}MB free on $runRoot is below the '
+            '${minFreeMb}MB floor (--min-free-mb / LOCAL_CI_MIN_FREE_MB)');
+        return 4;
+      }
+    }
+
     final quiet = args['quiet'] as bool;
+    // Secrets reach a local run through the environment only; a name that is
+    // absent resolves to '' and its step is a neutral skip, never a gap.
+    final secrets = resolveSecrets(Platform.environment);
+    final masker = SecretMasker(secrets.values);
     // `github.event.before` is a push field; a local run has no push range, so
     // the range it judges is the merge base with the branch it targets. Naming
     // it keeps the scope decision honest instead of leaving it unsupported.
@@ -241,6 +320,11 @@ Future<int> runLocalCi(List<String> arguments) async {
       keepGoing: args['keep-going'] as bool,
       parallelism: parallelism,
       stepTimeoutSeconds: stepTimeout,
+      idleTimeoutSeconds: idleTimeout,
+      allowClean: args['allow-clean'] as bool,
+      testConcurrency: testConcurrency,
+      secrets: secrets,
+      masker: masker,
       onEvent: quiet ? null : stdout.writeln,
     )..keepWorktrees = args['keep-worktree'] as bool;
 
@@ -254,15 +338,25 @@ Future<int> runLocalCi(List<String> arguments) async {
 
     if (args['json'] as bool) {
       stdout.writeln(
-          renderJson(repoRoot: runRoot, results: results, plans: plans));
+        renderJson(
+          repoRoot: runRoot,
+          results: results,
+          plans: plans,
+          masker: masker,
+        ),
+      );
     } else {
-      stdout.write(renderResults(results));
+      stdout.write(renderResults(results, masker: masker));
     }
+    if (results.any((result) => result.hung)) return 4;
     if (failedJobs > 0) return 1;
     if (results.isNotEmpty && results.every((result) => result.offPlatform)) {
       return 3;
     }
     return 0;
+  } on CiConfigError catch (error) {
+    stderr.writeln('local_ci: $error');
+    return 2;
   } finally {
     if (mergeWorktree != null && !(args['keep-worktree'] as bool)) {
       _git(repoRoot,
