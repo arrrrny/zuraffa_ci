@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
@@ -42,6 +44,16 @@ void main() {
           'arrrrny/zuraffa#490',
         ],
       );
+    });
+
+    test('each repo plan records what it read and what it decided', () {
+      final repoPlan =
+          built.repos.firstWhere((r) => r.repo == 'arrrrny/zuraffa');
+      expect(repoPlan.notes, <String>[
+        '${repoPlan.totalRuns} run(s) read, '
+            '${repoPlan.cancels.length} superseded, '
+            '${repoPlan.deletes.length} past the window',
+      ]);
     });
 
     test('never cancels the newest run of a branch', () {
@@ -192,6 +204,137 @@ void main() {
       final swept = builtZero();
       expect(refs(swept.deletes), contains('arrrrny/zorphy#570'));
       expect(refs(swept.deletes), isNot(contains('arrrrny/zorphy#580')));
+    });
+  });
+
+  group('JanitorAction', () {
+    JanitorAction action(JanitorActionKind kind) => JanitorAction(
+          kind: kind,
+          repo: 'o/r',
+          runId: 7,
+          branch: 'b',
+          workflow: 'CI Gate',
+          createdAt: DateTime.utc(2026, 9, 15, 8),
+          supersededBy: 8,
+        );
+
+    test('verb names the pass', () {
+      expect(action(JanitorActionKind.cancel).verb, 'cancel');
+      expect(action(JanitorActionKind.delete).verb, 'delete');
+    });
+
+    test('auditLine is the one-line trail, per pass', () {
+      expect(
+        action(JanitorActionKind.cancel).auditLine,
+        'cancel o/r#7 (b, superseded by 8)',
+      );
+      expect(
+        action(JanitorActionKind.delete).auditLine,
+        'delete o/r#7 (CI Gate, 2026-09-15T08:00:00Z)',
+      );
+    });
+  });
+
+  test('JanitorRepoPlan.mutations counts both passes', () {
+    JanitorAction action(JanitorActionKind kind, int id) => JanitorAction(
+          kind: kind,
+          repo: 'o/r',
+          runId: id,
+          branch: 'b',
+          workflow: 'CI',
+          createdAt: DateTime.utc(2026, 9, 15),
+        );
+    final repoPlan = JanitorRepoPlan(
+      repo: 'o/r',
+      totalRuns: 5,
+      cancels: [
+        action(JanitorActionKind.cancel, 1),
+        action(JanitorActionKind.cancel, 2),
+      ],
+      deletes: [action(JanitorActionKind.delete, 3)],
+      kept: const <String>[],
+      keptCount: 2,
+      notes: const <String>[],
+    );
+
+    expect(repoPlan.mutations, 3);
+  });
+
+  group('the janitor reports', () {
+    test('the plan header names owner, repos, window, cap and rate floor', () {
+      final lines = renderJanitorPlan(
+        plan: plan(),
+        owner: 'arrrrny',
+        rateFloor: 500,
+        verbose: false,
+      );
+
+      expect(lines.first, startsWith('janitor: owner arrrrny'));
+      expect(lines.first, contains('rate floor 500'));
+      expect(lines.last, startsWith('plan: '));
+    });
+
+    test('verbose adds each action and each kept run', () {
+      final built = plan();
+      final lines = renderJanitorPlan(
+        plan: built,
+        owner: 'arrrrny',
+        rateFloor: 500,
+        verbose: true,
+      );
+
+      expect(lines, contains('    ${built.cancels.first.auditLine}'));
+      expect(lines.any((line) => line.startsWith('    keep ')), isTrue);
+    });
+
+    test('a dry run says nothing changed and stops there', () {
+      expect(
+        renderJanitorSummary(plan(), JanitorOutcome(), dryRun: true),
+        <String>['janitor: dry run — nothing was cancelled or deleted'],
+      );
+    });
+
+    test('the summary counts, names failures and the rate floor', () {
+      final built = plan();
+      final outcome = JanitorOutcome()
+        ..cancelled = 2
+        ..deleted = 1
+        ..failed = 1
+        ..notRun = 4
+        ..stoppedByRateFloor = true;
+      outcome.failures.add(JanitorFailure(built.cancels.first, 403, 'denied'));
+
+      final lines = renderJanitorSummary(built, outcome, dryRun: false);
+
+      expect(
+          lines,
+          contains('janitor: ${built.cancels.first.verb} '
+              '${built.cancels.first.repo}#${built.cancels.first.runId} '
+              'failed: denied'));
+      expect(lines, contains(contains('2 cancelled, 1 deleted')));
+      expect(lines, contains(contains('rate floor')));
+      expect(lines, contains(contains('4 mutation(s) not run')));
+    });
+
+    test('the JSON report carries each failure', () {
+      final built = plan();
+      final outcome = JanitorOutcome();
+      final failure = JanitorFailure(built.cancels.first, 403, 'denied');
+      outcome.failures.add(failure);
+
+      final payload = jsonDecode(
+        renderJanitorJson(plan: built, outcome: outcome, dryRun: false),
+      ) as Map<String, Object?>;
+
+      expect(payload['failures'], <Map<String, Object?>>[
+        <String, Object?>{
+          'repo': failure.action.repo,
+          'run': failure.action.runId,
+          'action': 'cancel',
+          'status': 403,
+          'message': 'denied',
+        },
+      ]);
     });
   });
 }

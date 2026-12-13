@@ -91,6 +91,29 @@ end_of_record
       );
     });
 
+    test('a negative line number or hit count is a malformed report', () {
+      for (final entry in <String>['DA:-1,0', 'DA:1,-1']) {
+        expect(
+          () => LcovReport.parse('SF:/a.dart\n$entry\nend_of_record\n'),
+          throwsA(isA<LcovFormatException>()),
+          reason: entry,
+        );
+      }
+    });
+
+    test('an error names the real line of the report', () {
+      expect(
+        () => LcovReport.parse('SF:/a.dart\nDA:1,1\nDA:oops\nend_of_record\n'),
+        throwsA(
+          isA<LcovFormatException>().having(
+            (error) => error.toString(),
+            'message',
+            contains('line 3'),
+          ),
+        ),
+      );
+    });
+
     test('a DA entry that is not "<line>,<hits>" is a malformed report', () {
       expect(
         () => LcovReport.parse('SF:/a.dart\nDA:oops\nend_of_record\n'),
@@ -104,6 +127,14 @@ end_of_record
       // The lcov carries every transitive dependency and the suite itself; the
       // measurement is the package's lib/.
       final records = LcovReport.parse(sampleLcov).under('/work/pkg/lib');
+      expect(records.map((record) => record.path), <String>[
+        '/work/pkg/lib/src/a.dart',
+        '/work/pkg/lib/b.dart',
+      ]);
+    });
+
+    test('a root already ending in / is not double-slashed', () {
+      final records = LcovReport.parse(sampleLcov).under('/work/pkg/lib/');
       expect(records.map((record) => record.path), <String>[
         '/work/pkg/lib/src/a.dart',
         '/work/pkg/lib/b.dart',
