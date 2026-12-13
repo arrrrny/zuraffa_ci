@@ -432,4 +432,63 @@ packages:
           reason: output());
     });
   });
+
+  group('failure paths that must not be skipped', () {
+    test('the get_it ban names the sanctioned wiring', () async {
+      write(root.path, 'pubspec.yaml',
+          'name: demo\ndependencies:\n  get_it: ^7.0.0\n');
+
+      expect(await check().run(<String>['--profile', 'ecosystem-dart']), 1);
+      expect(
+        output(),
+        contains(
+          'get_it is banned; wire dependencies via compile-time '
+          'AppCompositionFactory and ZfaModule',
+        ),
+      );
+    });
+
+    test('an unreadable pubspec is a violation, not a skip', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
+      write(root.path, 'packages/a/pubspec.yaml', 'name: [unclosed\n');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('packages/a/pubspec.yaml'));
+      expect(output(), contains('not readable YAML'));
+    });
+
+    test('an unparseable internal constraint is a named violation', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+workspace:
+  - packages/a
+  - packages/b
+''');
+      write(root.path, 'packages/a/pubspec.yaml', 'name: a\nversion: 1.0.0\n');
+      write(root.path, 'packages/b/pubspec.yaml',
+          'name: b\nversion: 1.0.0\ndependencies:\n  a: not-a-constraint\n');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(),
+          contains("unparseable constraint 'not-a-constraint' on internal"));
+    });
+
+    test('an unparseable member version is not a constraint target', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: not-a-version
+workspace:
+  - packages/a
+  - packages/b
+''');
+      write(root.path, 'packages/a/pubspec.yaml',
+          'name: a\nversion: not-a-version\n');
+      write(root.path, 'packages/b/pubspec.yaml',
+          'name: b\nversion: not-a-version\ndependencies:\n  a: ^1.0.0\n');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 0,
+          reason: output());
+    });
+  });
 }

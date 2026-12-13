@@ -65,12 +65,7 @@ class WorkspaceCommand {
   /// Emits one line of output.
   final void Function(String) emit;
 
-  static const List<String> operations = <String>[
-    'format',
-    'analyze',
-    'test',
-    'all',
-  ];
+  static const List<String> operations = <String>[];
 
   /// The federated plugin directories a workspace may be laid out with.
   static const List<String> federatedSuffixes = <String>[
