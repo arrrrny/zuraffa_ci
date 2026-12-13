@@ -181,9 +181,18 @@ class JanitorCommand {
     final String owner;
     final List<String> repos;
     try {
-      owner = ownerArg ?? await client.authenticatedLogin();
+      // The authenticated login is read only when it decides something: the
+      // owner of a bare --repos name, or which listing to read. The public
+      // /users/{owner}/repos listing omits private repos, so an explicit
+      // --owner that names the authenticated user must still use the
+      // authenticated listing.
+      final login = ownerArg == null || requested.isEmpty
+          ? await client.authenticatedLogin()
+          : null;
+      owner = ownerArg ?? login!;
       repos = requested.isEmpty
-          ? await client.listOwnerRepos(owner, authenticated: ownerArg == null)
+          ? await client.listOwnerRepos(owner,
+              authenticated: login != null && login == owner)
           : <String>[
               for (final name in requested)
                 name.contains('/') ? name : '$owner/$name',
@@ -200,6 +209,9 @@ class JanitorCommand {
     } on GitHubFailure catch (error) {
       _report('janitor: ${error.message}');
       return 1;
+    } on TransportFailure catch (error) {
+      _report('janitor: ${error.message}');
+      return 1;
     }
 
     final runsByRepo = <String, List<WorkflowRun>>{};
@@ -213,6 +225,8 @@ class JanitorCommand {
         stopped = true;
       } on GitHubFailure catch (error) {
         readFailures.add('$repo: ${error.message}');
+      } on TransportFailure catch (error) {
+        readFailures.add('$repo: ${error.message}');
       }
     });
 
@@ -223,28 +237,32 @@ class JanitorCommand {
         repos: const <JanitorRepoPlan>[],
         cap: cap,
         capReached: false,
+        dropped: 0,
         olderThan: olderThan,
         now: now.toUtc(),
       );
       for (final failure in readFailures) {
         _report('janitor: read failed — $failure');
       }
+      final outcome = JanitorOutcome(rate: client.rate);
       if (stopped) {
         _report('janitor: rate floor — ${client.rate} left; nothing was '
             'cancelled or deleted, because a plan from a partial read would '
             'cancel the wrong runs');
-        if (args['json'] as bool) {
-          _emit(renderJanitorJson(
-            plan: empty,
-            outcome: JanitorOutcome(rate: client.rate)
-              ..stoppedByRateFloor = true,
-            dryRun: args['dry-run'] as bool,
-          ));
-        }
-        return 3;
+        outcome.stoppedByRateFloor = true;
+      } else {
+        _report('janitor: nothing was cancelled or deleted');
       }
-      _report('janitor: nothing was cancelled or deleted');
-      return 1;
+      // A caller parsing stdout must see a document on every path that exits
+      // with --json, or empty output reads as "clean".
+      if (args['json'] as bool) {
+        _emit(renderJanitorJson(
+          plan: empty,
+          outcome: outcome,
+          dryRun: args['dry-run'] as bool,
+        ));
+      }
+      return stopped ? 3 : 1;
     }
 
     final plan = planJanitor(
@@ -322,6 +340,7 @@ class JanitorCommand {
           repos: const <JanitorRepoPlan>[],
           cap: cap,
           capReached: false,
+          dropped: 0,
           olderThan: olderThan,
           now: now.toUtc(),
         ),
@@ -332,11 +351,12 @@ class JanitorCommand {
     return 3;
   }
 
-  /// `30` or `30d` as a day count.
+  /// `30` or `30d` as a day count. A number too large for an int is a usage
+  /// error, not a crash.
   int? _days(String raw) {
     final match = RegExp(r'^(\d+)\s*d?$').firstMatch(raw.trim());
     if (match == null) return null;
-    return int.parse(match.group(1)!);
+    return int.tryParse(match.group(1)!);
   }
 
   /// Every value of a repeatable, comma-separated option, flattened.

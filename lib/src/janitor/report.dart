@@ -39,10 +39,8 @@ List<String> renderJanitorPlan({
   lines.add('plan: ${plan.cancels.length} cancel, '
       '${plan.deletes.length} delete, ${plan.kept} keep');
   if (plan.capReached) {
-    final dropped =
-        plan.totalRuns - plan.kept - plan.cancels.length - plan.deletes.length;
-    lines.add('cap ${plan.cap} reached: $dropped more mutation(s) wait for a '
-        'later invocation');
+    lines.add('cap ${plan.cap} reached: ${plan.dropped} more mutation(s) wait '
+        'for a later invocation');
   }
   return lines;
 }

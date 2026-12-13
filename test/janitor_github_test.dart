@@ -1,3 +1,4 @@
+import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
@@ -5,6 +6,13 @@ import 'janitor_fakes.dart';
 
 /// A client wired to the fixture server, with a fake clock and a sleep that
 /// records instead of waiting — a back-off test must not take the back-off.
+class _ThrowingClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    throw http.ClientException('connection closed');
+  }
+}
+
 ({GitHubClient client, FakeGitHub transport, List<Duration> sleeps}) build({
   FixtureApi? api,
   int rateFloor = 500,
@@ -36,6 +44,20 @@ import 'janitor_fakes.dart';
 }
 
 void main() {
+  group('transport errors', () {
+    test('a dropped connection is a TransportFailure, not a raw exception',
+        () async {
+      final transport = HttpGitHubTransport(
+        token: 't',
+        client: _ThrowingClient(),
+      );
+      await expectLater(
+        transport.send(GitHubRequest('GET', '/user')),
+        throwsA(isA<TransportFailure>()),
+      );
+    });
+  });
+
   group('reads are batched', () {
     test('a page is per_page=100 runs, never one request per run', () async {
       // The scratch version asked for a branch's newest run once per active run

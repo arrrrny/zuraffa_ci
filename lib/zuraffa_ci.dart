@@ -21,6 +21,7 @@ export 'src/janitor/github.dart'
         HttpGitHubTransport,
         RateFloorReached,
         RateSnapshot,
+        TransportFailure,
         resolveGithubToken;
 export 'src/janitor/planner.dart'
     show

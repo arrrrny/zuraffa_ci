@@ -14,7 +14,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform, Process, ProcessException;
+import 'dart:io' show IOException, Platform, Process, ProcessException;
 
 import 'package:http/http.dart' as http;
 
@@ -149,13 +149,24 @@ class HttpGitHubTransport implements GitHubTransport {
         'X-GitHub-Api-Version': '2022-11-28',
         'User-Agent': 'zuraffa_ci',
       });
-    final response = await http.Response.fromStream(
-        await client.send(message).timeout(timeout));
-    return GitHubReply(
-      statusCode: response.statusCode,
-      headers: response.headers,
-      body: response.body,
-    );
+    // A dropped connection, a timeout or a TLS failure is not an HTTP answer:
+    // it is wrapped so every caller handles it as a transport error instead of
+    // dying on a stack trace with no summary.
+    try {
+      final response = await http.Response.fromStream(
+          await client.send(message).timeout(timeout));
+      return GitHubReply(
+        statusCode: response.statusCode,
+        headers: response.headers,
+        body: response.body,
+      );
+    } on http.ClientException catch (error) {
+      throw TransportFailure(request, error);
+    } on TimeoutException catch (error) {
+      throw TransportFailure(request, error);
+    } on IOException catch (error) {
+      throw TransportFailure(request, error);
+    }
   }
 }
 
@@ -182,6 +193,20 @@ class RateFloorReached implements Exception {
   @override
   String toString() => 'rate floor reached: $remaining request(s) left, floor '
       '$floor${resetAt == null ? '' : ', resets ${resetAt!.toUtc().toIso8601String()}'}';
+}
+
+/// A request that never reached GitHub: a dropped connection, a timeout, a TLS
+/// failure. Distinct from [GitHubFailure], which is an answer.
+class TransportFailure implements Exception {
+  TransportFailure(this.request, this.cause);
+
+  final GitHubRequest request;
+  final Object cause;
+
+  String get message => 'transport failed: $cause';
+
+  @override
+  String toString() => '$request failed — $message';
 }
 
 /// A request that came back non-2xx and is not worth retrying.

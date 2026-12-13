@@ -95,6 +95,7 @@ class JanitorPlan {
     required this.repos,
     required this.cap,
     required this.capReached,
+    required this.dropped,
     required this.olderThan,
     required this.now,
   });
@@ -104,6 +105,10 @@ class JanitorPlan {
 
   /// True when the cap cut the plan short — the rest is a later invocation.
   final bool capReached;
+
+  /// Mutations the cap pushed out of this plan: the draft had them, the budget
+  /// did not. This is what a "cap reached" line can honestly count.
+  final int dropped;
   final Duration olderThan;
   final DateTime now;
 
@@ -154,10 +159,14 @@ JanitorPlan planJanitor({
     deletes[draft.repo] = take;
     budget -= take.length;
   }
-  final capReached = budget == 0 &&
-      drafts.any((draft) =>
-          draft.cancels.length > cancels[draft.repo]!.length ||
-          draft.deletes.length > deletes[draft.repo]!.length);
+  final dropped = drafts.fold<int>(
+    0,
+    (sum, draft) =>
+        sum +
+        (draft.cancels.length - cancels[draft.repo]!.length) +
+        (draft.deletes.length - deletes[draft.repo]!.length),
+  );
+  final capReached = dropped > 0;
 
   final plans = <JanitorRepoPlan>[
     for (final draft in drafts)
@@ -178,6 +187,7 @@ JanitorPlan planJanitor({
     repos: plans,
     cap: cap,
     capReached: capReached,
+    dropped: dropped,
     olderThan: olderThan,
     now: now.toUtc(),
   );

@@ -151,7 +151,22 @@ void main() {
     });
 
     test('a cap nothing reaches is not reported as reached', () {
-      expect(plan().capReached, isFalse);
+      final all = plan();
+      expect(all.capReached, isFalse);
+      expect(all.dropped, 0);
+    });
+
+    test('the cap reports how many mutations it dropped', () {
+      // 3 cancels and 5 deletes planned; cap 2 takes two cancels.
+      final capped = plan(cap: 2);
+      expect(capped.dropped, 6);
+      final lines = renderJanitorPlan(
+        plan: capped,
+        owner: 'arrrrny',
+        rateFloor: 500,
+        verbose: false,
+      );
+      expect(lines.join('\n'), contains('cap 2 reached: 6 more mutation(s)'));
     });
   });
 

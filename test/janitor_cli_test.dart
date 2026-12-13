@@ -12,6 +12,7 @@ class Harness {
     FixtureApi? api,
     this.token = 'test-token',
     Map<String, List<GitHubReply>>? sequences,
+    Set<String> transportFailures = const <String>{},
     bool slowMutations = false,
     DateTime? clock,
   })  : api = api ?? FixtureApi(),
@@ -21,6 +22,9 @@ class Harness {
         entry.key: List<GitHubReply>.of(entry.value),
     };
     transport = FakeGitHub((request) async {
+      if (transportFailures.contains('${request.method} ${request.path}')) {
+        throw TransportFailure(request, 'connection closed');
+      }
       if (slowMutations && request.method != 'GET') {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }
@@ -79,6 +83,15 @@ void main() {
   test('a negative number is a usage error', () async {
     expect(await Harness().run(<String>['--older-than', '-1']), 2);
     expect(await Harness().run(<String>['--concurrency', '0']), 2);
+  });
+
+  test('a number too large for --older-than is a usage error', () async {
+    // int.parse throws on a value past 64 bits; every numeric option is a
+    // usage error (2), never an uncaught FormatException.
+    expect(
+      await Harness().run(<String>['--older-than', '99999999999999999999999']),
+      2,
+    );
   });
 
   group('planning', () {
@@ -153,14 +166,56 @@ void main() {
       expect(harness.reportText, contains('plan: 2 cancel, 2 delete'));
     });
 
-    test('--owner skips the authenticated-user read', () async {
+    test(
+        '--owner naming the authenticated user reads the authenticated listing',
+        () async {
+      // /users/{owner}/repos is the public listing: private repos disappear.
+      // Naming your own login explicitly must not switch to it.
       final harness = Harness();
       await harness.run(<String>['--dry-run', '--owner', 'arrrrny']);
       expect(
         harness.transport.requests.where((request) => request.path == '/user'),
+        hasLength(1),
+      );
+      expect(
+        harness.transport.requests
+            .where((request) => request.path == '/user/repos'),
+        isNotEmpty,
+      );
+      expect(
+        harness.transport.requests
+            .where((request) => request.path.startsWith('/users/')),
         isEmpty,
       );
       expect(harness.reportText, contains('arrrrny/zuraffa'));
+    });
+
+    test('--owner naming someone else reads the public listing', () async {
+      final harness = Harness();
+      await harness.run(<String>['--dry-run', '--owner', 'octocat']);
+      expect(
+        harness.transport.requests
+            .where((request) => request.path == '/users/octocat/repos'),
+        isNotEmpty,
+      );
+      expect(
+        harness.transport.requests
+            .where((request) => request.path == '/user/repos'),
+        isEmpty,
+      );
+    });
+
+    test('--owner with --repos spends no request on either listing', () async {
+      final harness = Harness();
+      await harness.run(
+          <String>['--dry-run', '--owner', 'arrrrny', '--repos', 'zorphy']);
+      expect(
+        harness.transport.requests.where((request) =>
+            request.path == '/user' ||
+            request.path == '/user/repos' ||
+            request.path.startsWith('/users/')),
+        isEmpty,
+      );
     });
   });
 
@@ -308,6 +363,34 @@ void main() {
       );
       expect(harness.json['failed'], 1);
       expect(harness.json['stoppedByRateFloor'], isTrue);
+    });
+  });
+
+  group('transport failures', () {
+    test('a dropped read exits 1 and still emits a JSON document', () async {
+      final harness = Harness(transportFailures: <String>{
+        'GET /repos/arrrrny/zuraffa/actions/runs',
+      });
+      expect(await harness.run(<String>['--dry-run', '--json']), 1);
+      expect(harness.reportText, contains('read failed'));
+      // Empty stdout is easy to misread as "clean": the branch emits the same
+      // empty document the rate-floor branch does.
+      final document = harness.json;
+      expect(document['cancelled'], 0);
+      expect(document['deleted'], 0);
+    });
+
+    test('a dropped mutation is counted as a failure, not a crash', () async {
+      final harness = Harness(transportFailures: <String>{
+        'DELETE /repos/arrrrny/zuraffa/actions/runs/450',
+      });
+      expect(
+        await harness.run(<String>['--yes', '--json', '--concurrency', '1']),
+        1,
+      );
+      final document = harness.json;
+      expect(document['failed'], 1);
+      expect(document['deleted'], 4);
     });
   });
 }

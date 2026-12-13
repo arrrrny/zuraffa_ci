@@ -119,6 +119,14 @@ Future<JanitorOutcome> executeJanitorPlan(
       }
     } on RateFloorReached {
       stopped = true;
+    } on TransportFailure catch (error) {
+      // The connection died mid-run: record it like a refusal so the summary
+      // and the exit code still describe what happened.
+      final failure = JanitorFailure(action, 0, error.message);
+      outcome.failed += 1;
+      outcome.forRepo(action.repo).failed += 1;
+      outcome.failures.add(failure);
+      onFailure?.call(failure);
     }
   });
 
