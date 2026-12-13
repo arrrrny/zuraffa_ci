@@ -1,0 +1,15 @@
+# Mutant-mass weights for zmutation_gate
+# <repo-relative path> <mutant count>
+lib/src/artifacts.dart 28
+lib/src/cli.dart 171
+lib/src/expression.dart 41
+lib/src/manifest_check.dart 111
+lib/src/model.dart 77
+lib/src/plan.dart 54
+lib/src/publish_check.dart 0
+lib/src/report.dart 28
+lib/src/runner.dart 326
+lib/src/tuning.dart 32
+lib/src/workflow_loader.dart 64
+lib/src/workspace.dart 28
+lib/src/workspace_command.dart 136

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  mutation-scope.xml — the 100% mutation gate for zuraffa_ci.
+
+  Every hand-written source under lib/src/ is scoped: the gate we dogfood is
+  the gate we live under. `lib/zuraffa_ci.dart` is an export-only barrel (no
+  behaviour to flip) and `bin/local_ci.dart` is process glue whose behaviour
+  lives in `runLocalCi` (lib/src/cli.dart), which is scoped.
+
+  The sweep command is the repository's own suite: a mutant is killed only if
+  the tests we ship can see it. `mutation-weights.txt` carries the measured
+  mutant mass so the shard partition can balance the slices.
+-->
+<mutations version="1.2">
+  <files>
+    <file>lib/src/artifacts.dart</file>
+    <file>lib/src/cli.dart</file>
+    <file>lib/src/expression.dart</file>
+    <file>lib/src/manifest_check.dart</file>
+    <file>lib/src/model.dart</file>
+    <file>lib/src/plan.dart</file>
+    <file>lib/src/publish_check.dart</file>
+    <file>lib/src/report.dart</file>
+    <file>lib/src/runner.dart</file>
+    <file>lib/src/tuning.dart</file>
+    <file>lib/src/workflow_loader.dart</file>
+    <file>lib/src/workspace.dart</file>
+    <file>lib/src/workspace_command.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
+  </commands>
+</mutations>

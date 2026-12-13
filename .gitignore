@@ -1,3 +1,6 @@
 .dart_tool/
 build/
 pubspec_overrides.yaml
+
+mutation-out/
+mutation-test-report/
