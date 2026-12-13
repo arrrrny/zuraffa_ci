@@ -17,6 +17,7 @@ commands in the same working directories, and reports a per-job verdict.
 - **`.github/workflows/ci.yml`** (analyze, test, self-dogfooding and the
   sharded mutation gate) and the one-line **`scripts/local_ci.sh`** adapter
   that dogfoods `zci` on `zuraffa_ci` itself.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

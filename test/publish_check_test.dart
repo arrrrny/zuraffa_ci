@@ -61,6 +61,7 @@ description: A demo package.
     ProcessStep? gitProcess,
     http.Client? client,
     int exitCode = 0,
+    Future<void> Function(Duration)? sleep,
   }) =>
       PublishCheck(
         root: root.path,
@@ -80,7 +81,16 @@ description: A demo package.
         client: client ?? MockClient((_) async => http.Response('', 404)),
         emit: lines.add,
         pollInterval: const Duration(seconds: 5),
-        sleep: (duration) async => clock = clock.add(duration),
+        // A poll loop with no stop is a hang, not a slow test: an hour of
+        // fake time means the deadline check stopped working, so fail the
+        // test instead of looping forever.
+        sleep: sleep ??
+            (duration) async {
+              clock = clock.add(duration);
+              if (clock.difference(DateTime(2026)).inHours >= 1) {
+                throw StateError('the poll never stopped');
+              }
+            },
         now: () => clock,
       );
 
@@ -272,7 +282,64 @@ workspace:
         1,
       );
       expect(attempts, greaterThanOrEqualTo(2));
-      expect(output(), contains('timed out'));
+      expect(
+        output(),
+        contains('publish-check: timed out after 10s waiting for '
+            'demo 1.0.0 on pub.dev'),
+      );
+    });
+
+    test('a listed but different version is not live', () async {
+      var versionDocs = 0;
+      final client = MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/packages/demo') {
+          return http.Response(
+            jsonEncode(<String, Object>{
+              'name': 'demo',
+              'versions': <Object>[
+                <String, Object>{'version': '0.9.0'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (path == '/api/packages/demo/versions/1.0.0') {
+          versionDocs += 1;
+          return http.Response('{}', 200);
+        }
+        return http.Response('unexpected $path', 500);
+      });
+
+      expect(
+        await check(client: client).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+          '--wait-live',
+          '--wait-seconds',
+          '10',
+        ]),
+        1,
+      );
+      // The listing names another version: a truthy entry must not count as
+      // this version, so its document is never fetched.
+      expect(versionDocs, 0);
+    });
+
+    test('--help prints the usage', () async {
+      expect(await check().run(<String>['--help']), 0);
+      expect(
+        output(),
+        contains(
+            'Usage: zci publish-check --package <name> --version <semver>'),
+      );
+      expect(
+        output(),
+        contains('Runs `dart pub publish --dry-run` in a clean git worktree '
+            'at HEAD'),
+      );
     });
 
     test('without --wait-live pub.dev is never polled', () async {
@@ -389,7 +456,11 @@ workspace:
         capturedProbe,
         contains("export 'package:zuraffa_core/zuraffa_core.dart';"),
       );
-      expect(output(), contains('consumer zuraffa_core clean'));
+      expect(
+        output(),
+        contains('publish-check: consumer zuraffa_core clean against '
+            'demo 1.0.0'),
+      );
     });
 
     test('fails when consumer dart pub get exits non-zero', () async {
@@ -419,7 +490,11 @@ workspace:
         1,
       );
       expect(calls, hasLength(2));
-      expect(output(), contains('pub get failed'));
+      expect(
+        output(),
+        contains('publish-check: consumer zuraffa_core pub get failed '
+            '(exit 65)'),
+      );
     });
 
     test('fails when consumer dart analyze exits non-zero', () async {
@@ -447,7 +522,11 @@ workspace:
         1,
       );
       expect(calls, hasLength(3));
-      expect(output(), contains('failed analyze'));
+      expect(
+        output(),
+        contains('publish-check: consumer zuraffa_core failed analyze '
+            'against demo 1.0.0 (exit 3)'),
+      );
     });
 
     test(
