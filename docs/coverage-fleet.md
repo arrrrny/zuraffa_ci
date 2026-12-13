@@ -30,7 +30,7 @@ none of which an adapter re-implements:
 | `zuraffa_core` | **4,560 / 4,560 = 100.00 %** | `100` — a literal `--min 100`, no floor file: it is already at the destination | yes (reference adapter) | `ci.yaml` → `coverage` job | `--min 100` |
 | `zorphy` (`zorphy/` package) | **9,577 / 9,991 = 95.86 %** (fleet-recorded; see the note) | **95.85** (`zorphy/coverage-floor.txt`) | yes | `ci.yaml` → `test` job | floor file |
 | `zuraffa_codegen` | **not measured yet — red suite, see the note** | none yet | yes (ready on the branch) | not wired yet | blocked |
-| `zuraffa` | **1,455 / 2,468 = 58.95 %** on macOS, **1,453 / 2,468 = 58.87 %** on `ubuntu-latest` | **58.87** | yes | `ci.yaml` → `verify` job | floor file |
+| `zuraffa` | **1,480 / 2,468 = 59.97 %** on macOS, **1,478 / 2,468 = 59.89 %** on `linux_x64` — both measured through the gate, see the note | **58.87** committed; **59.88** raises it in `zuraffa#2451` | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
 | `zuraffa_flutter` | — | — | **none — exempt, by name** | none | exemption below |
 | `zuraffa_ci` | **2,845 / 3,152 = 90.26 %** | **90.26** | yes (it runs its own `bin/zci.dart`) | `ci.yaml` → `verify` job (this repository's first workflow) | floor file |
 
@@ -42,7 +42,9 @@ produced it. **Set a floor from a run on the platform that enforces it**
 (`ubuntu-latest`), never from a laptop run that happens to be higher: `zuraffa`'s
 two-line OS spread is `ProcessIdempotencyOwnerProvider._bootId()`, which reads
 `/proc/sys/kernel/random/boot_id` on Linux and falls back to a timestamp
-otherwise, leaving one branch of it uncovered on each OS.
+otherwise, leaving one branch of it uncovered on each OS. And **measure** that
+run rather than deriving it — a platform figure computed as `macOS − 2` is
+arithmetic, not a measurement (see `zuraffa`'s note).
 
 ### `zorphy`'s note
 
@@ -54,6 +56,42 @@ with plain `dart test`, without coverage, on a clean `master`, and again after a
 full `build_runner` rebuild. `zci coverage` refuses a verdict for a red suite
 (exit 3), so the number stands on the recorded measurement until the first green
 run confirms or raises it. It cannot fall: the ratchet refuses a lower floor.
+
+### `zuraffa`'s note
+
+Two runs of the same tree (`master` `83bbd89a5`), both through
+`scripts/check_coverage.sh` — the gate, not arithmetic on a test count:
+
+| platform | command | what it printed |
+|---|---|---|
+| macOS (Dart 3.14.3) | `bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"` | `coverage: zuraffa 1480 / 2468 executable lines covered (59.97%)` → `coverage: pass — 59.97% >= required 58.87%` |
+| `linux_x64` (Docker `dart:stable`, Dart 3.14.3) | `bash scripts/check_coverage.sh --min 59.88` | `coverage: zuraffa 1478 / 2468 executable lines covered (59.89%)` → `coverage: pass — 59.89% >= required 59.88%` |
+
+The Linux run exists because the number CI enforces has to come from the
+platform CI runs, and on the day the floor moved the Actions queue was jammed:
+both `master` runs (`49107940172`, `49108078594`) sat `queued` for hours with
+nothing completing. A `linux_x64` container reports the same
+`Platform.operatingSystem` as `ubuntu-latest`, resolves the same stable Dart
+(`setup-dart@v1` with `sdk: stable` → 3.14.3), and satisfies the one
+OS-dependent file the same way: `/proc/sys/kernel/random/boot_id` reads as
+Linux, which is the branch `ProcessIdempotencyOwnerProvider._bootId()` takes
+there.
+
+The two-line spread is that method and only that method: on Linux the `boot_id`
+read is covered and the timestamp fallback is not; on macOS the reverse. Same
+denominator (2,468), so the difference is those two lines.
+
+**The floor is the Linux figure truncated — `trunc(59.8865) = 59.88` — and not
+rounded to 59.89.** `zci coverage` compares hundredths by flooring both sides
+(`(percent * 100).floor() >= (min * 100).floor()`), so `--min 59.89` would demand
+a 1,479th covered line that does not exist and the gate would be red on a tree
+nothing changed. That is why a floor is a truncation everywhere in this fleet.
+
+Recorded because this file's job is to be checkable: this row used to read
+**1,453 / 2,468 = 58.87 %** on `ubuntu-latest`. That was not a run — it was
+`macOS − 2` arithmetic, and one real ubuntu CI run had printed 58.79 % on an
+older tree, so it was both unverified and, on today's tree, two lines wrong. The
+row now carries measurements, and its Ubuntu figure is the Linux run above.
 
 ### `zuraffa_codegen`'s note
 
@@ -122,11 +160,16 @@ Two rules, both mechanical:
    that declares an exemption quotes that output. A line dropped for any other
    reason does not exist.
 
-The one exemption any gated repository uses today is the engine's default:
-zorphy's generator-input `$`-archetypes — build-time vocabulary whose
-hand-written bodies never execute (zuraffa_core#94). `zuraffa_codegen` is the
-only gated repository that has any (12 ranges); `zorphy`, `zuraffa` and
-`zuraffa_ci` exempt nothing, so every executable line in their `lib/` counts.
+**No repository's coverage rests on an exclusion today.** Every run behind this
+record that produced a verdict reports `exempted: {lines: 0, files: []}` —
+`zuraffa` on both macOS and `linux_x64`, and `zuraffa_ci` itself — so every
+executable line in their `lib/` counts. The engine does carry one default
+exemption, generator-input `$`-archetypes (build-time vocabulary whose
+hand-written bodies never execute, zuraffa_core#94), which it prints as
+`exempt: <file>:<line> (<symbol>)` when it fires; none fired in the runs recorded
+here. `zorphy` and `zuraffa_codegen` have no exemption list to quote yet: their
+runs so far are a red suite, and a red suite is not a verdict (exit 3) — it
+prints neither exemptions nor a percentage.
 
 ### `zuraffa_flutter` — exempt, by name
 
