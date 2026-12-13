@@ -179,4 +179,124 @@ jobs:
       expect(result.status, 'PASS');
     });
   });
+
+  group('mutation edges', () {
+    group('quoting and comments', () {
+      test('a quoted command is not a command', () {
+        expect(applyTestConcurrency('echo "dart test"', 2), 'echo "dart test"');
+        expect(applyTestConcurrency("echo 'dart test'", 2), "echo 'dart test'");
+      });
+
+      test('an escaped quote does not close a double-quoted string', () {
+        const script = r'echo "a \" dart test"';
+        expect(applyTestConcurrency(script, 2), script);
+      });
+
+      test('a comment is not code', () {
+        expect(
+          applyTestConcurrency('echo x # dart test', 2),
+          'echo x # dart test',
+        );
+        expect(applyTestConcurrency('# dart test', 2), '# dart test');
+      });
+
+      test('a hash inside a word is literal', () {
+        expect(
+          applyTestConcurrency('echo x# dart test', 2),
+          'echo x# dart test -j 2',
+        );
+      });
+
+      test('code after a closed string is code again', () {
+        expect(
+          applyTestConcurrency('echo "x" dart test', 2),
+          'echo "x" dart test -j 2',
+        );
+      });
+
+      test('a backslash escapes the next character', () {
+        expect(
+          applyTestConcurrency(r'echo \# dart test', 2),
+          r'echo \# dart test -j 2',
+        );
+      });
+    });
+
+    group('heredocs', () {
+      test('a heredoc body is data, however long, and ends at its delimiter',
+          () {
+        const script = 'cat <<EOF\nfoo\nflutter clean\nEOF\nflutter clean\n';
+        final result = interceptDestructiveCacheCommands(script);
+        expect(result.skipped, <String>['flutter clean']);
+        expect(result.script.split('\n')[2], 'flutter clean');
+      });
+
+      test('a tab-stripped heredoc closes on a tab-indented delimiter', () {
+        const script = 'cat <<-EOF\n\tflutter clean\n\tEOF\nflutter clean\n';
+        final result = interceptDestructiveCacheCommands(script);
+        expect(result.skipped, <String>['flutter clean']);
+      });
+
+      test('a quoted heredoc delimiter opens the same heredoc', () {
+        for (final opener in <String>["<<'EOF'", '<<"EOF"']) {
+          final script = 'cat $opener\nflutter clean\nEOF\n';
+          expect(
+            interceptDestructiveCacheCommands(script).skipped,
+            isEmpty,
+            reason: opener,
+          );
+        }
+      });
+
+      test('a delimiter ends at a separator', () {
+        for (final separator in <String>[';', '|', '&', '(', ')', '<', '>']) {
+          final script = 'cat <<EOF${separator}echo done\nflutter clean\nEOF\n';
+          expect(
+            interceptDestructiveCacheCommands(script).skipped,
+            isEmpty,
+            reason: separator,
+          );
+        }
+      });
+
+      test('a heredoc inside a string or a comment does not open one', () {
+        for (final line in <String>['echo "cat <<EOF"', '# cat <<EOF']) {
+          final script = '$line\nflutter clean\n';
+          expect(
+            interceptDestructiveCacheCommands(script).skipped,
+            <String>['flutter clean'],
+            reason: line,
+          );
+        }
+      });
+
+      test('a delimiter keeps a character a separator list once lacked', () {
+        const script = 'cat <<E!OF\nflutter clean\nE\nflutter clean\nE!OF\n';
+        expect(interceptDestructiveCacheCommands(script).skipped, isEmpty);
+      });
+    });
+
+    group('standalone destructive commands', () {
+      test('flags after the command are allowed', () {
+        final result = interceptDestructiveCacheCommands(
+            'flutter clean --verbose\nflutter pub cache clean -v\n');
+        expect(result.skipped, <String>[
+          'flutter clean --verbose',
+          'flutter pub cache clean -v',
+        ]);
+      });
+
+      test('an extra word makes it not standalone', () {
+        const script = 'dart pub cache clean --force extra\n';
+        expect(interceptDestructiveCacheCommands(script).skipped, isEmpty);
+      });
+
+      test('surrounding whitespace does not stop the match', () {
+        expect(
+          interceptDestructiveCacheCommands('  flutter clean  \n').skipped,
+          <String>['flutter clean'],
+        );
+      });
+    });
+  });
 }
