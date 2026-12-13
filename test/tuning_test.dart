@@ -34,10 +34,32 @@ void main() {
       );
     });
 
+    test('no cores supplied reads this machine', () {
+      // The defaults are the whole point of the function: every other test
+      // supplies both ceilings, so this pins the fallback to the platform.
+      expect(optimalParallelism(), greaterThanOrEqualTo(1));
+    });
+
     test('unreadable memory falls back to the core count', () {
       // It falls back to the core count, and this machine's memory is not
       // consulted at all when one is supplied as null only for cores.
       expect(optimalParallelism(cores: 6, memoryBytes: null) >= 1, isTrue);
+    });
+  });
+
+  group('parseDurationSeconds', () {
+    test('a bare number is seconds, and m/h are multipliers', () {
+      expect(parseDurationSeconds('90'), 90);
+      expect(parseDurationSeconds('90s'), 90);
+      expect(parseDurationSeconds('15m'), 15 * 60);
+      expect(parseDurationSeconds('2h'), 2 * 60 * 60);
+    });
+
+    test('anything else is null, so the CLI reports usage instead of guessing',
+        () {
+      expect(parseDurationSeconds(''), isNull);
+      expect(parseDurationSeconds('15d'), isNull);
+      expect(parseDurationSeconds('-5'), isNull);
     });
   });
 

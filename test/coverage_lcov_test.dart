@@ -97,6 +97,44 @@ end_of_record
         throwsA(isA<LcovFormatException>()),
       );
     });
+
+    test('a negative DA entry is a malformed report', () {
+      // Coverage counts cannot be negative: a report saying so is corrupt, and
+      // a corrupt report must not be summed into a percentage.
+      expect(
+        () => LcovReport.parse('SF:/a.dart\nDA:-1,1\nend_of_record\n'),
+        throwsA(isA<LcovFormatException>()),
+      );
+    });
+
+    test('an SF: opened twice before end_of_record is a malformed report', () {
+      expect(
+        () => LcovReport.parse('SF:/a.dart\nSF:/b.dart\nend_of_record\n'),
+        throwsA(isA<LcovFormatException>()),
+      );
+    });
+
+    test('an empty SF: path is a malformed report', () {
+      expect(
+        () => LcovReport.parse('SF:\nend_of_record\n'),
+        throwsA(isA<LcovFormatException>()),
+      );
+    });
+
+    test('end_of_record without an SF: is a malformed report', () {
+      expect(
+        () => LcovReport.parse('end_of_record\n'),
+        throwsA(isA<LcovFormatException>()),
+      );
+    });
+
+    test('the exception names the report as malformed', () {
+      // The message is what a CI log shows; it must say what was rejected.
+      expect(
+        LcovFormatException('line 3 has an empty SF: path').toString(),
+        'malformed lcov report: line 3 has an empty SF: path',
+      );
+    });
   });
 
   group('under', () {
