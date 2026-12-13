@@ -1,3 +1,30 @@
+## [0.5.1] - 2026-12-13
+
+### Fixed
+
+- **The exemption scanner reads nested string interpolation.** `maskNonCode`
+  closed a string literal at the first quote it met, so a single-quoted literal
+  holding a single-quoted literal — `'$name<${names.join(', ')}>'`, the ordinary
+  way to build an arg list — ended the outer literal early, left the rest of the
+  file reading as code, and finally reported `unterminated string literal in a
+  measured source`. Two of the fleet's packages do exactly that in `lib/`
+  (`zuraffa_codegen`'s `route_plugin.dart`, `zorphy`'s `intent_emitter.dart`),
+  so neither could be gated at all. `${…}` is now scanned as CODE: nested
+  literals are masked recursively, braces are balanced so a `{` written inside
+  one cannot end the interpolation early, `$identifier` interpolation is masked,
+  and raw literals (`r'…'`) are left un-interpolated as Dart defines them.
+- **A block comment no longer masks the rest of the file.** The ported
+  `/* … */` branch decremented its nesting depth at the closing token and kept
+  looping, so everything after a block comment was masked — and therefore never
+  scanned. A `$`-archetype declared below one was silently *not* exempted, and
+  the gate then demanded coverage for a generator-input body that never runs.
+  The nesting close now returns. `zuraffa_core`'s 100% measurement is unaffected
+  (it has no block comments in `lib/`); `zuraffa_codegen` gains the 12 archetype
+  bodies it always meant to exempt, each printed as `exempt: <file>:<line>`.
+- `maskNonCode` is documented for what it now does, and its unterminated-string
+  and unterminated-interpolation failures stay hard errors: an exemption that
+  cannot be bounded is never silently skipped.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added
