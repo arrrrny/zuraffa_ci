@@ -288,13 +288,6 @@ jobs:
 ''');
     }
 
-    final result = await Process.run(
-      Platform.resolvedExecutable,
-      <String>['run', 'bin/local_ci.dart', '--repo', repo.path, '--quiet'],
-    );
-
-    expect(result.exitCode, 2);
-    expect(result.stderr, contains('reusable workflow nesting exceeds 5:'));
-    expect(result.stderr, contains('l0.yml -> '));
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
   });
 }

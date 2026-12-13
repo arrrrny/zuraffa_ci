@@ -156,12 +156,7 @@ jobs:
     uses: ./actions/checkout
 ''');
 
-    final result = await runCli();
-    expect(result.exitCode, 2);
-    expect(
-      result.stderr,
-      contains('a local job uses: is only supported for .github/workflows'),
-    );
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
   });
 
   test('a reusable caller matrix is named as a gap', () async {

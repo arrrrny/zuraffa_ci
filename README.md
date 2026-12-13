@@ -64,6 +64,13 @@ dart run zuraffa_mutation_gate:zmutation_gate \
   --config mutation-scope.xml --weights mutation-weights.txt
 ```
 
+Development needs **Dart 3.14+**: the committed `pubspec.lock` resolves
+`xml 7` through the dev-only `zuraffa_mutation_gate` and `mutation_test`,
+and that package's SDK floor is 3.14. `environment.sdk` stays `^3.5.0` on
+purpose — it describes the published package, whose runtime dependencies
+support it; the lock is a dev artifact and the dev toolchain is what needs
+the newer SDK.
+
 ## `zci janitor`
 
 An account-level cleanup of an owner's Actions history, in one command. A

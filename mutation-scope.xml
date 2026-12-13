@@ -52,13 +52,16 @@
     <regex pattern="visiting\.remove\(jobId\);" />
     <!-- Both call sites normalise `_` to `-` only to look for the words
          `mutation` and `shard`, neither of which contains an underscore: the
-         separator choice cannot change the answer. -->
-    <regex pattern="replaceAll\('_', '-'\)" />
+         separator choice cannot change the answer. Each pattern is anchored
+         to its call site, so the proof covers one mutant rather than every
+         `replaceAll('_', '-')` statement shape in the tree. -->
+    <regex pattern="replaceAll\('_', '-'\)\.contains\('mutation'\)" />
+    <regex pattern="final normalised = id\.toLowerCase\(\)\.replaceAll\('_', '-'\);" />
     <!-- The sysctl branch only runs on macOS. This host is Linux, so the
          command and its exit check are unreachable here; the macOS branch is
-         covered where it runs. -->
-    <regex pattern="Process\.runSync\('sysctl', &lt;String&gt;\['-n', 'hw\.memsize'\]\)" />
-    <regex pattern="if \(result\.exitCode != 0\) return null;" />
+         covered where it runs. The pattern spans both lines it proves, so it
+         cannot mask an `exitCode != 0` check elsewhere. -->
+    <regex pattern="Process\.runSync\('sysctl', &lt;String&gt;\['-n', 'hw\.memsize'\]\);\n\s*if \(result\.exitCode != 0\) return null;" />
     <!-- `mask` returns its input early when there is no needle or no input;
          the loop below is a no-op in exactly those cases (replaceAll over an
          empty needle set, or over the empty string), so the `&&` variant
@@ -70,7 +73,8 @@
          matched language is unchanged (x[^/]*y after .* equals .*y); and for a
          `**` not at index 0 the branch re-enters forever, so the mutant can
          hang but never return a different answer. test/workspace_command_test
-         pins `**` matching. -->
-    <regex pattern="i \+= 1;" />
+         pins `**` matching. The pattern is anchored on the emitted `.*` so it
+         covers this one advance, not every `i += 1;` in the tree. -->
+    <regex pattern="buffer\.write\('\.\*'\);\n\s*i \+= 1;" />
   </exclude>
 </mutations>

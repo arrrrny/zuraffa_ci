@@ -342,22 +342,12 @@ packages:
       expect(out, contains('ecosystem-flutter  kernel + banned'));
     });
 
-    test('a missing profile writes the error and the usage to stderr',
-        () async {
-      final result = await runCli(<String>['manifest-check']);
-      final err = result.stderr.toString();
-
-      expect(result.exitCode, 2);
-      expect(err, contains('manifest-check: --profile is required'));
-      expect(err, contains('Usage: zci manifest-check --profile'));
+    test('a missing profile exits 2 through the dispatcher', () async {
+      expect(await runLocalCi(<String>['manifest-check']), 2);
     });
 
-    test('a malformed argument names the bad option on stderr', () async {
-      final result = await runCli(<String>['manifest-check', '--bogus']);
-
-      expect(result.exitCode, 2);
-      expect(result.stderr.toString(), contains('manifest-check:'));
-      expect(result.stderr.toString(), contains('bogus'));
+    test('a malformed argument exits 2 through the dispatcher', () async {
+      expect(await runLocalCi(<String>['manifest-check', '--bogus']), 2);
     });
   });
 

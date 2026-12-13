@@ -1,3 +1,20 @@
+<!-- fleet-agents-pointer:begin -->
+# ⚠️ FLEET RULES — LOAD ~/.agents/AGENTS.md FIRST
+
+Before applying any rule in this file, load and follow `~/.agents/AGENTS.md`
+— the fleet-level rules file every machine carries (synced from
+`arrrrny/skills`, the single source of truth, by `sync-skills` inside
+`kimi-code-update`, 3x/day). It owns the fleet-wide HARD RULES: the
+skills-sync rule (every merge-PR task must check the repo's exposed skills —
+create or update them on exported-behavior changes — and auto-PR them to
+`arrrrny/skills`), the English-only response rule, the GitHub account
+spelling (`arrrrny` = a + exactly 4 r's + ny), and the machine bootstrap
+contract (`arrrrny/scripts` + `arrrrny/skills`). Future fleet-wide rule
+changes are made ONCE in that file — never by editing every repo. Where this
+file and the fleet file disagree, the fleet file wins unless this file is
+MORE restrictive for this repo.
+<!-- fleet-agents-pointer:end -->
+
 # AGENTS.md — zuraffa_ci
 
 Reproduce a repository's GitHub Actions pull-request CI locally: parse the
@@ -39,12 +56,12 @@ directories, and report a per-job verdict with timings.
 | `1` | a step failed, including a step killed by `--timeout` — a timeout is a failure, never a pass |
 | `2` | configuration or usage error: bad arguments, not a git repository, no matching workflow, an empty plan |
 | `3` | inconclusive: every matching job targeted another OS, so nothing was run or graded |
-| `4` | a step stopped producing output and was killed by an idle watchdog; reserved by the fleet's `local_ci.sh` wrapper — `zci` itself reports a `--timeout` kill as `1`, because a timeout is a failure |
+| `4` | inconclusive: the run stopped without a verdict. `zci` itself returns it when a step is killed by the idle watchdog (`--idle-timeout`: a silent step may be hung or waiting on something the local runner cannot supply) or when the disk guard aborts before running jobs (`--min-free-mb`). A `--timeout` kill is not 4: a timeout is a failure, reported as `1` |
 
 ## Subcommands
 
-`bin/local_ci.dart` is the single entrypoint, installed as both `zci` and
-`local_ci`:
+`bin/local_ci.dart` and `bin/zci.dart` are the shared dispatcher
+entrypoints (both call `runLocalCi`), installed as `local_ci` and `zci`:
 
 ```
 zci workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
