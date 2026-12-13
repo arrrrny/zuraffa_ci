@@ -283,6 +283,124 @@ packages:
     });
   });
 
+  group('non-app zorphy_annotation floor and dependency_overrides', () {
+    const nonAppProfiles = <String>[
+      'kernel',
+      'ecosystem-dart',
+      'ecosystem-flutter',
+    ];
+
+    for (final pin in <String>[
+      '>=3.6.1 <3.7.0',
+      '3.6.2',
+      '^3.7.0',
+      '<3.8.0',
+      'invalid',
+    ]) {
+      test('zorphy_annotation "$pin" fails every non-app profile', () async {
+        write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zorphy_annotation: "$pin"
+''');
+
+        for (final profile in nonAppProfiles) {
+          lines.clear();
+          expect(await check().run(<String>['--profile', profile]), 1,
+              reason: profile);
+          expect(output(), contains('zorphy_annotation'), reason: profile);
+        }
+        lines.clear();
+        expect(await check().run(<String>['--profile', 'app']), 0);
+      });
+    }
+
+    for (final pin in <String>['^3.8.0', '^3.8.2', '>=3.8.2 <4.0.0']) {
+      test('zorphy_annotation "$pin" is clean under every profile', () async {
+        write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zorphy_annotation: "$pin"
+''');
+
+        for (final profile in ManifestCheck.profiles) {
+          lines.clear();
+          expect(await check().run(<String>['--profile', profile]), 0,
+              reason: '$profile: ${output()}');
+        }
+      });
+    }
+
+    test('an unparseable zorphy_annotation constraint is named as such',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zorphy_annotation: "invalid"
+''');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('unparseable'));
+    });
+
+    test('a non-version zorphy_annotation entry is not a constraint', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zorphy_annotation:
+    path: ../zorphy_annotation
+''');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 0,
+          reason: output());
+    });
+
+    test('a committed dependency_overrides block fails every non-app profile',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependency_overrides:
+  zorphy_annotation: 3.6.2
+''');
+
+      for (final profile in nonAppProfiles) {
+        lines.clear();
+        expect(await check().run(<String>['--profile', profile]), 1,
+            reason: profile);
+        expect(output(), contains('dependency_overrides'), reason: profile);
+        expect(output(), contains('pubspec.yaml'), reason: profile);
+      }
+      lines.clear();
+      expect(await check().run(<String>['--profile', 'app']), 0);
+    });
+
+    test('dependency_overrides is reported with the pubspec that carries it',
+        () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'packages/a/pubspec.yaml', '''
+name: a
+dependency_overrides:
+  get_it: ^7.0.0
+''');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains(p.join('packages', 'a', 'pubspec.yaml')));
+    });
+
+    test('empty or absent dependency_overrides is clean', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependency_overrides: {}
+''');
+
+      for (final profile in ManifestCheck.profiles) {
+        lines.clear();
+        expect(await check().run(<String>['--profile', profile]), 0,
+            reason: '$profile: ${output()}');
+      }
+    });
+  });
+
   group('usage', () {
     test('an unknown profile is a usage error', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
