@@ -144,6 +144,30 @@ void main() {
     );
   });
 
+  test('an id containing + is not a valid needs/steps id', () {
+    // The id class is [A-Za-z0-9_-]: a mutation that widens it to include `+`
+    // would resolve this key, so the key exists and must stay unreachable.
+    final tricky = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      needsOutputs: const <String, Map<String, String>>{
+        'a+b': <String, String>{'k': 'v'},
+      },
+      stepsOutputs: const <String, Map<String, String>>{
+        'a+b': <String, String>{'k': 'v'},
+      },
+    );
+
+    expect(
+      () => tricky.expand(r'${{ needs.a+b.outputs.k }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+    expect(
+      () => tricky.expand(r'${{ steps.a+b.outputs.k }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+  });
+
   test('expands several expressions in one string', () {
     expect(
       context.expand(r'${{ github.base_ref }}/${{ matrix.sdk }}'),

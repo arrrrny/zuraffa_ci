@@ -30,4 +30,21 @@
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
   </commands>
+  <exclude>
+    <!-- Equivalent-mutant proofs, each with the reason it cannot be killed. -->
+    <!-- `visiting` is a cycle guard; `visited` already prevents a second
+         planning of the same job, so dropping the removal only grows the
+         guard set and changes no plan (test/plan_test.dart pins cycles and
+         diamonds). -->
+    <regex pattern="visiting\.remove\(jobId\);" />
+    <!-- Both call sites normalise `_` to `-` only to look for the words
+         `mutation` and `shard`, neither of which contains an underscore: the
+         separator choice cannot change the answer. -->
+    <regex pattern="replaceAll\('_', '-'\)" />
+    <!-- The sysctl branch only runs on macOS. This host is Linux, so the
+         command and its exit check are unreachable here; the macOS branch is
+         covered where it runs. -->
+    <regex pattern="Process\.runSync\('sysctl', &lt;String&gt;\['-n', 'hw\.memsize'\]\)" />
+    <regex pattern="if \(result\.exitCode != 0\) return null;" />
+  </exclude>
 </mutations>
