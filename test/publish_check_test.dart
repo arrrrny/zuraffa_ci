@@ -21,10 +21,20 @@ void main() {
     clock = DateTime(2026, 1, 1);
     sawPubspecInWorktree = false;
     Process.runSync('git', <String>['-C', root.path, 'init', '-q']);
-    Process.runSync(
-        'git', <String>['-C', root.path, 'config', 'user.email', 't@x']);
-    Process.runSync(
-        'git', <String>['-C', root.path, 'config', 'user.name', 't']);
+    Process.runSync('git', <String>[
+      '-C',
+      root.path,
+      'config',
+      'user.email',
+      't@x',
+    ]);
+    Process.runSync('git', <String>[
+      '-C',
+      root.path,
+      'config',
+      'user.name',
+      't',
+    ]);
     File(p.join(root.path, 'pubspec.yaml')).writeAsStringSync('''
 name: demo
 version: 1.0.0
@@ -37,7 +47,10 @@ description: A demo package.
   tearDown(() => root.deleteSync(recursive: true));
 
   Future<ProcessResult> fakeRun(
-      String executable, List<String> arguments, String directory) async {
+    String executable,
+    List<String> arguments,
+    String directory,
+  ) async {
     calls.add(<String>[executable, ...arguments, '@$directory']);
     sawPubspecInWorktree = File(p.join(directory, 'pubspec.yaml')).existsSync();
     return ProcessResult(calls.length, 0, 'Package has 0 warnings.', '');
@@ -57,8 +70,12 @@ description: A demo package.
               final result = await fakeRun(executable, arguments, directory);
               return exitCode == 0
                   ? result
-                  : ProcessResult(result.pid, exitCode, '',
-                      'Package validation found the following error');
+                  : ProcessResult(
+                      result.pid,
+                      exitCode,
+                      '',
+                      'Package validation found the following error',
+                    );
             }),
         client: client ?? MockClient((_) async => http.Response('', 404)),
         emit: lines.add,
@@ -72,12 +89,7 @@ description: A demo package.
   group('clean worktree dry-run', () {
     test('runs dart pub publish --dry-run in a clean worktree', () async {
       expect(
-        await check().run(<String>[
-          '--package',
-          'demo',
-          '--version',
-          '1.0.0',
-        ]),
+        await check().run(<String>['--package', 'demo', '--version', '1.0.0']),
         0,
       );
 
@@ -86,9 +98,12 @@ description: A demo package.
       expect(calls.single, contains('--dry-run'));
       final worktree = calls.single.last.substring(1);
       expect(worktree, isNot(root.path));
-      expect(sawPubspecInWorktree, isTrue,
-          reason: 'the dry run must see a checked-out pubspec, not the '
-              'caller\'s working tree');
+      expect(
+        sawPubspecInWorktree,
+        isTrue,
+        reason: 'the dry run must see a checked-out pubspec, not the '
+            'caller\'s working tree',
+      );
     });
 
     test('a workspace member is dry-run in its own directory', () async {
@@ -105,12 +120,7 @@ workspace:
       Process.runSync('git', <String>['-C', root.path, 'commit', '-qm', 'ws']);
 
       expect(
-        await check().run(<String>[
-          '--package',
-          'a',
-          '--version',
-          '1.0.0',
-        ]),
+        await check().run(<String>['--package', 'a', '--version', '1.0.0']),
         0,
       );
 
@@ -120,7 +130,10 @@ workspace:
     test('a failed worktree removal prunes stale metadata', () async {
       final gitCalls = <List<String>>[];
       Future<ProcessResult> gitFake(
-          String executable, List<String> arguments, String directory) async {
+        String executable,
+        List<String> arguments,
+        String directory,
+      ) async {
         gitCalls.add(arguments);
         if (arguments.length >= 2 &&
             arguments[0] == 'worktree' &&
@@ -131,17 +144,15 @@ workspace:
       }
 
       expect(
-        await check(gitProcess: gitFake).run(<String>[
-          '--package',
-          'demo',
-          '--version',
-          '1.0.0',
-        ]),
+        await check(gitProcess: gitFake)
+            .run(<String>['--package', 'demo', '--version', '1.0.0']),
         0,
       );
       expect(
-        gitCalls.any((call) =>
-            call.length >= 2 && call[0] == 'worktree' && call[1] == 'prune'),
+        gitCalls.any(
+          (call) =>
+              call.length >= 2 && call[0] == 'worktree' && call[1] == 'prune',
+        ),
         isTrue,
       );
       expect(output(), contains('pruning'));
@@ -151,12 +162,7 @@ workspace:
       File(p.join(root.path, 'scratch.dart')).writeAsStringSync('// wip\n');
 
       expect(
-        await check().run(<String>[
-          '--package',
-          'demo',
-          '--version',
-          '1.0.0',
-        ]),
+        await check().run(<String>['--package', 'demo', '--version', '1.0.0']),
         1,
       );
       expect(output(), contains('scratch.dart'));
@@ -165,12 +171,7 @@ workspace:
 
     test('the pubspec version must be the version asked for', () async {
       expect(
-        await check().run(<String>[
-          '--package',
-          'demo',
-          '--version',
-          '2.0.0',
-        ]),
+        await check().run(<String>['--package', 'demo', '--version', '2.0.0']),
         1,
       );
       expect(output(), contains('2.0.0'));
@@ -180,12 +181,7 @@ workspace:
 
     test('the pubspec name must be the package asked for', () async {
       expect(
-        await check().run(<String>[
-          '--package',
-          'other',
-          '--version',
-          '1.0.0',
-        ]),
+        await check().run(<String>['--package', 'other', '--version', '1.0.0']),
         1,
       );
       expect(output(), contains('other'));
@@ -194,12 +190,8 @@ workspace:
 
     test('a failing dry-run fails the check', () async {
       expect(
-        await check(exitCode: 1).run(<String>[
-          '--package',
-          'demo',
-          '--version',
-          '1.0.0',
-        ]),
+        await check(exitCode: 1)
+            .run(<String>['--package', 'demo', '--version', '1.0.0']),
         1,
       );
       expect(output(), contains('Package validation found'));
@@ -321,7 +313,9 @@ workspace:
       );
       // Still usable: closing a caller-owned client is not this class's job.
       expect(
-          await client.get(Uri.https('pub.dev', '/x')), isA<http.Response>());
+        await client.get(Uri.https('pub.dev', '/x')),
+        isA<http.Response>(),
+      );
     });
 
     test('a bad --wait-seconds is a usage error', () async {
@@ -338,5 +332,140 @@ workspace:
         2,
       );
     });
+  });
+
+  group('check-consumer', () {
+    test(
+        'materializes a throwaway consumer with local dependency_overrides '
+        'and runs pub get + analyze --fatal-infos', () async {
+      String? capturedPubspec;
+      String? capturedProbe;
+      Future<ProcessResult> recorder(
+        String executable,
+        List<String> arguments,
+        String directory,
+      ) async {
+        calls.add(<String>[executable, ...arguments, '@$directory']);
+        if (arguments.length >= 2 &&
+            arguments[0] == 'pub' &&
+            arguments[1] == 'get') {
+          capturedPubspec =
+              File(p.join(directory, 'pubspec.yaml')).readAsStringSync();
+          capturedProbe =
+              File(p.join(directory, 'lib', 'probe.dart')).readAsStringSync();
+        }
+        return ProcessResult(calls.length, 0, 'OK', '');
+      }
+
+      expect(
+        await check(runProcess: recorder).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+          '--check-consumer',
+          'zuraffa_core',
+        ]),
+        0,
+      );
+
+      expect(calls, hasLength(3));
+      expect(calls[0].sublist(0, 4), <String>[
+        'dart',
+        'pub',
+        'publish',
+        '--dry-run',
+      ]);
+      expect(calls[1].sublist(0, 3), <String>['dart', 'pub', 'get']);
+      expect(calls[2].sublist(0, 3), <String>[
+        'dart',
+        'analyze',
+        '--fatal-infos',
+      ]);
+      expect(capturedPubspec, contains('zuraffa_core: any'));
+      expect(capturedPubspec, contains('dependency_overrides:'));
+      expect(capturedPubspec, contains('demo:'));
+      expect(
+        capturedProbe,
+        contains("export 'package:zuraffa_core/zuraffa_core.dart';"),
+      );
+      expect(output(), contains('consumer zuraffa_core clean'));
+    });
+
+    test('fails when consumer dart pub get exits non-zero', () async {
+      Future<ProcessResult> failPubGet(
+        String executable,
+        List<String> arguments,
+        String directory,
+      ) async {
+        calls.add(<String>[executable, ...arguments]);
+        if (arguments.length >= 2 &&
+            arguments[0] == 'pub' &&
+            arguments[1] == 'get') {
+          return ProcessResult(1, 65, '', 'version solving failed');
+        }
+        return ProcessResult(0, 0, '', '');
+      }
+
+      expect(
+        await check(runProcess: failPubGet).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+          '--check-consumer',
+          'zuraffa_core',
+        ]),
+        1,
+      );
+      expect(calls, hasLength(2));
+      expect(output(), contains('pub get failed'));
+    });
+
+    test('fails when consumer dart analyze exits non-zero', () async {
+      Future<ProcessResult> failAnalyze(
+        String executable,
+        List<String> arguments,
+        String directory,
+      ) async {
+        calls.add(<String>[executable, ...arguments]);
+        if (arguments.isNotEmpty && arguments[0] == 'analyze') {
+          return ProcessResult(1, 3, '', 'missing concrete implementation');
+        }
+        return ProcessResult(0, 0, '', '');
+      }
+
+      expect(
+        await check(runProcess: failAnalyze).run(<String>[
+          '--package',
+          'demo',
+          '--version',
+          '1.0.0',
+          '--check-consumer',
+          'zuraffa_core',
+        ]),
+        1,
+      );
+      expect(calls, hasLength(3));
+      expect(output(), contains('failed analyze'));
+    });
+
+    test(
+      'rejects an invalid --check-consumer package name with exit 2',
+      () async {
+        expect(
+          await check().run(<String>[
+            '--package',
+            'demo',
+            '--version',
+            '1.0.0',
+            '--check-consumer',
+            '../bad-pkg',
+          ]),
+          2,
+        );
+        expect(calls, isEmpty);
+      },
+    );
   });
 }

@@ -108,6 +108,7 @@ void main() {
   WorkflowPlan planFor(Set<String> jobs) => PlanBuilder(
         includeMutationSweeps: false,
         jobFilter: jobs,
+        hostOs: 'linux',
       ).buildForWorkflow(workflow);
 
   test('a passing job carries its GITHUB_OUTPUT to the dependent job',
@@ -621,6 +622,38 @@ jobs:
     steps:
       - name: outlive the timeout
         run: sleep 30
+  iso_alpha:
+    runs-on: ubuntu-latest
+    steps:
+      - name: publish my env
+        run: echo "OWN=alpha" >> "\$GITHUB_ENV"
+      - name: mark
+        id: mark
+        uses: ./.github/actions/mark
+        with:
+          tag: alpha
+      - name: let the other job publish its env
+        run: sleep 0.5
+      - name: only my own state is visible
+        run: |
+          test "\$OWN" = alpha
+          test "\${{ steps.mark.outputs.marked }}" = alpha
+  iso_beta:
+    runs-on: ubuntu-latest
+    steps:
+      - name: publish my env
+        run: echo "OWN=beta" >> "\$GITHUB_ENV"
+      - name: mark
+        id: mark
+        uses: ./.github/actions/mark
+        with:
+          tag: beta
+      - name: let the other job publish its env
+        run: sleep 0.5
+      - name: only my own state is visible
+        run: |
+          test "\$OWN" = beta
+          test "\${{ steps.mark.outputs.marked }}" = beta
 ''';
 
     setUp(() {
@@ -630,6 +663,25 @@ jobs:
         ..createSync(recursive: true);
       File(p.join(workflows.path, 'ci.yaml'))
           .writeAsStringSync(parallelWorkflowYaml);
+      final action =
+          Directory(p.join(gitRepo.path, '.github', 'actions', 'mark'))
+            ..createSync(recursive: true);
+      File(p.join(action.path, 'action.yml')).writeAsStringSync('''
+name: mark
+inputs:
+  tag:
+    default: none
+outputs:
+  marked:
+    value: \${{ steps.emit.outputs.value }}
+runs:
+  using: composite
+  steps:
+    - name: emit
+      id: emit
+      shell: bash
+      run: echo "value=\${{ inputs.tag }}" >> "\$GITHUB_OUTPUT"
+''');
       Process.runSync('git', <String>['-C', gitRepo.path, 'init', '-q']);
       Process.runSync(
           'git', <String>['-C', gitRepo.path, 'config', 'user.email', 't@x']);
@@ -660,6 +712,7 @@ jobs:
     WorkflowPlan parallelPlan(Set<String> jobs) => PlanBuilder(
           includeMutationSweeps: false,
           jobFilter: jobs,
+          hostOs: 'linux',
         ).buildForWorkflow(parallelWorkflow);
 
     test('two jobs writing one filename each keep their own copy', () async {
@@ -692,6 +745,20 @@ jobs:
       // Each job has its own checkout, exactly as on GitHub: a file one job
       // writes is not visible to the next unless it travels as an artifact.
       expect(File(p.join(gitRepo.path, 'ordered.txt')).existsSync(), isFalse);
+    });
+
+    test('two concurrent jobs keep their own env and composite outputs',
+        () async {
+      // `_JobState` must be per job: with one shared field, each job's
+      // `$GITHUB_ENV` write and composite output leak into the other's reads.
+      final results = await parallelRunner()
+          .runPlan(parallelPlan(<String>{'iso_alpha', 'iso_beta'}));
+
+      expect(results.map((result) => result.status), everyElement('PASS'));
+      expect(
+        results.map((result) => result.jobId).toSet(),
+        <String>{'iso_alpha', 'iso_beta'},
+      );
     });
 
     test('a step past the timeout is killed and fails its job', () async {
