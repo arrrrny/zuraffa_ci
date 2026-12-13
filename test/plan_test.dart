@@ -188,6 +188,64 @@ void main() {
     expect(plan.jobs.single.offPlatform, isFalse);
   });
 
+  test('--run-off-platform runs a foreign job and names the OS it targeted',
+      () {
+    // The fleet's pure-Dart packages gate on `ubuntu-latest`, so on a macOS
+    // host every job was INCONCLUSIVE-OFF-PLATFORM and a local run graded
+    // nothing. Opting in must execute the job and keep the target OS on the
+    // plan entry, which is what the report uses to label the verdict.
+    final linux = CiJob(
+      id: 'linux',
+      name: 'linux',
+      needs: const <String>[],
+      runsOn: const <String>['ubuntu-latest'],
+      matrix: const <String, List<String>>{},
+      steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
+    );
+    final workflow = CiWorkflow(
+      file: 'ci.yaml',
+      name: 'ci',
+      triggers: const <String>['pull_request'],
+      jobs: <String, CiJob>{'linux': linux},
+    );
+
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+      hostOs: 'macos',
+      runOffPlatform: true,
+    ).buildForWorkflow(workflow);
+
+    expect(plan.jobs.single.offPlatform, isFalse);
+    expect(plan.jobs.single.foreignOs, 'linux');
+  });
+
+  test('--run-off-platform leaves an on-platform job without a foreign OS', () {
+    final linux = CiJob(
+      id: 'linux',
+      name: 'linux',
+      needs: const <String>[],
+      runsOn: const <String>['ubuntu-latest'],
+      matrix: const <String, List<String>>{},
+      steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
+    );
+    final workflow = CiWorkflow(
+      file: 'ci.yaml',
+      name: 'ci',
+      triggers: const <String>['pull_request'],
+      jobs: <String, CiJob>{'linux': linux},
+    );
+
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+      hostOs: 'linux',
+      runOffPlatform: true,
+    ).buildForWorkflow(workflow);
+
+    expect(plan.jobs.single.offPlatform, isFalse);
+    expect(plan.jobs.single.foreignOs, isNull,
+        reason: 'runs-on matches this host, so nothing is being overridden');
+  });
+
   test('runs-on can name the OS through a matrix value', () {
     final matrixed = CiJob(
       id: 'build',
