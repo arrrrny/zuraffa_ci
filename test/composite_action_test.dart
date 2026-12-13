@@ -1,0 +1,165 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+void main() {
+  late Directory repo;
+  late Directory runnerTemp;
+
+  void write(String relative, String contents) {
+    final file = File(p.join(repo.path, relative));
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(contents);
+  }
+
+  setUp(() {
+    repo = Directory.systemTemp.createTempSync('zuraffa_ci_comp_');
+    runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_compt_');
+    Process.runSync('git', <String>['-C', repo.path, 'init', '-q']);
+    Directory(p.join(repo.path, 'sub')).createSync(recursive: true);
+    write('.github/workflows/ci.yaml', r'''
+name: composite
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sub
+    steps:
+      - name: greet
+        id: greet
+        uses: ./.github/actions/greet
+        with:
+          who: world
+      - name: read the composite output
+        run: test "${{ steps.greet.outputs.greeted }}" = "hello world"
+''');
+    write('.github/actions/greet/action.yml', r'''
+name: greet
+inputs:
+  who:
+    default: nobody
+outputs:
+  greeted:
+    value: ${{ steps.emit.outputs.value }}
+runs:
+  using: composite
+  steps:
+    - name: say hello
+      id: emit
+      shell: bash
+      run: |
+        echo "hello ${{ inputs.who }}" > action-output.txt
+        echo "${{ github.action_path }}" > action-path.txt
+        echo "value=hello ${{ inputs.who }}" >> "$GITHUB_OUTPUT"
+''');
+  });
+
+  tearDown(() {
+    repo.deleteSync(recursive: true);
+    runnerTemp.deleteSync(recursive: true);
+  });
+
+  Future<List<JobResult>> run() async {
+    final workflow = WorkflowLoader(repo.path).loadAll().single;
+    final plan =
+        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+    return LocalCiRunner(
+      repoRoot: repo.path,
+      runnerTemp: runnerTemp,
+      baseBranch: 'master',
+      verbose: false,
+    ).runPlan(plan);
+  }
+
+  test('a local composite action runs with inputs and action_path', () async {
+    final results = await run();
+
+    expect(
+      results.single.status,
+      'PASS',
+      reason: results.single.steps
+          .map((step) => '${step.name}: ${step.exitCode}')
+          .join(', '),
+    );
+    expect(
+      File(p.join(repo.path, 'sub', 'action-output.txt'))
+          .readAsStringSync()
+          .trim(),
+      'hello world',
+      reason: 'the caller working-directory must be preserved',
+    );
+    expect(
+      File(p.join(repo.path, 'sub', 'action-path.txt'))
+          .readAsStringSync()
+          .trim(),
+      p.join(repo.path, '.github', 'actions', 'greet'),
+    );
+  });
+
+  test('a composite cycle is a config error, exit 2', () async {
+    write('.github/actions/loop/action.yml', r'''
+name: loop
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/loop
+''');
+    write('.github/workflows/ci.yaml', r'''
+name: composite
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/loop
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo guard
+''');
+
+    expect(
+      await runLocalCi(<String>['--repo', repo.path, '--quiet']),
+      2,
+    );
+  });
+
+  test('nesting deeper than 5 is a config error, exit 2', () async {
+    for (var level = 0; level <= 6; level++) {
+      final next = level == 6
+          ? '      - run: echo bottom\n'
+          : '      - uses: ./.github/actions/level${level + 1}\n';
+      write('.github/actions/level$level/action.yml', '''
+name: level$level
+runs:
+  using: composite
+  steps:
+$next''');
+    }
+    write('.github/workflows/ci.yaml', r'''
+name: composite
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/level0
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo guard
+''');
+
+    expect(
+      await runLocalCi(<String>['--repo', repo.path, '--quiet']),
+      2,
+    );
+  });
+}

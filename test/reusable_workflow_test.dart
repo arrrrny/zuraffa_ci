@@ -1,0 +1,183 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+void main() {
+  late Directory repo;
+
+  void write(String relative, String contents) {
+    final file = File(p.join(repo.path, relative));
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(contents);
+  }
+
+  setUp(() {
+    repo = Directory.systemTemp.createTempSync('zuraffa_ci_reuse_');
+    Process.runSync('git', <String>['-C', repo.path, 'init']);
+  });
+
+  tearDown(() => repo.deleteSync(recursive: true));
+
+  test('a local reusable workflow runs with inputs and blocks its caller',
+      () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    with:
+      who: world
+  after:
+    needs: call
+    runs-on: ubuntu-latest
+    steps:
+      - run: test -f callee-ran.txt && touch after-ran.txt
+''');
+    write('.github/workflows/callee.yml', r'''
+name: callee
+on:
+  workflow_call:
+    inputs:
+      who:
+        type: string
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "hello ${{ inputs.who }}" > callee-ran.txt
+''');
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
+    expect(
+      File(p.join(repo.path, 'callee-ran.txt')).readAsStringSync().trim(),
+      'hello world',
+    );
+    expect(
+      File(p.join(repo.path, 'after-ran.txt')).existsSync(),
+      isTrue,
+      reason: 'the caller job must wait for the reusable workflow',
+    );
+  });
+
+  test('a reusable workflow caller keeps its own needs, if and env', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    needs: setup
+    env:
+      CALLER_ENV: from-caller
+    uses: ./.github/workflows/callee.yml
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 0.2 && echo ready > setup-ran.txt
+''');
+    write('.github/workflows/callee.yml', r'''
+on: [workflow_call]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: test -f setup-ran.txt && test "$CALLER_ENV" = from-caller
+''');
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
+  });
+
+  test('a reusable workflow caller keeps its own if', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    if: failure()
+    uses: ./.github/workflows/callee.yml
+''');
+    write('.github/workflows/callee.yml', r'''
+on: [workflow_call]
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran > callee-ran.txt
+''');
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
+    expect(
+      File(p.join(repo.path, 'callee-ran.txt')).existsSync(),
+      isFalse,
+      reason: "the caller's if: failure() must gate the inlined jobs",
+    );
+  });
+
+  test('a reusable workflow cycle is a config error, exit 2', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/a.yml
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo guard
+''');
+    write('.github/workflows/a.yml', r'''
+on: [workflow_call]
+jobs:
+  next:
+    uses: ./.github/workflows/b.yml
+''');
+    write('.github/workflows/b.yml', r'''
+on: [workflow_call]
+jobs:
+  back:
+    uses: ./.github/workflows/a.yml
+''');
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
+  });
+
+  test('reusable nesting deeper than 5 is a config error, exit 2', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/level0.yml
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo guard
+''');
+    for (var level = 0; level <= 6; level++) {
+      write(
+          '.github/workflows/level$level.yml',
+          level == 6
+              ? '''
+on: [workflow_call]
+jobs:
+  bottom:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo bottom
+'''
+              : '''
+on: [workflow_call]
+jobs:
+  call:
+    uses: ./.github/workflows/level${level + 1}.yml
+''');
+    }
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
+  });
+}

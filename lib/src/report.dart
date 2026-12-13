@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'model.dart';
 import 'plan.dart';
 import 'runner.dart';
+import 'secrets.dart';
 
 /// Renders the plan (used by `--dry-run` and `--list`).
 String renderPlan(List<WorkflowPlan> plans) {
@@ -23,7 +24,8 @@ String renderPlan(List<WorkflowPlan> plans) {
 }
 
 /// Renders the per-job verdicts and the total.
-String renderResults(List<JobResult> results) {
+String renderResults(List<JobResult> results, {SecretMasker? masker}) {
+  final mask = masker?.mask ?? (String value) => value;
   final buffer = StringBuffer();
   if (results.isEmpty) {
     buffer.writeln('no jobs ran');
@@ -43,7 +45,7 @@ String renderResults(List<JobResult> results) {
       '${formatSeconds(result.seconds)}',
     );
     for (final note in result.notes) {
-      buffer.writeln('    ! $note');
+      buffer.writeln('    ! ${mask(note)}');
     }
   }
   buffer.writeln('');
@@ -56,7 +58,9 @@ String renderJson({
   required String repoRoot,
   required List<JobResult> results,
   required List<WorkflowPlan> plans,
+  SecretMasker? masker,
 }) {
+  final mask = masker?.mask ?? (String value) => value;
   final total = results.fold<double>(0, (sum, result) => sum + result.seconds);
   // Mirrors the CLI exit code: `blocking` is what makes the run red (a
   // continue-on-error failure does not), and an all-off-platform run is
@@ -70,21 +74,23 @@ String renderJson({
     'jobs': results
         .map(
           (result) => <String, Object?>{
-            'workflow': result.workflowFile,
-            'job': result.jobId,
-            'matrix': result.matrix,
+            'workflow': mask(result.workflowFile),
+            'job': mask(result.jobId),
+            'matrix': result.matrix.map(
+              (key, value) => MapEntry(mask(key), mask(value)),
+            ),
             'status': result.status,
             'seconds': result.seconds,
-            'notes': result.notes,
-            'gaps': result.gaps,
+            'notes': result.notes.map(mask).toList(),
+            'gaps': result.gaps.map(mask).toList(),
             'steps': result.steps
                 .map(
                   (step) => <String, Object?>{
-                    'name': step.name,
+                    'name': mask(step.name),
                     'seconds': step.seconds,
                     'exitCode': step.exitCode,
                     if (step.skippedReason != null)
-                      'skipped': step.skippedReason,
+                      'skipped': mask(step.skippedReason!),
                   },
                 )
                 .toList(),
@@ -94,9 +100,9 @@ String renderJson({
     'planned': plans
         .map(
           (plan) => <String, Object?>{
-            'workflow': plan.workflow.file,
-            'jobs': plan.jobs.map((job) => job.label).toList(),
-            'notes': plan.notes,
+            'workflow': mask(plan.workflow.file),
+            'jobs': plan.jobs.map((job) => mask(job.label)).toList(),
+            'notes': plan.notes.map(mask).toList(),
           },
         )
         .toList(),

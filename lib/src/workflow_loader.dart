@@ -43,7 +43,22 @@ class WorkflowLoader {
   List<CiWorkflow> loadForEvent(String event) =>
       loadAll().where((workflow) => workflow.triggers.contains(event)).toList();
 
-  CiWorkflow? _parse(File file) {
+  CiWorkflow? _parse(File file) => _parseFile(
+        file,
+        depth: 0,
+        stack: <String>[p.normalize(file.path)],
+      );
+
+  /// Parses [file], inlining any repo-local reusable workflow it calls.
+  ///
+  /// [depth] and [stack] carry the nesting cap and the cycle check through the
+  /// recursion: a reusable workflow that calls itself, or a chain deeper than
+  /// five, is a configuration error rather than a hang or a stack overflow.
+  CiWorkflow? _parseFile(
+    File file, {
+    required int depth,
+    required List<String> stack,
+  }) {
     final Object? document = loadYaml(file.readAsStringSync());
     final root = _asMap(document);
     if (root == null) return null;
@@ -53,11 +68,103 @@ class WorkflowLoader {
 
     final defaults = _parseDefaults(root['defaults']);
     final jobs = <String, CiJob>{};
+    // caller job id -> the ids its reusable workflow expanded into.
+    final expansions = <String, List<String>>{};
     for (final entry in jobsNode.entries) {
       final jobId = entry.key.toString();
       final jobMap = _asMap(entry.value);
       if (jobMap == null) continue;
+      final uses = jobMap['uses']?.toString();
+      if (uses != null && uses.startsWith('./')) {
+        if (!uses.startsWith('./.github/workflows/')) {
+          throw CiConfigError(
+              'a local job uses: is only supported for .github/workflows: $uses');
+        }
+        final calleePath = p.normalize(p.join(repoRoot, uses.substring(2)));
+        if (!File(calleePath).existsSync()) {
+          throw CiConfigError('reusable workflow not found: $uses');
+        }
+        if (stack.contains(calleePath)) {
+          throw CiConfigError('reusable workflow cycle: ${<String>[
+            ...stack,
+            calleePath
+          ].join(' -> ')}');
+        }
+        if (depth >= 5) {
+          throw CiConfigError('reusable workflow nesting exceeds 5: ${<String>[
+            ...stack,
+            calleePath
+          ].join(' -> ')}');
+        }
+        final callee = _parseFile(
+          File(calleePath),
+          depth: depth + 1,
+          stack: <String>[...stack, calleePath],
+        );
+        if (callee == null) {
+          throw CiConfigError('reusable workflow has no jobs: $uses');
+        }
+        final callerInputs = _parseEnv(jobMap['with']);
+        // A caller job's own attributes gate the whole reusable call, so they
+        // must survive the inline: dropping them would let callee jobs start
+        // before the caller's `needs`, or run when its `if:` is false.
+        final callerNeeds = _parseNeeds(jobMap['needs']);
+        final callerIf = jobMap['if']?.toString();
+        final callerEnv = _parseEnv(jobMap['env']);
+        final callerAdvisory =
+            _parseContinueOnError(jobMap['continue-on-error']);
+        if (_asMap(jobMap['strategy'])?['matrix'] != null) {
+          // Expanding the caller matrix would multiply every inlined job and
+          // re-expand the caller's `with:` per combination; that is a larger
+          // feature. Name the gap instead of silently running one combination.
+          stderr.writeln(
+              '[zuraffa_ci] GAP-REUSABLE-CALLER-STRATEGY: ${file.path} job '
+              '$jobId declares strategy.matrix on a uses: job; its matrix is '
+              'not expanded');
+        }
+        final ids = <String>[];
+        for (final calleeJob in callee.jobs.entries) {
+          final inlinedId = '${jobId}__${calleeJob.key}';
+          ids.add(inlinedId);
+          jobs[inlinedId] = _inlinedJob(
+            calleeJob.value,
+            id: inlinedId,
+            needs: <String>[
+              ...callerNeeds,
+              ...calleeJob.value.needs.map((need) => '${jobId}__$need'),
+            ],
+            ifCondition: _andConditions(callerIf, calleeJob.value.ifCondition),
+            continueOnError:
+                _orConditions(callerAdvisory, calleeJob.value.continueOnError),
+            inputs: callerInputs,
+            workflowEnv: callee.env,
+            callerEnv: callerEnv,
+          );
+        }
+        expansions[jobId] = ids;
+        continue;
+      }
       jobs[jobId] = _parseJob(jobId, jobMap, defaults);
+    }
+    // A job that needs a reusable workflow caller depends on every job it
+    // expanded into; without the rewrite it would run immediately, since no
+    // planned job carries the caller's id.
+    if (expansions.isNotEmpty) {
+      for (final job in jobs.values) {
+        if (job.needs.isEmpty) continue;
+        final rewritten = <String>[];
+        for (final need in job.needs) {
+          final ids = expansions[need];
+          if (ids == null) {
+            rewritten.add(need);
+          } else {
+            rewritten.addAll(ids);
+          }
+        }
+        job.needs
+          ..clear()
+          ..addAll(rewritten);
+      }
     }
 
     return CiWorkflow(
@@ -103,39 +210,11 @@ class WorkflowLoader {
         jobDefaults.workingDirectory ?? workflowDefaults.workingDirectory;
     final shell = jobDefaults.shell ?? workflowDefaults.shell;
 
-    final steps = <CiStep>[];
-    final stepsNode = _asList(jobMap['steps']) ?? const <Object?>[];
-    var index = 0;
-    for (final stepNode in stepsNode) {
-      final stepMap = _asMap(stepNode);
-      index += 1;
-      if (stepMap == null) continue;
-      final run = stepMap['run']?.toString();
-      final uses = stepMap['uses']?.toString();
-      final env = <String, String>{};
-      final envNode = _asMap(stepMap['env']);
-      if (envNode != null) {
-        for (final entry in envNode.entries) {
-          env[entry.key.toString()] = entry.value.toString();
-        }
-      }
-      steps.add(
-        CiStep(
-          name: stepMap['name']?.toString() ??
-              (run == null ? uses ?? 'step $index' : _firstLine(run)),
-          run: run,
-          uses: uses,
-          workingDirectory:
-              stepMap['working-directory']?.toString() ?? workingDirectory,
-          env: env,
-          withInputs: _parseEnv(stepMap['with']),
-          shell: stepMap['shell']?.toString() ?? shell,
-          id: stepMap['id']?.toString(),
-          ifCondition: stepMap['if']?.toString(),
-          continueOnError: _parseContinueOnError(stepMap['continue-on-error']),
-        ),
-      );
-    }
+    final steps = parseSteps(
+      jobMap['steps'],
+      defaultWorkingDirectory: workingDirectory,
+      defaultShell: shell,
+    );
 
     final timeout = jobMap['timeout-minutes'];
     return CiJob(
@@ -154,6 +233,101 @@ class WorkflowLoader {
       env: _parseEnv(jobMap['env']),
       timeoutMinutes: timeout is num ? timeout.toInt() : null,
     );
+  }
+
+  /// Parses a `steps:` list. Shared by workflows and composite actions, so a
+  /// composite step is exactly a workflow step.
+  static List<CiStep> parseSteps(
+    Object? node, {
+    String? defaultWorkingDirectory,
+    String? defaultShell,
+  }) {
+    final steps = <CiStep>[];
+    final stepsNode = _asList(node) ?? const <Object?>[];
+    var index = 0;
+    for (final stepNode in stepsNode) {
+      final stepMap = _asMap(stepNode);
+      index += 1;
+      if (stepMap == null) continue;
+      final run = stepMap['run']?.toString();
+      final uses = stepMap['uses']?.toString();
+      steps.add(
+        CiStep(
+          name: stepMap['name']?.toString() ??
+              (run == null ? uses ?? 'step $index' : _firstLine(run)),
+          run: run,
+          uses: uses,
+          workingDirectory: stepMap['working-directory']?.toString() ??
+              defaultWorkingDirectory,
+          env: _parseEnv(stepMap['env']),
+          withInputs: _parseEnv(stepMap['with']),
+          shell: stepMap['shell']?.toString() ?? defaultShell,
+          id: stepMap['id']?.toString(),
+          ifCondition: stepMap['if']?.toString(),
+          continueOnError: _parseContinueOnError(stepMap['continue-on-error']),
+        ),
+      );
+    }
+    return steps;
+  }
+
+  /// A copy of [job] retargeted for a reusable workflow expansion.
+  ///
+  /// The callee's workflow env is folded into the job env (the job's own keys
+  /// win), because the inlined job no longer runs under the callee workflow.
+  static CiJob _inlinedJob(
+    CiJob job, {
+    required String id,
+    required List<String> needs,
+    required Map<String, String> inputs,
+    required Map<String, String> workflowEnv,
+    Map<String, String> callerEnv = const <String, String>{},
+    String? ifCondition,
+    String? continueOnError,
+  }) =>
+      CiJob(
+        id: id,
+        name: job.name,
+        needs: needs,
+        matrix: job.matrix,
+        matrixInclude: job.matrixInclude,
+        matrixExclude: job.matrixExclude,
+        runsOn: job.runsOn,
+        defaultWorkingDirectory: job.defaultWorkingDirectory,
+        defaultShell: job.defaultShell,
+        ifCondition: ifCondition ?? job.ifCondition,
+        continueOnError: continueOnError ?? job.continueOnError,
+        steps: job.steps,
+        env: <String, String>{...workflowEnv, ...callerEnv, ...job.env},
+        timeoutMinutes: job.timeoutMinutes,
+        inputs: inputs,
+      );
+
+  /// `outer && inner`, with each side's `${{ }}` wrapper stripped so the
+  /// result is one well-formed expression. Null when both are absent.
+  static String? _andConditions(String? outer, String? inner) =>
+      _combineConditions(outer, inner, '&&');
+
+  /// `outer || inner`, the advisory combination: either side can make the
+  /// inlined job continue-on-error.
+  static String? _orConditions(String? outer, String? inner) =>
+      _combineConditions(outer, inner, '||');
+
+  static String? _combineConditions(
+    String? outer,
+    String? inner,
+    String operator,
+  ) {
+    if (outer == null) return inner;
+    if (inner == null) return outer;
+    return '\${{ ${_unwrapCondition(outer)} $operator '
+        '${_unwrapCondition(inner)} }}';
+  }
+
+  static String _unwrapCondition(String raw) {
+    final match =
+        RegExp(r'^\$\{\{(.*)\}\}$', dotAll: true).firstMatch(raw.trim());
+    return (match?.group(1) ?? raw).trim();
   }
 
   /// `continue-on-error:` is a boolean or an expression; the scalar is kept
