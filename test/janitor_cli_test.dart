@@ -363,6 +363,7 @@ void main() {
       expect(runReads, 1,
           reason: 'the second repo is not read after the floor stopped the '
               'first');
+      expect(harness.reportText, contains('janitor: rate floor'));
     });
 
     test('a floor reached mid-run stops cleanly and says what it did not do',
@@ -446,7 +447,10 @@ void main() {
       expect(await harness.run(<String>['--dry-run']), 1);
       expect(harness.reportText, contains('read failed'));
       expect(harness.reportText, contains('arrrrny/zuraffa'));
-      expect(harness.reportText, contains('nothing was cancelled or deleted'));
+      // The exact sentence: the rate-floor branch also says "nothing was
+      // cancelled or deleted", inside a longer line.
+      expect(harness.reportText,
+          contains('janitor: nothing was cancelled or deleted'));
     });
 
     test('a dropped read exits 1 and still emits a JSON document', () async {
