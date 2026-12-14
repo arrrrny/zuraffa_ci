@@ -415,6 +415,14 @@ jobs:
       expect(context['base'], 'master');
     });
 
+    test('--base must be a non-empty ref', () async {
+      expect(
+        await runLocalCi(<String>['--repo', repo.path, '--base', '']),
+        2,
+        reason: 'an empty ref used to silently fall back to origin/master',
+      );
+    });
+
     test('--diff-only leaves base_ref empty for the pushed-range scope',
         () async {
       final context = await runAndRead(<String>['--diff-only']);
@@ -479,6 +487,15 @@ jobs:
       );
       expect(worktreeCount(), 2,
           reason: '--keep-worktree keeps the registration');
+      final kept = gitOut(<String>['worktree', 'list', '--porcelain'])
+          .split('\n')
+          .where((line) => line.startsWith('worktree '))
+          .map((line) => line.substring('worktree '.length))
+          .toList()[1];
+      addTearDown(() => Directory(kept).parent.deleteSync(recursive: true));
+      expect(Directory(kept).existsSync(), isTrue,
+          reason: '--keep-worktree leaves the directory on disk, not just a '
+              'dangling registration');
     });
 
     test('a merge conflict is exit 2 and its worktree is removed', () async {

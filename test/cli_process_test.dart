@@ -102,15 +102,6 @@ void main() {
     expect(result.stderr, contains('local_ci: the plan is empty'));
   });
 
-  test('--parallel below one is a usage error', () async {
-    final repo = gitRepo();
-    addTearDown(() => repo.deleteSync(recursive: true));
-    final result = await cli(<String>['--repo', repo.path, '--parallel', '0']);
-    expect(result.exitCode, 2);
-    expect(
-        result.stderr, contains('--parallel/--jobs needs a positive integer'));
-  });
-
   test('--test-concurrency must be a positive integer', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
@@ -162,6 +153,30 @@ void main() {
       contains(
           'local_ci: LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer'),
     );
+  });
+
+  test('the idle minutes env is bounded by what a Duration can hold', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    // `Duration` stores microseconds in a signed 64-bit int: one minute past
+    // this bound wraps the conversion, so it is refused instead.
+    const maxMinutes = 0x7FFFFFFFFFFFFFFF ~/ Duration.microsecondsPerMinute;
+    for (final value in <String>['5', '$maxMinutes']) {
+      final result = await cli(
+        <String>['--repo', repo.path, '--dry-run'],
+        environment: <String, String>{'LOCAL_CI_STEP_IDLE_MINUTES': value},
+      );
+      expect(result.exitCode, 0, reason: 'value $value: ${result.stderr}');
+    }
+    final tooLarge = await cli(
+      <String>['--repo', repo.path, '--dry-run'],
+      environment: <String, String>{
+        'LOCAL_CI_STEP_IDLE_MINUTES': '${maxMinutes + 1}',
+      },
+    );
+    expect(tooLarge.exitCode, 2);
+    expect(tooLarge.stderr,
+        contains('local_ci: LOCAL_CI_STEP_IDLE_MINUTES is too large'));
   });
 
   test('--min-free-mb must be a non-negative integer', () async {

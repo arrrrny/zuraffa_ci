@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
+import 'help_texts.dart';
+
 import 'janitor_fakes.dart';
 
 /// Drives `runJanitor` with a fixture server, a recorded sleep and two sinks,
@@ -76,7 +78,7 @@ void main() {
       <String>['run', 'bin/zci.dart', 'janitor', '--help'],
     );
     expect(result.exitCode, 0);
-    expect(result.stdout, contains(_janitorUsage));
+    expect(result.stdout, contains(janitorHelp));
   });
 
   test('an unknown flag is a usage error', () async {
@@ -84,7 +86,7 @@ void main() {
     expect(await harness.run(<String>['--not-a-flag']), 2);
     // One pin covers every line of the usage text: a mutant that alters any
     // character of it (or drops the report call that prints it) fails here.
-    expect(harness.reportText, contains(_janitorUsage));
+    expect(harness.reportText, contains(janitorHelp));
   });
 
   test('a missing token names both sources and exits 2', () async {
@@ -614,52 +616,3 @@ void main() {
     });
   });
 }
-
-/// The full `--help` text: the parse-error path prints the same usage, so one
-/// pin covers every line of it.
-const String _janitorUsage = '''
-Usage: zci janitor [--owner <login>] [--repos a,b] [--older-than 30]
-                   [--cap 1000] [--concurrency 4] [--rate-floor 500]
-                   [--dry-run] [--yes] [--json] [-v]
-
-An account-level cleanup of an owner's GitHub Actions history, in two passes.
-
-  pass 1, cancel   an in_progress / queued / waiting run whose own branch has a
-                   NEWER run is stale: `concurrency: cancel-in-progress` only
-                   covers a ref somebody pushed again, so a run left behind by a
-                   rebase, a force-push or a deleted branch keeps its runner
-                   slot. The newest run of a branch is never cancelled.
-  pass 2, delete   a completed run older than --older-than is dead weight: the
-                   record and its artifacts fill the small store. The newest run
-                   of each branch is kept whatever its age, so the head verdict
-                   stays readable, and a run that is not completed is never
-                   touched.
-
-The plan is printed before anything is mutated. --dry-run stops there and
-mutates nothing; without --yes the plan is printed and the exit is 2.
-
-Reads are one page of 100 runs per request, and the budget is watched rather
-than discovered: the run stops before the next request once
-X-RateLimit-Remaining is at or below --rate-floor, backs off on `retry-after`
-(capped at 60s), and deletes at most --concurrency at a time.
-
-Auth: GITHUB_TOKEN, else `gh auth token`.
-
-Exit codes: 0 clean, 1 a cancel or delete failed, 2 usage, 3 the rate floor
-stopped the run early.
-
-    --owner           The GitHub user whose repos to clean (defaults to the authenticated user).
-    --repos=<name>    Restrict to these repos of the owner (repeatable, comma-separated; a bare name is read as <owner>/<name>).
-    --older-than      Delete completed runs created more than this many days ago (accepts 30 or 30d).
-                      (defaults to "30")
-    --cap             The most mutations one invocation may perform, cancels first.
-                      (defaults to "1000")
-    --concurrency     How many mutations may be in flight at once.
-                      (defaults to "4")
-    --rate-floor      Stop before the next request once X-RateLimit-Remaining is at or below this, and say so in the report.
-                      (defaults to "500")
-    --dry-run         Print the exact plan (counts, and one line per run with -v) and mutate nothing.
-    --yes             Actually cancel and delete. Without it the plan is printed and the exit is 2.
-    --json            Print the machine-readable report on stdout. The human report goes to stderr.
--v, --verbose         Print one line per planned run, the runs kept included.
--h, --help            Show this help.''';

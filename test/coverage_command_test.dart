@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
+import 'help_texts.dart';
+
 /// A real package tree on disk, measured through a recorded process step, so
 /// every behaviour below is asserted without running a suite or touching the
 /// network.
@@ -483,14 +485,14 @@ void main() {
         <String>['run', 'bin/zci.dart', 'coverage', '--help'],
       );
       expect(result.exitCode, 0);
-      expect(result.stdout, contains(_coverageUsage));
+      expect(result.stdout, contains(coverageHelp));
     });
 
     test('a parse error prints the whole usage, pinned', () async {
       // One pin covers every line of the usage text: a mutant that alters any
       // character of it (or drops the report call that prints it) fails here.
       expect(await harness.run(root, <String>['--not-a-flag']), 2);
-      expect(harness.reportText, contains(_coverageUsage));
+      expect(harness.reportText, contains(coverageHelp));
     });
 
     test('--min below 0 is a usage error and names the range', () async {
@@ -652,43 +654,3 @@ end_of_record
     });
   });
 }
-
-/// The full `--help` text: the parse-error path prints the same usage, so one
-/// pin covers every line of it.
-const String _coverageUsage =
-    r'''Usage: zci coverage [--min 100] [--lcov <path>] [--lib lib] [--test-dir test]
-                    [--test-concurrency 2] [--exempt-file <glob>]
-                    [--exempt-declaration <regex>] [--no-exempt] [--json]
-
-Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
-a line-coverage floor.
-
-  only lib/          the lcov also carries pub-cache dependencies and the test
-                     files themselves; only this package's lib/ is measured
-  completeness       `dart test --coverage` records only COMPILED files, so a
-                     lib source no test imports would pass vacuously. A
-                     throwaway bootstrap test imports every non-generated lib
-                     source in the same run; it lives in a temp directory, never
-                     in the checkout, and the tree is byte-identical afterwards
-  exemptions         --exempt-declaration leaves out the body of a declaration
-                     whose name matches (default ^\$, the zorphy
-                     generator-input archetypes); --exempt-file leaves out a
-                     whole path. Every exempted line is printed
-
-Exit codes: 0 pass (or nothing to cover yet), 1 below --min, 2 usage, 3 the
-suite itself failed — coverage of a red suite cannot be trusted.
-
-    --min                           Required line-coverage percentage of the package's own lib/.
-                                    (defaults to "100")
-    --lcov                          Write the lcov report here. Default: the temp workdir, so nothing lands in the checkout.
-    --lib                           The tree whose lines are measured (relative to the package).
-                                    (defaults to "lib")
-    --test-dir                      The suite to run with the bootstrap appended.
-                                    (defaults to "test")
-    --test-concurrency              The `dart test -j` value for the suite (default 2).
-                                    (defaults to "2")
-    --exempt-file=<glob>            Leave a whole lib path out of the measurement (repeatable, e.g. "src/**/*.g.dart").
-    --exempt-declaration=<regex>    Exempt the body of any top-level declaration whose simple name matches (repeatable). Default: ^\$ — the zorphy generator-input archetypes.
-    --no-exempt                     Measure every line: no declaration or file exemption.
-    --json                          Print the machine-readable report on stdout. The human report goes to stderr.
--h, --help                          Show this help.''';

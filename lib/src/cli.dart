@@ -20,6 +20,12 @@ import 'workspace_command.dart';
 import 'runner.dart';
 import 'workflow_loader.dart';
 
+/// The largest whole minute a `Duration` can hold: it stores microseconds in a
+/// signed 64-bit int, so a larger minute count wraps to a tiny window (or a
+/// negative one, which disables the idle watchdog entirely).
+const int _maxIdleMinutes =
+    0x7FFFFFFFFFFFFFFF ~/ Duration.microsecondsPerMinute;
+
 /// Runs the local CI and returns the process exit code.
 Future<int> runLocalCi(List<String> arguments) async {
   if (arguments.isNotEmpty) {
@@ -275,6 +281,10 @@ Future<int> runLocalCi(List<String> arguments) async {
             'local_ci: LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer');
         return 2;
       }
+      if (minutes != null && minutes > _maxIdleMinutes) {
+        stderr.writeln('local_ci: LOCAL_CI_STEP_IDLE_MINUTES is too large');
+        return 2;
+      }
       if (minutes != null) {
         // 0 disables the idle watchdog; unset keeps the runner's 15m default.
         idleTimeout = Duration(minutes: minutes).inSeconds;
@@ -314,15 +324,15 @@ Future<int> runLocalCi(List<String> arguments) async {
     // `github.event.before` is a push field; a local run has no push range, so
     // the range it judges is the merge base with the branch it targets. Naming
     // it keeps the scope decision honest instead of leaving it unsupported.
-    final baseRef = args['base'] as String?;
+    final baseRef = args['base'] as String;
+    if (baseRef.isEmpty) {
+      stderr.writeln('local_ci: --base needs a non-empty ref');
+      return 2;
+    }
     final eventBefore = (args['before'] as String?) ??
         _gitOutput(
           repoRoot,
-          <String>[
-            'merge-base',
-            baseRef == null || baseRef.isEmpty ? 'origin/master' : baseRef,
-            'HEAD',
-          ],
+          <String>['merge-base', baseRef, 'HEAD'],
         );
     // A worktree is checked out at HEAD, so uncommitted changes would be graded
     // as their last commit - a different tree than the one on disk.
@@ -386,14 +396,17 @@ Future<int> runLocalCi(List<String> arguments) async {
     stderr.writeln('local_ci: $error');
     return 2;
   } finally {
-    if (mergeWorktree != null && !(args['keep-worktree'] as bool)) {
+    final keepWorktree = args['keep-worktree'] as bool;
+    if (mergeWorktree != null && !keepWorktree) {
       await _git(repoRoot,
           <String>['worktree', 'remove', '--force', mergeWorktree.path]);
     }
-    try {
-      if (runnerTemp.existsSync()) runnerTemp.deleteSync(recursive: true);
-    } on FileSystemException {
-      // A locked temp directory is not worth failing the verdict over.
+    if (!keepWorktree) {
+      try {
+        if (runnerTemp.existsSync()) runnerTemp.deleteSync(recursive: true);
+      } on FileSystemException {
+        // A locked temp directory is not worth failing the verdict over.
+      }
     }
   }
 }

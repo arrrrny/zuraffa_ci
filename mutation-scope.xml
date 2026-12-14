@@ -82,20 +82,16 @@
          and is never reached for fewer. The `<` mutant is observationally
          identical, so it is excluded rather than tested. -->
     <regex pattern="return lines\.length &lt;= count \? lines : lines\.sublist\(lines\.length - count\);" />
-    <!-- `_reportMeasurement` computes `percent` before its `lines == 0`
-         early return, so the 0 branch of this ternary is dead: the value is
-         never read when it would be chosen. The same expression in `_json`
-         is NOT covered by this pattern (it is followed by `payload`, not
-         `passed`) and is pinned by the vacuous-pass JSON test. -->
-    <regex pattern="final percent = lines == 0 \? 100\.0 : \(covered / lines\) \* 100;\n\s*final passed" />
+    <!-- `_reportMeasurement` returns on the `lines == 0` vacuous path before
+         `passed` is computed, so `percent` is never read when the 0 branch of
+         this ternary would be chosen: a branch or condition mutant is
+         observationally identical. The same expression in `_json` is NOT
+         covered by this pattern (it is followed by `payload`, not the exempted
+         loop) and is pinned by the vacuous-pass JSON test. -->
+    <regex pattern="final percent = lines == 0 \? 100\.0 : \(covered / lines\) \* 100;\n\s*for \(final line in measurement\.exempted\)" />
     <!-- `failedJobs` is only ever read as `> 0` (the exit code), never
          reported, so counting one failure per plan or one per failed result
          yields the same verdict. The counter's exact value is unobservable. -->
     <regex pattern="if \(planResults\.any\(\(result\) => result\.blocking\)\) failedJobs \+= 1;" />
-    <!-- The base option defaults to `origin/master`, so `baseRef` is never
-         null or empty and the ternary's first branch is dead: the mutant
-         rewrites a literal no run can read. The merge-base it feeds is pinned
-         by test/cli_test.dart's context tests. -->
-    <regex pattern="baseRef == null \|\| baseRef\.isEmpty \? 'origin/master' : baseRef" />
   </exclude>
 </mutations>

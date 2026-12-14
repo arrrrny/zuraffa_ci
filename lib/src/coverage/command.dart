@@ -437,7 +437,6 @@ class CoverageCommand {
     final lines = measurement.lines;
     final covered = measurement.covered;
     final percent = lines == 0 ? 100.0 : (covered / lines) * 100;
-    final passed = (percent * 100).floor() >= (min * 100).floor();
 
     for (final line in measurement.exempted) {
       _report('exempt: $line');
@@ -481,6 +480,7 @@ class CoverageCommand {
 
     _report('coverage: $package $covered / $lines executable lines covered '
         '(${percent.toStringAsFixed(2)}%)');
+    final passed = (percent * 100).floor() >= (min * 100).floor();
     final short = measurement.files
         .where((file) => file.lines > 0 && file.uncovered > 0)
         .toList();
