@@ -387,7 +387,7 @@ Future<int> runLocalCi(List<String> arguments) async {
     return 2;
   } finally {
     if (mergeWorktree != null && !(args['keep-worktree'] as bool)) {
-      _git(repoRoot,
+      await _git(repoRoot,
           <String>['worktree', 'remove', '--force', mergeWorktree.path]);
     }
     try {

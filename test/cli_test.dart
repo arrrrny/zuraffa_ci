@@ -102,6 +102,65 @@ void main() {
       );
     });
 
+    test('an invalid --test-concurrency is a usage error', () async {
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--dry-run',
+          '--test-concurrency',
+          '0',
+        ]),
+        2,
+      );
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--dry-run',
+          '--test-concurrency',
+          'x',
+        ]),
+        2,
+      );
+    });
+
+    test('an invalid --step-timeout is a usage error', () async {
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--dry-run',
+          '--step-timeout',
+          '0',
+        ]),
+        2,
+      );
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--dry-run',
+          '--timeout',
+          'nonsense',
+        ]),
+        2,
+      );
+    });
+
+    test('an invalid --idle-timeout is a usage error', () async {
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--dry-run',
+          '--idle-timeout',
+          '0',
+        ]),
+        2,
+      );
+    });
+
     test('--mutation plans only the mutation chain', () async {
       expect(
         await runLocalCi(<String>['--repo', repo.path, '--mutation', '--plan']),
@@ -255,5 +314,183 @@ jobs:
       3,
       reason: 'every matching job targets another OS',
     );
+  });
+
+  group('the github context steps see', () {
+    late Directory repo;
+    late String headSha;
+    late String baseBranch;
+
+    String hostRunner() => Platform.isMacOS
+        ? 'macos-latest'
+        : Platform.isWindows
+            ? 'windows-latest'
+            : 'ubuntu-latest';
+
+    void git(List<String> arguments) {
+      final result =
+          Process.runSync('git', <String>['-C', repo.path, ...arguments]);
+      if (result.exitCode != 0) {
+        throw StateError('git ${arguments.join(' ')}: ${result.stderr}');
+      }
+    }
+
+    String gitOut(List<String> arguments) =>
+        (Process.runSync('git', <String>['-C', repo.path, ...arguments]).stdout
+                as String)
+            .trim();
+
+    int worktreeCount() => RegExp(r'^worktree ', multiLine: true)
+        .allMatches(gitOut(<String>['worktree', 'list', '--porcelain']))
+        .length;
+
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('zuraffa_ci_ctx_');
+      git(<String>['init', '-q']);
+      git(<String>['config', 'user.email', 'agent@example.com']);
+      git(<String>['config', 'user.name', 'agent']);
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ctx.yaml')).writeAsStringSync('''
+on: [pull_request]
+jobs:
+  probe:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: |
+          { echo "before=\${{ github.event.before }}"
+            echo "base=\${{ github.base_ref }}"
+            echo "sha=\${{ github.sha }}"; } > ctx.txt
+''');
+      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('one\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'base']);
+      headSha = gitOut(<String>['rev-parse', 'HEAD']);
+      baseBranch = gitOut(<String>['rev-parse', '--abbrev-ref', 'HEAD']);
+      // The flat command's --base default is origin/master, whatever this
+      // host's init.defaultBranch is.
+      git(<String>['update-ref', 'refs/remotes/origin/master', headSha]);
+    });
+
+    tearDown(() => repo.deleteSync(recursive: true));
+
+    Future<Map<String, String>> runAndRead(
+        [List<String> extra = const []]) async {
+      final code =
+          await runLocalCi(<String>['--repo', repo.path, '--quiet', ...extra]);
+      expect(code, 0);
+      final file = File(p.join(repo.path, 'ctx.txt'));
+      expect(file.existsSync(), isTrue, reason: 'the probe step ran');
+      return <String, String>{
+        for (final line in file.readAsLinesSync())
+          line.substring(0, line.indexOf('=')):
+              line.substring(line.indexOf('=') + 1),
+      };
+    }
+
+    test('base_ref, event.before and sha come from the checkout', () async {
+      final context = await runAndRead();
+      expect(context['before'], headSha,
+          reason: 'the merge base with the default base is HEAD here');
+      expect(context['base'], 'master',
+          reason: 'origin/master is stripped to the branch name');
+      expect(context['sha'], headSha);
+    });
+
+    test('--base strips the remotes/ prefix to the branch name', () async {
+      final context =
+          await runAndRead(<String>['--base', 'remotes/origin/master']);
+      expect(context['base'], 'master');
+    });
+
+    test('--diff-only leaves base_ref empty for the pushed-range scope',
+        () async {
+      final context = await runAndRead(<String>['--diff-only']);
+      expect(context['base'], '');
+    });
+
+    test('a disk floor the volume cannot meet aborts with exit 4', () async {
+      expect(
+        await runLocalCi(
+            <String>['--repo', repo.path, '--min-free-mb', '999999999']),
+        4,
+      );
+    });
+
+    test('--parallel on an uncommitted tree is a usage error', () async {
+      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('dirty\n');
+      expect(
+        await runLocalCi(<String>['--repo', repo.path, '--parallel', '2']),
+        2,
+        reason: 'a worktree is checked out at HEAD, not at the dirty tree',
+      );
+    });
+
+    test('--merge-with grades the merge and removes its worktree', () async {
+      git(<String>['checkout', '-qb', 'feature']);
+      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('two\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'feature']);
+      git(<String>['checkout', '-q', baseBranch]);
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--merge-with',
+          'feature',
+          '--dry-run',
+        ]),
+        0,
+      );
+      expect(worktreeCount(), 1,
+          reason: 'the throwaway worktree is unregistered afterwards');
+    });
+
+    test('--keep-worktree leaves the merge worktree registered', () async {
+      git(<String>['checkout', '-qb', 'feature']);
+      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('two\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'feature']);
+      git(<String>['checkout', '-q', baseBranch]);
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--merge-with',
+          'feature',
+          '--keep-worktree',
+          '--dry-run',
+        ]),
+        0,
+      );
+      expect(worktreeCount(), 2,
+          reason: '--keep-worktree keeps the registration');
+    });
+
+    test('a merge conflict is exit 2 and its worktree is removed', () async {
+      git(<String>['checkout', '-qb', 'conflict-source']);
+      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('theirs\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'theirs']);
+      git(<String>['checkout', '-q', baseBranch]);
+      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('ours\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'ours']);
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--merge-with',
+          'conflict-source',
+          '--dry-run',
+        ]),
+        2,
+      );
+      expect(worktreeCount(), 1,
+          reason: 'the conflicted worktree is unregistered too');
+    });
   });
 }

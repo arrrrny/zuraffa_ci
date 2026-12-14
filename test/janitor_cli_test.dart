@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
@@ -67,8 +68,23 @@ void main() {
     expect(await Harness().run(<String>['--help']), 0);
   });
 
+  test('--help prints the usage on stdout', () async {
+    // The help branch writes straight to stdout, which the harness cannot
+    // capture; the in-process test above only sees the exit code.
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      <String>['run', 'bin/zci.dart', 'janitor', '--help'],
+    );
+    expect(result.exitCode, 0);
+    expect(result.stdout, contains(_janitorUsage));
+  });
+
   test('an unknown flag is a usage error', () async {
-    expect(await Harness().run(<String>['--not-a-flag']), 2);
+    final harness = Harness();
+    expect(await harness.run(<String>['--not-a-flag']), 2);
+    // One pin covers every line of the usage text: a mutant that alters any
+    // character of it (or drops the report call that prints it) fails here.
+    expect(harness.reportText, contains(_janitorUsage));
   });
 
   test('a missing token names both sources and exits 2', () async {
@@ -81,17 +97,39 @@ void main() {
   });
 
   test('a negative number is a usage error', () async {
-    expect(await Harness().run(<String>['--older-than', '-1']), 2);
-    expect(await Harness().run(<String>['--concurrency', '0']), 2);
+    final older = Harness();
+    expect(await older.run(<String>['--older-than', '-1']), 2);
+    expect(older.reportText,
+        contains('--older-than needs a number of days, such as 30 or 30d'));
+    final concurrency = Harness();
+    expect(await concurrency.run(<String>['--concurrency', '0']), 2);
+    expect(concurrency.reportText,
+        contains('--concurrency needs a number, 1 or more'));
+  });
+
+  test('a non-numeric cap is a usage error', () async {
+    final harness = Harness();
+    expect(await harness.run(<String>['--cap', 'x']), 2);
+    expect(harness.reportText, contains('--cap needs a number, 0 or more'));
+  });
+
+  test('a non-numeric rate floor is a usage error', () async {
+    final harness = Harness();
+    expect(await harness.run(<String>['--rate-floor', 'x']), 2);
+    expect(
+        harness.reportText, contains('--rate-floor needs a number, 0 or more'));
   });
 
   test('a number too large for --older-than is a usage error', () async {
     // int.parse throws on a value past 64 bits; every numeric option is a
     // usage error (2), never an uncaught FormatException.
+    final harness = Harness();
     expect(
-      await Harness().run(<String>['--older-than', '99999999999999999999999']),
+      await harness.run(<String>['--older-than', '99999999999999999999999']),
       2,
     );
+    expect(harness.reportText,
+        contains('--older-than needs a number of days, such as 30 or 30d'));
   });
 
   group('planning', () {
@@ -311,6 +349,20 @@ void main() {
       expect(document['stoppedByRateFloor'], isTrue);
       expect(document['cancelled'], 0);
       expect(harness.reportText, contains('rate floor'));
+      expect(harness.reportText, contains('nothing was cancelled or deleted'));
+    });
+
+    test('a floor reached between repos stops the remaining reads', () async {
+      // Login and the repo listing leave 501; the first run read answers 500,
+      // exactly the floor, so the second repo must not be read.
+      final harness = Harness(api: FixtureApi(remaining: 503));
+      expect(await harness.run(<String>['--dry-run', '--concurrency', '1']), 3);
+      final runReads = harness.transport.requests
+          .where((request) => request.path.endsWith('/actions/runs'))
+          .length;
+      expect(runReads, 1,
+          reason: 'the second repo is not read after the floor stopped the '
+              'first');
     });
 
     test('a floor reached mid-run stops cleanly and says what it did not do',
@@ -368,6 +420,35 @@ void main() {
   });
 
   group('transport failures', () {
+    test('a failed login is reported and exits 1', () async {
+      final harness = Harness(
+          api: FixtureApi(overrides: <String, GitHubReply>{
+        'GET /user':
+            jsonReply(<String, Object?>{'message': 'boom'}, status: 500),
+      }));
+      expect(await harness.run(<String>['--dry-run']), 1);
+      expect(harness.reportText, contains('boom'));
+    });
+
+    test('a dropped repo listing is reported and exits 1', () async {
+      final harness = Harness(transportFailures: <String>{'GET /user/repos'});
+      expect(await harness.run(<String>['--dry-run']), 1);
+      expect(harness.reportText, contains('connection closed'));
+    });
+
+    test('a failed run listing is a read failure, not a plan', () async {
+      final harness = Harness(
+          api: FixtureApi(overrides: <String, GitHubReply>{
+        'GET /repos/arrrrny/zuraffa/actions/runs': jsonReply(
+            <String, Object?>{'message': 'runs exploded'},
+            status: 500),
+      }));
+      expect(await harness.run(<String>['--dry-run']), 1);
+      expect(harness.reportText, contains('read failed'));
+      expect(harness.reportText, contains('arrrrny/zuraffa'));
+      expect(harness.reportText, contains('nothing was cancelled or deleted'));
+    });
+
     test('a dropped read exits 1 and still emits a JSON document', () async {
       final harness = Harness(transportFailures: <String>{
         'GET /repos/arrrrny/zuraffa/actions/runs',
@@ -529,3 +610,52 @@ void main() {
     });
   });
 }
+
+/// The full `--help` text: the parse-error path prints the same usage, so one
+/// pin covers every line of it.
+const String _janitorUsage = '''
+Usage: zci janitor [--owner <login>] [--repos a,b] [--older-than 30]
+                   [--cap 1000] [--concurrency 4] [--rate-floor 500]
+                   [--dry-run] [--yes] [--json] [-v]
+
+An account-level cleanup of an owner's GitHub Actions history, in two passes.
+
+  pass 1, cancel   an in_progress / queued / waiting run whose own branch has a
+                   NEWER run is stale: `concurrency: cancel-in-progress` only
+                   covers a ref somebody pushed again, so a run left behind by a
+                   rebase, a force-push or a deleted branch keeps its runner
+                   slot. The newest run of a branch is never cancelled.
+  pass 2, delete   a completed run older than --older-than is dead weight: the
+                   record and its artifacts fill the small store. The newest run
+                   of each branch is kept whatever its age, so the head verdict
+                   stays readable, and a run that is not completed is never
+                   touched.
+
+The plan is printed before anything is mutated. --dry-run stops there and
+mutates nothing; without --yes the plan is printed and the exit is 2.
+
+Reads are one page of 100 runs per request, and the budget is watched rather
+than discovered: the run stops before the next request once
+X-RateLimit-Remaining is at or below --rate-floor, backs off on `retry-after`
+(capped at 60s), and deletes at most --concurrency at a time.
+
+Auth: GITHUB_TOKEN, else `gh auth token`.
+
+Exit codes: 0 clean, 1 a cancel or delete failed, 2 usage, 3 the rate floor
+stopped the run early.
+
+    --owner           The GitHub user whose repos to clean (defaults to the authenticated user).
+    --repos=<name>    Restrict to these repos of the owner (repeatable, comma-separated; a bare name is read as <owner>/<name>).
+    --older-than      Delete completed runs created more than this many days ago (accepts 30 or 30d).
+                      (defaults to "30")
+    --cap             The most mutations one invocation may perform, cancels first.
+                      (defaults to "1000")
+    --concurrency     How many mutations may be in flight at once.
+                      (defaults to "4")
+    --rate-floor      Stop before the next request once X-RateLimit-Remaining is at or below this, and say so in the report.
+                      (defaults to "500")
+    --dry-run         Print the exact plan (counts, and one line per run with -v) and mutate nothing.
+    --yes             Actually cancel and delete. Without it the plan is printed and the exit is 2.
+    --json            Print the machine-readable report on stdout. The human report goes to stderr.
+-v, --verbose         Print one line per planned run, the runs kept included.
+-h, --help            Show this help.''';
