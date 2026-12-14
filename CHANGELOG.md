@@ -1,3 +1,16 @@
+## [Unreleased]
+
+### Added
+
+- **`zci manifest-check` enforces the strict single-registry law** (issue
+  #25): `dual-host-drift` (a package on pub.zuzu.dev must declare
+  `publish_to: https://pub.zuzu.dev`, and pub.dev-only packages must never
+  target it), `zuzu-override-of-pubdev-package` (no override or hosted
+  dependency of a pub.dev-only package may point at pub.zuzu.dev), and
+  `reverse-registry-leakage` (a pub.dev package must not depend on a
+  pub.zuzu.dev package). The catalogue is offline by default via
+  `--registry <file>`; `--live` probes pub.zuzu.dev instead.
+
 ## [1.0.0] - 2026-12-13
 
 First stable release. `zuraffa_ci` is the fleet's local CI gate: it parses a
