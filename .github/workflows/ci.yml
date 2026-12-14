@@ -61,13 +61,16 @@ jobs:
       - run: dart pub get
       - run: bash scripts/local_ci.sh --job analyze --job test
 
-  # 100% mutation gate, in four mass-weighted shards. Each shard uploads its
+  # 100% mutation gate, in eight mass-weighted shards. Each shard uploads its
   # report; the aggregate job grades the union against the scope manifest.
   #
   # The budget is the sweep's, not a guess: the gate runs the whole test suite
-  # once per mutant (no coverage is loaded on purpose), so a ~600-mutant shard
-  # costs hours, and a 60-minute cap could only ever produce a timed-out red.
-  # 350 stays under the 6-hour job ceiling while leaving room for a slow runner.
+  # once per mutant (no coverage is loaded on purpose). mutation-weights.txt
+  # sums to 2405 mutants, so a balanced shard of eight carries ~300; at the
+  # measured ~35 s/mutant (the faster, coverage-loaded rate) that is ~175 min,
+  # and a 60-minute cap could only ever produce a timed-out red. 350 keeps
+  # headroom for the slower no-coverage path and stays under the 6-hour job
+  # ceiling.
   mutation:
     runs-on: ubuntu-latest
     needs: test
@@ -75,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
@@ -85,7 +88,7 @@ jobs:
       - run: >-
           dart run zuraffa_mutation_gate:zmutation_gate
           --run mutation-scope.xml
-          --shard ${{ matrix.shard }}/4
+          --shard ${{ matrix.shard }}/8
           --weights mutation-weights.txt
           --out mutation-out/shard-${{ matrix.shard }}
       - uses: actions/upload-artifact@v4
@@ -110,4 +113,4 @@ jobs:
       - run: >-
           dart run zuraffa_mutation_gate:zmutation_gate
           --aggregate-shards mutation-out
-          --shards 4
+          --shards 8
