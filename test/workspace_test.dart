@@ -12,6 +12,7 @@ import 'package:zuraffa_ci/zuraffa_ci.dart';
 List<String> registeredWorktrees(Directory repo) {
   final result = Process.runSync(
       'git', <String>['-C', repo.path, 'worktree', 'list', '--porcelain']);
+  expect(result.exitCode, 0);
   return <String>[
     for (final line in (result.stdout as String).split('\n'))
       if (line.startsWith('worktree ')) line.substring('worktree '.length),
@@ -169,8 +170,16 @@ void main() {
       final checkout = worktrees.checkout('job a')!;
       // Deregister behind its back, then put a directory back at the path:
       // git now refuses the removal, so only the fallback delete can clean it.
-      Process.runSync('git',
-          <String>['-C', repo.path, 'worktree', 'remove', '--force', checkout]);
+      final remove = Process.runSync('git', <String>[
+        '-C',
+        repo.path,
+        'worktree',
+        'remove',
+        '--force',
+        checkout,
+      ]);
+      expect(remove.exitCode, 0);
+      expect(registeredWorktrees(repo), isNot(contains(checkout)));
       final leftover = Directory(checkout)..createSync(recursive: true);
       File(p.join(leftover.path, 'stale.txt')).writeAsStringSync('x');
 
