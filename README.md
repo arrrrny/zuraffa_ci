@@ -90,7 +90,8 @@ It also enforces the strict single-registry law, in every profile:
   hosted on `pub.zuzu.dev`.
 
 The pub.zuzu.dev catalogue is offline by default: `--registry <file>` reads a
-YAML list of package names (or a map with the list under `pub_zuzu_dev:`), and
+YAML list of package names (or a map with the list under `pub_zuzu_dev:` or
+`packages:`), and
 `--live` probes `https://pub.zuzu.dev/api/packages/<name>` instead. Inside a
 scanned tree, a pubspec declaring `publish_to: https://pub.zuzu.dev` also counts
 as catalogue knowledge.

@@ -805,6 +805,162 @@ publish_to: $zuzu
       expect(await runRegistry('kernel'), 0, reason: output());
     });
 
+    test('a path dependency is not reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    path: packages/zikzak_core
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a path dependency carrying a version is not leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    path: packages/zikzak_core
+    version: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a git dependency is not reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    git: https://github.com/arrrrny/zikzak_core.git
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a git dependency carrying a version is not leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    git: https://github.com/arrrrny/zikzak_core.git
+    version: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('an sdk dependency is not reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    sdk: zikzak_core
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('an sdk dependency carrying a version is not leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    sdk: zikzak_core
+    version: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a hosted dependency is still reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    hosted: $zuzu
+    version: ^1.0.0
+''');
+      write(root.path, 'registry.yaml', '- zikzak_core\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        1,
+      );
+      expect(output(), contains('reverse-registry-leakage'));
+    });
+
+    test('a version dependency is still reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    version: ^1.0.0
+''');
+      write(root.path, 'registry.yaml', '- zikzak_core\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        1,
+      );
+      expect(output(), contains('reverse-registry-leakage'));
+    });
+
+    test('a pub.dev-only name in the catalogue is the reported drift',
+        () async {
+      write(root.path, 'pubspec.yaml', 'name: zorphy_annotation\n');
+      write(root.path, 'registry.yaml', '- zorphy_annotation\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        1,
+      );
+      expect(output(), contains('must not exist on $zuzu'));
+      expect(output(), isNot(contains('does not declare publish_to')));
+    });
+
+    test('a non-app override of a pub.dev-only package is reported once',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependency_overrides:
+  zorphy_annotation: 3.8.2
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      final violations = lines.where((line) => line.startsWith('  ')).toList();
+      expect(violations, hasLength(1), reason: output());
+      expect(output(), contains('zuzu-override-of-pubdev-package'));
+    });
+
     test('a dev_dependency leak is reported', () async {
       write(root.path, 'pubspec.yaml', '''
 name: demo
@@ -1030,6 +1186,74 @@ dependencies:
         0,
         reason: output(),
       );
+    });
+
+    test('--live probes package names concurrently', () async {
+      write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
+      write(root.path, 'packages/b/pubspec.yaml', 'name: b\n');
+      var active = 0;
+      var peak = 0;
+      final client = MockClient((_) async {
+        active += 1;
+        if (active > peak) peak = active;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        active -= 1;
+        return http.Response('', 404);
+      });
+
+      expect(
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
+        0,
+        reason: output(),
+      );
+      expect(peak, 2);
+    });
+
+    test('--live probes a repeated package name once', () async {
+      write(root.path, 'packages/a/pubspec.yaml', 'name: same\n');
+      write(root.path, 'packages/b/pubspec.yaml', 'name: same\n');
+      var calls = 0;
+      final client = MockClient((_) async {
+        calls += 1;
+        return http.Response('', 404);
+      });
+
+      expect(
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
+        0,
+        reason: output(),
+      );
+      expect(calls, 1);
+    });
+  });
+
+  group('client ownership', () {
+    test('close() releases the client this check created', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final serving = server.listen((request) {
+        request.response
+          ..statusCode = 200
+          ..write('{}')
+          ..close();
+      });
+      final checker = ManifestCheck(root: root.path);
+      final uri = Uri.parse('http://127.0.0.1:${server.port}/');
+
+      expect((await checker.client.get(uri)).statusCode, 200);
+      checker.close();
+      await expectLater(checker.client.get(uri), throwsA(isA<Exception>()));
+      await serving.cancel();
+      await server.close();
+    });
+
+    test('close() leaves an injected client to its owner', () {
+      final client = _TrackingClient();
+
+      check(client: client).close();
+
+      expect(client.closed, isFalse);
     });
   });
 
@@ -1303,4 +1527,15 @@ workspace:
           reason: output());
     });
   });
+}
+
+class _TrackingClient extends MockClient {
+  _TrackingClient() : super((_) async => http.Response('', 404));
+
+  bool closed = false;
+
+  @override
+  void close() {
+    closed = true;
+  }
 }

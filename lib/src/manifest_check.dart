@@ -38,8 +38,11 @@ class ManifestViolation {
 /// * `ecosystem-dart`, `ecosystem-flutter` - the above plus the banned
 ///   production dependencies (`zuraffa`, `get_it`, `provider`, `flutter_test`).
 /// * `app` - an application may depend on `zuraffa` itself, and may pin or
-///   override dependencies while it resolves its own lockfile, so only the
-///   source-level guards and the lockstep/header checks apply.
+///   override dependencies while it resolves its own lockfile, so the
+///   source-level guards and the lockstep/header checks apply, and the
+///   registry law still runs: app is exempt from the blanket
+///   `dependency_overrides` ban and the `zorphy_annotation` floor, not from
+///   the single-registry rules.
 class ManifestCheck {
   ManifestCheck({
     required this.root,
@@ -47,6 +50,7 @@ class ManifestCheck {
     void Function(String)? emit,
     this.liveProbeTimeout = const Duration(seconds: 10),
   })  : client = client ?? http.Client(),
+        _ownsClient = client == null,
         emit = emit ?? stdout.writeln;
 
   /// The profiles a check may run under.
@@ -172,8 +176,19 @@ class ManifestCheck {
   /// The HTTP client the optional live registry probe uses; tests mock it.
   final http.Client client;
 
+  /// Whether [client] was created here, and so is closed by [close].
+  final bool _ownsClient;
+
   /// How long one live registry probe may take before it counts as absent.
   final Duration liveProbeTimeout;
+
+  /// Closes [client] when this check created it.
+  ///
+  /// An injected client is owned by the caller, which decides its lifetime,
+  /// so it is left open.
+  void close() {
+    if (_ownsClient) client.close();
+  }
 
   /// Emits one line of output.
   final void Function(String) emit;
@@ -225,11 +240,13 @@ class ManifestCheck {
       }
       pubZuzuDevPackages.addAll(snapshot);
     }
+    // One walk serves both the live probe and the rule set.
+    final violations = <ManifestViolation>[];
+    final packages = _packages(violations);
     if (args['live'] as bool) {
-      pubZuzuDevPackages.addAll(await _probeZuzuRegistry());
+      pubZuzuDevPackages.addAll(await _probeZuzuRegistry(packages));
     }
-
-    final violations = check(profile, pubZuzuDevPackages: pubZuzuDevPackages);
+    violations.addAll(_applyRules(profile, packages, pubZuzuDevPackages));
     if (violations.isEmpty) {
       emit('manifest-check[$profile]: OK');
       return 0;
@@ -255,7 +272,17 @@ class ManifestCheck {
     }
     final violations = <ManifestViolation>[];
     final packages = _packages(violations);
+    violations.addAll(_applyRules(profile, packages, pubZuzuDevPackages));
+    return violations;
+  }
 
+  /// Applies [profile]'s rules to the already-walked [packages].
+  List<ManifestViolation> _applyRules(
+    String profile,
+    List<_ManifestPackage> packages,
+    Set<String> pubZuzuDevPackages,
+  ) {
+    final violations = <ManifestViolation>[];
     if (profile == 'ecosystem-dart' || profile == 'ecosystem-flutter') {
       _checkBannedDependencies(packages, violations);
     }
@@ -433,22 +460,29 @@ ${parser.usage}''';
   }
 
   /// Rejects a committed non-empty `dependency_overrides:` map in [doc].
+  ///
+  /// An app is exempt from this blanket ban only: the registry law still
+  /// scans its overrides for pub.dev-only targets, which is also why a block
+  /// naming nothing but those targets is left to the registry rule instead of
+  /// being reported twice.
   void _checkCommittedOverrides({
     required String path,
     required YamlMap doc,
     required List<ManifestViolation> violations,
   }) {
     final overrides = doc['dependency_overrides'];
-    if (overrides is YamlMap && overrides.isNotEmpty) {
-      violations.add(
-        ManifestViolation(
-          path: path,
-          message: 'remove committed dependency_overrides: before merging '
-              '(an app resolving its own lockfile is exempt under '
-              '--profile app)',
-        ),
-      );
-    }
+    if (overrides is! YamlMap || overrides.isEmpty) return;
+    final allPubDevOnly =
+        overrides.keys.every((key) => key is String && isPubDevExclusive(key));
+    if (allPubDevOnly) return;
+    violations.add(
+      ManifestViolation(
+        path: path,
+        message: 'remove committed dependency_overrides: before merging '
+            '(an app resolving its own lockfile is exempt under '
+            '--profile app)',
+      ),
+    );
   }
 
   void _checkVersionLockstep(List<ManifestViolation> violations) {
@@ -601,12 +635,18 @@ ${parser.usage}''';
           ),
         );
       } else if (!publishesToZuzu && zuzuHosted.contains(name)) {
+        // A pub.dev-only name on the catalogue is the drift itself; asking it
+        // to declare publish_to would contradict the rule above.
+        final pubDevOnly = isPubDevExclusive(name) && !isDualHostAllowed(name);
         violations.add(
           ManifestViolation(
             path: package.path,
-            message: "registry rule 'dual-host-drift': package '$name' exists "
-                'on pub.zuzu.dev but this pubspec does not declare '
-                'publish_to: $pubZuzuDevHost',
+            message: pubDevOnly
+                ? "registry rule 'dual-host-drift': pub.dev-only package "
+                    "'$name' must not exist on $pubZuzuDevHost"
+                : "registry rule 'dual-host-drift': package '$name' exists "
+                    'on pub.zuzu.dev but this pubspec does not declare '
+                    'publish_to: $pubZuzuDevHost',
           ),
         );
       }
@@ -641,7 +681,9 @@ ${parser.usage}''';
                 );
               }
             }
-            if (isPubDevPackage && zuzuHosted.contains(dependency)) {
+            if (isPubDevPackage &&
+                zuzuHosted.contains(dependency) &&
+                _resolvesThroughRegistry(entry.value)) {
               violations.add(
                 ManifestViolation(
                   path: document.path,
@@ -690,13 +732,24 @@ ${parser.usage}''';
 
   /// Every scanned package name that pub.zuzu.dev answers for, the live
   /// counterpart of `--registry`.
-  Future<Set<String>> _probeZuzuRegistry() async {
+  ///
+  /// Probes run concurrently, so the whole walk costs at most one
+  /// [liveProbeTimeout] instead of one per package, and each name is probed
+  /// once however many pubspecs carry it.
+  Future<Set<String>> _probeZuzuRegistry(
+    List<_ManifestPackage> packages,
+  ) async {
     final names = <String>{};
-    for (final package in _packages(<ManifestViolation>[])) {
-      final name = package.name;
-      if (name == null) continue;
-      if (await _isOnZuzuDev(name)) names.add(name);
-    }
+    final candidates = <String>{
+      for (final package in packages)
+        if (package.name != null) package.name!,
+    };
+    await Future.wait(<Future<void>>[
+      for (final name in candidates)
+        _isOnZuzuDev(name).then((hosted) {
+          if (hosted) names.add(name);
+        }),
+    ]);
     return names;
   }
 
@@ -710,6 +763,22 @@ ${parser.usage}''';
     } on Exception {
       return false;
     }
+  }
+
+  /// Whether a dependency entry resolves through a package registry.
+  ///
+  /// A String constraint does; a map does when it carries `hosted` or
+  /// `version`. A `path`, `git` or `sdk` entry never reaches a registry, so it
+  /// is not a registry dependency even when it also names a version.
+  static bool _resolvesThroughRegistry(Object? entry) {
+    if (entry is String) return true;
+    if (entry is! YamlMap) return false;
+    if (entry.containsKey('path') ||
+        entry.containsKey('git') ||
+        entry.containsKey('sdk')) {
+      return false;
+    }
+    return entry.containsKey('hosted') || entry.containsKey('version');
   }
 
   /// The `hosted:` URL of a dependency entry, in the string form

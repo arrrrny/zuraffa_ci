@@ -28,7 +28,12 @@ Future<int> runLocalCi(List<String> arguments) async {
       case 'workspace':
         return WorkspaceCommand(root: root).run(arguments.sublist(1));
       case 'manifest-check':
-        return ManifestCheck(root: root).run(arguments.sublist(1));
+        final manifestCheck = ManifestCheck(root: root);
+        try {
+          return await manifestCheck.run(arguments.sublist(1));
+        } finally {
+          manifestCheck.close();
+        }
       case 'publish-check':
         return PublishCheck(root: root).run(arguments.sublist(1));
       case 'janitor':
