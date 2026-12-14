@@ -277,7 +277,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       }
       if (minutes != null) {
         // 0 disables the idle watchdog; unset keeps the runner's 15m default.
-        idleTimeout = minutes == 0 ? 0 : minutes * 60;
+        idleTimeout = Duration(minutes: minutes).inSeconds;
       }
     }
 

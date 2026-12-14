@@ -92,5 +92,10 @@
          reported, so counting one failure per plan or one per failed result
          yields the same verdict. The counter's exact value is unobservable. -->
     <regex pattern="if \(planResults\.any\(\(result\) => result\.blocking\)\) failedJobs \+= 1;" />
+    <!-- The base option defaults to `origin/master`, so `baseRef` is never
+         null or empty and the ternary's first branch is dead: the mutant
+         rewrites a literal no run can read. The merge-base it feeds is pinned
+         by test/cli_test.dart's context tests. -->
+    <regex pattern="baseRef == null \|\| baseRef\.isEmpty \? 'origin/master' : baseRef" />
   </exclude>
 </mutations>

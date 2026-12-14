@@ -397,6 +397,18 @@ jobs:
       expect(context['sha'], headSha);
     });
 
+    test('the default base is origin/master, so before is the merge base',
+        () async {
+      final parent = headSha;
+      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('two\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'second']);
+      final context = await runAndRead();
+      expect(context['before'], parent,
+          reason: 'origin/master is one commit behind HEAD');
+      expect(context['sha'], isNot(parent));
+    });
+
     test('--base strips the remotes/ prefix to the branch name', () async {
       final context =
           await runAndRead(<String>['--base', 'remotes/origin/master']);

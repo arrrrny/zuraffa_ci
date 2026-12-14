@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
 
 /// The flat command's streams, captured from a real process.
 ///
@@ -184,6 +185,15 @@ void main() {
         contains('floor (--min-free-mb / LOCAL_CI_MIN_FREE_MB)'));
   });
 
+  test('--parallel must be a positive integer', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result = await cli(<String>['--repo', repo.path, '--parallel', '0']);
+    expect(result.exitCode, 2);
+    expect(result.stderr,
+        contains('local_ci: --parallel/--jobs needs a positive integer'));
+  });
+
   test('--parallel on an uncommitted tree is named', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
@@ -193,6 +203,26 @@ void main() {
     expect(
         result.stderr, contains('local_ci: --parallel needs a committed tree'));
     expect(result.stderr, contains('--merge-with'));
+  });
+
+  test('--optimal names the memory it budgeted with', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result =
+        await cli(<String>['--repo', repo.path, '--optimal', '--dry-run']);
+    expect(result.exitCode, 0);
+    final line = (result.stderr as String)
+        .split('\n')
+        .firstWhere((line) => line.contains('--optimal chose'));
+    final bytes = totalMemoryBytes();
+    expect(bytes, isNotNull, reason: line);
+    final match = RegExp(r'(-?\d+)GB RAM').firstMatch(line);
+    expect(match, isNotNull, reason: line);
+    expect(
+      int.parse(match!.group(1)!),
+      closeTo(bytes! / (1024 * 1024 * 1024), 1),
+      reason: 'the printed ceiling is the machine memory, in GB',
+    );
   });
 
   test('--merge-with announces the merged worktree', () async {
