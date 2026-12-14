@@ -123,9 +123,34 @@ Every profile except app rejects a zorphy_annotation constraint that permits
 versions below 3.8.0 (a stale emergency pin) and any committed non-empty
 dependency_overrides: block. app is exempt from both.
 
-    --profile    Rule set to apply.
-                 [kernel, ecosystem-dart, ecosystem-flutter, app]
--h, --help       ''';
+Registry law (every profile) - one package, one registry:
+  dual-host-drift              a package that exists on pub.zuzu.dev must
+                               declare publish_to: https://pub.zuzu.dev, and
+                               a pub.dev-only package (zorphy*, zuraffa*,
+                               dws_contract, dart_web_scraper, dws_testing)
+                               must never target pub.zuzu.dev
+  zuzu-override-of-pubdev-package
+                               no dependency_overrides entry, and no
+                               hosted: https://pub.zuzu.dev dependency, may
+                               target a pub.dev-only package
+  reverse-registry-leakage     a pub.dev package must not depend on a
+                               package hosted on pub.zuzu.dev
+
+The dual-host ruling exempts dart_web_scraper, dws_contract, dws_testing,
+zuraffa_browser_core, dart_curl and dart_curl_flutter from the publish side:
+they may declare publish_to: https://pub.zuzu.dev, but must still consume
+zorphy*/zuraffa* from pub.dev.
+
+--registry <file> supplies the offline pub.zuzu.dev catalogue (a YAML list of
+package names, or a map with that list under pub_zuzu_dev: or packages:).
+--live probes https://pub.zuzu.dev/api/packages/<name> for every scanned
+package name instead.
+
+    --profile     Rule set to apply.
+                  [kernel, ecosystem-dart, ecosystem-flutter, app]
+    --registry    Offline pub.zuzu.dev package-name snapshot (YAML list).
+    --live        Probe pub.zuzu.dev for every scanned package name.
+-h, --help        ''';
 
 const String _publishCheckHelp =
     r'''Usage: zci publish-check --package <name> --version <semver> [options]
