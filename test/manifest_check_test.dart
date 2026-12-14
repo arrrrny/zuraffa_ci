@@ -358,6 +358,20 @@ dependencies:
       );
     });
 
+    test(
+        'a readable pubspec_overrides.yaml override is reported under its '
+        'own path', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'pubspec_overrides.yaml', '''
+dependency_overrides:
+  zikzak_core: ^1.0.0
+''');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('remove committed dependency_overrides'));
+      expect(output(), contains('pubspec_overrides.yaml'));
+    });
+
     test('an unreadable pubspec_overrides.yaml is a violation', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
       write(root.path, 'pubspec_overrides.yaml',
