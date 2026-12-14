@@ -5,14 +5,32 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
+import 'help_texts.dart';
+
 /// A real package tree on disk, measured through a recorded process step, so
 /// every behaviour below is asserted without running a suite or touching the
 /// network.
 class Harness {
-  Harness({this.suiteExit = 0, this.formatExit = 0});
+  Harness({
+    this.suiteExit = 0,
+    this.formatExit = 0,
+    this.suiteOutput = 'suite output\n',
+    this.writeLcov = true,
+    this.lcovText,
+  });
 
   final int suiteExit;
   final int formatExit;
+
+  /// What the suite process printed: the red-suite report quotes its tail.
+  final String suiteOutput;
+
+  /// When false the formatter "succeeds" but leaves no report behind.
+  final bool writeLcov;
+
+  /// A report to write instead of [lcov]'s fixture: malformed text, a
+  /// different path shape, a different record order.
+  final String? lcovText;
 
   final List<List<String>> calls = <List<String>>[];
   final List<String> report = <String>[];
@@ -45,6 +63,12 @@ class Harness {
           (file as Map<String, Object?>)['path']! as String,
       ];
 
+  /// The `--coverage=` directory the suite was invoked with.
+  String get coverageArg => calls
+      .expand((call) => call)
+      .firstWhere((argument) => argument.startsWith('--coverage='))
+      .substring('--coverage='.length);
+
   Future<int> run(Directory root, List<String> arguments) => CoverageCommand(
         root: root.path,
         runProcess: (executable, argv, directory) async {
@@ -65,7 +89,7 @@ class Harness {
             File(p.join(coverage, 'test', 'a_test.dart.vm.json'))
               ..parent.createSync(recursive: true)
               ..writeAsStringSync('{}');
-            return ProcessResult(0, suiteExit, 'suite output\n', '');
+            return ProcessResult(0, suiteExit, suiteOutput, '');
           }
           if (argv.length > 1 && argv[1] == 'coverage:format_coverage') {
             final inDir = argv
@@ -78,9 +102,11 @@ class Harness {
             final out = argv
                 .firstWhere((argument) => argument.startsWith('--out='))
                 .substring('--out='.length);
-            File(out)
-              ..parent.createSync(recursive: true)
-              ..writeAsStringSync(lcov(root));
+            if (writeLcov) {
+              File(out)
+                ..parent.createSync(recursive: true)
+                ..writeAsStringSync(lcovText ?? lcov(root));
+            }
             return ProcessResult(1, formatExit, '', '');
           }
           return ProcessResult(2, 64, '', 'unexpected command');
@@ -299,6 +325,10 @@ void main() {
           contains('exempt: lib/src/anchors.dart:6 (\$Anchor)'));
       expect(harness.reportText,
           contains('exempt: lib/src/anchors.dart:7 (\$Anchor)'));
+      expect(
+          harness.reportText,
+          contains('2 exempted line(s) left out by policy — every one is '
+              'named above'));
       expect(harness.measuredPaths, contains('lib/src/anchors.dart'));
       final anchors = (harness.json['files'] as List<Object?>)
           .cast<Map<String, Object?>>()
@@ -333,6 +363,8 @@ void main() {
       await harness.run(root, <String>['--json', '--min', '0']);
       expect(harness.json['generated'], <String>['lib/src/a.g.dart']);
       expect(harness.measuredPaths, isNot(contains('lib/src/a.g.dart')));
+      expect(harness.reportText,
+          contains('1 generated file(s) not measured (.g.dart, .zorphy.dart)'));
     });
   });
 
@@ -360,6 +392,15 @@ void main() {
 
       expect(await harness.run(empty, <String>['--min', '100']), 0);
       expect(harness.reportText, contains('VACUOUS PASS'));
+      expect(harness.reportText, contains('no .dart source under lib/'));
+      expect(harness.emitted, isEmpty,
+          reason: 'without --json nothing is written on stdout');
+
+      final asJson = Harness();
+      expect(await asJson.run(empty, <String>['--min', '100', '--json']), 0);
+      expect(asJson.json['vacuous'], isTrue);
+      expect(asJson.json['percent'], 100,
+          reason: 'nothing to cover is a 100% vacuous pass, never a negative');
     });
   });
 
@@ -420,7 +461,8 @@ void main() {
         await harness.run(root, <String>['--test-dir', '../elsewhere']),
         2,
       );
-      expect(harness.reportText, contains('must live inside the package'));
+      expect(harness.reportText,
+          contains('coverage: --test-dir must live inside the package'));
     });
 
     test('a formatter that cannot run names the remedy', () async {
@@ -431,6 +473,184 @@ void main() {
 
     test('--help exits 0 and documents the exit codes', () async {
       expect(await harness.run(root, <String>['--help']), 0);
+    });
+
+    test('--help prints the usage on stdout', () async {
+      // The help branch writes straight to stdout, which the in-process
+      // harness cannot capture, so this one runs the CLI for real. Without
+      // the print the process still exits 0, which is why the exit-code test
+      // above cannot see the difference.
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        <String>['run', 'bin/zci.dart', 'coverage', '--help'],
+      );
+      expect(result.exitCode, 0);
+      expect(result.stdout, contains(coverageHelp));
+    });
+
+    test('a parse error prints the whole usage, pinned', () async {
+      // One pin covers every line of the usage text: a mutant that alters any
+      // character of it (or drops the report call that prints it) fails here.
+      expect(await harness.run(root, <String>['--not-a-flag']), 2);
+      expect(harness.reportText, contains(coverageHelp));
+    });
+
+    test('--min below 0 is a usage error and names the range', () async {
+      expect(await harness.run(root, <String>['--min=-1']), 2);
+      expect(harness.reportText,
+          contains('coverage: --min needs a percentage between 0 and 100'));
+    });
+
+    test('--test-concurrency below 1 is a usage error', () async {
+      expect(await harness.run(root, <String>['--test-concurrency', '0']), 2);
+      expect(harness.reportText,
+          contains('coverage: --test-concurrency needs a number, 1 or more'));
+    });
+  });
+
+  group('the evidence behind the verdict', () {
+    test('the bootstrap test body really asserts', () async {
+      await harness.run(root, <String>['--min', '0']);
+      expect(harness.bootstrapText, contains('expect(true, isTrue);'));
+    });
+
+    test('the raw coverage directory hangs off the workdir', () async {
+      await harness.run(root, <String>['--min', '0']);
+      expect(harness.coverageArg, endsWith('/raw'));
+    });
+
+    test('a formatter that wrote no report is a usage error', () async {
+      harness = Harness(writeLcov: false);
+      expect(await harness.run(root, <String>[]), 2);
+      expect(harness.reportText, contains('was not produced'));
+    });
+
+    test('a malformed report is a FAIL, never a green', () async {
+      harness = Harness(lcovText: 'DA:1,1\n');
+      expect(await harness.run(root, <String>[]), 1);
+      expect(harness.reportText, contains('coverage: FAIL'));
+    });
+
+    test('a measured source missing on disk is a FAIL', () async {
+      // The exemption scanner reads each measured source: a report naming a
+      // file that is not there is stale, and that is a hard error, not a skip.
+      final at = root.resolveSymbolicLinksSync();
+      harness = Harness(lcovText: '''
+SF:$at/lib/src/missing.dart
+DA:1,1
+end_of_record
+''');
+      expect(await harness.run(root, <String>[]), 1);
+      expect(harness.reportText, contains('coverage: FAIL'));
+      expect(harness.reportText, contains('measured source missing on disk'));
+    });
+
+    test('a custom --exempt-declaration pattern is read', () async {
+      expect(
+        await harness.run(
+            root, <String>['--min', '0', '--exempt-declaration', r'^Plain$']),
+        0,
+      );
+      expect(harness.reportText,
+          contains('exempt: lib/src/anchors.dart:2 (Plain)'));
+    });
+
+    test('records are sorted by path before they are reported', () async {
+      final at = root.resolveSymbolicLinksSync();
+      final sep = Platform.pathSeparator;
+      String path(String relative) => '$at$sep${relative.replaceAll('/', sep)}';
+      harness = Harness(lcovText: '''
+SF:${path('lib/src/b.dart')}
+DA:1,1
+end_of_record
+SF:${path('lib/src/a.dart')}
+DA:1,1
+end_of_record
+''');
+      expect(await harness.run(root, <String>['--json', '--min', '0']), 0);
+      expect(
+          harness.measuredPaths, <String>['lib/src/a.dart', 'lib/src/b.dart']);
+    });
+
+    test('a Windows-shaped path in the report is normalised', () async {
+      // format_coverage on Windows writes backslashes; the measured path and
+      // the generated/exemption checks all read forward-slash paths. The file
+      // really exists under its literal backslash name, so only the reported
+      // path shape is under test.
+      File(p.join(root.path, 'lib', 'src', r'a\b.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('int q() => 1;\n');
+      final at = root.resolveSymbolicLinksSync();
+      harness = Harness(lcovText: '''
+SF:$at/lib/src/a\\b.dart
+DA:1,1
+end_of_record
+''');
+      expect(await harness.run(root, <String>['--json', '--min', '0']), 0);
+      expect(harness.measuredPaths, contains('lib/src/a/b.dart'));
+    });
+
+    test('a fully covered file is not listed as short', () async {
+      expect(await harness.run(root, <String>['--min', '100']), 1);
+      expect(harness.reportText, contains('lib/src/a.dart: 2/3 covered'));
+      expect(harness.reportText, isNot(contains('lib/src/b.dart')));
+    });
+
+    test('the summary names the package, the ratio and the percent', () async {
+      await harness.run(root, <String>['--no-exempt', '--min', '100']);
+      expect(harness.reportText,
+          contains('coverage: demo 5 / 8 executable lines covered (62.50%)'));
+    });
+
+    test('a floor met exactly is a pass, said with >=', () async {
+      expect(
+          await harness.run(root, <String>['--no-exempt', '--min', '62.5']), 0);
+      expect(harness.reportText,
+          contains('coverage: pass — 62.50% >= required 62.5%'));
+    });
+
+    test('--json passed follows the same floor boundary', () async {
+      await harness
+          .run(root, <String>['--json', '--no-exempt', '--min', '62.5']);
+      expect(harness.json['passed'], isTrue,
+          reason: 'equal to the floor passes');
+
+      final below = Harness();
+      await below.run(root, <String>['--json', '--no-exempt', '--min', '63']);
+      expect(below.json['passed'], isFalse);
+
+      final above = Harness();
+      await above.run(root, <String>['--json', '--no-exempt', '--min', '50']);
+      expect(above.json['passed'], isTrue,
+          reason: 'above the floor passes too');
+    });
+
+    test('zero lines after exemptions is a vacuous pass, said twice', () async {
+      expect(
+        await harness.run(root, <String>['--exempt-file', '**', '--json']),
+        0,
+      );
+      expect(harness.reportText, contains('VACUOUS PASS — 0 executable lines'));
+      expect(harness.reportText,
+          contains('the 100.0% gate enforces from the first executable line'));
+      expect(harness.json['vacuous'], isTrue);
+    });
+
+    test('a non-string package name is a usage error, never a crash', () async {
+      File(p.join(root.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: 42\nversion: 1.0.0\n');
+      expect(await harness.run(root, <String>[]), 2);
+      expect(harness.reportText, contains('no package name'));
+    });
+
+    test('a red suite reports the last 20 lines of its output', () async {
+      final output =
+          List<String>.generate(25, (index) => 'line ${index + 1}').join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: '$output\n');
+      expect(await harness.run(root, <String>[]), 3);
+      expect(harness.reportText, contains('line 25'));
+      expect(harness.reportText, contains('line 6'));
+      expect(harness.reportText, isNot(contains('line 5')));
     });
   });
 }

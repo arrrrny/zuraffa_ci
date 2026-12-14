@@ -159,6 +159,73 @@ jobs:
     expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
   });
 
+  test('a local uses: outside .github/workflows is refused, even if it exists',
+      () {
+    // The prefix check is on the exact `.github/workflows/` spelling: a sibling
+    // directory whose name merely looks like it must not be accepted.
+    File(p.join(repo.path, '.github*workflows', 'callee.yml'))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('''
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps: [{run: echo hi}]
+''');
+    write('caller.yaml', '''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github*workflows/callee.yml
+''');
+
+    expect(
+      () => load('caller.yaml'),
+      throwsA(isA<CiConfigError>().having(
+        (error) => error.message,
+        'message',
+        contains('only supported for .github/workflows'),
+      )),
+    );
+  });
+
+  test('reusable workflow nesting is bounded at five and names the chain', () {
+    write('caller.yaml', '''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/c1.yml
+''');
+    for (var i = 1; i <= 5; i++) {
+      write('c$i.yml', '''
+on: [workflow_call]
+jobs:
+  call:
+    uses: ./.github/workflows/c${i + 1}.yml
+''');
+    }
+    write('c6.yml', '''
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps: [{run: echo hi}]
+''');
+
+    expect(
+      () => load('caller.yaml'),
+      throwsA(isA<CiConfigError>().having(
+        (error) => error.message,
+        'message',
+        allOf(
+          contains('nesting exceeds 5'),
+          contains(' -> '),
+          contains('c6.yml'),
+        ),
+      )),
+    );
+  });
+
   test('a reusable caller matrix is named as a gap', () async {
     write('caller.yaml', '''
 on: [pull_request]

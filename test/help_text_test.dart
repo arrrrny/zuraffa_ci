@@ -1,0 +1,168 @@
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import 'help_texts.dart';
+
+/// The help text every entrypoint prints, pinned line for line.
+///
+/// `--help` writes to the real stdout, which an in-process test cannot
+/// capture, so each assertion runs the CLI for real. The pin is exact: a
+/// mutant that changes any character of the text (or drops the write) fails.
+Future<String> help(List<String> arguments) async {
+  final result = await Process.run(
+    Platform.resolvedExecutable,
+    <String>['run', 'bin/local_ci.dart', ...arguments, '--help'],
+  );
+  expect(result.exitCode, 0, reason: '${result.stderr}');
+  return result.stdout as String;
+}
+
+void main() {
+  test('the flat command --help is pinned', () async {
+    expect(await help(<String>[]), '$_flatHelp\n');
+  });
+
+  test('workspace --help is pinned', () async {
+    expect(await help(<String>['workspace']), '$_workspaceHelp\n');
+  });
+
+  test('manifest-check --help is pinned', () async {
+    expect(await help(<String>['manifest-check']), '$_manifestCheckHelp\n');
+  });
+
+  test('publish-check --help is pinned', () async {
+    expect(await help(<String>['publish-check']), '$_publishCheckHelp\n');
+  });
+
+  test('janitor --help is pinned', () async {
+    expect(await help(<String>['janitor']), '$janitorHelp\n');
+  });
+
+  test('coverage --help is pinned', () async {
+    expect(await help(<String>['coverage']), '$coverageHelp\n');
+  });
+}
+
+const String _flatHelp =
+    r'''-r, --repo                Repository to gate (defaults to the cwd).
+                          (defaults to ".")
+    --workflow            Restrict to workflow files (repeatable, comma-separated).
+-j, --job                 Restrict to job ids (repeatable, comma-separated).
+    --base                Branch the PR targets (supplies github.base_ref).
+                          (defaults to "origin/master")
+    --head                Branch under test (supplies github.head_ref).
+                          (defaults to "HEAD")
+    --diff-only           Grade only the files the diff touches instead of the whole scope a PR run judges. Leaves github.base_ref empty, which is how each workflow picks the pushed-range scope. Combine with --before to name the commit the range starts at.
+    --before              Commit the simulated push started from, for github.event.before. Defaults to the merge base with --base, which is the range a local run judges.
+    --merge-with          Merge this ref into the checkout first, in a throwaway worktree.
+    --event               GitHub event to simulate: pull_request (default) or push.
+                          (defaults to "pull_request")
+    --include-mutation    Also run the mutation sweeps (hours).
+    --mutation            Run only the mutation chain: the scope census, the shards and the grader that consumes their reports.
+    --run-off-platform    Run jobs whose `runs-on:` names another OS instead of reporting them INCONCLUSIVE-OFF-PLATFORM. Each such job runs natively here and every verdict carries the OS it was written for; a step needing that OS's tooling fails honestly.
+    --dry-run             Print the plan and its cost hints, run nothing.
+    --plan                Alias for --dry-run, as the earlier scripts had.
+    --keep-going          Keep running unrelated jobs after one fails.
+    --list                List the workflows and jobs found, run nothing.
+    --json                Print the machine-readable report.
+-q, --quiet               Print the report only, not each step.
+    --parallel            How many jobs to run at once. Above 1, each job gets its own worktree so two jobs cannot write the same working files.
+                          (defaults to "1")
+    --jobs                Alias of --parallel: how many jobs to run at once.
+    --test-concurrency    Cap the concurrency of a bare `dart test` / `flutter test` in every step (env LOCAL_CI_TEST_CONCURRENCY). --optimal defaults it to 2, the shared-host cap.
+    --optimal             Choose --parallel from this machine: one job per core, one core left free, and no more than the memory allows.
+    --timeout             Kill any step still running after this many seconds. A killed step fails the job, naming the timeout.
+    --step-timeout        The hard ceiling for one step (default 45m). Accepts seconds or a duration such as 45m; --timeout is its old spelling.
+    --idle-timeout        Kill a step that emits no output for this long (default 15m, env LOCAL_CI_STEP_IDLE_MINUTES). The run then exits 4, because a silent step is inconclusive, not red.
+    --min-free-mb         Abort with exit 4 before running jobs when the volume has less than this many MB free (default 256, env LOCAL_CI_MIN_FREE_MB; 0 disables the guard).
+    --allow-clean         Run `flutter clean` / `pub cache clean` lines instead of skipping them. Off by default: the cache is the host's.
+    --keep-worktree       Leave the throwaway merge and per-job worktrees on disk.
+-h, --help                Show this help.
+Subcommands (zci <command> --help for each):
+  workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
+  manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
+  publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
+  janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
+          [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
+  coverage [--min 100] [--lcov <path>] [--exempt-file <glob>]
+           [--exempt-declaration <regex>] [--json]''';
+
+const String _workspaceHelp =
+    r'''Usage: zci workspace <format|analyze|test|all> [options]
+
+Discovers the workspace's packages - the root pubspec's workspace: entries and
+the federated packages/*, *_platform_interface, *_android, *_ios, *_macos,
+*_windows, *_linux and *_web directories - orders them by internal
+dependencies, and runs one operation in each:
+
+  format   dart format --output=none --set-exit-if-changed .
+  analyze  dart analyze --fatal-infos
+  test     flutter test --concurrency=<N> when the package declares Flutter,
+           else dart test -j <N>
+  all      format, then analyze, then test, per package
+
+    --packages            Only packages whose name or path matches this glob.
+    --test-concurrency    Concurrent test files/suites (default 2, the fleet cap).
+                          (defaults to "2")
+-h, --help                ''';
+
+const String _manifestCheckHelp =
+    r'''Usage: zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
+
+Scans every pubspec.yaml and lib/ source under the current directory with pure
+YAML + text matching (no package:analyzer).
+
+  kernel             lockstep, zorphy/.g.dart, v7 symbols, proof.v2 skew,
+                     zorphy_annotation >=3.8.0, no dependency_overrides
+  ecosystem-dart     kernel + banned production dependencies
+  ecosystem-flutter  kernel + banned production dependencies
+  app                lockstep, v7 symbols, proof.v2 skew
+
+Every profile except app rejects a zorphy_annotation constraint that permits
+versions below 3.8.0 (a stale emergency pin) and any committed non-empty
+dependency_overrides: block. app is exempt from both.
+
+Registry law (every profile) - one package, one registry:
+  dual-host-drift              a package that exists on pub.zuzu.dev must
+                               declare publish_to: https://pub.zuzu.dev, and
+                               a pub.dev-only package (zorphy*, zuraffa*,
+                               dws_contract, dart_web_scraper, dws_testing)
+                               must never target pub.zuzu.dev
+  zuzu-override-of-pubdev-package
+                               no dependency_overrides entry, and no
+                               hosted: https://pub.zuzu.dev dependency, may
+                               target a pub.dev-only package
+  reverse-registry-leakage     a pub.dev package must not depend on a
+                               package hosted on pub.zuzu.dev
+
+The dual-host ruling exempts dart_web_scraper, dws_contract, dws_testing,
+zuraffa_browser_core, dart_curl and dart_curl_flutter from the publish side:
+they may declare publish_to: https://pub.zuzu.dev, but must still consume
+zorphy*/zuraffa* from pub.dev.
+
+--registry <file> supplies the offline pub.zuzu.dev catalogue (a YAML list of
+package names, or a map with that list under pub_zuzu_dev: or packages:).
+--live probes https://pub.zuzu.dev/api/packages/<name> for every scanned
+package name instead.
+
+    --profile     Rule set to apply.
+                  [kernel, ecosystem-dart, ecosystem-flutter, app]
+    --registry    Offline pub.zuzu.dev package-name snapshot (YAML list).
+    --live        Probe pub.zuzu.dev for every scanned package name.
+-h, --help        ''';
+
+const String _publishCheckHelp =
+    r'''Usage: zci publish-check --package <name> --version <semver> [options]
+
+Runs `dart pub publish --dry-run` in a clean git worktree at HEAD (a dirty tree
+is refused, so uncommitted or untracked drift cannot slip into a release), then
+optionally polls pub.dev until the version is live and resolvable.
+
+    --package                     Package name to verify.
+    --version                     Version that must be publishable/live.
+    --wait-live                   Poll pub.dev until the version is live and resolvable.
+    --wait-seconds                How long --wait-live keeps polling (default 180).
+                                  (defaults to "180")
+    --check-consumer=<package>    Materialize a throwaway consumer depending on this published package with a local dependency_overrides for the candidate, then run `dart pub get` and `dart analyze --fatal-infos`.
+-h, --help                        ''';

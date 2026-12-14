@@ -76,5 +76,22 @@
          pins `**` matching. The pattern is anchored on the emitted `.*` so it
          covers this one advance, not every `i += 1;` in the tree. -->
     <regex pattern="buffer\.write\('\.\*'\);\n\s*i \+= 1;" />
+    <!-- `_tail`'s bound: with `<=` every branch returns the same list. When
+         the input fits, the guard returns it; the else-branch's
+         `sublist(length - count)` is `sublist(0)` for exactly `count` items
+         and is never reached for fewer. The `<` mutant is observationally
+         identical, so it is excluded rather than tested. -->
+    <regex pattern="return lines\.length &lt;= count \? lines : lines\.sublist\(lines\.length - count\);" />
+    <!-- `_reportMeasurement` returns on the `lines == 0` vacuous path before
+         `passed` is computed, so `percent` is never read when the 0 branch of
+         this ternary would be chosen: a branch or condition mutant is
+         observationally identical. The same expression in `_json` is NOT
+         covered by this pattern (it is followed by `payload`, not the exempted
+         loop) and is pinned by the vacuous-pass JSON test. -->
+    <regex pattern="final percent = lines == 0 \? 100\.0 : \(covered / lines\) \* 100;\n\s*for \(final line in measurement\.exempted\)" />
+    <!-- `failedJobs` is only ever read as `> 0` (the exit code), never
+         reported, so counting one failure per plan or one per failed result
+         yields the same verdict. The counter's exact value is unobservable. -->
+    <regex pattern="if \(planResults\.any\(\(result\) => result\.blocking\)\) failedJobs \+= 1;" />
   </exclude>
 </mutations>

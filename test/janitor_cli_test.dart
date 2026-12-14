@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+import 'help_texts.dart';
 
 import 'janitor_fakes.dart';
 
@@ -67,8 +70,23 @@ void main() {
     expect(await Harness().run(<String>['--help']), 0);
   });
 
+  test('--help prints the usage on stdout', () async {
+    // The help branch writes straight to stdout, which the harness cannot
+    // capture; the in-process test above only sees the exit code.
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      <String>['run', 'bin/zci.dart', 'janitor', '--help'],
+    );
+    expect(result.exitCode, 0);
+    expect(result.stdout, contains(janitorHelp));
+  });
+
   test('an unknown flag is a usage error', () async {
-    expect(await Harness().run(<String>['--not-a-flag']), 2);
+    final harness = Harness();
+    expect(await harness.run(<String>['--not-a-flag']), 2);
+    // One pin covers every line of the usage text: a mutant that alters any
+    // character of it (or drops the report call that prints it) fails here.
+    expect(harness.reportText, contains(janitorHelp));
   });
 
   test('a missing token names both sources and exits 2', () async {
@@ -81,17 +99,39 @@ void main() {
   });
 
   test('a negative number is a usage error', () async {
-    expect(await Harness().run(<String>['--older-than', '-1']), 2);
-    expect(await Harness().run(<String>['--concurrency', '0']), 2);
+    final older = Harness();
+    expect(await older.run(<String>['--older-than', '-1']), 2);
+    expect(older.reportText,
+        contains('--older-than needs a number of days, such as 30 or 30d'));
+    final concurrency = Harness();
+    expect(await concurrency.run(<String>['--concurrency', '0']), 2);
+    expect(concurrency.reportText,
+        contains('--concurrency needs a number, 1 or more'));
+  });
+
+  test('a non-numeric cap is a usage error', () async {
+    final harness = Harness();
+    expect(await harness.run(<String>['--cap', 'x']), 2);
+    expect(harness.reportText, contains('--cap needs a number, 0 or more'));
+  });
+
+  test('a non-numeric rate floor is a usage error', () async {
+    final harness = Harness();
+    expect(await harness.run(<String>['--rate-floor', 'x']), 2);
+    expect(
+        harness.reportText, contains('--rate-floor needs a number, 0 or more'));
   });
 
   test('a number too large for --older-than is a usage error', () async {
     // int.parse throws on a value past 64 bits; every numeric option is a
     // usage error (2), never an uncaught FormatException.
+    final harness = Harness();
     expect(
-      await Harness().run(<String>['--older-than', '99999999999999999999999']),
+      await harness.run(<String>['--older-than', '99999999999999999999999']),
       2,
     );
+    expect(harness.reportText,
+        contains('--older-than needs a number of days, such as 30 or 30d'));
   });
 
   group('planning', () {
@@ -311,6 +351,21 @@ void main() {
       expect(document['stoppedByRateFloor'], isTrue);
       expect(document['cancelled'], 0);
       expect(harness.reportText, contains('rate floor'));
+      expect(harness.reportText, contains('nothing was cancelled or deleted'));
+    });
+
+    test('a floor reached between repos stops the remaining reads', () async {
+      // Login and the repo listing leave 501; the first run read answers 500,
+      // exactly the floor, so the second repo must not be read.
+      final harness = Harness(api: FixtureApi(remaining: 503));
+      expect(await harness.run(<String>['--dry-run', '--concurrency', '1']), 3);
+      final runReads = harness.transport.requests
+          .where((request) => request.path.endsWith('/actions/runs'))
+          .length;
+      expect(runReads, 1,
+          reason: 'the second repo is not read after the floor stopped the '
+              'first');
+      expect(harness.reportText, contains('janitor: rate floor'));
     });
 
     test('a floor reached mid-run stops cleanly and says what it did not do',
@@ -368,6 +423,38 @@ void main() {
   });
 
   group('transport failures', () {
+    test('a failed login is reported and exits 1', () async {
+      final harness = Harness(
+          api: FixtureApi(overrides: <String, GitHubReply>{
+        'GET /user':
+            jsonReply(<String, Object?>{'message': 'boom'}, status: 500),
+      }));
+      expect(await harness.run(<String>['--dry-run']), 1);
+      expect(harness.reportText, contains('boom'));
+    });
+
+    test('a dropped repo listing is reported and exits 1', () async {
+      final harness = Harness(transportFailures: <String>{'GET /user/repos'});
+      expect(await harness.run(<String>['--dry-run']), 1);
+      expect(harness.reportText, contains('connection closed'));
+    });
+
+    test('a failed run listing is a read failure, not a plan', () async {
+      final harness = Harness(
+          api: FixtureApi(overrides: <String, GitHubReply>{
+        'GET /repos/arrrrny/zuraffa/actions/runs': jsonReply(
+            <String, Object?>{'message': 'runs exploded'},
+            status: 500),
+      }));
+      expect(await harness.run(<String>['--dry-run']), 1);
+      expect(harness.reportText, contains('read failed'));
+      expect(harness.reportText, contains('arrrrny/zuraffa'));
+      // The exact sentence: the rate-floor branch also says "nothing was
+      // cancelled or deleted", inside a longer line.
+      expect(harness.reportText,
+          contains('janitor: nothing was cancelled or deleted'));
+    });
+
     test('a dropped read exits 1 and still emits a JSON document', () async {
       final harness = Harness(transportFailures: <String>{
         'GET /repos/arrrrny/zuraffa/actions/runs',
