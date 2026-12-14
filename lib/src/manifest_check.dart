@@ -4,6 +4,7 @@ library;
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
@@ -37,11 +38,20 @@ class ManifestViolation {
 /// * `ecosystem-dart`, `ecosystem-flutter` - the above plus the banned
 ///   production dependencies (`zuraffa`, `get_it`, `provider`, `flutter_test`).
 /// * `app` - an application may depend on `zuraffa` itself, and may pin or
-///   override dependencies while it resolves its own lockfile, so only the
-///   source-level guards and the lockstep/header checks apply.
+///   override dependencies while it resolves its own lockfile, so the
+///   source-level guards and the lockstep/header checks apply, and the
+///   registry law still runs: app is exempt from the blanket
+///   `dependency_overrides` ban and the `zorphy_annotation` floor, not from
+///   the single-registry rules.
 class ManifestCheck {
-  ManifestCheck({required this.root, void Function(String)? emit})
-      : emit = emit ?? stdout.writeln;
+  ManifestCheck({
+    required this.root,
+    http.Client? client,
+    void Function(String)? emit,
+    this.liveProbeTimeout = const Duration(seconds: 10),
+  })  : client = client ?? http.Client(),
+        _ownsClient = client == null,
+        emit = emit ?? stdout.writeln;
 
   /// The profiles a check may run under.
   static const List<String> profiles = <String>[
@@ -49,6 +59,57 @@ class ManifestCheck {
     'ecosystem-dart',
     'ecosystem-flutter',
     'app',
+  ];
+
+  /// The public registry every fleet package resolves from by default.
+  static const String pubDevHost = 'https://pub.dev';
+
+  /// The fleet's private registry, for proprietary packages only.
+  static const String pubZuzuDevHost = 'https://pub.zuzu.dev';
+
+  /// Named public packages outside the [isPubDevExclusive] prefix families.
+  static const Set<String> pubDevExclusiveNames = <String>{
+    'dws_contract',
+    'dart_web_scraper',
+    'dws_testing',
+  };
+
+  /// Private packages explicitly allowed to publish to pub.zuzu.dev as well.
+  ///
+  /// They are dual-hosted by ruling (issue #25): publishing to the private
+  /// registry is sanctioned, but they must still consume `zorphy*`/`zuraffa*`
+  /// from pub.dev exclusively, so [isPubDevExclusive] still governs their
+  /// dependencies.
+  static const Set<String> dualHostAllowedNames = <String>{
+    'dart_web_scraper',
+    'dws_contract',
+    'dws_testing',
+    'zuraffa_browser_core',
+    'dart_curl',
+    'dart_curl_flutter',
+  };
+
+  /// Whether [name] may publish to both registries by explicit ruling.
+  static bool isDualHostAllowed(String name) =>
+      dualHostAllowedNames.contains(name);
+
+  /// Whether [name] belongs to a family that may only ever live on pub.dev.
+  ///
+  /// `zorphy*` and `zuraffa*` are the open-source Zuraffa families; the named
+  /// set covers the remaining public packages. A package in this family that
+  /// declares `publish_to: https://pub.zuzu.dev`, or whose dependency is
+  /// hosted there, is the split-brain the registry law rejects - except for
+  /// the [dualHostAllowedNames] the ruling exempts from the publish side.
+  static bool isPubDevExclusive(String name) =>
+      name.startsWith('zorphy') ||
+      name.startsWith('zuraffa') ||
+      pubDevExclusiveNames.contains(name);
+
+  /// The dependency sections a manifest may carry entries in.
+  static const List<String> _dependencySections = <String>[
+    'dependencies',
+    'dev_dependencies',
+    'dependency_overrides',
   ];
 
   /// Production dependencies no ecosystem package may carry.
@@ -112,6 +173,23 @@ class ManifestCheck {
   /// The repository root the scan is bounded to.
   final String root;
 
+  /// The HTTP client the optional live registry probe uses; tests mock it.
+  final http.Client client;
+
+  /// Whether [client] was created here, and so is closed by [close].
+  final bool _ownsClient;
+
+  /// How long one live registry probe may take before it counts as absent.
+  final Duration liveProbeTimeout;
+
+  /// Closes [client] when this check created it.
+  ///
+  /// An injected client is owned by the caller, which decides its lifetime,
+  /// so it is left open.
+  void close() {
+    if (_ownsClient) client.close();
+  }
+
   /// Emits one line of output.
   final void Function(String) emit;
 
@@ -119,6 +197,15 @@ class ManifestCheck {
   Future<int> run(List<String> arguments) async {
     final parser = ArgParser()
       ..addOption('profile', allowed: profiles, help: 'Rule set to apply.')
+      ..addOption(
+        'registry',
+        help: 'Offline pub.zuzu.dev package-name snapshot (YAML list).',
+      )
+      ..addFlag(
+        'live',
+        negatable: false,
+        help: 'Probe pub.zuzu.dev for every scanned package name.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false);
     final ArgResults args;
     try {
@@ -140,7 +227,26 @@ class ManifestCheck {
       return 2;
     }
 
-    final violations = check(profile);
+    final pubZuzuDevPackages = <String>{};
+    final registryPath = args['registry'] as String?;
+    if (registryPath != null) {
+      final snapshot = _registry(registryPath);
+      if (snapshot == null) {
+        stderr.writeln(
+          'manifest-check: --registry "$registryPath" is not a YAML list of '
+          'package names\n\n${_usage(parser)}',
+        );
+        return 2;
+      }
+      pubZuzuDevPackages.addAll(snapshot);
+    }
+    // One walk serves both the live probe and the rule set.
+    final violations = <ManifestViolation>[];
+    final packages = _packages(violations);
+    if (args['live'] as bool) {
+      pubZuzuDevPackages.addAll(await _probeZuzuRegistry(packages));
+    }
+    violations.addAll(_applyRules(profile, packages, pubZuzuDevPackages));
     if (violations.isEmpty) {
       emit('manifest-check[$profile]: OK');
       return 0;
@@ -153,13 +259,30 @@ class ManifestCheck {
   }
 
   /// Applies [profile]'s rules and returns every violation found.
-  List<ManifestViolation> check(String profile) {
+  ///
+  /// [pubZuzuDevPackages] is the known pub.zuzu.dev catalogue (an offline
+  /// snapshot and/or live probe results); a package that declares
+  /// `publish_to: https://pub.zuzu.dev` inside the scanned tree joins it.
+  List<ManifestViolation> check(
+    String profile, {
+    Set<String> pubZuzuDevPackages = const <String>{},
+  }) {
     if (!profiles.contains(profile)) {
       throw ArgumentError.value(profile, 'profile', 'unknown profile');
     }
     final violations = <ManifestViolation>[];
     final packages = _packages(violations);
+    violations.addAll(_applyRules(profile, packages, pubZuzuDevPackages));
+    return violations;
+  }
 
+  /// Applies [profile]'s rules to the already-walked [packages].
+  List<ManifestViolation> _applyRules(
+    String profile,
+    List<_ManifestPackage> packages,
+    Set<String> pubZuzuDevPackages,
+  ) {
+    final violations = <ManifestViolation>[];
     if (profile == 'ecosystem-dart' || profile == 'ecosystem-flutter') {
       _checkBannedDependencies(packages, violations);
     }
@@ -167,6 +290,7 @@ class ManifestCheck {
       _checkPinnedDependencies(packages, violations);
     }
     _checkVersionLockstep(violations);
+    _checkRegistryLaw(packages, violations, pubZuzuDevPackages);
     _checkSources(packages, violations);
     return violations;
   }
@@ -186,6 +310,29 @@ YAML + text matching (no package:analyzer).
 Every profile except app rejects a zorphy_annotation constraint that permits
 versions below 3.8.0 (a stale emergency pin) and any committed non-empty
 dependency_overrides: block. app is exempt from both.
+
+Registry law (every profile) - one package, one registry:
+  dual-host-drift              a package that exists on pub.zuzu.dev must
+                               declare publish_to: https://pub.zuzu.dev, and
+                               a pub.dev-only package (zorphy*, zuraffa*,
+                               dws_contract, dart_web_scraper, dws_testing)
+                               must never target pub.zuzu.dev
+  zuzu-override-of-pubdev-package
+                               no dependency_overrides entry, and no
+                               hosted: https://pub.zuzu.dev dependency, may
+                               target a pub.dev-only package
+  reverse-registry-leakage     a pub.dev package must not depend on a
+                               package hosted on pub.zuzu.dev
+
+The dual-host ruling exempts dart_web_scraper, dws_contract, dws_testing,
+zuraffa_browser_core, dart_curl and dart_curl_flutter from the publish side:
+they may declare publish_to: https://pub.zuzu.dev, but must still consume
+zorphy*/zuraffa* from pub.dev.
+
+--registry <file> supplies the offline pub.zuzu.dev catalogue (a YAML list of
+package names, or a map with that list under pub_zuzu_dev: or packages:).
+--live probes https://pub.zuzu.dev/api/packages/<name> for every scanned
+package name instead.
 
 ${parser.usage}''';
 
@@ -313,22 +460,29 @@ ${parser.usage}''';
   }
 
   /// Rejects a committed non-empty `dependency_overrides:` map in [doc].
+  ///
+  /// An app is exempt from this blanket ban only: the registry law still
+  /// scans its overrides for pub.dev-only targets, which is also why a block
+  /// naming nothing but those targets is left to the registry rule instead of
+  /// being reported twice.
   void _checkCommittedOverrides({
     required String path,
     required YamlMap doc,
     required List<ManifestViolation> violations,
   }) {
     final overrides = doc['dependency_overrides'];
-    if (overrides is YamlMap && overrides.isNotEmpty) {
-      violations.add(
-        ManifestViolation(
-          path: path,
-          message: 'remove committed dependency_overrides: before merging '
-              '(an app resolving its own lockfile is exempt under '
-              '--profile app)',
-        ),
-      );
-    }
+    if (overrides is! YamlMap || overrides.isEmpty) return;
+    final allPubDevOnly =
+        overrides.keys.every((key) => key is String && isPubDevExclusive(key));
+    if (allPubDevOnly) return;
+    violations.add(
+      ManifestViolation(
+        path: path,
+        message: 'remove committed dependency_overrides: before merging '
+            '(an app resolving its own lockfile is exempt under '
+            '--profile app)',
+      ),
+    );
   }
 
   void _checkVersionLockstep(List<ManifestViolation> violations) {
@@ -442,6 +596,212 @@ ${parser.usage}''';
   String _pubspecPath(WorkspacePackage member) =>
       p.relative(p.join(member.directory, 'pubspec.yaml'), from: root);
 
+  /// The strict single-registry law: one package name, one publishing host.
+  ///
+  /// A package is known to live on pub.zuzu.dev when the offline snapshot or
+  /// the live probe lists it, or when a pubspec in this tree declares
+  /// `publish_to: https://pub.zuzu.dev` for it.
+  void _checkRegistryLaw(
+    List<_ManifestPackage> packages,
+    List<ManifestViolation> violations,
+    Set<String> pubZuzuDevPackages,
+  ) {
+    final zuzuHosted = <String>{
+      for (final name in pubZuzuDevPackages)
+        if (!isDualHostAllowed(name)) name,
+    };
+    for (final package in packages) {
+      final name = package.name;
+      if (name != null &&
+          _publishHost(package.doc) == pubZuzuDevHost &&
+          !isDualHostAllowed(name)) {
+        zuzuHosted.add(name);
+      }
+    }
+
+    for (final package in packages) {
+      final name = package.name;
+      if (name == null) continue;
+      final publishHost = _publishHost(package.doc);
+      final publishesToZuzu = publishHost == pubZuzuDevHost;
+      if (isPubDevExclusive(name) &&
+          publishesToZuzu &&
+          !isDualHostAllowed(name)) {
+        violations.add(
+          ManifestViolation(
+            path: package.path,
+            message: "registry rule 'dual-host-drift': pub.dev-only package "
+                "'$name' must not declare publish_to: $pubZuzuDevHost",
+          ),
+        );
+      } else if (!publishesToZuzu && zuzuHosted.contains(name)) {
+        // A pub.dev-only name on the catalogue is the drift itself; asking it
+        // to declare publish_to would contradict the rule above.
+        final pubDevOnly = isPubDevExclusive(name) && !isDualHostAllowed(name);
+        violations.add(
+          ManifestViolation(
+            path: package.path,
+            message: pubDevOnly
+                ? "registry rule 'dual-host-drift': pub.dev-only package "
+                    "'$name' must not exist on $pubZuzuDevHost"
+                : "registry rule 'dual-host-drift': package '$name' exists "
+                    'on pub.zuzu.dev but this pubspec does not declare '
+                    'publish_to: $pubZuzuDevHost',
+          ),
+        );
+      }
+
+      final isPubDevPackage = publishHost == null || publishHost == pubDevHost;
+      for (final document in _documents(package)) {
+        for (final section in _dependencySections) {
+          final entries = document.doc[section];
+          if (entries is! YamlMap) continue;
+          for (final entry in entries.entries) {
+            final dependency = entry.key;
+            if (dependency is! String) continue;
+            if (isPubDevExclusive(dependency)) {
+              if (section == 'dependency_overrides') {
+                violations.add(
+                  ManifestViolation(
+                    path: document.path,
+                    message: "registry rule "
+                        "'zuzu-override-of-pubdev-package': "
+                        "dependency_overrides must not target pub.dev-only "
+                        "package '$dependency'",
+                  ),
+                );
+              } else if (_hostedUrl(entry.value) == pubZuzuDevHost) {
+                violations.add(
+                  ManifestViolation(
+                    path: document.path,
+                    message: "registry rule "
+                        "'zuzu-override-of-pubdev-package': pub.dev-only "
+                        "package '$dependency' is hosted on $pubZuzuDevHost",
+                  ),
+                );
+              }
+            }
+            if (isPubDevPackage &&
+                zuzuHosted.contains(dependency) &&
+                _resolvesThroughRegistry(entry.value)) {
+              violations.add(
+                ManifestViolation(
+                  path: document.path,
+                  message: "registry rule 'reverse-registry-leakage': pub.dev "
+                      "package '$name' depends on '$dependency', which is "
+                      'hosted on $pubZuzuDevHost',
+                ),
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// The package's own pubspec plus the sibling `pubspec_overrides.yaml` pub
+  /// merges over it, each with the path it is reported under.
+  Iterable<_ManifestDocument> _documents(_ManifestPackage package) sync* {
+    yield _ManifestDocument(package.path, package.doc);
+    final overrides = File(p.join(package.directory, 'pubspec_overrides.yaml'));
+    if (!overrides.existsSync()) return;
+    final doc = _readYaml(overrides);
+    if (doc == null) return;
+    yield _ManifestDocument(p.relative(overrides.path, from: root), doc);
+  }
+
+  /// Reads the offline pub.zuzu.dev snapshot at [path].
+  ///
+  /// Accepts a YAML list of package names, or a map carrying that list under
+  /// `pub_zuzu_dev:` (preferred) or `packages:`. Returns null when the file is
+  /// missing, unreadable, or not that shape - the caller turns it into a
+  /// usage error rather than silently checking against nothing.
+  Set<String>? _registry(String path) {
+    final file = File(p.isAbsolute(path) ? path : p.join(root, path));
+    final doc = _readYamlValue(file);
+    final entries =
+        doc is YamlMap ? (doc['pub_zuzu_dev'] ?? doc['packages']) : doc;
+    if (entries is! YamlList) return null;
+    final names = <String>{};
+    for (final entry in entries) {
+      if (entry is! String) return null;
+      names.add(entry);
+    }
+    return names;
+  }
+
+  /// Every scanned package name that pub.zuzu.dev answers for, the live
+  /// counterpart of `--registry`.
+  ///
+  /// Probes run concurrently, so the whole walk costs at most one
+  /// [liveProbeTimeout] instead of one per package, and each name is probed
+  /// once however many pubspecs carry it.
+  Future<Set<String>> _probeZuzuRegistry(
+    List<_ManifestPackage> packages,
+  ) async {
+    final names = <String>{};
+    final candidates = <String>{
+      for (final package in packages)
+        if (package.name != null) package.name!,
+    };
+    await Future.wait(<Future<void>>[
+      for (final name in candidates)
+        _isOnZuzuDev(name).then((hosted) {
+          if (hosted) names.add(name);
+        }),
+    ]);
+    return names;
+  }
+
+  /// Whether pub.zuzu.dev serves [name]; a timeout or network error is a no.
+  Future<bool> _isOnZuzuDev(String name) async {
+    try {
+      final response = await client
+          .get(Uri.parse('$pubZuzuDevHost/api/packages/$name'))
+          .timeout(liveProbeTimeout);
+      return response.statusCode == 200;
+    } on Exception {
+      return false;
+    }
+  }
+
+  /// Whether a dependency entry resolves through a package registry.
+  ///
+  /// A String constraint does; a map does when it carries `hosted` or
+  /// `version`. A `path`, `git` or `sdk` entry never reaches a registry, so it
+  /// is not a registry dependency even when it also names a version.
+  static bool _resolvesThroughRegistry(Object? entry) {
+    if (entry is String) return true;
+    if (entry is! YamlMap) return false;
+    if (entry.containsKey('path') ||
+        entry.containsKey('git') ||
+        entry.containsKey('sdk')) {
+      return false;
+    }
+    return entry.containsKey('hosted') || entry.containsKey('version');
+  }
+
+  /// The `hosted:` URL of a dependency entry, in the string form
+  /// (`hosted: https://…`) or the map form (`hosted: {name: …, url: …}`).
+  static String? _hostedUrl(Object? entry) {
+    if (entry is! YamlMap) return null;
+    final hosted = entry['hosted'];
+    if (hosted is String) return _normalizeHost(hosted);
+    if (hosted is YamlMap && hosted['url'] is String) {
+      return _normalizeHost(hosted['url'] as String);
+    }
+    return null;
+  }
+
+  /// The `publish_to:` host of [doc], with trailing slashes removed.
+  static String? _publishHost(YamlMap doc) {
+    final value = doc['publish_to'];
+    return value is String ? _normalizeHost(value) : null;
+  }
+
+  static String _normalizeHost(String host) =>
+      host.replaceFirst(RegExp(r'/+$'), '');
+
   void _checkSources(
     List<_ManifestPackage> packages,
     List<ManifestViolation> violations,
@@ -552,9 +912,14 @@ ${parser.usage}''';
   }
 
   static YamlMap? _readYaml(File file) {
+    final doc = _readYamlValue(file);
+    return doc is YamlMap ? doc : null;
+  }
+
+  /// A YAML document (list or map), or null when [file] cannot be read as one.
+  static Object? _readYamlValue(File file) {
     try {
-      final doc = loadYaml(file.readAsStringSync());
-      return doc is YamlMap ? doc : null;
+      return loadYaml(file.readAsStringSync());
     } on YamlException {
       return null;
     } on FileSystemException {
@@ -587,5 +952,19 @@ class _ManifestPackage {
 
   final String path;
   final String directory;
+  final YamlMap doc;
+
+  /// The package name, or null when the pubspec does not declare one.
+  String? get name {
+    final value = doc['name'];
+    return value is String ? value : null;
+  }
+}
+
+/// One manifest document and the path it is reported under.
+class _ManifestDocument {
+  _ManifestDocument(this.path, this.doc);
+
+  final String path;
   final YamlMap doc;
 }

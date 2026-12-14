@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
@@ -14,7 +16,16 @@ void main() {
   late Directory root;
   late List<String> lines;
 
-  ManifestCheck check() => ManifestCheck(root: root.path, emit: lines.add);
+  ManifestCheck check({
+    http.Client? client,
+    Duration liveProbeTimeout = const Duration(seconds: 10),
+  }) =>
+      ManifestCheck(
+        root: root.path,
+        client: client,
+        emit: lines.add,
+        liveProbeTimeout: liveProbeTimeout,
+      );
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('zuraffa_ci_manifest_');
@@ -331,6 +342,46 @@ dependencies:
       });
     }
 
+    test('a stale zorphy_annotation pin names the floor it must allow',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zorphy_annotation: "3.6.2"
+''');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(
+        output(),
+        contains('must allow >=3.8.0 - a stale emergency pin blocks solver '
+            'alignment'),
+      );
+    });
+
+    test(
+        'a readable pubspec_overrides.yaml override is reported under its '
+        'own path', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'pubspec_overrides.yaml', '''
+dependency_overrides:
+  zikzak_core: ^1.0.0
+''');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('remove committed dependency_overrides'));
+      expect(output(), contains('pubspec_overrides.yaml'));
+    });
+
+    test('an unreadable pubspec_overrides.yaml is a violation', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'pubspec_overrides.yaml',
+          'dependency_overrides: [unclosed\n');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('pubspec_overrides.yaml'));
+      expect(output(), contains('not readable YAML'));
+    });
+
     test('an unparseable zorphy_annotation constraint is named as such',
         () async {
       write(root.path, 'pubspec.yaml', '''
@@ -355,23 +406,40 @@ dependencies:
           reason: output());
     });
 
-    test('a committed dependency_overrides block fails every non-app profile',
-        () async {
+    test(
+        'a committed dependency_overrides block fails every profile when it '
+        'targets a pub.dev-only package', () async {
       write(root.path, 'pubspec.yaml', '''
 name: demo
 dependency_overrides:
   zorphy_annotation: 3.6.2
 ''');
 
-      for (final profile in nonAppProfiles) {
+      for (final profile in ManifestCheck.profiles) {
         lines.clear();
         expect(await check().run(<String>['--profile', profile]), 1,
             reason: profile);
-        expect(output(), contains('dependency_overrides'), reason: profile);
         expect(output(), contains('pubspec.yaml'), reason: profile);
+        if (profile == 'app') {
+          expect(output(), contains('zuzu-override-of-pubdev-package'),
+              reason: profile);
+        } else {
+          expect(output(), contains('dependency_overrides'), reason: profile);
+        }
       }
-      lines.clear();
-      expect(await check().run(<String>['--profile', 'app']), 0);
+    });
+
+    test('an app may still override a package that is not pub.dev-only',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependency_overrides:
+  zikzak_core:
+    path: ../zikzak_core
+''');
+
+      expect(await check().run(<String>['--profile', 'app']), 0,
+          reason: output());
     });
 
     test('dependency_overrides is reported with the pubspec that carries it',
@@ -433,23 +501,23 @@ dependencies:
     });
 
     test(
-        'a committed pubspec_overrides.yaml override fails every non-app '
-        'profile', () async {
+        'a committed pubspec_overrides.yaml override of a pub.dev-only '
+        'package fails every profile', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
       write(root.path, 'pubspec_overrides.yaml', '''
 dependency_overrides:
   zorphy_annotation: 3.6.2
 ''');
 
-      for (final profile in nonAppProfiles) {
+      for (final profile in ManifestCheck.profiles) {
         lines.clear();
         expect(await check().run(<String>['--profile', profile]), 1,
             reason: profile);
-        expect(output(), contains('dependency_overrides'), reason: profile);
         expect(output(), contains('pubspec_overrides.yaml'), reason: profile);
+        if (profile != 'app') {
+          expect(output(), contains('dependency_overrides'), reason: profile);
+        }
       }
-      lines.clear();
-      expect(await check().run(<String>['--profile', 'app']), 0);
     });
 
     test('an empty pubspec_overrides.yaml override is clean', () async {
@@ -461,6 +529,731 @@ dependency_overrides:
         expect(await check().run(<String>['--profile', profile]), 0,
             reason: '$profile: ${output()}');
       }
+    });
+  });
+
+  group('registry law', () {
+    const zuzu = 'https://pub.zuzu.dev';
+
+    Future<int> runRegistry(
+      String profile, {
+      String? registry,
+      List<String> extra = const <String>[],
+    }) =>
+        check().run(<String>[
+          '--profile',
+          profile,
+          if (registry != null) ...<String>['--registry', registry],
+          ...extra,
+        ]);
+
+    test('a name hosted on pub.zuzu.dev must declare publish_to', () async {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\nversion: 1.0.0\n');
+      write(root.path, 'registry.yaml', 'pub_zuzu_dev:\n  - zikzak_core\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        1,
+      );
+      expect(output(), contains('dual-host-drift'));
+      expect(output(), contains('zikzak_core'));
+      expect(output(), contains('publish_to: $zuzu'));
+    });
+
+    test('the same name with publish_to passes', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zikzak_core
+version: 1.0.0
+publish_to: $zuzu
+''');
+      write(root.path, 'registry.yaml', 'pub_zuzu_dev:\n  - zikzak_core\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a trailing slash on publish_to is the same host', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu/
+''');
+      write(root.path, 'registry.yaml', 'pub_zuzu_dev:\n  - zikzak_core\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a pub.dev-only package must not publish to pub.zuzu.dev', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zorphy_annotation
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      expect(output(), contains('dual-host-drift'));
+      expect(
+        output(),
+        contains("pub.dev-only package 'zorphy_annotation' must not declare "
+            'publish_to'),
+      );
+    });
+
+    test('a pub.dev-only package may publish to pub.dev', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zuraffa_core
+publish_to: https://pub.dev
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a pub.zuzu.dev-hosted dependency of a pub.dev-only package fails',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zuraffa_core:
+    hosted: $zuzu
+    version: ^1.0.0
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      expect(output(), contains('zuzu-override-of-pubdev-package'));
+      expect(
+        output(),
+        contains("pub.dev-only package 'zuraffa_core' is hosted on"),
+      );
+    });
+
+    test('the hosted map form is read through url', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  dws_contract:
+    hosted:
+      name: dws_contract
+      url: $zuzu
+    version: ^1.0.0
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      expect(output(), contains('dws_contract'));
+    });
+
+    test('a pub.zuzu.dev-hosted dependency of a private package is fine',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    hosted: $zuzu
+    version: ^1.0.0
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('dependency_overrides must not target a pub.dev-only package',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependency_overrides:
+  zorphy_annotation: 3.8.2
+''');
+
+      expect(await runRegistry('app'), 1);
+      expect(output(), contains('zuzu-override-of-pubdev-package'));
+      expect(output(), contains('must not target pub.dev-only package'));
+    });
+
+    test('pubspec_overrides.yaml is scanned too', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'pubspec_overrides.yaml', '''
+dependency_overrides:
+  zuraffa_core: ^1.0.0
+''');
+
+      expect(await runRegistry('app'), 1);
+      expect(output(), contains('pubspec_overrides.yaml'));
+      expect(output(), contains('zuraffa_core'));
+    });
+
+    test('a pubspec without a name is skipped by the registry law', () async {
+      write(root.path, 'pubspec.yaml', 'version: 1.0.0\npublish_to: $zuzu\n');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a dual-host private package may publish to pub.zuzu.dev', () async {
+      for (final name in ManifestCheck.dualHostAllowedNames) {
+        lines.clear();
+        write(root.path, 'packages/$name/pubspec.yaml',
+            'name: $name\npublish_to: $zuzu\n');
+        expect(await runRegistry('kernel'), 0, reason: '$name: ${output()}');
+      }
+    });
+
+    test('a dual-host name on the registry needs no publish_to', () async {
+      write(root.path, 'pubspec.yaml', 'name: dart_curl\n');
+      write(root.path, 'registry.yaml', '- dart_curl\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a dual-host package still consumes zuraffa* from pub.dev only',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zuraffa_browser_core
+publish_to: $zuzu
+dependencies:
+  zuraffa_core:
+    hosted: $zuzu
+    version: ^1.0.0
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      expect(output(), contains('zuzu-override-of-pubdev-package'));
+      expect(output(), contains('zuraffa_core'));
+    });
+
+    test('a dual-host package still cannot override a pub.dev-only package',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: dart_web_scraper
+publish_to: $zuzu
+dependency_overrides:
+  dws_contract: 1.0.0
+''');
+
+      expect(await runRegistry('app'), 1);
+      expect(output(), contains('zuzu-override-of-pubdev-package'));
+      expect(output(), contains('dws_contract'));
+    });
+
+    test('depending on a dual-host package is not reverse leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  dart_curl: ^1.0.0
+''');
+      write(root.path, 'packages/dart_curl/pubspec.yaml', '''
+name: dart_curl
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a pub.dev package must not depend on a pub.zuzu.dev package',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      expect(output(), contains('reverse-registry-leakage'));
+      expect(output(), contains('zikzak_core'));
+    });
+
+    test('a pub.zuzu.dev package may depend on another', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zikzak_app
+publish_to: $zuzu
+dependencies:
+  zikzak_core: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('publish_to: none is not a pub.dev package', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+publish_to: none
+dependencies:
+  zikzak_core: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a path dependency is not reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    path: packages/zikzak_core
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a path dependency carrying a version is not leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    path: packages/zikzak_core
+    version: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a git dependency is not reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    git: https://github.com/arrrrny/zikzak_core.git
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a git dependency carrying a version is not leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    git: https://github.com/arrrrny/zikzak_core.git
+    version: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('an sdk dependency is not reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    sdk: zikzak_core
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('an sdk dependency carrying a version is not leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    sdk: zikzak_core
+    version: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('a hosted dependency is still reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    hosted: $zuzu
+    version: ^1.0.0
+''');
+      write(root.path, 'registry.yaml', '- zikzak_core\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        1,
+      );
+      expect(output(), contains('reverse-registry-leakage'));
+    });
+
+    test('a version dependency is still reverse registry leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zikzak_core:
+    version: ^1.0.0
+''');
+      write(root.path, 'registry.yaml', '- zikzak_core\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        1,
+      );
+      expect(output(), contains('reverse-registry-leakage'));
+    });
+
+    test('a pub.dev-only name in the catalogue is the reported drift',
+        () async {
+      write(root.path, 'pubspec.yaml', 'name: zorphy_annotation\n');
+      write(root.path, 'registry.yaml', '- zorphy_annotation\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        1,
+      );
+      expect(output(), contains('must not exist on $zuzu'));
+      expect(output(), isNot(contains('does not declare publish_to')));
+    });
+
+    test('a non-app override of a pub.dev-only package is reported once',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependency_overrides:
+  zorphy_annotation: 3.8.2
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      final violations = lines.where((line) => line.startsWith('  ')).toList();
+      expect(violations, hasLength(1), reason: output());
+      expect(output(), contains('zuzu-override-of-pubdev-package'));
+    });
+
+    test('a dev_dependency leak is reported', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dev_dependencies:
+  zikzak_core: ^1.0.0
+''');
+      write(root.path, 'packages/zikzak_core/pubspec.yaml', '''
+name: zikzak_core
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      expect(output(), contains('reverse-registry-leakage'));
+    });
+
+    test('the registry snapshot may be a bare list', () async {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
+      write(root.path, 'registry.yaml', '- zikzak_core\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        1,
+      );
+    });
+
+    test('the registry path resolves against the scan root', () async {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
+      write(root.path, 'registry.yaml', '- zikzak_core\n');
+
+      expect(await runRegistry('kernel', registry: 'registry.yaml'), 1);
+    });
+
+    test('a registry file that is not a name list is a usage error', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'registry.yaml', 'foo: bar\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        2,
+      );
+    });
+
+    test('a missing registry file is a usage error', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'missing.yaml')),
+        2,
+      );
+    });
+
+    test('the registry map may use packages:', () async {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
+      write(root.path, 'registry.yaml', 'packages:\n  - zikzak_core\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        1,
+      );
+    });
+
+    test('pub_zuzu_dev takes precedence over packages', () async {
+      write(root.path, 'pubspec.yaml', 'name: other_pkg\n');
+      write(root.path, 'registry.yaml', '''
+pub_zuzu_dev:
+  - zikzak_core
+packages:
+  - other_pkg
+''');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a registry entry that is not a name is a usage error', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'registry.yaml', '- 1\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        2,
+      );
+    });
+
+    test('a hosted map without a url is not a registry override', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zorphy_annotation:
+    hosted:
+      name: zorphy_annotation
+    version: ^3.8.0
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
+    test('check() accepts a known pub.zuzu.dev catalogue', () {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
+
+      final violations =
+          check().check('kernel', pubZuzuDevPackages: {'zikzak_core'});
+
+      expect(violations.single.message, contains('dual-host-drift'));
+    });
+
+    test(
+        'the pub.dev-only families are the zorphy/zuraffa prefixes and the '
+        'named packages', () {
+      for (final name in <String>[
+        'zorphy',
+        'zorphy_annotation',
+        'zuraffa',
+        'zuraffa_core',
+        'dws_contract',
+        'dart_web_scraper',
+        'dws_testing',
+      ]) {
+        expect(ManifestCheck.isPubDevExclusive(name), isTrue, reason: name);
+      }
+      for (final name in <String>['zikzak_core', 'my_zorphy', 'http']) {
+        expect(ManifestCheck.isPubDevExclusive(name), isFalse, reason: name);
+      }
+      for (final name in ManifestCheck.dualHostAllowedNames) {
+        expect(ManifestCheck.isDualHostAllowed(name), isTrue, reason: name);
+      }
+      expect(ManifestCheck.isDualHostAllowed('http'), isFalse);
+    });
+  });
+
+  group('live registry probe', () {
+    test('the live probe timeout defaults to ten seconds', () {
+      expect(
+        ManifestCheck(root: root.path).liveProbeTimeout,
+        const Duration(seconds: 10),
+      );
+    });
+
+    test('--live flags a name pub.zuzu.dev answers for', () async {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
+      final requested = <Uri>[];
+      final client = MockClient((request) async {
+        requested.add(request.url);
+        return http.Response('{}', 200);
+      });
+
+      expect(
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
+        1,
+      );
+      expect(output(), contains('dual-host-drift'));
+      expect(
+        requested.single.toString(),
+        'https://pub.zuzu.dev/api/packages/zikzak_core',
+      );
+    });
+
+    test('--live skips a pubspec without a name', () async {
+      write(root.path, 'pubspec.yaml', 'version: 1.0.0\n');
+      var calls = 0;
+      final client = MockClient((_) async {
+        calls += 1;
+        return http.Response('{}', 200);
+      });
+
+      expect(
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
+        0,
+        reason: output(),
+      );
+      expect(calls, 0);
+    });
+
+    test('--live treats a 404 as not hosted', () async {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
+      final client = MockClient((_) async => http.Response('', 404));
+
+      expect(
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('--live survives a probe failure', () async {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
+      final client = MockClient((_) async {
+        throw http.ClientException('offline');
+      });
+
+      expect(
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('--live times out a hung probe', () async {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
+      final client = MockClient((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        return http.Response('{}', 200);
+      });
+
+      expect(
+        await check(
+          client: client,
+          liveProbeTimeout: const Duration(milliseconds: 5),
+        ).run(<String>['--profile', 'kernel', '--live']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('--live probes package names concurrently', () async {
+      write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
+      write(root.path, 'packages/b/pubspec.yaml', 'name: b\n');
+      var active = 0;
+      var peak = 0;
+      final client = MockClient((_) async {
+        active += 1;
+        if (active > peak) peak = active;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        active -= 1;
+        return http.Response('', 404);
+      });
+
+      expect(
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
+        0,
+        reason: output(),
+      );
+      expect(peak, 2);
+    });
+
+    test('--live probes a repeated package name once', () async {
+      write(root.path, 'packages/a/pubspec.yaml', 'name: same\n');
+      write(root.path, 'packages/b/pubspec.yaml', 'name: same\n');
+      var calls = 0;
+      final client = MockClient((_) async {
+        calls += 1;
+        return http.Response('', 404);
+      });
+
+      expect(
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
+        0,
+        reason: output(),
+      );
+      expect(calls, 1);
+    });
+  });
+
+  group('client ownership', () {
+    test('close() releases the client this check created', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final serving = server.listen((request) {
+        request.response
+          ..statusCode = 200
+          ..write('{}')
+          ..close();
+      });
+      final checker = ManifestCheck(root: root.path);
+      final uri = Uri.parse('http://127.0.0.1:${server.port}/');
+
+      expect((await checker.client.get(uri)).statusCode, 200);
+      checker.close();
+      await expectLater(checker.client.get(uri), throwsA(isA<Exception>()));
+      await serving.cancel();
+      await server.close();
+    });
+
+    test('close() leaves an injected client to its owner', () {
+      final client = _TrackingClient();
+
+      check(client: client).close();
+
+      expect(client.closed, isFalse);
     });
   });
 
@@ -521,6 +1314,39 @@ dependency_overrides:
       expect(out, contains('kernel             lockstep, zorphy/.g.dart'));
       expect(out, contains('ecosystem-dart     kernel + banned'));
       expect(out, contains('ecosystem-flutter  kernel + banned'));
+      expect(out, contains('dual-host-drift'));
+      expect(out, contains('zuzu-override-of-pubdev-package'));
+      expect(out, contains('reverse-registry-leakage'));
+      expect(out, contains('--registry'));
+      expect(out, contains('--live'));
+      // The profile table, the floor note and the registry law paragraph.
+      expect(
+          out, contains('zorphy_annotation >=3.8.0, no dependency_overrides'));
+      expect(
+        out,
+        contains('versions below 3.8.0 (a stale emergency pin) and any '
+            'committed non-empty'),
+      );
+      expect(out,
+          contains('Registry law (every profile) - one package, one registry'));
+      expect(out, contains('a pub.dev-only package (zorphy*, zuraffa*'));
+      expect(out, contains('target a pub.dev-only package'));
+      expect(
+        out,
+        contains('The dual-host ruling exempts dart_web_scraper, dws_contract, '
+            'dws_testing,'),
+      );
+      expect(
+        out,
+        contains('zuraffa_browser_core, dart_curl and dart_curl_flutter from '
+            'the publish side:'),
+      );
+      expect(
+        out,
+        contains('they may declare publish_to: https://pub.zuzu.dev, but must '
+            'still consume'),
+      );
+      expect(out, contains('zorphy*/zuraffa* from pub.dev.'));
     });
 
     test('a missing profile exits 2 through the dispatcher', () async {
@@ -529,6 +1355,45 @@ dependency_overrides:
 
     test('a malformed argument exits 2 through the dispatcher', () async {
       expect(await runLocalCi(<String>['manifest-check', '--bogus']), 2);
+    });
+
+    test('a malformed argument names the subcommand on stderr', () async {
+      final result = await runCli(<String>['manifest-check', '--bogus']);
+
+      expect(result.exitCode, 2);
+      expect(
+        result.stderr.toString(),
+        contains('manifest-check: Could not find an option named'),
+      );
+    });
+
+    test('a missing profile names itself on stderr', () async {
+      final result = await runCli(<String>['manifest-check']);
+
+      expect(result.exitCode, 2);
+      expect(
+        result.stderr.toString(),
+        contains('manifest-check: --profile is required'),
+      );
+    });
+
+    test('a bad registry file names the option on stderr', () async {
+      write(root.path, 'registry.yaml', 'foo: bar\n');
+
+      final result = await runCli(<String>[
+        'manifest-check',
+        '--profile',
+        'kernel',
+        '--registry',
+        p.join(root.path, 'registry.yaml'),
+      ]);
+
+      expect(result.exitCode, 2);
+      expect(result.stderr.toString(), contains('manifest-check: --registry'));
+      expect(
+        result.stderr.toString(),
+        contains('is not a YAML list of package names'),
+      );
     });
   });
 
@@ -662,4 +1527,15 @@ workspace:
           reason: output());
     });
   });
+}
+
+class _TrackingClient extends MockClient {
+  _TrackingClient() : super((_) async => http.Response('', 404));
+
+  bool closed = false;
+
+  @override
+  void close() {
+    closed = true;
+  }
 }

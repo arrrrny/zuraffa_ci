@@ -71,6 +71,36 @@ purpose — it describes the published package, whose runtime dependencies
 support it; the lock is a dev artifact and the dev toolchain is what needs
 the newer SDK.
 
+## `zci manifest-check`
+
+The package-manifest contract, per profile (`kernel`, `ecosystem-dart`,
+`ecosystem-flutter`, `app`): version lockstep across workspace members,
+Zorphy/`.g.dart` misuse, retired v7 symbols, `proof.v2` header skew, the
+`zorphy_annotation >=3.8.0` floor, and committed `dependency_overrides`.
+
+It also enforces the strict single-registry law, in every profile:
+
+- `dual-host-drift` — a package that exists on `pub.zuzu.dev` must declare
+  `publish_to: https://pub.zuzu.dev`, and a pub.dev-only package (`zorphy*`,
+  `zuraffa*`, `dws_contract`, `dart_web_scraper`, `dws_testing`) must never
+  target `pub.zuzu.dev`.
+- `zuzu-override-of-pubdev-package` — no `dependency_overrides` entry and no
+  `hosted: https://pub.zuzu.dev` dependency may target a pub.dev-only package.
+- `reverse-registry-leakage` — a pub.dev package must not depend on a package
+  hosted on `pub.zuzu.dev`.
+
+The pub.zuzu.dev catalogue is offline by default: `--registry <file>` reads a
+YAML list of package names (or a map with the list under `pub_zuzu_dev:` or
+`packages:`), and
+`--live` probes `https://pub.zuzu.dev/api/packages/<name>` instead. Inside a
+scanned tree, a pubspec declaring `publish_to: https://pub.zuzu.dev` also counts
+as catalogue knowledge.
+
+The dual-host ruling (issue #25) exempts `dart_web_scraper`, `dws_contract`,
+`dws_testing`, `zuraffa_browser_core`, `dart_curl` and `dart_curl_flutter` from
+the publish side: they may declare `publish_to: https://pub.zuzu.dev`, but must
+still consume `zorphy*`/`zuraffa*` from pub.dev.
+
 ## `zci janitor`
 
 An account-level cleanup of an owner's Actions history, in one command. A
