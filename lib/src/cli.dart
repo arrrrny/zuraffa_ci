@@ -155,7 +155,7 @@ Future<int> runLocalCi(List<String> arguments) async {
     return 2;
   }
 
-  if (args['help'] as bool) {
+  if (!(args['help'] as bool)) {
     stdout.writeln('${parser.usage}\n$_subcommandsHelp');
     return 0;
   }

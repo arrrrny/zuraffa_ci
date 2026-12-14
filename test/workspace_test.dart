@@ -4,6 +4,20 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
+/// The worktree paths git has registered for [repo].
+///
+/// A removed directory can outlive its registration: only `git worktree
+/// remove` (or prune) clears the entry, so an assertion on the filesystem
+/// alone cannot see whether the removal really ran.
+List<String> registeredWorktrees(Directory repo) {
+  final result = Process.runSync(
+      'git', <String>['-C', repo.path, 'worktree', 'list', '--porcelain']);
+  return <String>[
+    for (final line in (result.stdout as String).split('\n'))
+      if (line.startsWith('worktree ')) line.substring('worktree '.length),
+  ];
+}
+
 /// A git repository with one commit, so a worktree can be checked out.
 Directory gitRepo() {
   final dir = Directory.systemTemp.createTempSync('zuraffa_ci_ws_');
@@ -129,6 +143,50 @@ void main() {
       expect(second, first);
       expect(File(p.join(second, 'stale.txt')).existsSync(), isFalse);
       expect(File(p.join(second, 'tracked.txt')).existsSync(), isTrue);
+    });
+
+    test('slug keeps every allowed character and folds the rest', () {
+      // Every character class in the pattern has a witness: a '+' is folded,
+      // and each allowed class ('A', '9', '_', '.', '-') survives.
+      expect(JobWorktrees.slug('a+b'), 'a-b');
+      expect(JobWorktrees.slug('A9_.-'), 'A9_.-');
+    });
+
+    test('dispose deregisters the worktrees it removes', () {
+      final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
+      final checkout = worktrees.checkout('job a')!;
+
+      worktrees.dispose();
+
+      expect(Directory(checkout).existsSync(), isFalse);
+      expect(
+          registeredWorktrees(repo).where((path) => path.startsWith(temp.path)),
+          isEmpty);
+    });
+
+    test('dispose deletes a directory git no longer owns', () {
+      final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
+      final checkout = worktrees.checkout('job a')!;
+      // Deregister behind its back, then put a directory back at the path:
+      // git now refuses the removal, so only the fallback delete can clean it.
+      Process.runSync('git',
+          <String>['-C', repo.path, 'worktree', 'remove', '--force', checkout]);
+      final leftover = Directory(checkout)..createSync(recursive: true);
+      File(p.join(leftover.path, 'stale.txt')).writeAsStringSync('x');
+
+      worktrees.dispose();
+
+      expect(leftover.existsSync(), isFalse);
+    });
+
+    test('checkout makes the jobs directory even when git refuses', () {
+      final notRepo = Directory.systemTemp.createTempSync('zuraffa_ci_nr3_');
+      addTearDown(() => notRepo.deleteSync(recursive: true));
+      final worktrees = JobWorktrees(repoRoot: notRepo.path, runnerTemp: temp);
+
+      expect(worktrees.checkout('job a'), isNull);
+
+      expect(Directory(p.join(temp.path, 'jobs')).existsSync(), isTrue);
     });
 
     test('dispose is safe to call twice', () {
