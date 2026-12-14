@@ -390,4 +390,45 @@ jobs:
     expect(result.stdout, contains('pr.yaml'));
     expect(result.stdout, isNot(contains('parked.yaml')));
   });
+
+  test('an empty --base ref is named', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result = await cli(
+      <String>['--repo', repo.path, '--base', ''],
+      environment: <String, String>{'LOCAL_CI_MIN_FREE_MB': '0'},
+    );
+    expect(result.exitCode, 2);
+    expect(result.stderr, contains('local_ci: --base needs a non-empty ref'));
+  });
+
+  test('--list names each job and flags the mutation sweeps', () async {
+    final repo = gitRepo(workflow: '''
+on: [pull_request]
+jobs:
+  guard:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: echo hello
+  mutation_gate_shards:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: echo sweep
+''');
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result = await cli(<String>['--repo', repo.path, '--list']);
+    expect(result.exitCode, 0);
+    expect(result.stdout, contains('  guard\n'));
+    expect(
+        result.stdout, contains('  mutation_gate_shards (mutation sweep)\n'));
+  });
+
+  test('--dry-run prints the plan it would run', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result = await cli(<String>['--repo', repo.path, '--dry-run']);
+    expect(result.exitCode, 0);
+    expect(result.stdout, contains('pr.yaml (1 job run(s))'));
+    expect(result.stdout, contains('  - guard'));
+  });
 }
