@@ -70,12 +70,32 @@ class ManifestCheck {
     'dws_testing',
   };
 
+  /// Private packages explicitly allowed to publish to pub.zuzu.dev as well.
+  ///
+  /// They are dual-hosted by ruling (issue #25): publishing to the private
+  /// registry is sanctioned, but they must still consume `zorphy*`/`zuraffa*`
+  /// from pub.dev exclusively, so [isPubDevExclusive] still governs their
+  /// dependencies.
+  static const Set<String> dualHostAllowedNames = <String>{
+    'dart_web_scraper',
+    'dws_contract',
+    'dws_testing',
+    'zuraffa_browser_core',
+    'dart_curl',
+    'dart_curl_flutter',
+  };
+
+  /// Whether [name] may publish to both registries by explicit ruling.
+  static bool isDualHostAllowed(String name) =>
+      dualHostAllowedNames.contains(name);
+
   /// Whether [name] belongs to a family that may only ever live on pub.dev.
   ///
   /// `zorphy*` and `zuraffa*` are the open-source Zuraffa families; the named
   /// set covers the remaining public packages. A package in this family that
   /// declares `publish_to: https://pub.zuzu.dev`, or whose dependency is
-  /// hosted there, is the split-brain the registry law rejects.
+  /// hosted there, is the split-brain the registry law rejects - except for
+  /// the [dualHostAllowedNames] the ruling exempts from the publish side.
   static bool isPubDevExclusive(String name) =>
       name.startsWith('zorphy') ||
       name.startsWith('zuraffa') ||
@@ -276,6 +296,11 @@ Registry law (every profile) - one package, one registry:
                                target a pub.dev-only package
   reverse-registry-leakage     a pub.dev package must not depend on a
                                package hosted on pub.zuzu.dev
+
+The dual-host ruling exempts dart_web_scraper, dws_contract, dws_testing,
+zuraffa_browser_core, dart_curl and dart_curl_flutter from the publish side:
+they may declare publish_to: https://pub.zuzu.dev, but must still consume
+zorphy*/zuraffa* from pub.dev.
 
 --registry <file> supplies the offline pub.zuzu.dev catalogue (a YAML list of
 package names, or a map with that list under pub_zuzu_dev: or packages:).
@@ -547,10 +572,15 @@ ${parser.usage}''';
     List<ManifestViolation> violations,
     Set<String> pubZuzuDevPackages,
   ) {
-    final zuzuHosted = <String>{...pubZuzuDevPackages};
+    final zuzuHosted = <String>{
+      for (final name in pubZuzuDevPackages)
+        if (!isDualHostAllowed(name)) name,
+    };
     for (final package in packages) {
       final name = package.name;
-      if (name != null && _publishHost(package.doc) == pubZuzuDevHost) {
+      if (name != null &&
+          _publishHost(package.doc) == pubZuzuDevHost &&
+          !isDualHostAllowed(name)) {
         zuzuHosted.add(name);
       }
     }
@@ -560,7 +590,9 @@ ${parser.usage}''';
       if (name == null) continue;
       final publishHost = _publishHost(package.doc);
       final publishesToZuzu = publishHost == pubZuzuDevHost;
-      if (isPubDevExclusive(name) && publishesToZuzu) {
+      if (isPubDevExclusive(name) &&
+          publishesToZuzu &&
+          !isDualHostAllowed(name)) {
         violations.add(
           ManifestViolation(
             path: package.path,

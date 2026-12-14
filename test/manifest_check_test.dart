@@ -673,6 +673,71 @@ dependency_overrides:
       expect(output(), contains('zuraffa_core'));
     });
 
+    test('a dual-host private package may publish to pub.zuzu.dev', () async {
+      for (final name in ManifestCheck.dualHostAllowedNames) {
+        lines.clear();
+        write(root.path, 'packages/$name/pubspec.yaml',
+            'name: $name\npublish_to: $zuzu\n');
+        expect(await runRegistry('kernel'), 0, reason: '$name: ${output()}');
+      }
+    });
+
+    test('a dual-host name on the registry needs no publish_to', () async {
+      write(root.path, 'pubspec.yaml', 'name: dart_curl\n');
+      write(root.path, 'registry.yaml', '- dart_curl\n');
+
+      expect(
+        await runRegistry('kernel',
+            registry: p.join(root.path, 'registry.yaml')),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a dual-host package still consumes zuraffa* from pub.dev only',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zuraffa_browser_core
+publish_to: $zuzu
+dependencies:
+  zuraffa_core:
+    hosted: $zuzu
+    version: ^1.0.0
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      expect(output(), contains('zuzu-override-of-pubdev-package'));
+      expect(output(), contains('zuraffa_core'));
+    });
+
+    test('a dual-host package still cannot override a pub.dev-only package',
+        () async {
+      write(root.path, 'pubspec.yaml', '''
+name: dart_web_scraper
+publish_to: $zuzu
+dependency_overrides:
+  dws_contract: 1.0.0
+''');
+
+      expect(await runRegistry('app'), 1);
+      expect(output(), contains('zuzu-override-of-pubdev-package'));
+      expect(output(), contains('dws_contract'));
+    });
+
+    test('depending on a dual-host package is not reverse leakage', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  dart_curl: ^1.0.0
+''');
+      write(root.path, 'packages/dart_curl/pubspec.yaml', '''
+name: dart_curl
+publish_to: $zuzu
+''');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
     test('a pub.dev package must not depend on a pub.zuzu.dev package',
         () async {
       write(root.path, 'pubspec.yaml', '''
@@ -852,6 +917,10 @@ dependencies:
       for (final name in <String>['zikzak_core', 'my_zorphy', 'http']) {
         expect(ManifestCheck.isPubDevExclusive(name), isFalse, reason: name);
       }
+      for (final name in ManifestCheck.dualHostAllowedNames) {
+        expect(ManifestCheck.isDualHostAllowed(name), isTrue, reason: name);
+      }
+      expect(ManifestCheck.isDualHostAllowed('http'), isFalse);
     });
   });
 
@@ -1001,6 +1070,22 @@ dependencies:
           contains('Registry law (every profile) - one package, one registry'));
       expect(out, contains('a pub.dev-only package (zorphy*, zuraffa*'));
       expect(out, contains('target a pub.dev-only package'));
+      expect(
+        out,
+        contains('The dual-host ruling exempts dart_web_scraper, dws_contract, '
+            'dws_testing,'),
+      );
+      expect(
+        out,
+        contains('zuraffa_browser_core, dart_curl and dart_curl_flutter from '
+            'the publish side:'),
+      );
+      expect(
+        out,
+        contains('they may declare publish_to: https://pub.zuzu.dev, but must '
+            'still consume'),
+      );
+      expect(out, contains('zorphy*/zuraffa* from pub.dev.'));
     });
 
     test('a missing profile exits 2 through the dispatcher', () async {

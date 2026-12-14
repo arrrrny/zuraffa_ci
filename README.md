@@ -95,6 +95,11 @@ YAML list of package names (or a map with the list under `pub_zuzu_dev:`), and
 scanned tree, a pubspec declaring `publish_to: https://pub.zuzu.dev` also counts
 as catalogue knowledge.
 
+The dual-host ruling (issue #25) exempts `dart_web_scraper`, `dws_contract`,
+`dws_testing`, `zuraffa_browser_core`, `dart_curl` and `dart_curl_flutter` from
+the publish side: they may declare `publish_to: https://pub.zuzu.dev`, but must
+still consume `zorphy*`/`zuraffa*` from pub.dev.
+
 ## `zci janitor`
 
 An account-level cleanup of an owner's Actions history, in one command. A
