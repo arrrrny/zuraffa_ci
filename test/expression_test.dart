@@ -142,6 +142,10 @@ void main() {
       () => context.expand(r'absent=${{ needs.scope.outputs.other }}'),
       throwsA(isA<UnsupportedExpression>()),
     );
+    expect(
+      () => context.expand(r'missing=${{ env.ABSENT }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
   });
 
   test('an id containing + is not a valid needs/steps id', () {

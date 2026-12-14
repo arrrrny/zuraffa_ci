@@ -2,18 +2,18 @@
 # <repo-relative path> <mutant count>
 lib/src/actions.dart 20
 lib/src/artifacts.dart 28
-lib/src/cli.dart 271
-lib/src/coverage/command.dart 188
+lib/src/cli.dart 275
+lib/src/coverage/command.dart 180
 lib/src/coverage/exemptions.dart 241
 lib/src/coverage/lcov.dart 44
 lib/src/expression.dart 50
 lib/src/janitor/command.dart 128
 lib/src/janitor/executor.dart 26
 lib/src/janitor/github.dart 116
-lib/src/janitor/planner.dart 26
+lib/src/janitor/planner.dart 27
 lib/src/janitor/report.dart 11
 lib/src/janitor/runs.dart 21
-lib/src/manifest_check.dart 113
+lib/src/manifest_check.dart 279
 lib/src/model.dart 78
 lib/src/plan.dart 58
 lib/src/publish_check.dart 41
