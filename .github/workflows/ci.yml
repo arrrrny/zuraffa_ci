@@ -63,10 +63,15 @@ jobs:
 
   # 100% mutation gate, in four mass-weighted shards. Each shard uploads its
   # report; the aggregate job grades the union against the scope manifest.
+  #
+  # The budget is the sweep's, not a guess: the gate runs the whole test suite
+  # once per mutant (no coverage is loaded on purpose), so a ~600-mutant shard
+  # costs hours, and a 60-minute cap could only ever produce a timed-out red.
+  # 350 stays under the 6-hour job ceiling while leaving room for a slow runner.
   mutation:
     runs-on: ubuntu-latest
     needs: test
-    timeout-minutes: 60
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
