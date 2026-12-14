@@ -290,7 +290,7 @@ void main() {
     test('auditLine is the one-line trail, per pass', () {
       expect(
         action(JanitorActionKind.cancel).auditLine,
-        'cancel o/r#7 (b, superseded by 8)',
+        'cancel o/r#7 (CI Gate, b, superseded by 8)',
       );
       expect(
         action(JanitorActionKind.delete).auditLine,

@@ -269,6 +269,7 @@ void main() {
   group('WorkflowRun', () {
     WorkflowRun run(String status) => WorkflowRun(
           id: 1,
+          workflowId: 1,
           name: 'CI',
           headBranch: 'main',
           status: status,
