@@ -98,6 +98,72 @@ jobs:
     expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
   });
 
+  test('a callee job keeps its needs, prefixed with the caller id', () {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+''');
+    write('.github/workflows/callee.yml', r'''
+on: [workflow_call]
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo prep
+  build:
+    needs: prep
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build
+''');
+
+    final workflow =
+        WorkflowLoader(repo.path).loadForEvent('pull_request').single;
+    expect(
+      workflow.jobs.keys,
+      containsAll(<String>['call__prep', 'call__build']),
+    );
+    expect(workflow.jobs['call__build']!.needs, contains('call__prep'));
+  });
+
+  test('a needs list keeps non-caller ids while expanding the caller', () {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo setup
+  after:
+    needs: [setup, call]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo after
+''');
+    write('.github/workflows/callee.yml', r'''
+on: [workflow_call]
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo greet
+''');
+
+    final workflow =
+        WorkflowLoader(repo.path).loadForEvent('pull_request').single;
+    expect(
+      workflow.jobs['after']!.needs,
+      containsAll(<String>['setup', 'call__greet']),
+    );
+    expect(workflow.jobs['after']!.needs, isNot(contains('call')));
+  });
+
   test('a reusable workflow caller keeps its own if', () async {
     write('.github/workflows/ci.yaml', r'''
 name: caller
