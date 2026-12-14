@@ -673,6 +673,12 @@ dependency_overrides:
       expect(output(), contains('zuraffa_core'));
     });
 
+    test('a pubspec without a name is skipped by the registry law', () async {
+      write(root.path, 'pubspec.yaml', 'version: 1.0.0\npublish_to: $zuzu\n');
+
+      expect(await runRegistry('kernel'), 0, reason: output());
+    });
+
     test('a dual-host private package may publish to pub.zuzu.dev', () async {
       for (final name in ManifestCheck.dualHostAllowedNames) {
         lines.clear();
@@ -950,6 +956,23 @@ dependencies:
         requested.single.toString(),
         'https://pub.zuzu.dev/api/packages/zikzak_core',
       );
+    });
+
+    test('--live skips a pubspec without a name', () async {
+      write(root.path, 'pubspec.yaml', 'version: 1.0.0\n');
+      var calls = 0;
+      final client = MockClient((_) async {
+        calls += 1;
+        return http.Response('{}', 200);
+      });
+
+      expect(
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
+        0,
+        reason: output(),
+      );
+      expect(calls, 0);
     });
 
     test('--live treats a 404 as not hosted', () async {
