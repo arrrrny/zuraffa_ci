@@ -394,7 +394,10 @@ jobs:
   test('an empty --base ref is named', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    final result = await cli(<String>['--repo', repo.path, '--base', '']);
+    final result = await cli(
+      <String>['--repo', repo.path, '--base', ''],
+      environment: <String, String>{'LOCAL_CI_MIN_FREE_MB': '0'},
+    );
     expect(result.exitCode, 2);
     expect(result.stderr, contains('local_ci: --base needs a non-empty ref'));
   });
@@ -415,8 +418,9 @@ jobs:
     addTearDown(() => repo.deleteSync(recursive: true));
     final result = await cli(<String>['--repo', repo.path, '--list']);
     expect(result.exitCode, 0);
-    expect(result.stdout, contains('  guard'));
-    expect(result.stdout, contains('  mutation_gate_shards (mutation sweep)'));
+    expect(result.stdout, contains('  guard\n'));
+    expect(
+        result.stdout, contains('  mutation_gate_shards (mutation sweep)\n'));
   });
 
   test('--dry-run prints the plan it would run', () async {
