@@ -2,7 +2,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -14,46 +13,12 @@ import 'expression.dart';
 import 'model.dart';
 import 'paths.dart';
 import 'plan.dart';
-import 'script_guard.dart';
+import 'runner/job_state.dart';
+import 'runner/step_process.dart';
 import 'secrets.dart';
 import 'workspace.dart';
 
-/// The verdict for one step.
-class StepResult {
-  StepResult({
-    required this.name,
-    required this.seconds,
-    required this.exitCode,
-    this.output = const <String>[],
-    this.skippedReason,
-    this.timedOut = false,
-    this.hung = false,
-    this.advisory = false,
-  });
-
-  final String name;
-  final double seconds;
-  final int? exitCode;
-  final List<String> output;
-  final String? skippedReason;
-
-  /// True when the step failed under `continue-on-error: true`: the failure is
-  /// recorded honestly but does not fail the job.
-  final bool advisory;
-
-  /// True when the step was killed for exceeding the run's step timeout. The
-  /// exit code is then non-zero, so the job fails — a timeout is not a pass.
-  final bool timedOut;
-
-  /// True when the step was killed by the idle watchdog: it stopped producing
-  /// output for the idle window. The run is inconclusive (exit 4), because a
-  /// silent process may be hung or may be waiting on something the local
-  /// runner cannot supply.
-  final bool hung;
-
-  bool get ran => exitCode != null;
-  bool get passed => exitCode == 0;
-}
+export 'runner/step_process.dart' show StepResult;
 
 /// The verdict for one job (one matrix combination).
 class JobResult {
@@ -128,21 +93,6 @@ class JobResult {
     if (matrix.isEmpty) return jobId;
     return '$jobId [${matrix.entries.map((e) => '${e.key}=${e.value}').join(',')}]';
   }
-}
-
-/// Mutable state of one job's execution, shared with its composite actions.
-class _JobState {
-  final List<StepResult> steps = <StepResult>[];
-  final List<String> notes = <String>[];
-  final List<String> gaps = <String>[];
-  Map<String, String> jobEnv = <String, String>{};
-
-  /// Directories a step published through `$GITHUB_PATH`, newest first.
-  final List<String> jobPath = <String>[];
-
-  /// Step outputs, scoped to the job the way GitHub scopes them.
-  final Map<String, Map<String, String>> stepOutputs =
-      <String, Map<String, String>>{};
 }
 
 /// Runs jobs in dependency order, carrying `needs` outputs between them.
@@ -432,7 +382,7 @@ class LocalCiRunner {
     List<String> extraNotes = const <String>[],
   }) async {
     final stopwatch = Stopwatch()..start();
-    final state = _JobState();
+    final state = JobState();
     state.notes.addAll(extraNotes);
 
     // `env:` declared on the workflow, then on the job: both are visible to a
@@ -512,7 +462,7 @@ class LocalCiRunner {
   ExpressionContext _context(
     PlannedJob planned,
     JobWorkspace workspace, {
-    required _JobState state,
+    required JobState state,
     required Map<String, String> declaredEnv,
     Map<String, String> inputs = const <String, String>{},
     String? actionPath,
@@ -541,7 +491,7 @@ class LocalCiRunner {
     List<CiStep> steps, {
     required PlannedJob planned,
     required JobWorkspace workspace,
-    required _JobState state,
+    required JobState state,
     required Map<String, String> declaredEnv,
     String? inheritedWorkingDirectory,
     Map<String, String> inputs = const <String, String>{},
@@ -763,7 +713,7 @@ class LocalCiRunner {
       );
       state.steps.add(result);
 
-      final stepOutput = _parseKeyValues(outputFile.readAsStringSync());
+      final stepOutput = parseKeyValues(outputFile.readAsStringSync());
       _jobOutputs[planned.job.id] = <String, String>{
         ...?_jobOutputs[planned.job.id],
         ...stepOutput,
@@ -777,7 +727,7 @@ class LocalCiRunner {
       }
       state.jobEnv = <String, String>{
         ...state.jobEnv,
-        ..._parseKeyValues(envFile.readAsStringSync()),
+        ...parseKeyValues(envFile.readAsStringSync()),
       };
       // `$GITHUB_PATH` is how a workflow makes a tool reachable — the shape
       // `dart pub global activate zorphy` followed by `echo "$HOME/.pub-cache/bin"
@@ -793,7 +743,7 @@ class LocalCiRunner {
 
       if (!result.passed) {
         workspace.emit(
-          '  ✗ ${step.name} (exit ${result.exitCode}, ${_duration(result.seconds)})',
+          '  ✗ ${step.name} (exit ${result.exitCode}, ${formatStepDuration(result.seconds)})',
         );
         if (result.advisory) {
           state.notes.add('${step.name}: failed with continue-on-error');
@@ -801,7 +751,8 @@ class LocalCiRunner {
         }
         return false;
       }
-      workspace.emit('  ✓ ${step.name} (${_duration(result.seconds)})');
+      workspace
+          .emit('  ✓ ${step.name} (${formatStepDuration(result.seconds)})');
     }
     return true;
   }
@@ -811,7 +762,7 @@ class LocalCiRunner {
     CiStep step, {
     required PlannedJob planned,
     required JobWorkspace workspace,
-    required _JobState state,
+    required JobState state,
     required Map<String, String> declaredEnv,
     required ExpressionContext callerContext,
     required Map<String, String> inputs,
@@ -916,322 +867,31 @@ class LocalCiRunner {
     String? shell,
     bool advisory = false,
     int? timeout,
-  }) async {
-    final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
-    final stamp = DateTime.now().microsecondsSinceEpoch;
-    final scriptFile = File(p.join(runnerTemp.path, 'step_$stamp.sh'));
-    final guard =
-        interceptDestructiveCacheCommands(script, allowClean: allowClean);
-    for (final command in guard.skipped) {
-      _emit('[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: '
-          '${masker.mask(command)}');
-    }
-    final effectiveScript = testConcurrency == null
-        ? guard.script
-        : applyTestConcurrency(guard.script, testConcurrency!);
-    // GitHub's `sh` shell is `sh -e {0}`: POSIX sh does not define `pipefail`,
-    // and a pipeline's status is its last command's there. Bash keeps
-    // `-eo pipefail`, matching GitHub's bash shell.
-    scriptFile.writeAsStringSync(
-      shellExecutable == 'sh'
-          ? 'set -e\n$effectiveScript\n'
-          : 'set -eo pipefail\n$effectiveScript\n',
-    );
-
-    final shellArgs = shellExecutable == 'bash'
-        ? <String>['--noprofile', '--norc', scriptFile.path]
-        : <String>[scriptFile.path];
-
-    // A step inherits the runner's environment, but never the variables that
-    // carry secrets: a workflow reads a secret through `${{ secrets.X }}`,
-    // not by finding LOCAL_CI_SECRET_X in its shell.
-    final processEnvironment = <String, String>{
-      ...withoutLocalCiSecrets(Platform.environment),
-      ...env,
-    };
-
-    // Every step runs in its own process group, so a kill reaches the whole
-    // tree (a hung `dart test` under bash, the mutant runner under that).
-    // `setsid` is the direct way on Linux; elsewhere a tiny bash wrapper
-    // enables job control and reports the group leader's pid.
-    final pidFile = File(p.join(runnerTemp.path, 'step_pgid_$stamp'));
-    final Process process;
-    if (_hasSetsid) {
-      process = await Process.start(
-        'setsid',
-        <String>[shellExecutable, ...shellArgs],
-        workingDirectory: cwd,
-        environment: processEnvironment,
-        includeParentEnvironment: false,
-        runInShell: false,
-      );
-    } else {
-      final wrapper = File(p.join(runnerTemp.path, 'step_group_$stamp.sh'));
-      wrapper.writeAsStringSync(
-        '#!/bin/bash\n'
-        'set -m\n'
-        'pidfile="\$1"; shift\n'
-        '"\$@" &\n'
-        'child=\$!\n'
-        'set +m\n'
-        'echo "\$child" > "\$pidfile"\n'
-        'wait "\$child"\n',
-      );
-      process = await Process.start(
-        'bash',
-        <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
-        workingDirectory: cwd,
-        environment: processEnvironment,
-        includeParentEnvironment: false,
-        runInShell: false,
-      );
-    }
-
-    final cleanup = CleanupRegistry.instance;
-    // An abort must take the step's whole tree with it. The group is resolved
-    // at abort time (the wrapper's pid file lands just after the spawn) and is
-    // never signalled when it is the runner's own.
-    void abortStep() {
-      final own = processGroupId(pid);
-      var group = _hasSetsid ? process.pid : null;
-      if (!_hasSetsid) {
-        // The wrapper writes the step's group-leader pid just after the spawn.
-        // A SIGINT in that window would leave `group` null and signal only the
-        // wrapper, whose `set -m` step sits in its own group and would be
-        // orphaned. Wait for the pid file, bounded.
-        for (var attempt = 0;
-            attempt < 10 && !pidFile.existsSync();
-            attempt++) {
-          sleep(const Duration(milliseconds: 20));
-        }
-        if (pidFile.existsSync()) {
-          group = int.tryParse(pidFile.readAsStringSync().trim()) ?? group;
-        }
-      }
-      final target = group == null ? null : safeSignalGroup(group, own);
-      if (target != null) {
-        _signalGroup(target, 'TERM');
-        _signalGroup(target, 'KILL');
-      } else {
-        process.kill(ProcessSignal.sigterm);
-        process.kill(ProcessSignal.sigkill);
-      }
-    }
-
-    cleanup.register(abortStep);
-    try {
-      final stopwatch = Stopwatch()..start();
-      final activity = Stopwatch()..start();
-      final lines = <String>[
-        for (final command in guard.skipped)
-          '[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: ${masker.mask(command)}',
-      ];
-
-      Future<void> pump(Stream<List<int>> stream) async {
-        // Line-buffered so a secret split across two stream chunks is still
-        // masked as one value, and so a partial line is not recorded twice.
-        final buffer = StringBuffer();
-        void record(String line) {
-          final masked = masker.mask(line);
-          lines.add(masked);
-          if (verbose) _emit('    │ $masked');
-        }
-
-        await for (final chunk
-            in stream.transform(const Utf8Decoder(allowMalformed: true))) {
-          activity.reset();
-          buffer.write(chunk);
-          var text = buffer.toString();
-          var newline = text.indexOf('\n');
-          while (newline != -1) {
-            record(text.substring(0, newline));
-            text = text.substring(newline + 1);
-            newline = text.indexOf('\n');
-          }
-          buffer
-            ..clear()
-            ..write(text);
-        }
-        final remainder = buffer.toString();
-        if (remainder.isNotEmpty) record(remainder);
-      }
-
-      final drained = Future.wait(<Future<void>>[
-        pump(process.stdout),
-        pump(process.stderr),
-      ]).then((_) => process.exitCode);
-      final finished = Completer<void>();
-      // The watchdog only needs to know the step ended. An error from the
-      // pump is kept for the `drained` await below: attaching an error handler
-      // here stops it from surfacing as an unhandled async error too.
-      unawaited(drained.then(
-        (_) => finished.complete(),
-        onError: (Object _, StackTrace __) {
-          if (!finished.isCompleted) finished.complete();
-        },
-      ));
-
-      final idle = idleTimeoutSeconds ?? defaultIdleTimeoutSeconds;
-      final hard = timeout ?? defaultStepTimeoutSeconds;
-      final killed = Completer<String>();
-      final watchdog =
-          Timer.periodic(const Duration(milliseconds: 100), (timer) {
-        if (finished.isCompleted) {
-          timer.cancel();
-          return;
-        }
-        final idleExpired =
-            idle > 0 && activity.elapsed >= Duration(seconds: idle);
-        final hardExpired = stopwatch.elapsed >= Duration(seconds: hard);
-        if (idleExpired || hardExpired) {
-          timer.cancel();
-          if (!killed.isCompleted) {
-            killed.complete(idleExpired ? 'idle' : 'hard');
-          }
-        }
-      });
-
-      // The watchdog is armed before the first await, so it can actually
-      // preempt: awaiting the drained stream first would let a hung step run
-      // forever and then be "checked" against a bound that had already expired.
-      final Object outcome;
-      try {
-        outcome = await Future.any<Object>(<Future<Object>>[
-          drained,
-          killed.future,
-        ]);
-      } finally {
-        // A pump error (a broken pipe, an undecodable chunk) throws out of the
-        // await above; without the finally the 100ms watchdog timer would keep
-        // firing for the rest of the run.
-        watchdog.cancel();
-      }
-
-      int exitCode;
-      var timedOut = false;
-      var hung = false;
-      if (outcome is String) {
-        // The wrapper writes the group leader's pid just after the spawn; the
-        // watchdog fires seconds later, but read with a short grace anyway.
-        var pgid = process.pid;
-        if (!_hasSetsid) {
-          for (var attempt = 0; attempt < 100; attempt++) {
-            if (pidFile.existsSync()) break;
-            await Future<void>.delayed(const Duration(milliseconds: 20));
-          }
-          if (pidFile.existsSync()) {
-            pgid = int.tryParse(pidFile.readAsStringSync().trim()) ?? pgid;
-          }
-        }
-        if (outcome == 'idle') {
-          hung = true;
-          lines.add('idle for ${idle}s - killed the process group');
-          _emit('    │ step was idle for ${idle}s - killing its process group');
-        } else {
-          timedOut = true;
-          lines.add('timed out after ${hard}s');
-          _emit('    │ step exceeded ${hard}s - killing its process group');
-        }
-        // Never signal a group that is this runner's own: the macOS wrapper
-        // shares zci's process group, so a missing pid file would otherwise
-        // make `kill -KILL -- -$pgid` kill zci and its parent shell.
-        final target = safeSignalGroup(pgid, processGroupId(pid));
-        void signal(String name) {
-          if (target != null) {
-            _signalGroup(target, name);
-          } else if (name == 'KILL') {
-            process.kill(ProcessSignal.sigkill);
-          } else {
-            process.kill(ProcessSignal.sigterm);
-          }
-        }
-
-        signal('TERM');
-        try {
-          exitCode = await drained.timeout(const Duration(seconds: 5));
-        } on TimeoutException {
-          // Escalate after the grace period: a process that ignores SIGTERM
-          // must not outlive the step.
-          signal('KILL');
-          try {
-            exitCode = await drained.timeout(const Duration(seconds: 5));
-          } on TimeoutException {
-            exitCode = 124;
-          }
-        }
-      } else {
-        exitCode = outcome as int;
-      }
-      stopwatch.stop();
-
-      return StepResult(
+  }) =>
+      StepProcess(
+        runnerTemp: runnerTemp,
+        masker: masker,
+        emit: _emit,
+        verbose: verbose,
+        allowClean: allowClean,
+        testConcurrency: testConcurrency,
+        idleTimeoutSeconds: idleTimeoutSeconds,
+      ).run(
         name: name,
-        seconds: stopwatch.elapsedMilliseconds / 1000,
-        exitCode: exitCode,
-        output: lines,
-        timedOut: timedOut,
-        hung: hung,
-        advisory: advisory && exitCode != 0,
+        script: script,
+        cwd: cwd,
+        env: env,
+        shell: shell,
+        advisory: advisory,
+        timeout: timeout,
       );
-    } finally {
-      cleanup.unregister(abortStep);
-    }
-  }
-
-  /// True when this host has `setsid`, which puts a step in its own session
-  /// and process group in one call.
-  static bool get _hasSetsid {
-    _setsidAvailable ??= () {
-      try {
-        final probe = Platform.isWindows ? 'where' : 'which';
-        return Process.runSync(probe, <String>['setsid']).exitCode == 0;
-      } on ProcessException {
-        return false;
-      }
-    }();
-    return _setsidAvailable!;
-  }
-
-  static bool? _setsidAvailable;
 
   /// The process group of [processId], or null when `ps` cannot say.
-  static int? processGroupId(int processId) {
-    try {
-      final result = Process.runSync(
-        'ps',
-        <String>['-o', 'pgid=', '-p', '$processId'],
-      );
-      if (result.exitCode != 0) return null;
-      return int.tryParse(result.stdout.toString().trim());
-    } on ProcessException {
-      return null;
-    }
-  }
+  static int? processGroupId(int processId) => processGroupOf(processId);
 
   /// [candidate] when it is safe to signal as a group, else null.
-  ///
-  /// A group id is only signalled when it is known and is not the runner's
-  /// own: `kill -- -$pgid` on zci's group would kill zci and the shell that
-  /// launched it. An unverifiable group (no `ps`) is refused for the same
-  /// reason - the caller then signals the single child process instead.
-  static int? safeSignalGroup(int candidate, int? ownGroup) {
-    if (candidate <= 0) return null;
-    if (ownGroup == null || candidate == ownGroup) return null;
-    return candidate;
-  }
-
-  /// Signals a whole process group. The bash builtin is used because a
-  /// negative pid is a group id and the builtin accepts `--` to end options.
-  static void _signalGroup(int pgid, String signal) {
-    try {
-      Process.runSync(
-        'bash',
-        <String>['-c', 'kill -$signal -- -$pgid 2>/dev/null || true'],
-      );
-    } on ProcessException {
-      // No bash: the step's own tree is already gone with the runner.
-    }
-  }
+  static int? safeSignalGroup(int candidate, int? ownGroup) =>
+      safeSignalTarget(candidate, ownGroup);
 
   /// Resolves a `continue-on-error:` value against [context]: the YAML boolean,
   /// a quoted `'true'`, or an expression expanded per matrix combination. An
@@ -1242,34 +902,6 @@ class LocalCiRunner {
   ) {
     if (raw == null) return false;
     return evaluateCondition(raw, context) ?? false;
-  }
-
-  /// Reads the `KEY=VALUE` lines GitHub writes to `$GITHUB_OUTPUT` /
-  /// `$GITHUB_ENV`. The heredoc form (`KEY<<DELIM`) is supported too.
-  static Map<String, String> _parseKeyValues(String contents) {
-    final values = <String, String>{};
-    final lines = const LineSplitter().convert(contents);
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      if (line.isEmpty) continue;
-      final heredoc =
-          RegExp(r'^([A-Za-z_][A-Za-z0-9_]*?)<<(.+)$').firstMatch(line);
-      if (heredoc != null) {
-        final key = heredoc.group(1)!;
-        final delimiter = heredoc.group(2)!;
-        final buffer = <String>[];
-        i += 1;
-        while (i < lines.length && lines[i] != delimiter) {
-          buffer.add(lines[i]);
-          i += 1;
-        }
-        values[key] = buffer.join('\n');
-        continue;
-      }
-      final eq = line.indexOf('=');
-      if (eq > 0) values[line.substring(0, eq)] = line.substring(eq + 1);
-    }
-    return values;
   }
 
   /// Stages an `actions/upload-artifact` step. Returns false only when the step
@@ -1337,7 +969,7 @@ class LocalCiRunner {
 
   void _emit(String line) => onEvent?.call(line);
 
-  static String _duration(double seconds) {
+  static String formatStepDuration(double seconds) {
     if (seconds < 60) return '${seconds.toStringAsFixed(1)}s';
     final minutes = seconds ~/ 60;
     final remainder = seconds - minutes * 60;
