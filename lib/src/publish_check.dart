@@ -11,7 +11,12 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
 import 'cleanup.dart';
-import 'workspace_command.dart' show ProcessStep, WorkspaceCommand;
+import 'workspace_command.dart'
+    show
+        ProcessStep,
+        WorkspaceCommand,
+        WorkspacePackage,
+        pubspecDeclaresFlutter;
 
 /// Verifies a release is publishable, then optionally waits for it to go live.
 class PublishCheck {
@@ -81,12 +86,28 @@ class PublishCheck {
 
   Future<int> _runCommand(List<String> arguments) async {
     final parser = ArgParser()
-      ..addOption('package', help: 'Package name to verify.')
-      ..addOption('version', help: 'Version that must be publishable/live.')
+      ..addMultiOption(
+        'package',
+        valueHelp: 'name[@version]',
+        help: 'Package to verify (repeatable; an entry without @version uses '
+            '--version). Packages are verified in workspace topological order.',
+      )
+      ..addOption('version', help: 'Version for entries without @version.')
+      ..addOption(
+        'registry',
+        defaultsTo: 'https://pub.dev',
+        help: 'Registry --wait-live polls (https://pub.zuzu.dev included).',
+      )
+      ..addFlag(
+        'enforce-lockfile',
+        negatable: false,
+        help: 'Run `pub get --enforce-lockfile` in the clean worktree before '
+            'the dry run.',
+      )
       ..addFlag(
         'wait-live',
         negatable: false,
-        help: 'Poll pub.dev until the version is live and resolvable.',
+        help: 'Poll the registry until the version is live and resolvable.',
       )
       ..addOption(
         'wait-seconds',
@@ -113,20 +134,49 @@ class PublishCheck {
       return 0;
     }
 
-    final package = args['package'] as String?;
-    final rawVersion = args['version'] as String?;
-    if (package == null || package.isEmpty || rawVersion == null) {
+    final entries = (args['package'] as List<String>)
+        .map((entry) => entry.trim())
+        .where((entry) => entry.isNotEmpty)
+        .toList();
+    if (entries.isEmpty) {
       stderr.writeln(
-        'publish-check: --package and --version are required\n\n'
-        '${_usage(parser)}',
+        'publish-check: --package is required\n\n${_usage(parser)}',
       );
       return 2;
     }
-    final String version;
-    try {
-      version = Version.parse(rawVersion).toString();
-    } on FormatException {
-      stderr.writeln("publish-check: '--version $rawVersion' is not a semver");
+    final defaultVersion = args['version'] as String?;
+    final candidates = <({String name, String version})>[];
+    final seen = <String>{};
+    for (final entry in entries) {
+      final at = entry.indexOf('@');
+      final name = at < 0 ? entry : entry.substring(0, at);
+      final rawVersion = at < 0 ? defaultVersion : entry.substring(at + 1);
+      if (!_packageNamePattern.hasMatch(name)) {
+        stderr.writeln(
+            "publish-check: '$name' is not a valid package name");
+        return 2;
+      }
+      if (rawVersion == null) {
+        stderr.writeln('publish-check: --version is required for $name');
+        return 2;
+      }
+      final String version;
+      try {
+        version = Version.parse(rawVersion).toString();
+      } on FormatException {
+        stderr.writeln("publish-check: '$rawVersion' is not a semver");
+        return 2;
+      }
+      if (seen.add('$name@$version')) {
+        candidates.add((name: name, version: version));
+      }
+    }
+    final registry = args['registry'] as String;
+    final registryUri = Uri.tryParse(registry);
+    if (registryUri == null ||
+        !(registryUri.isScheme('http') || registryUri.isScheme('https'))) {
+      stderr.writeln(
+          'publish-check: --registry needs an http(s) URL, not "$registry"');
       return 2;
     }
     final waitSeconds = int.tryParse(args['wait-seconds'] as String? ?? '');
@@ -148,25 +198,49 @@ class PublishCheck {
       }
     }
 
-    return check(
-      package: package,
-      version: version,
+    return checkAll(
+      packages: candidates,
       waitLive: args['wait-live'] as bool,
       waitSeconds: waitSeconds,
       checkConsumers: checkConsumers,
+      registry: registry,
+      enforceLockfile: args['enforce-lockfile'] as bool,
     );
   }
 
   static final RegExp _packageNamePattern = RegExp(r'^[a-z_][a-z0-9_]*$');
 
-  /// Runs the clean-worktree dry run, optional downstream consumer checks,
-  /// then optionally waits for [version].
+  /// Runs the clean-worktree dry run for one package.
   Future<int> check({
     required String package,
     required String version,
     bool waitLive = false,
     int waitSeconds = 180,
     List<String> checkConsumers = const <String>[],
+    String registry = 'https://pub.dev',
+    bool enforceLockfile = false,
+  }) =>
+      checkAll(
+        packages: <({String name, String version})>[
+          (name: package, version: version),
+        ],
+        waitLive: waitLive,
+        waitSeconds: waitSeconds,
+        checkConsumers: checkConsumers,
+        registry: registry,
+        enforceLockfile: enforceLockfile,
+      );
+
+  /// Runs the clean-worktree dry run for every candidate, in workspace
+  /// topological order (a dependent is verified after what it depends on),
+  /// then optionally waits for each version to go live.
+  Future<int> checkAll({
+    required List<({String name, String version})> packages,
+    bool waitLive = false,
+    int waitSeconds = 180,
+    List<String> checkConsumers = const <String>[],
+    String registry = 'https://pub.dev',
+    bool enforceLockfile = false,
   }) async {
     final status = await gitProcess(
         'git',
@@ -229,70 +303,37 @@ class PublishCheck {
         return 1;
       }
 
-      // Resolve the package inside the clean worktree: a Pub workspace keeps
+      // Resolve the packages inside the clean worktree: a Pub workspace keeps
       // its members below the root, and a dry run at the root would check the
       // root package instead of the requested member.
-      var packageDirectory = worktree;
-      for (final member in WorkspaceCommand(
-        root: worktree,
-        emit: (_) {},
-      ).discover()) {
-        if (member.name == package) {
-          packageDirectory = member.directory;
-          break;
-        }
-      }
-      final pubspec = File(p.join(packageDirectory, 'pubspec.yaml'));
-      if (!pubspec.existsSync()) {
-        emit('publish-check: no pubspec.yaml in the clean worktree');
-        return 1;
-      }
-      final doc = loadYaml(pubspec.readAsStringSync());
-      final declaredName = doc is YamlMap ? doc['name'] : null;
-      final declaredVersion = doc is YamlMap ? doc['version'] : null;
-      if (declaredName != package) {
-        emit("publish-check: pubspec names '$declaredName', not '$package'");
-        return 1;
-      }
-      if (declaredVersion != version) {
-        emit(
-          "publish-check: pubspec version is '$declaredVersion', "
-          "not '$version'",
+      final discoverer = WorkspaceCommand(root: worktree, emit: (_) {});
+      final members = discoverer.discover();
+      final ordered = discoverer.topologicalOrder(members);
+      final rank = <String, int>{
+        for (var i = 0; i < ordered.length; i++) ordered[i].name: i,
+      };
+      final known = packages
+          .where((candidate) => rank.containsKey(candidate.name))
+          .toList()
+        ..sort((a, b) => rank[a.name]!.compareTo(rank[b.name]!));
+      final queue = <({String name, String version})>[
+        ...known,
+        ...packages.where((candidate) => !rank.containsKey(candidate.name)),
+      ];
+      for (final candidate in queue) {
+        final exit = await _checkOne(
+          candidate: candidate,
+          worktree: worktree,
+          members: members,
+          checkConsumers: checkConsumers,
+          waitLive: waitLive,
+          waitSeconds: waitSeconds,
+          registry: registry,
+          enforceLockfile: enforceLockfile,
         );
-        return 1;
+        if (exit != 0) return exit;
       }
-
-      final dry = await runProcess(
-          'dart',
-          <String>[
-            'pub',
-            'publish',
-            '--dry-run',
-          ],
-          packageDirectory);
-      final output = '${dry.stdout}${dry.stderr}'.trim();
-      if (output.isNotEmpty) emit(output);
-      if (dry.exitCode != 0) {
-        emit('publish-check: dry-run failed (exit ${dry.exitCode})');
-        return 1;
-      }
-      emit('publish-check: dry-run clean for $package $version');
-
-      final sdkConstraint = _readSdkConstraint(doc);
-      for (final consumer in checkConsumers) {
-        final consumerExit = await _checkConsumer(
-          tempRoot: temp.path,
-          consumer: consumer,
-          candidatePackage: package,
-          candidateVersion: version,
-          candidateDirectory: packageDirectory,
-          sdkConstraint: sdkConstraint,
-        );
-        if (consumerExit != 0) return consumerExit;
-      }
-
-      if (!waitLive) return 0;
-      return await _waitUntilLive(package, version, waitSeconds);
+      return 0;
     } finally {
       cleanup.unregister(removeTemp);
       final removed = await gitProcess(
@@ -320,6 +361,98 @@ class PublishCheck {
         // A locked temp directory is not worth failing the verdict over.
       }
     }
+  }
+
+  /// Verifies one candidate inside the clean worktree: identity, the optional
+  /// lockfile resolve, the publish dry run, the consumer probes and the
+  /// registry wait.
+  Future<int> _checkOne({
+    required ({String name, String version}) candidate,
+    required String worktree,
+    required List<WorkspacePackage> members,
+    required List<String> checkConsumers,
+    required bool waitLive,
+    required int waitSeconds,
+    required String registry,
+    required bool enforceLockfile,
+  }) async {
+    var packageDirectory = worktree;
+    for (final member in members) {
+      if (member.name == candidate.name) {
+        packageDirectory = member.directory;
+        break;
+      }
+    }
+    final pubspec = File(p.join(packageDirectory, 'pubspec.yaml'));
+    if (!pubspec.existsSync()) {
+      emit('publish-check: no pubspec.yaml for ${candidate.name} in the clean '
+          'worktree');
+      return 1;
+    }
+    final doc = loadYaml(pubspec.readAsStringSync());
+    final declaredName = doc is YamlMap ? doc['name'] : null;
+    final declaredVersion = doc is YamlMap ? doc['version'] : null;
+    if (declaredName != candidate.name) {
+      emit("publish-check: pubspec names '$declaredName', "
+          "not '${candidate.name}'");
+      return 1;
+    }
+    if (declaredVersion != candidate.version) {
+      emit(
+        "publish-check: pubspec version is '$declaredVersion', "
+        "not '${candidate.version}'",
+      );
+      return 1;
+    }
+
+    if (enforceLockfile) {
+      final lock = await runProcess(
+        pubspecDeclaresFlutter(doc) ? 'flutter' : 'dart',
+        <String>['pub', 'get', '--enforce-lockfile'],
+        packageDirectory,
+      );
+      final lockOutput = '${lock.stdout}${lock.stderr}'.trim();
+      if (lockOutput.isNotEmpty) emit(lockOutput);
+      if (lock.exitCode != 0) {
+        emit('publish-check: --enforce-lockfile failed for '
+            '${candidate.name} (exit ${lock.exitCode})');
+        return 1;
+      }
+    }
+
+    final dry = await runProcess(
+        'dart',
+        <String>[
+          'pub',
+          'publish',
+          '--dry-run',
+        ],
+        packageDirectory);
+    final output = '${dry.stdout}${dry.stderr}'.trim();
+    if (output.isNotEmpty) emit(output);
+    if (dry.exitCode != 0) {
+      emit('publish-check: dry-run failed (exit ${dry.exitCode})');
+      return 1;
+    }
+    emit('publish-check: dry-run clean for ${candidate.name} '
+        '${candidate.version}');
+
+    final sdkConstraint = _readSdkConstraint(doc);
+    for (final consumer in checkConsumers) {
+      final consumerExit = await _checkConsumer(
+        tempRoot: p.dirname(worktree),
+        consumer: consumer,
+        candidatePackage: candidate.name,
+        candidateVersion: candidate.version,
+        candidateDirectory: packageDirectory,
+        sdkConstraint: sdkConstraint,
+      );
+      if (consumerExit != 0) return consumerExit;
+    }
+
+    if (!waitLive) return 0;
+    return await _waitUntilLive(
+        candidate.name, candidate.version, waitSeconds, registry);
   }
 
   String _readSdkConstraint(Object? doc) {
@@ -357,17 +490,19 @@ dependency_overrides:
   $candidatePackage:
     path: '${candidateDirectory.replaceAll("'", "''")}'
 ''');
-    File(p.join(libDir.path, 'probe.dart'))
-        .writeAsStringSync("export 'package:$consumer/$consumer.dart';\n");
 
-    final pubGet = await runProcess(
-        'dart',
-        <String>[
-          'pub',
-          'get',
-        ],
-        consumerDir.path);
-    final pubGetOut = '${pubGet.stdout}${pubGet.stderr}'.trim();
+    var runner = 'dart';
+    var pubGet =
+        await runProcess('dart', <String>['pub', 'get'], consumerDir.path);
+    var pubGetOut = '${pubGet.stdout}${pubGet.stderr}'.trim();
+    if (pubGet.exitCode != 0 && pubGetOut.toLowerCase().contains('flutter')) {
+      // The consumer pulls in the Flutter SDK (a Flutter package or plugin);
+      // only the Flutter wrapper can resolve that SDK dependency.
+      runner = 'flutter';
+      pubGet =
+          await runProcess('flutter', <String>['pub', 'get'], consumerDir.path);
+      pubGetOut = '${pubGet.stdout}${pubGet.stderr}'.trim();
+    }
     if (pubGetOut.isNotEmpty) emit(pubGetOut);
     if (pubGet.exitCode != 0) {
       emit(
@@ -377,13 +512,14 @@ dependency_overrides:
       return 1;
     }
 
+    final shape = _consumerShape(consumerDir.path, consumer);
+    if (shape.usesFlutter) runner = 'flutter';
+    File(p.join(libDir.path, 'probe.dart')).writeAsStringSync(
+      '${shape.entries.map((entry) => "export '$entry';").join('\n')}\n',
+    );
+
     final analyze = await runProcess(
-        'dart',
-        <String>[
-          'analyze',
-          '--fatal-infos',
-        ],
-        consumerDir.path);
+        runner, <String>['analyze', '--fatal-infos'], consumerDir.path);
     final analyzeOut = '${analyze.stdout}${analyze.stderr}'.trim();
     if (analyzeOut.isNotEmpty) emit(analyzeOut);
     if (analyze.exitCode != 0) {
@@ -401,21 +537,92 @@ dependency_overrides:
     return 0;
   }
 
+  /// The resolved consumer's Flutter-ness and the library entrypoints to
+  /// export.
+  ///
+  /// The package name a consumer is named by is not always its library file
+  /// (`zuraffa_vendure` exposes `vendure.dart`), and a Flutter package needs
+  /// `flutter analyze`. The package config is the only truthful source for
+  /// both; when it is absent (a dry-run fake, an offline probe) the
+  /// conventional `package:<consumer>/<consumer>.dart` is used.
+  ({bool usesFlutter, List<String> entries}) _consumerShape(
+    String consumerDir,
+    String consumer,
+  ) {
+    String? packageRoot;
+    final configFile =
+        File(p.join(consumerDir, '.dart_tool', 'package_config.json'));
+    if (configFile.existsSync()) {
+      try {
+        final config = jsonDecode(configFile.readAsStringSync());
+        final packages = config is Map ? config['packages'] : null;
+        if (packages is List) {
+          for (final entry in packages) {
+            if (entry is Map && entry['name'] == consumer) {
+              final rootUri = entry['rootUri'];
+              if (rootUri is String) {
+                final uri = Uri.parse(rootUri);
+                packageRoot = uri.scheme == 'file'
+                    ? uri.toFilePath()
+                    : p.normalize(p.join(consumerDir, rootUri));
+              }
+              break;
+            }
+          }
+        }
+      } on FormatException {
+        // A malformed package config falls back to the conventional layout.
+      }
+    }
+
+    var name = consumer;
+    var usesFlutter = false;
+    if (packageRoot != null) {
+      final pubspec = File(p.join(packageRoot, 'pubspec.yaml'));
+      if (pubspec.existsSync()) {
+        final doc = loadYaml(pubspec.readAsStringSync());
+        if (doc is YamlMap) {
+          final declared = doc['name'];
+          if (declared is String) name = declared;
+          usesFlutter = pubspecDeclaresFlutter(doc);
+        }
+      }
+    }
+
+    final entries = <String>[];
+    final lib = Directory(p.join(packageRoot ?? consumerDir, 'lib'));
+    if (lib.existsSync()) {
+      for (final entity in lib.listSync()) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final base = p.basename(entity.path);
+        if (base.endsWith('.g.dart') || base.endsWith('.zorphy.dart')) {
+          continue;
+        }
+        entries.add('package:$name/$base');
+      }
+      entries.sort();
+    }
+    if (entries.isEmpty) entries.add('package:$consumer/$consumer.dart');
+    return (usesFlutter: usesFlutter, entries: entries);
+  }
+
   Future<int> _waitUntilLive(
     String package,
     String version,
     int waitSeconds,
+    String registry,
   ) async {
+    final base = _registryBase(registry);
     final deadline = now().add(Duration(seconds: waitSeconds));
     while (true) {
-      if (await _isLive(package, version)) {
-        emit('publish-check: $package $version is live on pub.dev');
+      if (await _isLive(package, version, base)) {
+        emit('publish-check: $package $version is live on $base');
         return 0;
       }
       if (!now().add(pollInterval).isBefore(deadline)) {
         emit(
           'publish-check: timed out after ${waitSeconds}s waiting for '
-          '$package $version on pub.dev',
+          '$package $version on $base',
         );
         return 1;
       }
@@ -423,11 +630,15 @@ dependency_overrides:
     }
   }
 
-  /// True when pub.dev lists [version] AND serves its version document.
-  Future<bool> _isLive(String package, String version) async {
+  static String _registryBase(String registry) =>
+      registry.replaceFirst(RegExp(r'/+$'), '');
+
+  /// True when [registry] lists [version] AND serves its version document.
+  Future<bool> _isLive(
+      String package, String version, String registry) async {
     try {
       final listing = await client.get(
-        Uri.https('pub.dev', '/api/packages/$package'),
+        Uri.parse('$registry/api/packages/$package'),
       );
       if (listing.statusCode != 200) return false;
       final doc = jsonDecode(listing.body);
@@ -438,7 +649,7 @@ dependency_overrides:
       );
       if (!listed) return false;
       final resolved = await client.get(
-        Uri.https('pub.dev', '/api/packages/$package/versions/$version'),
+        Uri.parse('$registry/api/packages/$package/versions/$version'),
       );
       return resolved.statusCode == 200;
     } on http.ClientException {
@@ -449,11 +660,13 @@ dependency_overrides:
   }
 
   String _usage(ArgParser parser) => '''
-Usage: zci publish-check --package <name> --version <semver> [options]
+Usage: zci publish-check --package <name[@version]> [--package …] [options]
 
 Runs `dart pub publish --dry-run` in a clean git worktree at HEAD (a dirty tree
-is refused, so uncommitted or untracked drift cannot slip into a release), then
-optionally polls pub.dev until the version is live and resolvable.
+is refused, so uncommitted or untracked drift cannot slip into a release).
+Several --package entries are verified in workspace topological order, so a
+dependency is checked before what depends on it. Then optionally polls
+--registry until each version is live and resolvable.
 
 ${parser.usage}''';
 

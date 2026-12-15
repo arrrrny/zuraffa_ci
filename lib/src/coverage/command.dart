@@ -32,7 +32,8 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import '../cleanup.dart';
-import '../workspace_command.dart' show ProcessStep;
+import '../workspace_command.dart'
+    show ProcessStep, pubspecDeclaresFlutter;
 import 'exemptions.dart';
 import 'lcov.dart';
 
@@ -142,7 +143,7 @@ class CoverageCommand {
     }
     final sdk = args['sdk'] as String;
     final usesFlutter =
-        sdk == 'flutter' || (sdk == 'auto' && _declaresFlutter(_pubspec()));
+        sdk == 'flutter' || (sdk == 'auto' && pubspecDeclaresFlutter(_pubspec()));
 
     final libRelative = args['lib'] as String;
     final libDir = Directory(p.join(root, libRelative));
@@ -435,21 +436,6 @@ class CoverageCommand {
     if (!pubspec.existsSync()) return null;
     final yaml = loadYaml(pubspec.readAsStringSync());
     return yaml is YamlMap ? yaml : null;
-  }
-
-  /// Whether [doc] declares Flutter: a `flutter` SDK dependency, or
-  /// `flutter_test` in dev_dependencies.
-  static bool _declaresFlutter(YamlMap? doc) {
-    if (doc == null) return false;
-    for (final section in <String>['dependencies', 'dev_dependencies']) {
-      final dependencies = doc[section];
-      if (dependencies is YamlMap &&
-          (dependencies.containsKey('flutter') ||
-              dependencies.containsKey('flutter_test'))) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /// Keeps the package's own lib records, applies the policy, and totals them.

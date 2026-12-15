@@ -49,6 +49,23 @@ class WorkspacePackage {
       devDependencies.containsKey('flutter_test');
 }
 
+/// Whether a parsed pubspec declares Flutter: the `flutter` SDK package, or
+/// `flutter_test` in dev_dependencies.
+///
+/// Accepts any parsed YAML map (a `YamlMap` or a plain `Map`).
+bool pubspecDeclaresFlutter(Object? doc) {
+  if (doc is! Map) return false;
+  for (final section in const <String>['dependencies', 'dev_dependencies']) {
+    final dependencies = doc[section];
+    if (dependencies is Map &&
+        (dependencies.containsKey('flutter') ||
+            dependencies.containsKey('flutter_test'))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Discovers the workspace's packages and runs one operation over them.
 class WorkspaceCommand {
   WorkspaceCommand({
