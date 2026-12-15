@@ -21,6 +21,35 @@ void _checkBannedDependencies(
   }
 }
 
+/// The v8 app contract: no legacy v7 dependency survives in either section.
+///
+/// Unlike the ecosystem ban this checks `dev_dependencies` too - the two
+/// codegen entries (`hive_ce_generator`, `json_serializable`) are dev
+/// dependencies, and a generator still emitting v7 shapes is the same
+/// regression as importing them.
+void _checkAppLegacyDependencies(
+  List<_ManifestPackage> packages,
+  List<ManifestViolation> violations,
+) {
+  for (final package in packages) {
+    for (final section in <String>['dependencies', 'dev_dependencies']) {
+      final dependencies = package.doc[section];
+      if (dependencies is! YamlMap) continue;
+      for (final banned in ManifestCheck.appBannedDependencies.entries) {
+        if (!dependencies.containsKey(banned.key)) continue;
+        violations.add(
+          ManifestViolation(
+            path: package.path,
+            message:
+                "app $section must not contain '${banned.key}' - "
+                '${banned.value}',
+          ),
+        );
+      }
+    }
+  }
+}
+
 void _checkPinnedDependencies(
   String root,
   List<_ManifestPackage> packages,

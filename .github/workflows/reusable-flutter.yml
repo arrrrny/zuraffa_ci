@@ -1,0 +1,64 @@
+name: reusable-flutter
+
+# The Flutter package gate, callable from every Zuraffa Flutter repository:
+#
+#   jobs:
+#     flutter:
+#       uses: arrrrny/zuraffa_ci/.github/workflows/reusable-flutter.yml@<sha>
+#       with:
+#         manifest-profile: ecosystem-flutter
+#
+# The caller's repository declares zuraffa_ci in its dev_dependencies.
+
+on:
+  workflow_call:
+    inputs:
+      manifest-profile:
+        description: The manifest profile (ecosystem-flutter).
+        type: string
+        default: ecosystem-flutter
+      test-concurrency:
+        description: The `flutter test --concurrency` cap (fleet cap is 2).
+        type: number
+        default: 2
+      working-directory:
+        description: The package root, for a monorepo caller.
+        type: string
+        default: .
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze --fatal-infos
+      - run: dart format --set-exit-if-changed .
+      - run: >-
+          dart run zuraffa_ci:zci manifest-check
+          --profile ${{ inputs.manifest-profile }}
+
+  test:
+    needs: analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter test --concurrency=${{ inputs.test-concurrency }}

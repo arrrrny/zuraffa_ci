@@ -1,0 +1,61 @@
+name: reusable-zuraffa-app
+
+# The v8 application gate, in two lanes:
+#
+#   pr-lane    headless Linux, pure Dart: format, analyze, manifest-check,
+#              zfa audit, zfa tdd verify and the ZFA020 release X-Ray guard
+#   macos-lane macOS with Flutter: the Flutter suite, where the FFI, X-Ray UI
+#              and golden tests actually run
+#
+#   jobs:
+#     app:
+#       uses: arrrrny/zuraffa_ci/.github/workflows/reusable-zuraffa-app.yml@<sha>
+
+on:
+  workflow_call:
+    inputs:
+      test-concurrency:
+        description: The test concurrency cap (the shared-host fleet cap is 2).
+        type: number
+        default: 2
+      working-directory:
+        description: The application root, for a monorepo caller.
+        type: string
+        default: .
+
+permissions:
+  contents: read
+
+jobs:
+  pr-lane:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart pub get
+      # The Flutter-only gates (coverage, the X-Ray E2E, the mutation sweep)
+      # belong to the macOS lane or the merge gate.
+      - run: >-
+          dart run zuraffa_ci:zci app-gate
+          --skip coverage --skip xray-e2e --skip mutation
+
+  macos-lane:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze --fatal-infos
+      - run: flutter test --concurrency=${{ inputs.test-concurrency }}

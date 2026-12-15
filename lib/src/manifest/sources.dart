@@ -64,6 +64,39 @@ void _checkSources(
   }
 }
 
+/// The v8 app contract: a private `src/` import is a dependency on an
+/// implementation detail that no version constraint protects.
+///
+/// Only `zuraffa` and `zuraffa_core` are checked - they are the packages whose
+/// public barrel is the sanctioned surface. `part` is included because it binds
+/// a file into another library just as `import` does.
+void _checkPrivateSrcImports(
+  String root,
+  List<_ManifestPackage> packages,
+  List<ManifestViolation> violations,
+) {
+  final privateSrc = RegExp(
+    r'''^\s*(?:import|export|part)\s+['"]package:(zuraffa|zuraffa_core)/src/''',
+    multiLine: true,
+  );
+  for (final package in packages) {
+    for (final file in _dartFiles(package.directory)) {
+      final content = _readSource(file);
+      if (content == null) continue;
+      for (final match in privateSrc.allMatches(content)) {
+        violations.add(
+          ManifestViolation(
+            path: p.relative(file.path, from: root),
+            message:
+                "private src/ import 'package:${match.group(1)}/src/...' - "
+                'consume the public barrel instead',
+          ),
+        );
+      }
+    }
+  }
+}
+
 String? _resolvedZuraffaCore(String root) {
   final lock = File(p.join(root, 'pubspec.lock'));
   if (!lock.existsSync()) return null;

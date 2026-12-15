@@ -1,0 +1,267 @@
+part of '../manifest_check.dart';
+
+/// The OS implementation directory suffixes a federated plugin is laid out
+/// with (`foo_android`, `foo_web`, …).
+const Set<String> _federatedPlatformSuffixes = <String>{
+  '_android',
+  '_ios',
+  '_macos',
+  '_linux',
+  '_windows',
+  '_web',
+};
+
+/// The `flutter.plugin.platforms` map of [doc], as `<os>` -> `default_package`.
+Map<String, String> _endorsements(YamlMap doc) {
+  final flutter = doc['flutter'];
+  if (flutter is! YamlMap) return const <String, String>{};
+  final plugin = flutter['plugin'];
+  if (plugin is! YamlMap) return const <String, String>{};
+  final platforms = plugin['platforms'];
+  if (platforms is! YamlMap) return const <String, String>{};
+  final endorsements = <String, String>{};
+  for (final entry in platforms.entries) {
+    final config = entry.value;
+    if (config is! YamlMap) continue;
+    final defaultPackage = config['default_package'];
+    if (defaultPackage is String && defaultPackage.isNotEmpty) {
+      endorsements[entry.key.toString()] = defaultPackage;
+    }
+  }
+  return endorsements;
+}
+
+/// Whether [source] names [marker] as a whole token.
+bool _mentions(String source, String marker) =>
+    RegExp('\\b${RegExp.escape(marker)}\\b').hasMatch(source);
+
+/// Whether any `.dart` file under `<directory>/test` names [marker].
+bool _testMentions(String directory, String marker) {
+  final test = Directory(p.join(directory, 'test'));
+  if (!test.existsSync()) return false;
+  for (final file in _walk(test)) {
+    if (!file.path.endsWith('.dart')) continue;
+    final source = _readSource(file);
+    if (source != null && _mentions(source, marker)) return true;
+  }
+  return false;
+}
+
+/// The federated-plugin contract: endorsements agree with the packages on
+/// disk, the family is one version, the platform interface is kernel-only, and
+/// its barrels carry their API goldens and the shared conformance suite.
+///
+/// The app-facing package is any package declaring
+/// `flutter.plugin.platforms`; its family is every package named after it
+/// (`<app>_platform_interface`, `<app>_android`, …). A repository with several
+/// plugins checks each family independently.
+void _checkFederatedPlugin(
+  String root,
+  List<_ManifestPackage> packages,
+  List<ManifestViolation> violations,
+) {
+  final byName = <String, _ManifestPackage>{};
+  for (final package in packages) {
+    final name = package.name;
+    if (name != null) byName.putIfAbsent(name, () => package);
+  }
+  final appFacing = packages
+      .where((package) => _endorsements(package.doc).isNotEmpty)
+      .toList();
+  final looksFederated = packages.any((package) {
+    final name = package.name;
+    return name != null &&
+        (name.endsWith('_platform_interface') ||
+            _federatedPlatformSuffixes.any(name.endsWith));
+  });
+  if (appFacing.isEmpty) {
+    // A tree with no federated package at all passes vacuously: the profile is
+    // selected per repository, and there is no plugin to endorse. Once a
+    // platform interface or implementation exists, the missing app-facing
+    // package is a real hole.
+    if (!looksFederated) return;
+    violations.add(
+      ManifestViolation(
+        path: packages.isEmpty ? 'pubspec.yaml' : packages.first.path,
+        message:
+            'federated-plugin: no package declares '
+            'flutter.plugin.platforms - the app-facing package must endorse '
+            'its platform implementations',
+      ),
+    );
+    return;
+  }
+
+  for (final app in appFacing) {
+    final appName = app.name ?? _packageNameOf(app);
+    final endorsements = _endorsements(app.doc);
+    final family = packages
+        .where(
+          (package) =>
+              package.name == appName ||
+              (package.name?.startsWith('${appName}_') ?? false),
+        )
+        .toList();
+    final interfaces = family
+        .where(
+          (package) => package.name?.endsWith('_platform_interface') ?? false,
+        )
+        .toList();
+    final implementations = family
+        .where(
+          (package) =>
+              package.name != null &&
+              _federatedPlatformSuffixes.any(package.name!.endsWith),
+        )
+        .toList();
+
+    // 1. Every endorsement names a real package, and every implementation is
+    // endorsed. A `default_package` pointing at a renamed or deleted package
+    // is a registration that silently binds nothing.
+    for (final entry in endorsements.entries) {
+      if (!byName.containsKey(entry.value)) {
+        violations.add(
+          ManifestViolation(
+            path: app.path,
+            message:
+                "federated-plugin: '$appName' endorses '${entry.value}' for "
+                "${entry.key} but no package of that name exists in the "
+                'workspace',
+          ),
+        );
+      }
+    }
+    final endorsed = endorsements.values.toSet();
+    for (final implementation in implementations) {
+      final name = implementation.name!;
+      if (!endorsed.contains(name)) {
+        violations.add(
+          ManifestViolation(
+            path: implementation.path,
+            message:
+                "federated-plugin: platform package '$name' is not endorsed "
+                "by '$appName' - add it under "
+                'flutter.plugin.platforms.<os>.default_package',
+          ),
+        );
+      }
+    }
+
+    // 2. One version across the app-facing package, the platform interface and
+    // every implementation: a federated family publishes together.
+    final expected = app.doc['version'];
+    if (expected is String) {
+      for (final member in family) {
+        final version = member.doc['version'];
+        if (version is! String || version == expected) continue;
+        violations.add(
+          ManifestViolation(
+            path: member.path,
+            message:
+                "federated-plugin: '${member.name}' is at version "
+                "'$version', out of lockstep with '$appName' at '$expected'",
+          ),
+        );
+      }
+    }
+
+    // 3. The platform interface is the kernel-facing contract: zuraffa_core
+    // only, no Flutter widgets, no third-party platform SDK.
+    for (final interface in interfaces) {
+      final name = interface.name!;
+      final dependencies = interface.doc['dependencies'];
+      if (dependencies is YamlMap) {
+        for (final dependency in dependencies.keys) {
+          if (dependency == 'zuraffa_core') continue;
+          violations.add(
+            ManifestViolation(
+              path: interface.path,
+              message:
+                  "federated-plugin: platform interface '$name' must depend "
+                  "on zuraffa_core only, found '$dependency'",
+            ),
+          );
+        }
+      }
+      for (final file in _dartFiles(interface.directory)) {
+        final source = _readSource(file);
+        if (source == null) continue;
+        for (final match in _flutterImport.allMatches(source)) {
+          violations.add(
+            ManifestViolation(
+              path: p.relative(file.path, from: root),
+              message:
+                  "federated-plugin: platform interface '$name' imports "
+                  "Flutter widgets ('${match.group(1)}'); it must stay "
+                  'zuraffa_core only',
+            ),
+          );
+        }
+      }
+
+      // 4. The shared conformance suite is what pins a platform adapter:
+      // registerWith binds a port, a cancelled context stays a typed failure,
+      // the taxonomy classifies every native error, stop() leaks nothing
+      // (zuraffa_core#362).
+      final covered =
+          _testMentions(interface.directory, _conformanceSuite) ||
+          family.any(
+            (member) => _testMentions(member.directory, _conformanceSuite),
+          );
+      if (!covered) {
+        violations.add(
+          ManifestViolation(
+            path: interface.path,
+            message:
+                "federated-plugin: platform interface '$name' has no test "
+                'referencing $_conformanceSuite - the adapter contract is '
+                'uncovered (zuraffa_core#362)',
+          ),
+        );
+      }
+    }
+
+    // 5. A barrel without its api.txt golden has no reviewed public surface,
+    // and a golden without the barrel proves nothing.
+    for (final member in <_ManifestPackage>[app, ...interfaces]) {
+      final name = member.name!;
+      final barrel = File(p.join(member.directory, 'lib', '$name.dart'));
+      if (!barrel.existsSync()) {
+        violations.add(
+          ManifestViolation(
+            path: member.path,
+            message:
+                "federated-plugin: '$name' has no lib/$name.dart barrel - "
+                'there is no public surface to prove',
+          ),
+        );
+      }
+      final golden = File(p.join(member.directory, 'api.txt'));
+      final text = golden.existsSync() ? golden.readAsStringSync().trim() : '';
+      if (text.isEmpty) {
+        violations.add(
+          ManifestViolation(
+            path: member.path,
+            message:
+                "federated-plugin: '$name' has no api.txt golden - commit "
+                'the reviewed public API',
+          ),
+        );
+      }
+    }
+  }
+}
+
+/// A package's `name:` or its directory when the pubspec carries none.
+String _packageNameOf(_ManifestPackage package) =>
+    package.name ?? p.basename(package.directory);
+
+/// `package:flutter/...` imports, the widget dependency the platform
+/// interface must not have.
+final RegExp _flutterImport = RegExp(
+  r'''^\s*(?:import|export)\s+['"](package:flutter/[^'"]+)['"]''',
+  multiLine: true,
+);
+
+/// The kernel's shared platform conformance suite (zuraffa_core#362).
+const String _conformanceSuite = 'ZfaPlatformConformanceSuite';
