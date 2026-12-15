@@ -993,8 +993,19 @@ class LocalCiRunner {
     void abortStep() {
       final own = processGroupId(pid);
       var group = _hasSetsid ? process.pid : null;
-      if (!_hasSetsid && pidFile.existsSync()) {
-        group = int.tryParse(pidFile.readAsStringSync().trim()) ?? group;
+      if (!_hasSetsid) {
+        // The wrapper writes the step's group-leader pid just after the spawn.
+        // A SIGINT in that window would leave `group` null and signal only the
+        // wrapper, whose `set -m` step sits in its own group and would be
+        // orphaned. Wait for the pid file, bounded.
+        for (var attempt = 0;
+            attempt < 10 && !pidFile.existsSync();
+            attempt++) {
+          sleep(const Duration(milliseconds: 20));
+        }
+        if (pidFile.existsSync()) {
+          group = int.tryParse(pidFile.readAsStringSync().trim()) ?? group;
+        }
       }
       final target = group == null ? null : safeSignalGroup(group, own);
       if (target != null) {

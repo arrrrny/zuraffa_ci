@@ -93,14 +93,23 @@ void main() {
       expect(masker.mask('x abcde y'), 'x *** y');
     });
 
-    test('a short line of a multi-line secret is masked too', () {
+    test('a short line of a multi-line secret is not masked', () {
       final masker = SecretMasker(<String>['ab\nlong-enough-line']);
 
-      expect(masker.needles, contains('ab'));
+      // `ab` cannot reconstruct the key, and masking every occurrence of it
+      // would mangle unrelated output (`about` -> `***out`).
+      expect(masker.needles, isNot(contains('ab')));
       expect(
         masker.mask('ab goes, long-enough-line goes'),
-        '*** goes, *** goes',
+        'ab goes, *** goes',
       );
+    });
+
+    test('a line of a multi-line secret at the 4-char floor is kept', () {
+      final masker = SecretMasker(<String>['abcd\nlong-enough-line']);
+
+      expect(masker.needles, contains('abcd'));
+      expect(masker.mask('x abcd y'), 'x *** y');
     });
 
     test('empty lines of a multi-line secret are not needles', () {

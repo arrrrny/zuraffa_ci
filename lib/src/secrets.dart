@@ -114,14 +114,15 @@ class SecretMasker {
           representations(secret).where((shape) => shape.length >= 4),
         );
       }
-      // A multi-line secret is printed one line at a time, and a short line
-      // of it (`MI`, `ab`, a PEM `---BEGIN …---` marker) is still a piece of
-      // the secret. Every non-empty line is masked at any length; the floor
-      // above only protects the single-value case, where a 3-char needle
-      // would hide ordinary text without protecting anything.
+      // A multi-line secret is printed one line at a time, so each line is a
+      // shape it can leak in. Line needles hold to the same floor: a PEM key's
+      // last base64 line can be 2-4 chars (`MI`, `ab==`), which cannot
+      // reconstruct the key but would mask every occurrence of that substring
+      // in unrelated output (`about` -> `***out`). The full value's
+      // raw/base64/URL shapes still cover the meaningful lines.
       if (secret.contains('\n')) {
         for (final line in secret.split(RegExp(r'\r?\n'))) {
-          if (line.trim().isNotEmpty) needles.add(line);
+          if (line.trim().length >= 4) needles.add(line);
         }
       }
     }

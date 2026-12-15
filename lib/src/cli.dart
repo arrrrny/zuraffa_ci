@@ -434,8 +434,6 @@ Future<int> runLocalCi(List<String> arguments) async {
     stderr.writeln('local_ci: $error');
     return 2;
   } finally {
-    cleanup.unregister(removeMergeWorktree);
-    cleanup.unregister(removeTemp);
     if (mergeWorktree != null && !keepWorktree) {
       await _git(repoRoot,
           <String>['worktree', 'remove', '--force', mergeWorktree.path]);
@@ -450,6 +448,11 @@ Future<int> runLocalCi(List<String> arguments) async {
         // A locked temp directory is not worth failing the verdict over.
       }
     }
+    // Unregistered last: a signal arriving while the removals above are
+    // awaited must still find them registered. Their callbacks are guarded by
+    // existence checks, so a second run on abort is harmless.
+    cleanup.unregister(removeMergeWorktree);
+    cleanup.unregister(removeTemp);
   }
 }
 

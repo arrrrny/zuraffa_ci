@@ -214,5 +214,24 @@ outputs:
       final action = loadCompositeAction(root.path, './.github/actions/x')!;
       expect(action.outputs, <String, String>{'GOOD': 'fine'});
     });
+
+    test('`uses: ./` loads a root action: the root is inside itself', () {
+      // GitHub runs `uses: ./` when action.yml sits at the repository root;
+      // `directory` normalizes to the root itself, which must not be read as
+      // an escape.
+      File(p.join(root.path, 'action.yml')).writeAsStringSync('''
+name: root
+runs:
+  using: composite
+  steps:
+    - run: echo root
+      shell: bash
+''');
+
+      final action = loadCompositeAction(root.path, './');
+
+      expect(action, isNotNull);
+      expect(p.normalize(action!.directory), p.normalize(root.path));
+    });
   });
 }

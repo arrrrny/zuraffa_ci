@@ -40,7 +40,10 @@ class CompositeAction {
 /// workflow, not a step the runner may quietly skip.
 CompositeAction? loadCompositeAction(String repoRoot, String uses) {
   final directory = p.normalize(p.join(repoRoot, uses.substring(2)));
-  if (!p.isWithin(p.normalize(repoRoot), directory)) {
+  // Equality is inside: `uses: ./` normalizes to the root itself, and GitHub
+  // runs a root action.yml.
+  final root = p.normalize(repoRoot);
+  if (directory != root && !p.isWithin(root, directory)) {
     throw CiConfigError('local action escapes the repository: $uses');
   }
   File? file;
