@@ -36,8 +36,10 @@ jobs:
 ''';
 
 bool _alive(int pid) =>
-    Process.runSync('bash', <String>['-c', 'kill -0 $pid 2>/dev/null'])
-        .exitCode ==
+    Process.runSync('bash', <String>[
+      '-c',
+      'kill -0 $pid 2>/dev/null',
+    ]).exitCode ==
     0;
 
 Future<void> _expectDead(String pidFile) async {
@@ -71,29 +73,31 @@ void main() {
   });
 
   LocalCiRunner runner({int? idle, int? hard}) => LocalCiRunner(
-        repoRoot: repo.path,
-        runnerTemp: runnerTemp,
-        baseBranch: 'master',
-        verbose: false,
-        idleTimeoutSeconds: idle,
-        stepTimeoutSeconds: hard,
-      );
+    repoRoot: repo.path,
+    runnerTemp: runnerTemp,
+    baseBranch: 'master',
+    verbose: false,
+    idleTimeoutSeconds: idle,
+    stepTimeoutSeconds: hard,
+  );
 
   String hostRunner() => Platform.isMacOS
       ? 'macos-latest'
       : Platform.isWindows
-          ? 'windows-latest'
-          : 'ubuntu-latest';
+      ? 'windows-latest'
+      : 'ubuntu-latest';
 
   WorkflowPlan planFor(String job) => PlanBuilder(
-        includeMutationSweeps: false,
-        jobFilter: <String>{job},
-        hostOs: 'linux',
-      ).buildForWorkflow(workflow);
+    includeMutationSweeps: false,
+    jobFilter: <String>{job},
+    hostOs: 'linux',
+  ).buildForWorkflow(workflow);
 
   test('an idle step is killed with its child and grandchild', () async {
-    final results =
-        await runner(idle: 1, hard: 30).runPlan(planFor('idle_hang'));
+    final results = await runner(
+      idle: 1,
+      hard: 30,
+    ).runPlan(planFor('idle_hang'));
     final result = results.single;
 
     expect(result.hung, isTrue);
@@ -110,14 +114,13 @@ void main() {
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('non-UTF-8 output is decoded leniently instead of throwing', () async {
-    final results =
-        await runner(idle: 5, hard: 10).runPlan(planFor('bad_bytes'));
+    final results = await runner(
+      idle: 5,
+      hard: 10,
+    ).runPlan(planFor('bad_bytes'));
 
     expect(results.single.status, 'PASS');
-    expect(
-      results.single.steps.single.output.join('\n'),
-      contains('\uFFFD'),
-    );
+    expect(results.single.steps.single.output.join('\n'), contains('\uFFFD'));
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   group('process-group safety', () {
@@ -223,17 +226,19 @@ jobs:
     );
 
     expect(result.exitCode, 2);
-    expect(result.stderr.toString(),
-        contains('LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer'));
+    expect(
+      result.stderr.toString(),
+      contains('LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer'),
+    );
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   group('disk floor', () {
     Directory cliRepo() {
       final directory = Directory.systemTemp.createTempSync('zuraffa_ci_disk_');
       Process.runSync('git', <String>['-C', directory.path, 'init']);
-      final workflows =
-          Directory(p.join(directory.path, '.github', 'workflows'))
-            ..createSync(recursive: true);
+      final workflows = Directory(
+        p.join(directory.path, '.github', 'workflows'),
+      )..createSync(recursive: true);
       File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
 name: disk
 on:

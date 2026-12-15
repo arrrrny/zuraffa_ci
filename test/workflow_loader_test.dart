@@ -11,11 +11,12 @@ void main() {
     repo = Directory.systemTemp.createTempSync('zuraffa_ci_wf_');
     final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
       ..createSync(recursive: true);
-    File(p.join(workflows.path, 'pr_ci.yaml')).writeAsStringSync(
-      File('test/fixtures/pr_ci.yaml').readAsStringSync(),
-    );
-    File(p.join(workflows.path, 'not-a-workflow.txt'))
-        .writeAsStringSync('ignore me');
+    File(
+      p.join(workflows.path, 'pr_ci.yaml'),
+    ).writeAsStringSync(File('test/fixtures/pr_ci.yaml').readAsStringSync());
+    File(
+      p.join(workflows.path, 'not-a-workflow.txt'),
+    ).writeAsStringSync('ignore me');
   });
 
   tearDown(() => repo.deleteSync(recursive: true));
@@ -27,8 +28,9 @@ void main() {
   });
 
   test('loadForEvent selects by trigger, not by file name', () {
-    File(p.join(repo.path, '.github', 'workflows', 'push_only.yml'))
-        .writeAsStringSync('''
+    File(
+      p.join(repo.path, '.github', 'workflows', 'push_only.yml'),
+    ).writeAsStringSync('''
 name: push only
 on:
   push:
@@ -40,10 +42,12 @@ jobs:
 ''');
 
     final loader = WorkflowLoader(repo.path);
-    expect(loader.loadForEvent('push').map((w) => w.file),
-        <String>['push_only.yml']);
-    expect(loader.loadForEvent('pull_request').map((w) => w.file),
-        <String>['pr_ci.yaml']);
+    expect(loader.loadForEvent('push').map((w) => w.file), <String>[
+      'push_only.yml',
+    ]);
+    expect(loader.loadForEvent('pull_request').map((w) => w.file), <String>[
+      'pr_ci.yaml',
+    ]);
   });
 
   test('a pull_request workflow is distinguished from a push-only one', () {
@@ -53,21 +57,25 @@ jobs:
   test('parses triggers, jobs, needs (string and list) and matrices', () {
     final workflow = WorkflowLoader(repo.path).loadAll().single;
 
-    expect(workflow.triggers,
-        containsAll(<String>['pull_request', 'workflow_dispatch']));
+    expect(
+      workflow.triggers,
+      containsAll(<String>['pull_request', 'workflow_dispatch']),
+    );
     expect(workflow.runsOnPullRequest, isTrue);
     expect(
-        workflow.jobs.keys,
-        containsAll(<String>[
-          'guard',
-          'matrix_job',
-          'subdir_job',
-          'mutation_gate_shards'
-        ]));
+      workflow.jobs.keys,
+      containsAll(<String>[
+        'guard',
+        'matrix_job',
+        'subdir_job',
+        'mutation_gate_shards',
+      ]),
+    );
 
     final matrixJob = workflow.jobs['matrix_job']!;
-    expect(matrixJob.needs, <String>['guard'],
-        reason: 'a bare `needs:` is one id');
+    expect(matrixJob.needs, <String>[
+      'guard',
+    ], reason: 'a bare `needs:` is one id');
     expect(matrixJob.matrix, <String, List<String>>{
       'sdk': <String>['3.5', '3.6'],
     });
@@ -91,7 +99,9 @@ jobs:
 
     final unreachable = workflow.jobs['unreachable_context']!.steps.single;
     expect(
-        unreachable.run, contains(r'${{ github.event.pull_request.number }}'));
+      unreachable.run,
+      contains(r'${{ github.event.pull_request.number }}'),
+    );
   });
 
   test('workflow-level and job-level env are both parsed', () {
@@ -110,8 +120,9 @@ jobs:
   });
 
   test('parses runs-on, defaults, job if and continue-on-error', () {
-    File(p.join(repo.path, '.github', 'workflows', 'semantics.yaml'))
-        .writeAsStringSync('''
+    File(
+      p.join(repo.path, '.github', 'workflows', 'semantics.yaml'),
+    ).writeAsStringSync('''
 name: semantics
 on:
   pull_request:
@@ -139,9 +150,9 @@ jobs:
         run: exit 1
 ''');
 
-    final workflow = WorkflowLoader(repo.path)
-        .loadAll()
-        .firstWhere((w) => w.file == 'semantics.yaml');
+    final workflow = WorkflowLoader(
+      repo.path,
+    ).loadAll().firstWhere((w) => w.file == 'semantics.yaml');
     expect(workflow.defaultWorkingDirectory, 'root-dir');
     expect(workflow.defaultShell, 'bash');
 
@@ -158,8 +169,9 @@ jobs:
   });
 
   test('parses matrix include and exclude', () {
-    File(p.join(repo.path, '.github', 'workflows', 'matrix.yaml'))
-        .writeAsStringSync('''
+    File(
+      p.join(repo.path, '.github', 'workflows', 'matrix.yaml'),
+    ).writeAsStringSync('''
 name: matrix
 on:
   pull_request:
@@ -178,10 +190,9 @@ jobs:
       - run: echo hi
 ''');
 
-    final matrix = WorkflowLoader(repo.path)
-        .loadAll()
-        .firstWhere((w) => w.file == 'matrix.yaml')
-        .jobs['build']!;
+    final matrix = WorkflowLoader(
+      repo.path,
+    ).loadAll().firstWhere((w) => w.file == 'matrix.yaml').jobs['build']!;
     expect(matrix.matrix, <String, List<String>>{
       'os': <String>['linux', 'macos'],
     });

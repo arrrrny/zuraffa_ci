@@ -21,9 +21,9 @@ class LcovLine {
 /// One `SF:` … `end_of_record` block.
 class LcovRecord {
   LcovRecord({required this.path, required List<LcovLine> lines})
-      : lines = List<LcovLine>.unmodifiable(
-          <LcovLine>[...lines]..sort((a, b) => a.number.compareTo(b.number)),
-        );
+    : lines = List<LcovLine>.unmodifiable(
+        <LcovLine>[...lines]..sort((a, b) => a.number.compareTo(b.number)),
+      );
 
   final String path;
   final List<LcovLine> lines;
@@ -38,18 +38,18 @@ class LcovRecord {
 
   /// The line numbers that never ran, in source order.
   List<int> get uncoveredLines => <int>[
-        for (final line in lines)
-          if (!line.covered) line.number,
-      ];
+    for (final line in lines)
+      if (!line.covered) line.number,
+  ];
 
   /// The same record with [exempt]'s lines dropped.
   LcovRecord withoutLine(int number) => LcovRecord(
-        path: path,
-        lines: <LcovLine>[
-          for (final line in lines)
-            if (line.number != number) line,
-        ],
-      );
+    path: path,
+    lines: <LcovLine>[
+      for (final line in lines)
+        if (line.number != number) line,
+    ],
+  );
 }
 
 /// A report that cannot be trusted. Fail closed: a malformed report is never a
@@ -83,7 +83,8 @@ class LcovReport {
       if (line.startsWith('SF:')) {
         if (path != null) {
           throw LcovFormatException(
-              'line $lineNumber opens SF:$path again before end_of_record');
+            'line $lineNumber opens SF:$path again before end_of_record',
+          );
         }
         path = line.substring(3).trim();
         if (path.isEmpty) {
@@ -96,7 +97,8 @@ class LcovReport {
       if (line.startsWith('DA:')) {
         if (path == null) {
           throw LcovFormatException(
-              'line $lineNumber carries a DA: entry outside any SF: record');
+            'line $lineNumber carries a DA: entry outside any SF: record',
+          );
         }
         lines.add(_parseDa(line, path, lineNumber));
         continue;
@@ -105,7 +107,8 @@ class LcovReport {
       if (line == 'end_of_record') {
         if (path == null) {
           throw LcovFormatException(
-              'line $lineNumber closes a record that was never opened');
+            'line $lineNumber closes a record that was never opened',
+          );
         }
         records.add(LcovRecord(path: path, lines: lines));
         path = null;
@@ -116,8 +119,10 @@ class LcovReport {
     }
 
     if (path != null) {
-      throw LcovFormatException('the record for $path is not closed by '
-          'end_of_record');
+      throw LcovFormatException(
+        'the record for $path is not closed by '
+        'end_of_record',
+      );
     }
     return LcovReport(records);
   }
@@ -128,11 +133,13 @@ class LcovReport {
     final hits = parts.length > 1 ? int.tryParse(parts[1].trim()) : null;
     if (number == null || hits == null) {
       throw LcovFormatException(
-          'line $lineNumber: a DA: entry for $path is not "DA:<line>,<hits>"');
+        'line $lineNumber: a DA: entry for $path is not "DA:<line>,<hits>"',
+      );
     }
     if (number < 0 || hits < 0) {
       throw LcovFormatException(
-          'line $lineNumber: a DA: entry for $path has a negative number');
+        'line $lineNumber: a DA: entry for $path has a negative number',
+      );
     }
     return LcovLine(number, hits);
   }

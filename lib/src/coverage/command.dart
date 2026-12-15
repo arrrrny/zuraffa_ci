@@ -32,9 +32,14 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import '../cleanup.dart';
+import '../paths.dart';
+import '../process.dart';
 import '../workspace_command.dart' show ProcessStep;
 import 'exemptions.dart';
 import 'lcov.dart';
+
+part 'bootstrap.dart';
+part 'measurement.dart';
 
 /// Runs `coverage` and returns the process exit code.
 ///
@@ -47,11 +52,12 @@ class CoverageCommand {
     Directory Function()? makeWorkdir,
     void Function(String line)? report,
     void Function(String document)? emit,
-  })  : runProcess = runProcess ?? _run,
-        _makeWorkdir = makeWorkdir ??
-            (() => Directory.systemTemp.createTempSync('zci_coverage_')),
-        _report = report ?? stderr.writeln,
-        _emit = emit ?? stdout.writeln;
+  }) : runProcess = runProcess ?? processRun,
+       _makeWorkdir =
+           makeWorkdir ??
+           (() => Directory.systemTemp.createTempSync('zci_coverage_')),
+       _report = report ?? stderr.writeln,
+       _emit = emit ?? stdout.writeln;
 
   /// The package to measure.
   final String root;
@@ -67,43 +73,64 @@ class CoverageCommand {
   /// artifacts, not hand-written sources.
   static const List<String> generatedSuffixes = <String>[
     '.g.dart',
-    '.zorphy.dart'
+    '.zorphy.dart',
   ];
 
   Future<int> run(List<String> arguments) async {
     final parser = ArgParser()
-      ..addOption('min',
-          defaultsTo: '100',
-          help: 'Required line-coverage percentage of the package\'s own lib/.')
-      ..addOption('lcov',
-          help: 'Write the lcov report here. Default: the temp workdir, so '
-              'nothing lands in the checkout.')
-      ..addOption('lib',
-          defaultsTo: 'lib',
-          help: 'The tree whose lines are measured (relative to the package).')
-      ..addOption('test-dir',
-          defaultsTo: 'test',
-          help: 'The suite to run with the bootstrap appended.')
-      ..addOption('test-concurrency',
-          defaultsTo: '2',
-          help: 'The `dart test -j` value for the suite (default 2).')
-      ..addMultiOption('exempt-file',
-          valueHelp: 'glob',
-          help: 'Leave a whole lib path out of the measurement (repeatable, '
-              'e.g. "src/**/*.g.dart").')
-      ..addMultiOption('exempt-declaration',
-          valueHelp: 'regex',
-          help:
-              'Exempt the body of any top-level declaration whose simple name '
-              'matches (repeatable). Default: ^\\\$ — the zorphy '
-              'generator-input archetypes.')
-      ..addFlag('no-exempt',
-          negatable: false,
-          help: 'Measure every line: no declaration or file exemption.')
-      ..addFlag('json',
-          negatable: false,
-          help: 'Print the machine-readable report on stdout. The human report '
-              'goes to stderr.')
+      ..addOption(
+        'min',
+        defaultsTo: '100',
+        help: 'Required line-coverage percentage of the package\'s own lib/.',
+      )
+      ..addOption(
+        'lcov',
+        help:
+            'Write the lcov report here. Default: the temp workdir, so '
+            'nothing lands in the checkout.',
+      )
+      ..addOption(
+        'lib',
+        defaultsTo: 'lib',
+        help: 'The tree whose lines are measured (relative to the package).',
+      )
+      ..addOption(
+        'test-dir',
+        defaultsTo: 'test',
+        help: 'The suite to run with the bootstrap appended.',
+      )
+      ..addOption(
+        'test-concurrency',
+        defaultsTo: '2',
+        help: 'The `dart test -j` value for the suite (default 2).',
+      )
+      ..addMultiOption(
+        'exempt-file',
+        valueHelp: 'glob',
+        help:
+            'Leave a whole lib path out of the measurement (repeatable, '
+            'e.g. "src/**/*.g.dart").',
+      )
+      ..addMultiOption(
+        'exempt-declaration',
+        valueHelp: 'regex',
+        help:
+            'Exempt the body of any top-level declaration whose simple name '
+            'matches (repeatable). Default: ^\\\$ — the zorphy '
+            'generator-input archetypes.',
+      )
+      ..addFlag(
+        'no-exempt',
+        negatable: false,
+        help: 'Measure every line: no declaration or file exemption.',
+      )
+      ..addFlag(
+        'json',
+        negatable: false,
+        help:
+            'Print the machine-readable report on stdout. The human report '
+            'goes to stderr.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
     final ArgResults args;
@@ -129,16 +156,18 @@ class CoverageCommand {
       return 2;
     }
 
-    final package = _packageName();
+    final package = _packageName(root);
     if (package == null) {
-      _report('coverage: no package name — ${p.join(root, 'pubspec.yaml')} is '
-          'missing, or carries no "name:"');
+      _report(
+        'coverage: no package name — ${p.join(root, 'pubspec.yaml')} is '
+        'missing, or carries no "name:"',
+      );
       return 2;
     }
 
     final libRelative = args['lib'] as String;
     final libDir = Directory(p.join(root, libRelative));
-    if (!_inside(root, libDir.path)) {
+    if (!inside(root, libDir.path)) {
       _report('coverage: --lib must live inside the package ($root)');
       return 2;
     }
@@ -161,12 +190,14 @@ class CoverageCommand {
       return 2;
     }
     if (!testDir.existsSync()) {
-      _report('coverage: no $testRelative/ directory under $root — there is no '
-          'suite to measure');
+      _report(
+        'coverage: no $testRelative/ directory under $root — there is no '
+        'suite to measure',
+      );
       return 2;
     }
 
-    final sources = _sources(libDir);
+    final sources = _sources(root, libDir);
     final asJson = args['json'] as bool;
     if (sources.isEmpty) {
       // A scaffold whose lib/ holds no source is a VACUOUS pass: nothing to
@@ -174,21 +205,24 @@ class CoverageCommand {
       // is the point — a silent green is what this replaces.
       _report('coverage: VACUOUS PASS — no .dart source under $libRelative/');
       _report(
-          'coverage: nothing to cover yet; the $min% gate enforces from the '
-          'first source');
+        'coverage: nothing to cover yet; the $min% gate enforces from the '
+        'first source',
+      );
       if (asJson) {
-        _emit(_json(
-          package: package,
-          min: min,
-          vacuous: true,
-          files: const <FileCoverage>[],
-          covered: 0,
-          lines: 0,
-          exemptedLines: 0,
-          exemptedFiles: const <String>[],
-          generated: const <String>[],
-          suiteRed: false,
-        ));
+        _emit(
+          _json(
+            package: package,
+            min: min,
+            vacuous: true,
+            files: const <FileCoverage>[],
+            covered: 0,
+            lines: 0,
+            exemptedLines: 0,
+            exemptedFiles: const <String>[],
+            generated: const <String>[],
+            suiteRed: false,
+          ),
+        );
       }
       return 0;
     }
@@ -206,66 +240,63 @@ class CoverageCommand {
     // A signal skips the finally below; the handler deletes the workdir.
     cleanup.register(removeWorkdir);
     try {
-      final bootstrap = _writeBootstrap(workdir, package, sources);
+      final bootstrap = _writeBootstrap(root, workdir, package, sources);
       final coverageDir = p.join(workdir.path, 'raw');
       final lcovPath =
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
 
-      final suite = await runProcess(
-        'dart',
-        <String>[
-          'test',
-          '--coverage=$coverageDir',
-          '-j',
-          '$concurrency',
-          _slashes(relativeTest),
-          bootstrap,
-        ],
-        root,
-      );
+      final suite = await runProcess('dart', <String>[
+        'test',
+        '--coverage=$coverageDir',
+        '-j',
+        '$concurrency',
+        _slashes(relativeTest),
+        bootstrap,
+      ], root);
       if (suite.exitCode != 0) {
         // Coverage of a red suite is not a verdict: some lines did not run
         // because the suite stopped, not because they are untested.
         _report(
-            'coverage: the suite failed — coverage of a red suite cannot be '
-            'trusted (exit ${suite.exitCode})');
+          'coverage: the suite failed — coverage of a red suite cannot be '
+          'trusted (exit ${suite.exitCode})',
+        );
         for (final line in _tail('${suite.stdout}\n${suite.stderr}')) {
           _report('  $line');
         }
         if (asJson) {
-          _emit(_json(
-            package: package,
-            min: min,
-            vacuous: false,
-            files: const <FileCoverage>[],
-            covered: 0,
-            lines: 0,
-            exemptedLines: 0,
-            exemptedFiles: const <String>[],
-            generated: const <String>[],
-            suiteRed: true,
-          ));
+          _emit(
+            _json(
+              package: package,
+              min: min,
+              vacuous: false,
+              files: const <FileCoverage>[],
+              covered: 0,
+              lines: 0,
+              exemptedLines: 0,
+              exemptedFiles: const <String>[],
+              generated: const <String>[],
+              suiteRed: true,
+            ),
+          );
         }
         return 3;
       }
 
       _foldBootstrapCoverage(workdir, coverageDir);
 
-      final formatted = await runProcess(
-        'dart',
-        <String>[
-          'run',
-          'coverage:format_coverage',
-          '--lcov',
-          '--in=$coverageDir',
-          '--out=$lcovPath',
-        ],
-        root,
-      );
+      final formatted = await runProcess('dart', <String>[
+        'run',
+        'coverage:format_coverage',
+        '--lcov',
+        '--in=$coverageDir',
+        '--out=$lcovPath',
+      ], root);
       if (formatted.exitCode != 0) {
-        _report('coverage: could not format the report ($lcovPath) — the '
-            'coverage package must be resolvable from this package, which it is '
-            'when `test` is a dev dependency');
+        _report(
+          'coverage: could not format the report ($lcovPath) — the '
+          'coverage package must be resolvable from this package, which it is '
+          'when `test` is a dev dependency',
+        );
         for (final line in _tail('${formatted.stdout}\n${formatted.stderr}')) {
           _report('  $line');
         }
@@ -282,13 +313,15 @@ class CoverageCommand {
           : ExemptionPolicy(
               declarationPatterns:
                   (args['exempt-declaration'] as List<String>).isEmpty
-                      ? null
-                      : args['exempt-declaration'] as List<String>,
+                  ? null
+                  : args['exempt-declaration'] as List<String>,
               filePatterns: args['exempt-file'] as List<String>,
             );
 
-      final measurement = _measure(file, libRelative, policy);
+      final measurement = _measure(root, file, libRelative, policy);
       return _reportMeasurement(
+        report: _report,
+        emit: _emit,
         package: package,
         min: min,
         measurement: measurement,
@@ -308,300 +341,6 @@ class CoverageCommand {
         // A locked temp directory is not worth failing a verdict over.
       }
     }
-  }
-
-  /// True when [candidate] is [root] itself or lives below it.
-  static bool _inside(String root, String candidate) {
-    final normalizedRoot = p.normalize(root);
-    final normalizedCandidate = p.normalize(candidate);
-    return normalizedCandidate == normalizedRoot ||
-        p.isWithin(normalizedRoot, normalizedCandidate);
-  }
-
-  /// Writes the throwaway bootstrap into [workdir] and returns its path.
-  ///
-  /// It imports every lib source that is not a `part of` (a part belongs to
-  /// another library and cannot be imported), so the suite's report carries a
-  /// record for each one. It never touches the checkout.
-  String _writeBootstrap(
-    Directory workdir,
-    String package,
-    List<String> sources,
-  ) {
-    final buffer = StringBuffer()
-      ..writeln(
-          '// GENERATED by `zci coverage` — imports every lib source so the')
-      ..writeln(
-          '// coverage report is complete. Written to a temp directory and')
-      ..writeln('// deleted on exit; it never enters the checkout.')
-      ..writeln("import 'package:test/test.dart';");
-    for (final source in sources) {
-      final file = File(p.join(root, source));
-      final text = file.readAsStringSync();
-      if (_isPartOf(text)) continue;
-      buffer.writeln(
-          "import 'package:$package/${p.posix.joinAll(p.split(source).skip(1))}';");
-    }
-    buffer
-      ..writeln()
-      ..writeln('void main() {')
-      ..writeln("  test('coverage bootstrap', () { expect(true, isTrue); });")
-      ..writeln('}');
-    final path = p.join(workdir.path, '_zci_coverage_bootstrap_test.dart');
-    File(path).writeAsStringSync(buffer.toString());
-    return path;
-  }
-
-  /// The lib sources, relative to the package root (`lib/src/a.dart`), sorted so
-  /// two runs read the same tree the same way.
-  List<String> _sources(Directory libDir) {
-    final sources = <String>[];
-    for (final entity in libDir.listSync(recursive: true)) {
-      if (entity is! File) continue;
-      if (!entity.path.endsWith('.dart')) continue;
-      final relative =
-          p.posix.joinAll(p.split(p.relative(entity.path, from: root)));
-      if (_isGenerated(relative)) continue;
-      sources.add(relative);
-    }
-    sources.sort();
-    return sources;
-  }
-
-  /// Moves the bootstrap's own coverage record into the report directory.
-  ///
-  /// The bootstrap has to be named absolutely (it lives in a temp dir, never in
-  /// the checkout), and that is exactly the shape `dart test` writes beside
-  /// instead of into `--coverage=`. Its record is the one that carries the lib
-  /// sources no test imports — the whole point of the bootstrap — so losing it
-  /// silently would put the vacuous pass back.
-  void _foldBootstrapCoverage(Directory workdir, String coverageDir) {
-    final destination = Directory(p.join(coverageDir, 'bootstrap'))
-      ..createSync(recursive: true);
-    for (final entity in workdir.listSync()) {
-      if (entity is! File || !entity.path.endsWith('.vm.json')) continue;
-      entity.copySync(p.join(destination.path, p.basename(entity.path)));
-    }
-  }
-
-  bool _isPartOf(String source) =>
-      RegExp(r'^\s*part\s+of\s', multiLine: true).hasMatch(source);
-
-  bool _isGenerated(String relative) =>
-      generatedSuffixes.any((suffix) => relative.endsWith(suffix));
-
-  String? _packageName() {
-    final pubspec = File(p.join(root, 'pubspec.yaml'));
-    if (!pubspec.existsSync()) return null;
-    final yaml = loadYaml(pubspec.readAsStringSync());
-    if (yaml is! Map) return null;
-    final name = yaml['name'];
-    if (name is! String || name.trim().isEmpty) return null;
-    return name.trim();
-  }
-
-  /// Keeps the package's own lib records, applies the policy, and totals them.
-  _Measurement _measure(File lcov, String libRelative, ExemptionPolicy policy) {
-    final report = LcovReport.parse(lcov.readAsStringSync());
-    final rootPath = _canonical(root);
-    final libPath = '$rootPath/${_slashes(libRelative)}';
-    final files = <FileCoverage>[];
-    final generated = <String>[];
-    final exemptedFiles = <String>[];
-    final exempted = <String>[];
-    var exemptedLines = 0;
-
-    for (final record in report.under(libPath)) {
-      final relative = _slashes(record.path.substring(libPath.length + 1));
-      final measuredPath = '$libRelative/$relative';
-
-      if (_isGenerated(relative)) {
-        generated.add(measuredPath);
-        continue;
-      }
-      if (policy.exemptsFile(relative)) {
-        exemptedFiles.add(measuredPath);
-        continue;
-      }
-
-      var effective = record;
-      final ranges = policy.rangesForFile(record.path);
-      final owners = <int, String>{};
-      for (final range in ranges) {
-        for (final line in record.lines) {
-          if (range.contains(line.number)) {
-            owners[line.number] = range.declaration;
-          }
-        }
-      }
-      for (final entry in (owners.entries.toList()
-        ..sort((a, b) => a.key.compareTo(b.key)))) {
-        effective = effective.withoutLine(entry.key);
-        exemptedLines += 1;
-        exempted.add('$measuredPath:${entry.key} (${entry.value})');
-      }
-      files.add(FileCoverage(path: measuredPath, record: effective));
-    }
-    files.sort((a, b) => a.path.compareTo(b.path));
-
-    return _Measurement(
-      files: files,
-      generated: generated,
-      exemptedFiles: exemptedFiles,
-      exempted: exempted,
-      exemptedLines: exemptedLines,
-    );
-  }
-
-  int _reportMeasurement({
-    required String package,
-    required double min,
-    required _Measurement measurement,
-    required bool asJson,
-  }) {
-    final lines = measurement.lines;
-    final covered = measurement.covered;
-    final percent = lines == 0 ? 100.0 : (covered / lines) * 100;
-
-    for (final line in measurement.exempted) {
-      _report('exempt: $line');
-    }
-    if (measurement.exemptedLines > 0) {
-      _report(
-          'coverage: ${measurement.exemptedLines} exempted line(s) left out '
-          'by policy — every one is named above');
-    }
-    if (measurement.exemptedFiles.isNotEmpty) {
-      _report('coverage: ${measurement.exemptedFiles.length} file(s) not '
-          'measured by policy: ${measurement.exemptedFiles.join(', ')}');
-    }
-    if (measurement.generated.isNotEmpty) {
-      _report('coverage: ${measurement.generated.length} generated file(s) not '
-          'measured (${generatedSuffixes.join(', ')})');
-    }
-
-    if (lines == 0) {
-      _report(
-          'coverage: VACUOUS PASS — 0 executable lines in the measured tree '
-          'after exemptions');
-      _report(
-          'coverage: the $min% gate enforces from the first executable line');
-      if (asJson) {
-        _emit(_json(
-          package: package,
-          min: min,
-          vacuous: true,
-          files: measurement.files,
-          covered: covered,
-          lines: lines,
-          exemptedLines: measurement.exemptedLines,
-          exemptedFiles: measurement.exemptedFiles,
-          generated: measurement.generated,
-          suiteRed: false,
-        ));
-      }
-      return 0;
-    }
-
-    _report('coverage: $package $covered / $lines executable lines covered '
-        '(${percent.toStringAsFixed(2)}%)');
-    final passed = (percent * 100).floor() >= (min * 100).floor();
-    final short = measurement.files
-        .where((file) => file.lines > 0 && file.uncovered > 0)
-        .toList();
-    for (final file in short) {
-      _report('  ${file.path}: ${file.covered}/${file.lines} covered '
-          '(${file.uncovered} uncovered: ${file.uncoveredLines.join(', ')})');
-    }
-    if (!passed) {
-      _report(
-          'coverage: FAIL — ${percent.toStringAsFixed(2)}% < required $min%');
-    } else {
-      _report(
-          'coverage: pass — ${percent.toStringAsFixed(2)}% >= required $min%');
-    }
-
-    if (asJson) {
-      _emit(_json(
-        package: package,
-        min: min,
-        vacuous: false,
-        files: measurement.files,
-        covered: covered,
-        lines: lines,
-        exemptedLines: measurement.exemptedLines,
-        exemptedFiles: measurement.exemptedFiles,
-        generated: measurement.generated,
-        suiteRed: false,
-      ));
-    }
-    return passed ? 0 : 1;
-  }
-
-  String _json({
-    required String package,
-    required double min,
-    required bool vacuous,
-    required List<FileCoverage> files,
-    required int covered,
-    required int lines,
-    required int exemptedLines,
-    required List<String> exemptedFiles,
-    required List<String> generated,
-    required bool suiteRed,
-  }) {
-    final percent = lines == 0 ? 100.0 : (covered / lines) * 100;
-    final payload = <String, Object?>{
-      'package': package,
-      'covered': covered,
-      'lines': lines,
-      'percent': double.parse(percent.toStringAsFixed(2)),
-      'min': min,
-      'passed': !suiteRed && (percent * 100).floor() >= (min * 100).floor(),
-      'vacuous': vacuous,
-      'suiteRed': suiteRed,
-      'files': <Map<String, Object?>>[
-        for (final file in files)
-          <String, Object?>{
-            'path': file.path,
-            'covered': file.covered,
-            'lines': file.lines,
-            'percent': double.parse(file.percent.toStringAsFixed(2)),
-            'uncovered': file.uncoveredLines,
-          },
-      ],
-      'exempted': <String, Object?>{
-        'lines': exemptedLines,
-        'files': exemptedFiles,
-      },
-      'generated': generated,
-    };
-    return const JsonEncoder.withIndent('  ').convert(payload);
-  }
-
-  List<String> _tail(String output, {int count = 20}) {
-    final lines = output
-        .split('\n')
-        .map((line) => line.trimRight())
-        .where((line) => line.isNotEmpty)
-        .toList();
-    return lines.length <= count ? lines : lines.sublist(lines.length - count);
-  }
-
-  String _slashes(String path) => path.replaceAll(r'\', '/');
-
-  /// The path with its symlinks resolved, so a lcov written by the VM
-  /// (`/private/tmp/...`) and a package given as `/tmp/...` still agree.
-  String _canonical(String path) {
-    final directory = Directory(path);
-    try {
-      if (directory.existsSync()) {
-        return _slashes(directory.resolveSymbolicLinksSync());
-      }
-    } on FileSystemException {
-      // Fall through to the path as given.
-    }
-    return _slashes(directory.absolute.path);
   }
 
   String _usage(ArgParser parser) => '''
@@ -629,29 +368,3 @@ suite itself failed — coverage of a red suite cannot be trusted.
 
 ${parser.usage}''';
 }
-
-class _Measurement {
-  _Measurement({
-    required this.files,
-    required this.generated,
-    required this.exemptedFiles,
-    required this.exempted,
-    required this.exemptedLines,
-  });
-
-  final List<FileCoverage> files;
-  final List<String> generated;
-  final List<String> exemptedFiles;
-  final List<String> exempted;
-  final int exemptedLines;
-
-  int get lines => files.fold<int>(0, (sum, file) => sum + file.lines);
-  int get covered => files.fold<int>(0, (sum, file) => sum + file.covered);
-}
-
-Future<ProcessResult> _run(
-  String executable,
-  List<String> arguments,
-  String directory,
-) =>
-    Process.run(executable, arguments, workingDirectory: directory);

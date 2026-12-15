@@ -71,8 +71,9 @@ CompositeAction? loadCompositeAction(String repoRoot, String uses) {
   if (inputsNode is Map) {
     for (final entry in inputsNode.entries) {
       final node = entry.value;
-      inputs[entry.key.toString()] =
-          node is Map ? (node['default']?.toString() ?? '') : '';
+      inputs[entry.key.toString()] = node is Map
+          ? (node['default']?.toString() ?? '')
+          : '';
     }
   }
 

@@ -18,8 +18,8 @@ class Harness {
     Set<String> transportFailures = const <String>{},
     bool slowMutations = false,
     DateTime? clock,
-  })  : api = api ?? FixtureApi(),
-        clock = clock ?? DateTime.utc(2026, 12, 11, 12) {
+  }) : api = api ?? FixtureApi(),
+       clock = clock ?? DateTime.utc(2026, 12, 11, 12) {
     final queued = <String, List<GitHubReply>>{
       for (final entry in (sequences ?? <String, List<GitHubReply>>{}).entries)
         entry.key: List<GitHubReply>.of(entry.value),
@@ -47,13 +47,13 @@ class Harness {
   final List<Duration> sleeps = <Duration>[];
 
   Future<int> run(List<String> arguments) => JanitorCommand(
-        transport: transport,
-        resolveToken: () async => token,
-        now: () => clock,
-        sleep: (duration) async => sleeps.add(duration),
-        report: report.add,
-        emit: emitted.add,
-      ).run(arguments);
+    transport: transport,
+    resolveToken: () async => token,
+    now: () => clock,
+    sleep: (duration) async => sleeps.add(duration),
+    report: report.add,
+    emit: emitted.add,
+  ).run(arguments);
 
   Map<String, Object?> get json {
     expect(emitted, hasLength(1), reason: 'one JSON document on stdout');
@@ -73,10 +73,12 @@ void main() {
   test('--help prints the usage on stdout', () async {
     // The help branch writes straight to stdout, which the harness cannot
     // capture; the in-process test above only sees the exit code.
-    final result = await Process.run(
-      Platform.resolvedExecutable,
-      <String>['run', 'bin/zci.dart', 'janitor', '--help'],
-    );
+    final result = await Process.run(Platform.resolvedExecutable, <String>[
+      'run',
+      'bin/zci.dart',
+      'janitor',
+      '--help',
+    ]);
     expect(result.exitCode, 0);
     expect(result.stdout, contains(janitorHelp));
   });
@@ -94,19 +96,26 @@ void main() {
     expect(await harness.run(<String>['--dry-run']), 2);
     expect(harness.reportText, contains('GITHUB_TOKEN'));
     expect(harness.reportText, contains('gh auth token'));
-    expect(harness.transport.requests, isEmpty,
-        reason: 'no token means no request at all');
+    expect(
+      harness.transport.requests,
+      isEmpty,
+      reason: 'no token means no request at all',
+    );
   });
 
   test('a negative number is a usage error', () async {
     final older = Harness();
     expect(await older.run(<String>['--older-than', '-1']), 2);
-    expect(older.reportText,
-        contains('--older-than needs a number of days, such as 30 or 30d'));
+    expect(
+      older.reportText,
+      contains('--older-than needs a number of days, such as 30 or 30d'),
+    );
     final concurrency = Harness();
     expect(await concurrency.run(<String>['--concurrency', '0']), 2);
-    expect(concurrency.reportText,
-        contains('--concurrency needs a number, 1 or more'));
+    expect(
+      concurrency.reportText,
+      contains('--concurrency needs a number, 1 or more'),
+    );
   });
 
   test('a non-numeric cap is a usage error', () async {
@@ -119,7 +128,9 @@ void main() {
     final harness = Harness();
     expect(await harness.run(<String>['--rate-floor', 'x']), 2);
     expect(
-        harness.reportText, contains('--rate-floor needs a number, 0 or more'));
+      harness.reportText,
+      contains('--rate-floor needs a number, 0 or more'),
+    );
   });
 
   test('a number too large for --older-than is a usage error', () async {
@@ -130,8 +141,10 @@ void main() {
       await harness.run(<String>['--older-than', '99999999999999999999999']),
       2,
     );
-    expect(harness.reportText,
-        contains('--older-than needs a number of days, such as 30 or 30d'));
+    expect(
+      harness.reportText,
+      contains('--older-than needs a number of days, such as 30 or 30d'),
+    );
   });
 
   group('planning', () {
@@ -157,22 +170,25 @@ void main() {
       final harness = Harness();
       await harness.run(<String>['--dry-run', '-v']);
       expect(
-          harness.reportText,
-          contains(
-              'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)'));
+        harness.reportText,
+        contains(
+          'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)',
+        ),
+      );
       expect(
-          harness.reportText,
-          contains(
-              'delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)'));
+        harness.reportText,
+        contains('delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)'),
+      );
       expect(harness.reportText, contains('keep arrrrny/zuraffa#470'));
     });
 
-    test('--json prints the documented document and nothing else on stdout',
-        () async {
-      final harness = Harness();
-      expect(await harness.run(<String>['--dry-run', '--json']), 0);
-      final document = harness.json;
-      expect(
+    test(
+      '--json prints the documented document and nothing else on stdout',
+      () async {
+        final harness = Harness();
+        expect(await harness.run(<String>['--dry-run', '--json']), 0);
+        final document = harness.json;
+        expect(
           document.keys,
           containsAll(<String>[
             'cancelled',
@@ -181,106 +197,132 @@ void main() {
             'failed',
             'repos',
             'rateLimit',
-          ]));
-      expect(document['cancelled'], 0);
-      expect(document['kept'], 10);
-      expect((document['repos'] as List<Object?>), hasLength(2));
-      final rate = document['rateLimit'] as Map<String, Object?>;
-      expect(rate['remaining'], isA<int>());
-      expect(rate['resetAt'], isA<String>());
-    });
-
-    test('--repos restricts the set and spends no request on the repo list',
-        () async {
-      final harness = Harness();
-      expect(await harness.run(<String>['--dry-run', '--repos', 'zorphy']), 0);
-      expect(
-        harness.transport.requests.where((request) =>
-            request.path == '/user/repos' ||
-            request.path.startsWith('/users/')),
-        isEmpty,
-      );
-      expect(
-        harness.transport.requests.where(
-            (request) => request.path.contains('/repos/arrrrny/zuraffa/')),
-        isEmpty,
-      );
-      expect(harness.reportText, contains('plan: 1 cancel, 2 delete'));
-    });
+          ]),
+        );
+        expect(document['cancelled'], 0);
+        expect(document['kept'], 10);
+        expect((document['repos'] as List<Object?>), hasLength(2));
+        final rate = document['rateLimit'] as Map<String, Object?>;
+        expect(rate['remaining'], isA<int>());
+        expect(rate['resetAt'], isA<String>());
+      },
+    );
 
     test(
-        '--owner naming the authenticated user reads the authenticated listing',
-        () async {
-      // /users/{owner}/repos is the public listing: private repos disappear.
-      // Naming your own login explicitly must not switch to it.
-      final harness = Harness();
-      await harness.run(<String>['--dry-run', '--owner', 'arrrrny']);
-      expect(
-        harness.transport.requests.where((request) => request.path == '/user'),
-        hasLength(1),
-      );
-      expect(
-        harness.transport.requests
-            .where((request) => request.path == '/user/repos'),
-        isNotEmpty,
-      );
-      expect(
-        harness.transport.requests
-            .where((request) => request.path.startsWith('/users/')),
-        isEmpty,
-      );
-      expect(harness.reportText, contains('arrrrny/zuraffa'));
-    });
+      '--repos restricts the set and spends no request on the repo list',
+      () async {
+        final harness = Harness();
+        expect(
+          await harness.run(<String>['--dry-run', '--repos', 'zorphy']),
+          0,
+        );
+        expect(
+          harness.transport.requests.where(
+            (request) =>
+                request.path == '/user/repos' ||
+                request.path.startsWith('/users/'),
+          ),
+          isEmpty,
+        );
+        expect(
+          harness.transport.requests.where(
+            (request) => request.path.contains('/repos/arrrrny/zuraffa/'),
+          ),
+          isEmpty,
+        );
+        expect(harness.reportText, contains('plan: 1 cancel, 2 delete'));
+      },
+    );
+
+    test(
+      '--owner naming the authenticated user reads the authenticated listing',
+      () async {
+        // /users/{owner}/repos is the public listing: private repos disappear.
+        // Naming your own login explicitly must not switch to it.
+        final harness = Harness();
+        await harness.run(<String>['--dry-run', '--owner', 'arrrrny']);
+        expect(
+          harness.transport.requests.where(
+            (request) => request.path == '/user',
+          ),
+          hasLength(1),
+        );
+        expect(
+          harness.transport.requests.where(
+            (request) => request.path == '/user/repos',
+          ),
+          isNotEmpty,
+        );
+        expect(
+          harness.transport.requests.where(
+            (request) => request.path.startsWith('/users/'),
+          ),
+          isEmpty,
+        );
+        expect(harness.reportText, contains('arrrrny/zuraffa'));
+      },
+    );
 
     test('--owner naming someone else reads the public listing', () async {
       final harness = Harness();
       await harness.run(<String>['--dry-run', '--owner', 'octocat']);
       expect(
-        harness.transport.requests
-            .where((request) => request.path == '/users/octocat/repos'),
+        harness.transport.requests.where(
+          (request) => request.path == '/users/octocat/repos',
+        ),
         isNotEmpty,
       );
       expect(
-        harness.transport.requests
-            .where((request) => request.path == '/user/repos'),
+        harness.transport.requests.where(
+          (request) => request.path == '/user/repos',
+        ),
         isEmpty,
       );
     });
 
     test('--owner with --repos spends no request on either listing', () async {
       final harness = Harness();
-      await harness.run(
-          <String>['--dry-run', '--owner', 'arrrrny', '--repos', 'zorphy']);
+      await harness.run(<String>[
+        '--dry-run',
+        '--owner',
+        'arrrrny',
+        '--repos',
+        'zorphy',
+      ]);
       expect(
-        harness.transport.requests.where((request) =>
-            request.path == '/user' ||
-            request.path == '/user/repos' ||
-            request.path.startsWith('/users/')),
+        harness.transport.requests.where(
+          (request) =>
+              request.path == '/user' ||
+              request.path == '/user/repos' ||
+              request.path.startsWith('/users/'),
+        ),
         isEmpty,
       );
     });
   });
 
   group('execution', () {
-    test('--yes performs the plan and writes one audit line per mutation',
-        () async {
-      final harness = Harness();
-      expect(await harness.run(<String>['--yes', '--concurrency', '1']), 0);
+    test(
+      '--yes performs the plan and writes one audit line per mutation',
+      () async {
+        final harness = Harness();
+        expect(await harness.run(<String>['--yes', '--concurrency', '1']), 0);
 
-      expect(harness.api.mutations, hasLength(7));
-      expect(
-        harness.report,
-        containsAll(<String>[
-          'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)',
-          'cancel arrrrny/zorphy#493 (CI Gate, chore/docs, superseded by 494)',
-          'delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)',
-          'delete arrrrny/zuraffa#499 (CI Gate, 2026-09-01T09:00:00Z)',
-          'delete arrrrny/zuraffa#460 (CI Gate, 2026-07-01T08:00:00Z)',
-          'delete arrrrny/zorphy#590 (CI Gate, 2026-10-01T06:00:00Z)',
-          'delete arrrrny/zorphy#570 (CI Gate, 2026-08-01T09:00:00Z)',
-        ]),
-      );
-    });
+        expect(harness.api.mutations, hasLength(7));
+        expect(
+          harness.report,
+          containsAll(<String>[
+            'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)',
+            'cancel arrrrny/zorphy#493 (CI Gate, chore/docs, superseded by 494)',
+            'delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)',
+            'delete arrrrny/zuraffa#499 (CI Gate, 2026-09-01T09:00:00Z)',
+            'delete arrrrny/zuraffa#460 (CI Gate, 2026-07-01T08:00:00Z)',
+            'delete arrrrny/zorphy#590 (CI Gate, 2026-10-01T06:00:00Z)',
+            'delete arrrrny/zorphy#570 (CI Gate, 2026-08-01T09:00:00Z)',
+          ]),
+        );
+      },
+    );
 
     test('--yes --json reports the counts it performed', () async {
       final harness = Harness();
@@ -294,13 +336,16 @@ void main() {
     });
 
     test('a mutation that fails is counted, named and exits 1', () async {
-      final harness = Harness(sequences: <String, List<GitHubReply>>{
-        'DELETE /repos/arrrrny/zuraffa/actions/runs/450': <GitHubReply>[
-          GitHubReply(
+      final harness = Harness(
+        sequences: <String, List<GitHubReply>>{
+          'DELETE /repos/arrrrny/zuraffa/actions/runs/450': <GitHubReply>[
+            GitHubReply(
               statusCode: 403,
-              body: '{"message":"Must have admin rights to Repository."}'),
-        ],
-      });
+              body: '{"message":"Must have admin rights to Repository."}',
+            ),
+          ],
+        },
+      );
       expect(await harness.run(<String>['--yes', '--json']), 1);
       final document = harness.json;
       expect(document['failed'], 1);
@@ -362,36 +407,42 @@ void main() {
       final runReads = harness.transport.requests
           .where((request) => request.path.endsWith('/actions/runs'))
           .length;
-      expect(runReads, 1,
-          reason: 'the second repo is not read after the floor stopped the '
-              'first');
+      expect(
+        runReads,
+        1,
+        reason:
+            'the second repo is not read after the floor stopped the '
+            'first',
+      );
       expect(harness.reportText, contains('janitor: rate floor'));
     });
 
-    test('a floor reached mid-run stops cleanly and says what it did not do',
-        () async {
-      // Four reads (the user, the repo list, one page per repo) leave 401 of
-      // the 405 the fixture started with; the first mutation spends the last
-      // one above the 400 floor, and the run stops instead of burning on.
-      final harness = Harness(api: FixtureApi(remaining: 405));
-      expect(
-        await harness.run(<String>[
-          '--yes',
-          '--concurrency',
-          '1',
-          '--rate-floor',
-          '400',
-          '--json',
-        ]),
-        3,
-      );
-      final document = harness.json;
-      expect(document['stoppedByRateFloor'], isTrue);
-      expect(document['notRun'], greaterThan(0));
-      expect(document['cancelled'], 1);
-      expect(document['deleted'], 0);
-      expect(harness.api.mutations, <String>['cancel arrrrny/zorphy#493']);
-    });
+    test(
+      'a floor reached mid-run stops cleanly and says what it did not do',
+      () async {
+        // Four reads (the user, the repo list, one page per repo) leave 401 of
+        // the 405 the fixture started with; the first mutation spends the last
+        // one above the 400 floor, and the run stops instead of burning on.
+        final harness = Harness(api: FixtureApi(remaining: 405));
+        expect(
+          await harness.run(<String>[
+            '--yes',
+            '--concurrency',
+            '1',
+            '--rate-floor',
+            '400',
+            '--json',
+          ]),
+          3,
+        );
+        final document = harness.json;
+        expect(document['stoppedByRateFloor'], isTrue);
+        expect(document['notRun'], greaterThan(0));
+        expect(document['cancelled'], 1);
+        expect(document['deleted'], 0);
+        expect(harness.api.mutations, <String>['cancel arrrrny/zorphy#493']);
+      },
+    );
 
     test('the floor outranks a failure in the exit code', () async {
       // Exit 3 means "this did not finish, run it again later"; a single failed
@@ -401,8 +452,9 @@ void main() {
         sequences: <String, List<GitHubReply>>{
           'POST /repos/arrrrny/zorphy/actions/runs/493/cancel': <GitHubReply>[
             GitHubReply(
-                statusCode: 403,
-                body: '{"message":"Must have admin rights to Repository."}'),
+              statusCode: 403,
+              body: '{"message":"Must have admin rights to Repository."}',
+            ),
           ],
         },
       );
@@ -425,10 +477,14 @@ void main() {
   group('transport failures', () {
     test('a failed login is reported and exits 1', () async {
       final harness = Harness(
-          api: FixtureApi(overrides: <String, GitHubReply>{
-        'GET /user':
-            jsonReply(<String, Object?>{'message': 'boom'}, status: 500),
-      }));
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /user': jsonReply(<String, Object?>{
+              'message': 'boom',
+            }, status: 500),
+          },
+        ),
+      );
       expect(await harness.run(<String>['--dry-run']), 1);
       expect(harness.reportText, contains('boom'));
     });
@@ -441,24 +497,30 @@ void main() {
 
     test('a failed run listing is a read failure, not a plan', () async {
       final harness = Harness(
-          api: FixtureApi(overrides: <String, GitHubReply>{
-        'GET /repos/arrrrny/zuraffa/actions/runs': jsonReply(
-            <String, Object?>{'message': 'runs exploded'},
-            status: 500),
-      }));
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zuraffa/actions/runs': jsonReply(
+              <String, Object?>{'message': 'runs exploded'},
+              status: 500,
+            ),
+          },
+        ),
+      );
       expect(await harness.run(<String>['--dry-run']), 1);
       expect(harness.reportText, contains('read failed'));
       expect(harness.reportText, contains('arrrrny/zuraffa'));
       // The exact sentence: the rate-floor branch also says "nothing was
       // cancelled or deleted", inside a longer line.
-      expect(harness.reportText,
-          contains('janitor: nothing was cancelled or deleted'));
+      expect(
+        harness.reportText,
+        contains('janitor: nothing was cancelled or deleted'),
+      );
     });
 
     test('a dropped read exits 1 and still emits a JSON document', () async {
-      final harness = Harness(transportFailures: <String>{
-        'GET /repos/arrrrny/zuraffa/actions/runs',
-      });
+      final harness = Harness(
+        transportFailures: <String>{'GET /repos/arrrrny/zuraffa/actions/runs'},
+      );
       expect(await harness.run(<String>['--dry-run', '--json']), 1);
       expect(harness.reportText, contains('read failed'));
       // Empty stdout is easy to misread as "clean": the branch emits the same
@@ -469,9 +531,11 @@ void main() {
     });
 
     test('a dropped mutation is counted as a failure, not a crash', () async {
-      final harness = Harness(transportFailures: <String>{
-        'DELETE /repos/arrrrny/zuraffa/actions/runs/450',
-      });
+      final harness = Harness(
+        transportFailures: <String>{
+          'DELETE /repos/arrrrny/zuraffa/actions/runs/450',
+        },
+      );
       expect(
         await harness.run(<String>['--yes', '--json', '--concurrency', '1']),
         1,
@@ -484,36 +548,36 @@ void main() {
 
   group('executeJanitorPlan', () {
     JanitorAction action(JanitorActionKind kind, int id) => JanitorAction(
-          kind: kind,
-          repo: 'o/r',
-          runId: id,
-          branch: 'b',
-          workflow: 'CI',
-          createdAt: DateTime.utc(2026, 9, 15),
-        );
+      kind: kind,
+      repo: 'o/r',
+      runId: id,
+      branch: 'b',
+      workflow: 'CI',
+      createdAt: DateTime.utc(2026, 9, 15),
+    );
 
     JanitorPlan planOf(List<JanitorAction> actions) => JanitorPlan(
-          repos: <JanitorRepoPlan>[
-            JanitorRepoPlan(
-              repo: 'o/r',
-              totalRuns: actions.length,
-              cancels: actions
-                  .where((a) => a.kind == JanitorActionKind.cancel)
-                  .toList(),
-              deletes: actions
-                  .where((a) => a.kind == JanitorActionKind.delete)
-                  .toList(),
-              kept: const <String>[],
-              keptCount: 0,
-              notes: const <String>[],
-            ),
-          ],
-          cap: 1000,
-          capReached: false,
-          dropped: 0,
-          olderThan: Duration.zero,
-          now: DateTime.utc(2026, 12, 11),
-        );
+      repos: <JanitorRepoPlan>[
+        JanitorRepoPlan(
+          repo: 'o/r',
+          totalRuns: actions.length,
+          cancels: actions
+              .where((a) => a.kind == JanitorActionKind.cancel)
+              .toList(),
+          deletes: actions
+              .where((a) => a.kind == JanitorActionKind.delete)
+              .toList(),
+          kept: const <String>[],
+          keptCount: 0,
+          notes: const <String>[],
+        ),
+      ],
+      cap: 1000,
+      capReached: false,
+      dropped: 0,
+      olderThan: Duration.zero,
+      now: DateTime.utc(2026, 12, 11),
+    );
 
     GitHubClient client(FakeHandler handler) =>
         GitHubClient(FakeGitHub(handler), rateFloor: 0);
@@ -552,22 +616,24 @@ void main() {
       expect(outcome.failures, hasLength(2));
     });
 
-    test('a dead connection is a recorded failure, not a lost action',
-        () async {
-      final outcome = await executeJanitorPlan(
-        planOf(<JanitorAction>[
-          action(JanitorActionKind.cancel, 1),
-          action(JanitorActionKind.cancel, 2),
-        ]),
-        client((request) async => throw TransportFailure(request, 'reset')),
-        concurrency: 1,
-      );
+    test(
+      'a dead connection is a recorded failure, not a lost action',
+      () async {
+        final outcome = await executeJanitorPlan(
+          planOf(<JanitorAction>[
+            action(JanitorActionKind.cancel, 1),
+            action(JanitorActionKind.cancel, 2),
+          ]),
+          client((request) async => throw TransportFailure(request, 'reset')),
+          concurrency: 1,
+        );
 
-      expect(outcome.failed, 2);
-      expect(outcome.forRepo('o/r').failed, 2);
-      expect(outcome.failures, hasLength(2));
-      expect(outcome.failures.first.message, contains('transport failed'));
-    });
+        expect(outcome.failed, 2);
+        expect(outcome.forRepo('o/r').failed, 2);
+        expect(outcome.failures, hasLength(2));
+        expect(outcome.failures.first.message, contains('transport failed'));
+      },
+    );
 
     test('the rate floor stops the run and counts what was not run', () async {
       final requests = <GitHubRequest>[];
@@ -601,18 +667,20 @@ void main() {
       expect(outcome.notRun, 1);
     });
 
-    test('a failure message is the first line, truncated to 200 chars',
-        () async {
-      final body = '${'x' * 300}\nsecond line';
-      final outcome = await executeJanitorPlan(
-        planOf(<JanitorAction>[action(JanitorActionKind.cancel, 1)]),
-        client((_) async => GitHubReply(statusCode: 500, body: body)),
-        concurrency: 1,
-      );
+    test(
+      'a failure message is the first line, truncated to 200 chars',
+      () async {
+        final body = '${'x' * 300}\nsecond line';
+        final outcome = await executeJanitorPlan(
+          planOf(<JanitorAction>[action(JanitorActionKind.cancel, 1)]),
+          client((_) async => GitHubReply(statusCode: 500, body: body)),
+          concurrency: 1,
+        );
 
-      final message = outcome.failures.single.message;
-      expect(message, endsWith('…'));
-      expect(message.length, 201);
-    });
+        final message = outcome.failures.single.message;
+        expect(message, endsWith('…'));
+        expect(message.length, 201);
+      },
+    );
   });
 }

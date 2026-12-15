@@ -25,11 +25,7 @@ void main() {
 
     test('the per-job memory assumption is a parameter, not a constant', () {
       expect(
-        optimalParallelism(
-          cores: 64,
-          memoryBytes: 8 * gb,
-          perJobBytes: 1 * gb,
-        ),
+        optimalParallelism(cores: 64, memoryBytes: 8 * gb, perJobBytes: 1 * gb),
         8,
       );
     });
@@ -59,12 +55,14 @@ void main() {
       expect(parseDurationSeconds('2h'), 2 * 60 * 60);
     });
 
-    test('anything else is null, so the CLI reports usage instead of guessing',
-        () {
-      expect(parseDurationSeconds(''), isNull);
-      expect(parseDurationSeconds('15d'), isNull);
-      expect(parseDurationSeconds('-5'), isNull);
-    });
+    test(
+      'anything else is null, so the CLI reports usage instead of guessing',
+      () {
+        expect(parseDurationSeconds(''), isNull);
+        expect(parseDurationSeconds('15d'), isNull);
+        expect(parseDurationSeconds('-5'), isNull);
+      },
+    );
   });
 
   group('totalMemoryBytes', () {

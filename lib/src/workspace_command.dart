@@ -7,9 +7,16 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import 'glob.dart';
+import 'process.dart';
+
 /// Runs one external command and returns its result.
-typedef ProcessStep = Future<ProcessResult> Function(
-    String executable, List<String> arguments, String workingDirectory);
+typedef ProcessStep =
+    Future<ProcessResult> Function(
+      String executable,
+      List<String> arguments,
+      String workingDirectory,
+    );
 
 /// One package a workspace run may touch.
 class WorkspacePackage {
@@ -54,9 +61,9 @@ class WorkspaceCommand {
     ProcessStep? runProcess,
     void Function(String)? emit,
     void Function(String)? emitError,
-  })  : runProcess = runProcess ?? _run,
-        emit = emit ?? stdout.writeln,
-        emitError = emitError ?? stderr.writeln;
+  }) : runProcess = runProcess ?? processRun,
+       emit = emit ?? stdout.writeln,
+       emitError = emitError ?? stderr.writeln;
 
   /// The workspace root every package path is resolved against.
   final String root;
@@ -127,8 +134,8 @@ class WorkspaceCommand {
       final package = _readPackage(directory);
       if (package == null) continue;
       if (packagesGlob != null &&
-          !_matchesGlob(packagesGlob, package.name) &&
-          !_matchesGlob(packagesGlob, package.path)) {
+          !globToRegExp(packagesGlob).hasMatch(package.name) &&
+          !globToRegExp(packagesGlob).hasMatch(package.path)) {
         continue;
       }
       packages.add(package);
@@ -163,11 +170,12 @@ class WorkspaceCommand {
     int byDiscovery(String a, String b) =>
         discoveryIndex[a]!.compareTo(discoveryIndex[b]!);
 
-    final ready = indegree.entries
-        .where((entry) => entry.value == 0)
-        .map((entry) => entry.key)
-        .toList()
-      ..sort(byDiscovery);
+    final ready =
+        indegree.entries
+            .where((entry) => entry.value == 0)
+            .map((entry) => entry.key)
+            .toList()
+          ..sort(byDiscovery);
     final ordered = <WorkspacePackage>[];
     while (ready.isNotEmpty) {
       final name = ready.removeAt(0);
@@ -185,11 +193,14 @@ class WorkspaceCommand {
     }
 
     if (ordered.length != packages.length) {
-      final remaining =
-          packages.where((package) => !ordered.contains(package)).toList();
-      emit('workspace: dependency cycle among '
-          '${remaining.map((package) => package.name).join(', ')}; '
-          'keeping discovery order');
+      final remaining = packages
+          .where((package) => !ordered.contains(package))
+          .toList();
+      emit(
+        'workspace: dependency cycle among '
+        '${remaining.map((package) => package.name).join(', ')}; '
+        'keeping discovery order',
+      );
       ordered.addAll(remaining);
     }
     return ordered;
@@ -198,11 +209,15 @@ class WorkspaceCommand {
   /// Parses and runs `workspace <format|analyze|test|all> [options]`.
   Future<int> run(List<String> arguments) async {
     final parser = ArgParser()
-      ..addOption('packages',
-          help: 'Only packages whose name or path matches this glob.')
-      ..addOption('test-concurrency',
-          defaultsTo: '2',
-          help: 'Concurrent test files/suites (default 2, the fleet cap).')
+      ..addOption(
+        'packages',
+        help: 'Only packages whose name or path matches this glob.',
+      )
+      ..addOption(
+        'test-concurrency',
+        defaultsTo: '2',
+        help: 'Concurrent test files/suites (default 2, the fleet cap).',
+      )
       ..addFlag('help', abbr: 'h', negatable: false);
 
     final ArgResults args;
@@ -219,8 +234,10 @@ class WorkspaceCommand {
 
     final rest = args.rest;
     if (rest.length != 1 || !operations.contains(rest.single)) {
-      emitError('workspace: expected one of ${operations.join(', ')}\n\n'
-          '${_usage(parser)}');
+      emitError(
+        'workspace: expected one of ${operations.join(', ')}\n\n'
+        '${_usage(parser)}',
+      );
       return 2;
     }
     final operation = rest.single;
@@ -250,7 +267,10 @@ class WorkspaceCommand {
   }
 
   Future<int> _runOperation(
-      WorkspacePackage package, String operation, int concurrency) async {
+    WorkspacePackage package,
+    String operation,
+    int concurrency,
+  ) async {
     final String executable;
     final List<String> arguments;
     switch (operation) {
@@ -277,14 +297,18 @@ class WorkspaceCommand {
         throw StateError('unknown operation $operation');
     }
 
-    emit('workspace: ${package.name} (${package.path}): '
-        '$executable ${arguments.join(' ')}');
+    emit(
+      'workspace: ${package.name} (${package.path}): '
+      '$executable ${arguments.join(' ')}',
+    );
     final result = await runProcess(executable, arguments, package.directory);
     if (result.exitCode != 0) {
       final output = '${result.stdout}${result.stderr}'.trim();
       if (output.isNotEmpty) emit(output);
-      emit('workspace: ${package.name} $operation failed '
-          '(exit ${result.exitCode})');
+      emit(
+        'workspace: ${package.name} $operation failed '
+        '(exit ${result.exitCode})',
+      );
     }
     return result.exitCode;
   }
@@ -347,30 +371,4 @@ ${parser.usage}''';
         if (entry.key is String) entry.key as String: '${entry.value}',
     };
   }
-
-  /// A tiny glob matcher: `**` crosses directories, `*` and `?` do not.
-  static bool _matchesGlob(String pattern, String value) {
-    final buffer = StringBuffer('^');
-    for (var i = 0; i < pattern.length; i++) {
-      final character = pattern[i];
-      if (character == '*') {
-        if (i + 1 < pattern.length && pattern[i + 1] == '*') {
-          buffer.write('.*');
-          i += 1;
-        } else {
-          buffer.write('[^/]*');
-        }
-      } else if (character == '?') {
-        buffer.write('[^/]');
-      } else {
-        buffer.write(RegExp.escape(character));
-      }
-    }
-    buffer.write(r'$');
-    return RegExp(buffer.toString()).hasMatch(value);
-  }
-
-  static Future<ProcessResult> _run(
-          String executable, List<String> arguments, String workingDirectory) =>
-      Process.run(executable, arguments, workingDirectory: workingDirectory);
 }

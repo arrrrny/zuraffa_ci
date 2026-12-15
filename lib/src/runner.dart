@@ -2,7 +2,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -12,47 +11,14 @@ import 'artifacts.dart';
 import 'cleanup.dart';
 import 'expression.dart';
 import 'model.dart';
+import 'paths.dart';
 import 'plan.dart';
-import 'script_guard.dart';
+import 'runner/job_state.dart' as job_state;
+import 'runner/step_process.dart';
 import 'secrets.dart';
 import 'workspace.dart';
 
-/// The verdict for one step.
-class StepResult {
-  StepResult({
-    required this.name,
-    required this.seconds,
-    required this.exitCode,
-    this.output = const <String>[],
-    this.skippedReason,
-    this.timedOut = false,
-    this.hung = false,
-    this.advisory = false,
-  });
-
-  final String name;
-  final double seconds;
-  final int? exitCode;
-  final List<String> output;
-  final String? skippedReason;
-
-  /// True when the step failed under `continue-on-error: true`: the failure is
-  /// recorded honestly but does not fail the job.
-  final bool advisory;
-
-  /// True when the step was killed for exceeding the run's step timeout. The
-  /// exit code is then non-zero, so the job fails — a timeout is not a pass.
-  final bool timedOut;
-
-  /// True when the step was killed by the idle watchdog: it stopped producing
-  /// output for the idle window. The run is inconclusive (exit 4), because a
-  /// silent process may be hung or may be waiting on something the local
-  /// runner cannot supply.
-  final bool hung;
-
-  bool get ran => exitCode != null;
-  bool get passed => exitCode == 0;
-}
+export 'runner/step_process.dart' show StepResult;
 
 /// The verdict for one job (one matrix combination).
 class JobResult {
@@ -127,21 +93,6 @@ class JobResult {
     if (matrix.isEmpty) return jobId;
     return '$jobId [${matrix.entries.map((e) => '${e.key}=${e.value}').join(',')}]';
   }
-}
-
-/// Mutable state of one job's execution, shared with its composite actions.
-class _JobState {
-  final List<StepResult> steps = <StepResult>[];
-  final List<String> notes = <String>[];
-  final List<String> gaps = <String>[];
-  Map<String, String> jobEnv = <String, String>{};
-
-  /// Directories a step published through `$GITHUB_PATH`, newest first.
-  final List<String> jobPath = <String>[];
-
-  /// Step outputs, scoped to the job the way GitHub scopes them.
-  final Map<String, Map<String, String>> stepOutputs =
-      <String, Map<String, String>>{};
 }
 
 /// Runs jobs in dependency order, carrying `needs` outputs between them.
@@ -245,9 +196,9 @@ class LocalCiRunner {
   /// Artifacts staged by this run, so an upload in one job is visible to the
   /// download in the next — the seam the sweeps use to reach their grader.
   LocalArtifactStore get artifacts => _artifacts ??= LocalArtifactStore(
-        Directory(p.join(runnerTemp.path, 'artifacts'))
-          ..createSync(recursive: true),
-      );
+    Directory(p.join(runnerTemp.path, 'artifacts'))
+      ..createSync(recursive: true),
+  );
   LocalArtifactStore? _artifacts;
 
   /// Runs every job in [plan] in dependency order, at most [parallelism] at a
@@ -274,8 +225,9 @@ class LocalCiRunner {
         final wave = <PlannedJob>[];
         for (final planned in pending) {
           if (wave.length >= parallelism) break;
-          final needsFailed =
-              planned.job.needs.any((need) => _needsUnsatisfied(need, results));
+          final needsFailed = planned.job.needs.any(
+            (need) => _needsUnsatisfied(need, results),
+          );
           if (needsFailed && !_runsDespiteFailedNeeds(planned)) {
             _emit('  ${planned.label}: SKIP (a `needs` job failed)');
             _skipped.add(planned.job.id);
@@ -302,8 +254,9 @@ class LocalCiRunner {
               planned,
               worktrees,
               isolate,
-              needsFailed: planned.job.needs
-                  .any((need) => _needsUnsatisfied(need, results)),
+              needsFailed: planned.job.needs.any(
+                (need) => _needsUnsatisfied(need, results),
+              ),
             ),
           ),
         );
@@ -431,7 +384,7 @@ class LocalCiRunner {
     List<String> extraNotes = const <String>[],
   }) async {
     final stopwatch = Stopwatch()..start();
-    final state = _JobState();
+    final state = job_state.JobState();
     state.notes.addAll(extraNotes);
 
     // `env:` declared on the workflow, then on the job: both are visible to a
@@ -511,28 +464,27 @@ class LocalCiRunner {
   ExpressionContext _context(
     PlannedJob planned,
     JobWorkspace workspace, {
-    required _JobState state,
+    required job_state.JobState state,
     required Map<String, String> declaredEnv,
     Map<String, String> inputs = const <String, String>{},
     String? actionPath,
-  }) =>
-      ExpressionContext(
-        repoRoot: workspace.root,
-        runnerTemp: workspace.temp,
-        baseBranch: baseBranch,
-        headBranch: headBranch,
-        commit: commit,
-        eventName: eventName,
-        eventBefore: eventBefore,
-        workflowFile: planned.workflowFile,
-        matrix: planned.matrix,
-        env: <String, String>{...declaredEnv, ...state.jobEnv},
-        secrets: secrets,
-        inputs: <String, String>{...planned.inputs, ...inputs},
-        actionPath: actionPath,
-        needsOutputs: _jobOutputs,
-        stepsOutputs: state.stepOutputs,
-      );
+  }) => ExpressionContext(
+    repoRoot: workspace.root,
+    runnerTemp: workspace.temp,
+    baseBranch: baseBranch,
+    headBranch: headBranch,
+    commit: commit,
+    eventName: eventName,
+    eventBefore: eventBefore,
+    workflowFile: planned.workflowFile,
+    matrix: planned.matrix,
+    env: <String, String>{...declaredEnv, ...state.jobEnv},
+    secrets: secrets,
+    inputs: <String, String>{...planned.inputs, ...inputs},
+    actionPath: actionPath,
+    needsOutputs: _jobOutputs,
+    stepsOutputs: state.stepOutputs,
+  );
 
   /// Runs [steps], expanding local composite actions in place. Returns false
   /// when a non-advisory step failed, so the caller stops too.
@@ -540,7 +492,7 @@ class LocalCiRunner {
     List<CiStep> steps, {
     required PlannedJob planned,
     required JobWorkspace workspace,
-    required _JobState state,
+    required job_state.JobState state,
     required Map<String, String> declaredEnv,
     String? inheritedWorkingDirectory,
     Map<String, String> inputs = const <String, String>{},
@@ -550,11 +502,14 @@ class LocalCiRunner {
     bool inheritedAdvisory = false,
   }) async {
     for (final step in steps) {
-      final context = _context(planned, workspace,
-          state: state,
-          declaredEnv: declaredEnv,
-          inputs: inputs,
-          actionPath: actionPath);
+      final context = _context(
+        planned,
+        workspace,
+        state: state,
+        declaredEnv: declaredEnv,
+        inputs: inputs,
+        actionPath: actionPath,
+      );
 
       if (step.ifCondition != null) {
         context.unsetSecretsRead.clear();
@@ -720,11 +675,16 @@ class LocalCiRunner {
 
       final cwd = workingDirectory == null
           ? (inheritedWorkingDirectory ?? workspace.root)
-          : p.normalize(p.join(
-              inheritedWorkingDirectory ?? workspace.root, workingDirectory));
-      if (!_inside(workspace.root, cwd)) {
+          : p.normalize(
+              p.join(
+                inheritedWorkingDirectory ?? workspace.root,
+                workingDirectory,
+              ),
+            );
+      if (!inside(workspace.root, cwd)) {
         throw CiConfigError(
-            'working-directory escapes the workspace: $workingDirectory');
+          'working-directory escapes the workspace: $workingDirectory',
+        );
       }
 
       final result = await _runStep(
@@ -732,7 +692,8 @@ class LocalCiRunner {
         script: script,
         cwd: cwd,
         shell: shell,
-        advisory: inheritedAdvisory ||
+        advisory:
+            inheritedAdvisory ||
             _resolveContinueOnError(step.continueOnError, context),
         timeout: stepTimeoutSeconds,
         env: <String, String>{
@@ -762,7 +723,9 @@ class LocalCiRunner {
       );
       state.steps.add(result);
 
-      final stepOutput = _parseKeyValues(outputFile.readAsStringSync());
+      final stepOutput = job_state.parseKeyValues(
+        outputFile.readAsStringSync(),
+      );
       _jobOutputs[planned.job.id] = <String, String>{
         ...?_jobOutputs[planned.job.id],
         ...stepOutput,
@@ -776,7 +739,7 @@ class LocalCiRunner {
       }
       state.jobEnv = <String, String>{
         ...state.jobEnv,
-        ..._parseKeyValues(envFile.readAsStringSync()),
+        ...job_state.parseKeyValues(envFile.readAsStringSync()),
       };
       // `$GITHUB_PATH` is how a workflow makes a tool reachable — the shape
       // `dart pub global activate zorphy` followed by `echo "$HOME/.pub-cache/bin"
@@ -792,7 +755,7 @@ class LocalCiRunner {
 
       if (!result.passed) {
         workspace.emit(
-          '  ✗ ${step.name} (exit ${result.exitCode}, ${_duration(result.seconds)})',
+          '  ✗ ${step.name} (exit ${result.exitCode}, ${job_state.formatStepDuration(result.seconds)})',
         );
         if (result.advisory) {
           state.notes.add('${step.name}: failed with continue-on-error');
@@ -800,7 +763,9 @@ class LocalCiRunner {
         }
         return false;
       }
-      workspace.emit('  ✓ ${step.name} (${_duration(result.seconds)})');
+      workspace.emit(
+        '  ✓ ${step.name} (${job_state.formatStepDuration(result.seconds)})',
+      );
     }
     return true;
   }
@@ -810,7 +775,7 @@ class LocalCiRunner {
     CiStep step, {
     required PlannedJob planned,
     required JobWorkspace workspace,
-    required _JobState state,
+    required job_state.JobState state,
     required Map<String, String> declaredEnv,
     required ExpressionContext callerContext,
     required Map<String, String> inputs,
@@ -850,19 +815,28 @@ class LocalCiRunner {
     }
     for (final entry in step.withInputs.entries) {
       merged.putIfAbsent(
-          entry.key, () => _expandOrKeep(entry.value, callerContext));
+        entry.key,
+        () => _expandOrKeep(entry.value, callerContext),
+      );
     }
 
-    final advisory = inheritedAdvisory ||
+    final advisory =
+        inheritedAdvisory ||
         _resolveContinueOnError(step.continueOnError, callerContext);
     final resolvedWorkingDirectory = step.workingDirectory == null
         ? callerWorkingDirectory
-        : p.normalize(p.join(callerWorkingDirectory ?? workspace.root,
-            _expandOrKeep(step.workingDirectory!, callerContext)));
+        : p.normalize(
+            p.join(
+              callerWorkingDirectory ?? workspace.root,
+              _expandOrKeep(step.workingDirectory!, callerContext),
+            ),
+          );
     if (resolvedWorkingDirectory != null &&
-        !_inside(workspace.root, resolvedWorkingDirectory)) {
-      throw CiConfigError('working-directory escapes the workspace: '
-          '${step.workingDirectory}');
+        !inside(workspace.root, resolvedWorkingDirectory)) {
+      throw CiConfigError(
+        'working-directory escapes the workspace: '
+        '${step.workingDirectory}',
+      );
     }
 
     final ok = await _executeSteps(
@@ -915,400 +889,38 @@ class LocalCiRunner {
     String? shell,
     bool advisory = false,
     int? timeout,
-  }) async {
-    final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
-    final stamp = DateTime.now().microsecondsSinceEpoch;
-    final scriptFile = File(p.join(runnerTemp.path, 'step_$stamp.sh'));
-    final guard =
-        interceptDestructiveCacheCommands(script, allowClean: allowClean);
-    for (final command in guard.skipped) {
-      _emit('[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: '
-          '${masker.mask(command)}');
-    }
-    final effectiveScript = testConcurrency == null
-        ? guard.script
-        : applyTestConcurrency(guard.script, testConcurrency!);
-    // GitHub's `sh` shell is `sh -e {0}`: POSIX sh does not define `pipefail`,
-    // and a pipeline's status is its last command's there. Bash keeps
-    // `-eo pipefail`, matching GitHub's bash shell.
-    scriptFile.writeAsStringSync(
-      shellExecutable == 'sh'
-          ? 'set -e\n$effectiveScript\n'
-          : 'set -eo pipefail\n$effectiveScript\n',
-    );
-
-    final shellArgs = shellExecutable == 'bash'
-        ? <String>['--noprofile', '--norc', scriptFile.path]
-        : <String>[scriptFile.path];
-
-    // A step inherits the runner's environment, but never the variables that
-    // carry secrets: a workflow reads a secret through `${{ secrets.X }}`,
-    // not by finding LOCAL_CI_SECRET_X in its shell.
-    final processEnvironment = <String, String>{
-      ...withoutLocalCiSecrets(Platform.environment),
-      ...env,
-    };
-
-    // Every step runs in its own process group, so a kill reaches the whole
-    // tree (a hung `dart test` under bash, the mutant runner under that).
-    // `setsid` is the direct way on Linux; elsewhere a tiny bash wrapper
-    // enables job control and reports the group leader's pid.
-    final pidFile = File(p.join(runnerTemp.path, 'step_pgid_$stamp'));
-    final Process process;
-    if (_hasSetsid) {
-      process = await Process.start(
-        'setsid',
-        <String>[shellExecutable, ...shellArgs],
-        workingDirectory: cwd,
-        environment: processEnvironment,
-        includeParentEnvironment: false,
-        runInShell: false,
-      );
-    } else {
-      final wrapper = File(p.join(runnerTemp.path, 'step_group_$stamp.sh'));
-      wrapper.writeAsStringSync(
-        '#!/bin/bash\n'
-        'set -m\n'
-        'pidfile="\$1"; shift\n'
-        '"\$@" &\n'
-        'child=\$!\n'
-        'set +m\n'
-        'echo "\$child" > "\$pidfile"\n'
-        'wait "\$child"\n',
-      );
-      process = await Process.start(
-        'bash',
-        <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
-        workingDirectory: cwd,
-        environment: processEnvironment,
-        includeParentEnvironment: false,
-        runInShell: false,
-      );
-    }
-
-    final cleanup = CleanupRegistry.instance;
-    // An abort must take the step's whole tree with it. The group is resolved
-    // at abort time (the wrapper's pid file lands just after the spawn) and is
-    // never signalled when it is the runner's own.
-    void abortStep() {
-      final own = processGroupId(pid);
-      var group = _hasSetsid ? process.pid : null;
-      if (!_hasSetsid) {
-        // The wrapper writes the step's group-leader pid just after the spawn.
-        // A SIGINT in that window would leave `group` null and signal only the
-        // wrapper, whose `set -m` step sits in its own group and would be
-        // orphaned. Wait for the pid file, bounded.
-        for (var attempt = 0;
-            attempt < 10 && !pidFile.existsSync();
-            attempt++) {
-          sleep(const Duration(milliseconds: 20));
-        }
-        if (pidFile.existsSync()) {
-          group = int.tryParse(pidFile.readAsStringSync().trim()) ?? group;
-        }
-      }
-      final target = group == null ? null : safeSignalGroup(group, own);
-      if (target != null) {
-        _signalGroup(target, 'TERM');
-        _signalGroup(target, 'KILL');
-      } else {
-        process.kill(ProcessSignal.sigterm);
-        process.kill(ProcessSignal.sigkill);
-      }
-    }
-
-    cleanup.register(abortStep);
-    try {
-      final stopwatch = Stopwatch()..start();
-      final activity = Stopwatch()..start();
-      final lines = <String>[
-        for (final command in guard.skipped)
-          '[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: ${masker.mask(command)}',
-      ];
-
-      Future<void> pump(Stream<List<int>> stream) async {
-        // Line-buffered so a secret split across two stream chunks is still
-        // masked as one value, and so a partial line is not recorded twice.
-        final buffer = StringBuffer();
-        void record(String line) {
-          final masked = masker.mask(line);
-          lines.add(masked);
-          if (verbose) _emit('    │ $masked');
-        }
-
-        await for (final chunk
-            in stream.transform(const Utf8Decoder(allowMalformed: true))) {
-          activity.reset();
-          buffer.write(chunk);
-          var text = buffer.toString();
-          var newline = text.indexOf('\n');
-          while (newline != -1) {
-            record(text.substring(0, newline));
-            text = text.substring(newline + 1);
-            newline = text.indexOf('\n');
-          }
-          buffer
-            ..clear()
-            ..write(text);
-        }
-        final remainder = buffer.toString();
-        if (remainder.isNotEmpty) record(remainder);
-      }
-
-      final drained = Future.wait(<Future<void>>[
-        pump(process.stdout),
-        pump(process.stderr),
-      ]).then((_) => process.exitCode);
-      final finished = Completer<void>();
-      // The watchdog only needs to know the step ended. An error from the
-      // pump is kept for the `drained` await below: attaching an error handler
-      // here stops it from surfacing as an unhandled async error too.
-      unawaited(drained.then(
-        (_) => finished.complete(),
-        onError: (Object _, StackTrace __) {
-          if (!finished.isCompleted) finished.complete();
-        },
-      ));
-
-      final idle = idleTimeoutSeconds ?? defaultIdleTimeoutSeconds;
-      final hard = timeout ?? defaultStepTimeoutSeconds;
-      final killed = Completer<String>();
-      final watchdog =
-          Timer.periodic(const Duration(milliseconds: 100), (timer) {
-        if (finished.isCompleted) {
-          timer.cancel();
-          return;
-        }
-        final idleExpired =
-            idle > 0 && activity.elapsed >= Duration(seconds: idle);
-        final hardExpired = stopwatch.elapsed >= Duration(seconds: hard);
-        if (idleExpired || hardExpired) {
-          timer.cancel();
-          if (!killed.isCompleted) {
-            killed.complete(idleExpired ? 'idle' : 'hard');
-          }
-        }
-      });
-
-      // The watchdog is armed before the first await, so it can actually
-      // preempt: awaiting the drained stream first would let a hung step run
-      // forever and then be "checked" against a bound that had already expired.
-      final Object outcome;
-      try {
-        outcome = await Future.any<Object>(<Future<Object>>[
-          drained,
-          killed.future,
-        ]);
-      } finally {
-        // A pump error (a broken pipe, an undecodable chunk) throws out of the
-        // await above; without the finally the 100ms watchdog timer would keep
-        // firing for the rest of the run.
-        watchdog.cancel();
-      }
-
-      int exitCode;
-      var timedOut = false;
-      var hung = false;
-      if (outcome is String) {
-        // The wrapper writes the group leader's pid just after the spawn; the
-        // watchdog fires seconds later, but read with a short grace anyway.
-        var pgid = process.pid;
-        if (!_hasSetsid) {
-          for (var attempt = 0; attempt < 100; attempt++) {
-            if (pidFile.existsSync()) break;
-            await Future<void>.delayed(const Duration(milliseconds: 20));
-          }
-          if (pidFile.existsSync()) {
-            pgid = int.tryParse(pidFile.readAsStringSync().trim()) ?? pgid;
-          }
-        }
-        if (outcome == 'idle') {
-          hung = true;
-          lines.add('idle for ${idle}s - killed the process group');
-          _emit('    │ step was idle for ${idle}s - killing its process group');
-        } else {
-          timedOut = true;
-          lines.add('timed out after ${hard}s');
-          _emit('    │ step exceeded ${hard}s - killing its process group');
-        }
-        // Never signal a group that is this runner's own: the macOS wrapper
-        // shares zci's process group, so a missing pid file would otherwise
-        // make `kill -KILL -- -$pgid` kill zci and its parent shell.
-        final target = safeSignalGroup(pgid, processGroupId(pid));
-        void signal(String name) {
-          if (target != null) {
-            _signalGroup(target, name);
-          } else if (name == 'KILL') {
-            process.kill(ProcessSignal.sigkill);
-          } else {
-            process.kill(ProcessSignal.sigterm);
-          }
-        }
-
-        signal('TERM');
-        try {
-          exitCode = await drained.timeout(const Duration(seconds: 5));
-        } on TimeoutException {
-          // Escalate after the grace period: a process that ignores SIGTERM
-          // must not outlive the step.
-          signal('KILL');
-          try {
-            exitCode = await drained.timeout(const Duration(seconds: 5));
-          } on TimeoutException {
-            exitCode = 124;
-          }
-        }
-      } else {
-        exitCode = outcome as int;
-      }
-      stopwatch.stop();
-
-      return StepResult(
+  }) =>
+      StepProcess(
+        runnerTemp: runnerTemp,
+        masker: masker,
+        emit: _emit,
+        verbose: verbose,
+        allowClean: allowClean,
+        testConcurrency: testConcurrency,
+        idleTimeoutSeconds: idleTimeoutSeconds,
+      ).run(
         name: name,
-        seconds: stopwatch.elapsedMilliseconds / 1000,
-        exitCode: exitCode,
-        output: lines,
-        timedOut: timedOut,
-        hung: hung,
-        advisory: advisory && exitCode != 0,
+        script: script,
+        cwd: cwd,
+        env: env,
+        shell: shell,
+        advisory: advisory,
+        timeout: timeout,
       );
-    } finally {
-      cleanup.unregister(abortStep);
-    }
-  }
-
-  /// True when this host has `setsid`, which puts a step in its own session
-  /// and process group in one call.
-  static bool get _hasSetsid {
-    _setsidAvailable ??= () {
-      try {
-        final probe = Platform.isWindows ? 'where' : 'which';
-        return Process.runSync(probe, <String>['setsid']).exitCode == 0;
-      } on ProcessException {
-        return false;
-      }
-    }();
-    return _setsidAvailable!;
-  }
-
-  static bool? _setsidAvailable;
 
   /// The process group of [processId], or null when `ps` cannot say.
-  static int? processGroupId(int processId) {
-    try {
-      final result = Process.runSync(
-        'ps',
-        <String>['-o', 'pgid=', '-p', '$processId'],
-      );
-      if (result.exitCode != 0) return null;
-      return int.tryParse(result.stdout.toString().trim());
-    } on ProcessException {
-      return null;
-    }
-  }
+  static int? processGroupId(int processId) => processGroupOf(processId);
 
   /// [candidate] when it is safe to signal as a group, else null.
-  ///
-  /// A group id is only signalled when it is known and is not the runner's
-  /// own: `kill -- -$pgid` on zci's group would kill zci and the shell that
-  /// launched it. An unverifiable group (no `ps`) is refused for the same
-  /// reason - the caller then signals the single child process instead.
-  static int? safeSignalGroup(int candidate, int? ownGroup) {
-    if (candidate <= 0) return null;
-    if (ownGroup == null || candidate == ownGroup) return null;
-    return candidate;
-  }
-
-  /// Signals a whole process group. The bash builtin is used because a
-  /// negative pid is a group id and the builtin accepts `--` to end options.
-  static void _signalGroup(int pgid, String signal) {
-    try {
-      Process.runSync(
-        'bash',
-        <String>['-c', 'kill -$signal -- -$pgid 2>/dev/null || true'],
-      );
-    } on ProcessException {
-      // No bash: the step's own tree is already gone with the runner.
-    }
-  }
-
-  /// Evaluates an `if:` expression: `always()`, `success()`, `failure()`,
-  /// `cancelled()`, `contains()`, `startsWith()`, `endsWith()`, `&&`, `||`,
-  /// `!`, `==`, `!=` and parentheses, with the same context expansion the
-  /// steps use.
-  ///
-  /// Returns null when the condition is outside that subset or reads a context
-  /// this run cannot supply, so the caller runs the step and records a gap
-  /// rather than guessing a verdict.
-  static bool? evaluateCondition(
-    String raw,
-    ExpressionContext context, {
-    bool success = true,
-    bool failure = false,
-    bool cancelled = false,
-  }) {
-    var expression = raw.trim();
-    final wrapped = RegExp(
-      r'^\$\{\{(.*)\}\}$',
-      dotAll: true,
-    ).firstMatch(expression);
-    if (wrapped != null) expression = wrapped.group(1)!.trim();
-
-    try {
-      final parser = _ConditionParser(
-        _tokenizeCondition(expression),
-        context,
-        success: success,
-        failure: failure,
-        cancelled: cancelled,
-      );
-      final value = parser.parseOr();
-      if (!parser.atEnd) return null;
-      return _truthy(value);
-    } on _UnknownCondition {
-      return null;
-    } on FormatException {
-      return null;
-    }
-  }
+  static int? safeSignalGroup(int candidate, int? ownGroup) =>
+      safeSignalTarget(candidate, ownGroup);
 
   /// Resolves a `continue-on-error:` value against [context]: the YAML boolean,
   /// a quoted `'true'`, or an expression expanded per matrix combination. An
   /// unparseable or unknown value is not advisory, so a failure still blocks.
-  static bool _resolveContinueOnError(
-    String? raw,
-    ExpressionContext context,
-  ) {
+  static bool _resolveContinueOnError(String? raw, ExpressionContext context) {
     if (raw == null) return false;
     return evaluateCondition(raw, context) ?? false;
-  }
-
-  /// Reads the `KEY=VALUE` lines GitHub writes to `$GITHUB_OUTPUT` /
-  /// `$GITHUB_ENV`. The heredoc form (`KEY<<DELIM`) is supported too.
-  static Map<String, String> _parseKeyValues(String contents) {
-    final values = <String, String>{};
-    final lines = const LineSplitter().convert(contents);
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      if (line.isEmpty) continue;
-      final heredoc =
-          RegExp(r'^([A-Za-z_][A-Za-z0-9_]*?)<<(.+)$').firstMatch(line);
-      if (heredoc != null) {
-        final key = heredoc.group(1)!;
-        final delimiter = heredoc.group(2)!;
-        final buffer = <String>[];
-        i += 1;
-        while (i < lines.length && lines[i] != delimiter) {
-          buffer.add(lines[i]);
-          i += 1;
-        }
-        values[key] = buffer.join('\n');
-        continue;
-      }
-      final eq = line.indexOf('=');
-      if (eq > 0) values[line.substring(0, eq)] = line.substring(eq + 1);
-    }
-    return values;
   }
 
   /// Stages an `actions/upload-artifact` step. Returns false only when the step
@@ -1376,258 +988,6 @@ class LocalCiRunner {
 
   void _emit(String line) => onEvent?.call(line);
 
-  /// True when [candidate] is [root] itself or lives below it.
-  static bool _inside(String root, String candidate) {
-    final normalizedRoot = p.normalize(root);
-    final normalizedCandidate = p.normalize(candidate);
-    return normalizedCandidate == normalizedRoot ||
-        p.isWithin(normalizedRoot, normalizedCandidate);
-  }
-
-  static String _duration(double seconds) {
-    if (seconds < 60) return '${seconds.toStringAsFixed(1)}s';
-    final minutes = seconds ~/ 60;
-    final remainder = seconds - minutes * 60;
-    return '${minutes}m${remainder.toStringAsFixed(0)}s';
-  }
-}
-
-bool _truthy(Object? value) {
-  if (value is bool) return value;
-  if (value == null) return false;
-  return value.toString().isNotEmpty;
-}
-
-/// A token of an `if:` expression.
-class _ConditionToken {
-  const _ConditionToken.identifier(this.value)
-      : isString = false,
-        isOperator = false;
-  const _ConditionToken.string(this.value)
-      : isString = true,
-        isOperator = false;
-  const _ConditionToken.operator(this.value)
-      : isString = false,
-        isOperator = true;
-
-  final String value;
-  final bool isString;
-  final bool isOperator;
-}
-
-/// Raised when an `if:` reads a context this run cannot supply, or calls a
-/// function outside the supported set. The caller reports "unknown" instead
-/// of a guessed verdict.
-class _UnknownCondition implements Exception {
-  const _UnknownCondition();
-}
-
-/// Splits an `if:` expression into identifiers, quoted strings, operators and
-/// parentheses.
-List<_ConditionToken> _tokenizeCondition(String input) {
-  final tokens = <_ConditionToken>[];
-  var index = 0;
-  while (index < input.length) {
-    final char = input[index];
-    if (char.trim().isEmpty) {
-      index += 1;
-      continue;
-    }
-    if (char == "'" || char == '"') {
-      final quote = char;
-      final buffer = StringBuffer();
-      index += 1;
-      while (index < input.length && input[index] != quote) {
-        if (input[index] == r'\' && index + 1 < input.length) {
-          index += 1;
-        }
-        buffer.write(input[index]);
-        index += 1;
-      }
-      if (index >= input.length) {
-        throw const FormatException('unterminated string');
-      }
-      index += 1;
-      tokens.add(_ConditionToken.string(buffer.toString()));
-      continue;
-    }
-    final pair =
-        index + 1 < input.length ? input.substring(index, index + 2) : null;
-    if (pair == '&&' || pair == '||' || pair == '==' || pair == '!=') {
-      tokens.add(_ConditionToken.operator(pair!));
-      index += 2;
-      continue;
-    }
-    if (char == '!' || char == '(' || char == ')' || char == ',') {
-      tokens.add(_ConditionToken.operator(char));
-      index += 1;
-      continue;
-    }
-    final start = index;
-    while (index < input.length && !' \t\r\n(),!&|='.contains(input[index])) {
-      index += 1;
-    }
-    if (index == start) {
-      index += 1;
-      continue;
-    }
-    tokens.add(_ConditionToken.identifier(input.substring(start, index)));
-  }
-  return tokens;
-}
-
-/// A recursive-descent parser for the `if:` subset, with GitHub's truthiness.
-class _ConditionParser {
-  _ConditionParser(
-    this.tokens,
-    this.context, {
-    required this.success,
-    required this.failure,
-    required this.cancelled,
-  });
-
-  final List<_ConditionToken> tokens;
-  final ExpressionContext context;
-  final bool success;
-  final bool failure;
-  final bool cancelled;
-
-  var _index = 0;
-
-  bool get atEnd => _index >= tokens.length;
-
-  _ConditionToken? get _peek => _index < tokens.length ? tokens[_index] : null;
-
-  _ConditionToken _next() {
-    if (_index >= tokens.length) {
-      throw const FormatException('unexpected end of condition');
-    }
-    return tokens[_index++];
-  }
-
-  bool _matchOperator(String operator) {
-    final token = _peek;
-    if (token != null && token.isOperator && token.value == operator) {
-      _index += 1;
-      return true;
-    }
-    return false;
-  }
-
-  Object? parseOr() {
-    var value = parseAnd();
-    while (_matchOperator('||')) {
-      final right = parseAnd();
-      value = _truthy(value) || _truthy(right);
-    }
-    return value;
-  }
-
-  Object? parseAnd() {
-    var value = parseNot();
-    while (_matchOperator('&&')) {
-      final right = parseNot();
-      value = _truthy(value) && _truthy(right);
-    }
-    return value;
-  }
-
-  Object? parseNot() {
-    if (_matchOperator('!')) return !_truthy(parseNot());
-    return parsePrimary();
-  }
-
-  Object? parsePrimary() {
-    if (_matchOperator('(')) {
-      final value = parseOr();
-      if (!_matchOperator(')')) {
-        throw const FormatException('missing )');
-      }
-      return value;
-    }
-    final left = parseValue();
-    final operator = _peek;
-    if (operator != null &&
-        operator.isOperator &&
-        (operator.value == '==' || operator.value == '!=')) {
-      _index += 1;
-      final right = parseValue();
-      final equal = _looseEquals(left, right);
-      return operator.value == '==' ? equal : !equal;
-    }
-    return left;
-  }
-
-  Object? parseValue() {
-    final token = _next();
-    if (token.isString) return token.value;
-    if (token.isOperator) {
-      throw const FormatException('unexpected operator');
-    }
-    final identifier = token.value;
-    if (identifier == 'true') return true;
-    if (identifier == 'false') return false;
-    if (identifier == 'null') return null;
-    if (_peek != null && _peek!.isOperator && _peek!.value == '(') {
-      _index += 1;
-      final arguments = <Object?>[];
-      if (!(_peek != null && _peek!.isOperator && _peek!.value == ')')) {
-        arguments.add(parseOr());
-        while (_matchOperator(',')) {
-          arguments.add(parseOr());
-        }
-      }
-      if (!_matchOperator(')')) {
-        throw const FormatException('missing )');
-      }
-      return _call(identifier, arguments);
-    }
-    try {
-      return context.expand('\${{ $identifier }}');
-    } on UnsupportedExpression {
-      throw const _UnknownCondition();
-    }
-  }
-
-  Object? _call(String name, List<Object?> arguments) {
-    String text(Object? value) => value?.toString() ?? '';
-    switch (name) {
-      case 'always':
-        return true;
-      case 'success':
-        return success;
-      case 'failure':
-        return failure;
-      case 'cancelled':
-        return cancelled;
-      case 'contains':
-        if (arguments.length < 2) {
-          throw const FormatException('contains needs two arguments');
-        }
-        return text(arguments[0]).contains(text(arguments[1]));
-      case 'startsWith':
-        if (arguments.length < 2) {
-          throw const FormatException('startsWith needs two arguments');
-        }
-        return text(arguments[0]).startsWith(text(arguments[1]));
-      case 'endsWith':
-        if (arguments.length < 2) {
-          throw const FormatException('endsWith needs two arguments');
-        }
-        return text(arguments[0]).endsWith(text(arguments[1]));
-    }
-    throw const _UnknownCondition();
-  }
-
-  /// GitHub compares loosely: a boolean against its `'true'`/`'false'`
-  /// spelling, null against the empty string, and strings case-insensitively
-  /// (`'ABC' == 'abc'` is true there).
-  static bool _looseEquals(Object? left, Object? right) {
-    String text(Object? value) {
-      if (value is bool) return value ? 'true' : 'false';
-      return value?.toString() ?? '';
-    }
-
-    return text(left).toLowerCase() == text(right).toLowerCase();
-  }
+  static String formatStepDuration(double seconds) =>
+      job_state.formatStepDuration(seconds);
 }

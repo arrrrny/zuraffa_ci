@@ -40,12 +40,11 @@ GitHubReply jsonReply(
   Object? payload, {
   int status = 200,
   Map<String, String> headers = const <String, String>{},
-}) =>
-    GitHubReply(
-      statusCode: status,
-      headers: headers,
-      body: payload == null ? '' : jsonEncode(payload),
-    );
+}) => GitHubReply(
+  statusCode: status,
+  headers: headers,
+  body: payload == null ? '' : jsonEncode(payload),
+);
 
 /// Serves the recorded fixtures under `test/fixtures/janitor/`: the owner's repo
 /// list, one page of workflow runs per repo, and the two mutations the janitor
@@ -70,12 +69,15 @@ class FixtureApi {
 
   static const int resetEpoch = 1780000000;
 
-  static final RegExp _runsPath =
-      RegExp(r'^/repos/([^/]+)/([^/]+)/actions/runs$');
-  static final RegExp _cancelPath =
-      RegExp(r'^/repos/([^/]+)/([^/]+)/actions/runs/(\d+)/cancel$');
-  static final RegExp _runPath =
-      RegExp(r'^/repos/([^/]+)/([^/]+)/actions/runs/(\d+)$');
+  static final RegExp _runsPath = RegExp(
+    r'^/repos/([^/]+)/([^/]+)/actions/runs$',
+  );
+  static final RegExp _cancelPath = RegExp(
+    r'^/repos/([^/]+)/([^/]+)/actions/runs/(\d+)/cancel$',
+  );
+  static final RegExp _runPath = RegExp(
+    r'^/repos/([^/]+)/([^/]+)/actions/runs/(\d+)$',
+  );
 
   GitHubReply respond(GitHubRequest request) {
     final override = overrides['${request.method} ${request.path}'];
@@ -98,14 +100,16 @@ class FixtureApi {
     final cancel = _cancelPath.firstMatch(request.path);
     if (request.method == 'POST' && cancel != null) {
       mutations.add(
-          'cancel ${cancel.group(1)}/${cancel.group(2)}#${cancel.group(3)}');
+        'cancel ${cancel.group(1)}/${cancel.group(2)}#${cancel.group(3)}',
+      );
       return _rate(GitHubReply(statusCode: 202));
     }
 
     final delete = _runPath.firstMatch(request.path);
     if (request.method == 'DELETE' && delete != null) {
       mutations.add(
-          'delete ${delete.group(1)}/${delete.group(2)}#${delete.group(3)}');
+        'delete ${delete.group(1)}/${delete.group(2)}#${delete.group(3)}',
+      );
       return _rate(GitHubReply(statusCode: 204));
     }
 
@@ -117,14 +121,17 @@ class FixtureApi {
           .skip((page - 1) * _perPageOf(request))
           .take(_perPageOf(request))
           .toList();
-      return _rate(jsonReply(<String, Object?>{
-        'total_count': all.length,
-        'workflow_runs': slice,
-      }));
+      return _rate(
+        jsonReply(<String, Object?>{
+          'total_count': all.length,
+          'workflow_runs': slice,
+        }),
+      );
     }
 
     return _rate(
-        jsonReply(<String, Object?>{'message': 'Not Found'}, status: 404));
+      jsonReply(<String, Object?>{'message': 'Not Found'}, status: 404),
+    );
   }
 
   int _perPageOf(GitHubRequest request) {
@@ -176,15 +183,16 @@ class FixtureApi {
 Map<String, List<WorkflowRun>> fixtureRuns() {
   final runs = <String, List<WorkflowRun>>{};
   for (final repo in <String>['zuraffa', 'zorphy']) {
-    final body = jsonDecode(
-            File('test/fixtures/janitor/runs_$repo.json').readAsStringSync())
-        as Map<String, Object?>;
+    final body =
+        jsonDecode(
+              File('test/fixtures/janitor/runs_$repo.json').readAsStringSync(),
+            )
+            as Map<String, Object?>;
     final list = body['workflow_runs'];
     runs['arrrrny/$repo'] = <WorkflowRun>[
       if (list is List<Object?>)
         for (final item in list)
-          if (item is Map<String, Object?>)
-            if (WorkflowRun.parse(item) case final run?) run,
+          if (item is Map<String, Object?>) ?WorkflowRun.parse(item),
     ];
   }
   return runs;

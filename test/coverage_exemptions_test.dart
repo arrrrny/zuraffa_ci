@@ -62,8 +62,9 @@ void main() {
     test('a braceless declaration exempts only its own line', () {
       // `extension type \$X = int;` has no body, so the scan must stop there
       // instead of binding the next declaration's braces to it.
-      final ranges = ExemptionPolicy()
-          .rangesIn('extension type \$Distance = int;\nclass After {\n}\n');
+      final ranges = ExemptionPolicy().rangesIn(
+        'extension type \$Distance = int;\nclass After {\n}\n',
+      );
       expect(ranges.single.start, 1);
       expect(ranges.single.end, 1);
     });
@@ -77,8 +78,9 @@ void main() {
 
     test('an unterminated string is a hard error', () {
       expect(
-        () => ExemptionPolicy()
-            .rangesIn("class \$Broken {\n  var s = 'oops;\n}\n"),
+        () => ExemptionPolicy().rangesIn(
+          "class \$Broken {\n  var s = 'oops;\n}\n",
+        ),
         throwsA(isA<ExemptionException>()),
       );
     });
@@ -89,8 +91,11 @@ void main() {
 
       final none = ExemptionPolicy(declarationPatterns: const <String>[]);
       expect(none.rangesIn(generatorInput), isEmpty);
-      expect(none.isEmpty, isTrue,
-          reason: 'no patterns means no exemption at all');
+      expect(
+        none.isEmpty,
+        isTrue,
+        reason: 'no patterns means no exemption at all',
+      );
     });
   });
 
@@ -147,7 +152,8 @@ class $Y {
       expect(
         ranges.map((range) => range.declaration).toList(),
         <String>[r'$X', r'$Y'],
-        reason: 'the inner quotes belong to the interpolation, so both '
+        reason:
+            'the inner quotes belong to the interpolation, so both '
             'declarations are found and neither body runs past its brace',
       );
       expect(ranges.first.start, 1);
@@ -167,7 +173,8 @@ class $Z {
       expect(
         ranges.single.end,
         3,
-        reason: 'the `{` and `}` inside the nested literals are text, so the '
+        reason:
+            'the `{` and `}` inside the nested literals are text, so the '
             'range ends at the real closing brace, not inside the string',
       );
     });
@@ -279,8 +286,9 @@ class $B {
     });
 
     test('a double star crosses segments', () {
-      final policy =
-          ExemptionPolicy(filePatterns: <String>['src/**/generated_*.dart']);
+      final policy = ExemptionPolicy(
+        filePatterns: <String>['src/**/generated_*.dart'],
+      );
       expect(policy.exemptsFile('src/generated_a.dart'), isTrue);
       expect(policy.exemptsFile('src/deep/nested/generated_a.dart'), isTrue);
       expect(policy.exemptsFile('src/deep/nested/other.dart'), isFalse);
@@ -295,8 +303,11 @@ class $B {
 
     test('a policy with no patterns exempts nothing', () {
       expect(ExemptionPolicy().exemptsFile('src/a.dart'), isFalse);
-      expect(ExemptionPolicy().isEmpty, isFalse,
-          reason: 'the default dollar declaration pattern is still a pattern');
+      expect(
+        ExemptionPolicy().isEmpty,
+        isFalse,
+        reason: 'the default dollar declaration pattern is still a pattern',
+      );
     });
   });
 

@@ -60,16 +60,17 @@ analyze/test jobs through `scripts/local_ci.sh`, and a 100% mutation gate
 ```bash
 ./scripts/local_ci.sh                 # the same CI, locally
 dart test -j 2                        # the suite (concurrency is capped on purpose)
+dart run api_summary --check          # the public API matches the api.txt golden
 dart run zuraffa_mutation_gate:zmutation_gate \
   --config mutation-scope.xml --weights mutation-weights.txt
 ```
 
 Development needs **Dart 3.14+**: the committed `pubspec.lock` resolves
 `xml 7` through the dev-only `zuraffa_mutation_gate` and `mutation_test`,
-and that package's SDK floor is 3.14. `environment.sdk` stays `^3.5.0` on
-purpose — it describes the published package, whose runtime dependencies
-support it; the lock is a dev artifact and the dev toolchain is what needs
-the newer SDK.
+and that package's SDK floor is 3.14. `environment.sdk` is `^3.8.0`:
+that is the floor of the dev toolchain this package is gated with
+(`lints 6`), and every runtime dependency supports it; the lock is a dev
+artifact and the dev toolchain is what needs the newer SDK.
 
 ## `zci manifest-check`
 

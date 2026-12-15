@@ -99,8 +99,9 @@ String _rewriteCodeLines(String script, String Function(String) rewrite) {
     if (pending.isNotEmpty) {
       output.add(line);
       final open = pending.first;
-      final candidate =
-          open.stripTabs ? line.replaceFirst(RegExp(r'^\t+'), '') : line;
+      final candidate = open.stripTabs
+          ? line.replaceFirst(RegExp(r'^\t+'), '')
+          : line;
       if (candidate == open.delimiter) pending.removeAt(0);
       continue;
     }
@@ -153,8 +154,8 @@ List<_Heredoc> _heredocOpeners(String line) {
       }
       final delimiterQuote =
           cursor < line.length && (line[cursor] == "'" || line[cursor] == '"')
-              ? line[cursor]
-              : null;
+          ? line[cursor]
+          : null;
       if (delimiterQuote != null) cursor += 1;
       final start = cursor;
       while (cursor < line.length) {
@@ -170,8 +171,9 @@ List<_Heredoc> _heredocOpeners(String line) {
       if (delimiter.isNotEmpty) {
         openers.add((delimiter: delimiter, stripTabs: stripTabs));
       }
-      index =
-          delimiterQuote != null && cursor < line.length ? cursor + 1 : cursor;
+      index = delimiterQuote != null && cursor < line.length
+          ? cursor + 1
+          : cursor;
       continue;
     }
     index += 1;

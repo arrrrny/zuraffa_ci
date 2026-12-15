@@ -31,12 +31,13 @@ void main() {
       final hostRunner = Platform.isMacOS
           ? 'macos-latest'
           : Platform.isWindows
-              ? 'windows-latest'
-              : 'ubuntu-latest';
+          ? 'windows-latest'
+          : 'ubuntu-latest';
       File(p.join(workflows.path, 'pr_ci.yaml')).writeAsStringSync(
-        File('test/fixtures/pr_ci.yaml')
-            .readAsStringSync()
-            .replaceAll('runs-on: ubuntu-latest', 'runs-on: $hostRunner'),
+        File('test/fixtures/pr_ci.yaml').readAsStringSync().replaceAll(
+          'runs-on: ubuntu-latest',
+          'runs-on: $hostRunner',
+        ),
       );
     });
 
@@ -46,21 +47,23 @@ void main() {
       expect(await runLocalCi(<String>['--repo', repo.path, '--list']), 0);
     });
 
-    test('a repeated --job flag keeps every value, not just the last',
-        () async {
-      // If only the last value survived, `nope` would be the whole filter and
-      // the plan would be empty — a usage error instead of a run.
-      final code = await runLocalCi(<String>[
-        '--repo',
-        repo.path,
-        '--dry-run',
-        '--job',
-        'guard',
-        '--job',
-        'nope',
-      ]);
-      expect(code, 0, reason: 'guard must still be selected');
-    });
+    test(
+      'a repeated --job flag keeps every value, not just the last',
+      () async {
+        // If only the last value survived, `nope` would be the whole filter and
+        // the plan would be empty — a usage error instead of a run.
+        final code = await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--dry-run',
+          '--job',
+          'guard',
+          '--job',
+          'nope',
+        ]);
+        expect(code, 0, reason: 'guard must still be selected');
+      },
+    );
 
     test('--plan is the alias the earlier scripts used', () async {
       expect(await runLocalCi(<String>['--repo', repo.path, '--plan']), 0);
@@ -80,14 +83,21 @@ void main() {
       );
     });
 
-    test('--dry-run with a job filter that matches nothing is a usage error',
-        () async {
-      expect(
-        await runLocalCi(
-            <String>['--repo', repo.path, '--dry-run', '--job', 'nope']),
-        2,
-      );
-    });
+    test(
+      '--dry-run with a job filter that matches nothing is a usage error',
+      () async {
+        expect(
+          await runLocalCi(<String>[
+            '--repo',
+            repo.path,
+            '--dry-run',
+            '--job',
+            'nope',
+          ]),
+          2,
+        );
+      },
+    );
 
     test('a workflow filter that matches no file is a usage error', () async {
       expect(
@@ -96,7 +106,7 @@ void main() {
           repo.path,
           '--dry-run',
           '--workflow',
-          'absent.yml'
+          'absent.yml',
         ]),
         2,
       );
@@ -243,10 +253,12 @@ void main() {
       expect(await runLocalCi(<String>['janitor', '--help']), 0);
     });
 
-    test('janitor with an unknown flag is a usage error, not a request',
-        () async {
-      expect(await runLocalCi(<String>['janitor', '--not-a-flag']), 2);
-    });
+    test(
+      'janitor with an unknown flag is a usage error, not a request',
+      () async {
+        expect(await runLocalCi(<String>['janitor', '--not-a-flag']), 2);
+      },
+    );
 
     test('coverage --help exits 0 and names the exit codes', () async {
       expect(await runLocalCi(<String>['coverage', '--help']), 0);
@@ -266,14 +278,17 @@ void main() {
     expect(pubspec, isNot(contains('analyzer:')));
   });
 
-  test('a pull_request run falls back to workflow_dispatch when CI is parked',
-      () async {
-    final repo = Directory.systemTemp.createTempSync('zuraffa_ci_cli_parked_');
-    addTearDown(() => repo.deleteSync(recursive: true));
-    Process.runSync('git', <String>['-C', repo.path, 'init']);
-    final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
-      ..createSync(recursive: true);
-    File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
+  test(
+    'a pull_request run falls back to workflow_dispatch when CI is parked',
+    () async {
+      final repo = Directory.systemTemp.createTempSync(
+        'zuraffa_ci_cli_parked_',
+      );
+      addTearDown(() => repo.deleteSync(recursive: true));
+      Process.runSync('git', <String>['-C', repo.path, 'init']);
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
 name: parked
 on:
   workflow_dispatch:
@@ -284,12 +299,13 @@ jobs:
       - run: echo parked
 ''');
 
-    expect(
-      await runLocalCi(<String>['--repo', repo.path, '--dry-run']),
-      0,
-      reason: 'a parked private repo must not exit 2 with an empty event set',
-    );
-  });
+      expect(
+        await runLocalCi(<String>['--repo', repo.path, '--dry-run']),
+        0,
+        reason: 'a parked private repo must not exit 2 with an empty event set',
+      );
+    },
+  );
 
   test('all matching jobs off-platform exits 3', () async {
     if (Platform.isWindows) return;
@@ -324,12 +340,15 @@ jobs:
     String hostRunner() => Platform.isMacOS
         ? 'macos-latest'
         : Platform.isWindows
-            ? 'windows-latest'
-            : 'ubuntu-latest';
+        ? 'windows-latest'
+        : 'ubuntu-latest';
 
     void git(List<String> arguments) {
-      final result =
-          Process.runSync('git', <String>['-C', repo.path, ...arguments]);
+      final result = Process.runSync('git', <String>[
+        '-C',
+        repo.path,
+        ...arguments,
+      ]);
       if (result.exitCode != 0) {
         throw StateError('git ${arguments.join(' ')}: ${result.stderr}');
       }
@@ -340,9 +359,10 @@ jobs:
                 as String)
             .trim();
 
-    int worktreeCount() => RegExp(r'^worktree ', multiLine: true)
-        .allMatches(gitOut(<String>['worktree', 'list', '--porcelain']))
-        .length;
+    int worktreeCount() => RegExp(
+      r'^worktree ',
+      multiLine: true,
+    ).allMatches(gitOut(<String>['worktree', 'list', '--porcelain'])).length;
 
     setUp(() {
       repo = Directory.systemTemp.createTempSync('zuraffa_ci_ctx_');
@@ -374,44 +394,63 @@ jobs:
 
     tearDown(() => repo.deleteSync(recursive: true));
 
-    Future<Map<String, String>> runAndRead(
-        [List<String> extra = const []]) async {
-      final code =
-          await runLocalCi(<String>['--repo', repo.path, '--quiet', ...extra]);
+    Future<Map<String, String>> runAndRead([
+      List<String> extra = const [],
+    ]) async {
+      final code = await runLocalCi(<String>[
+        '--repo',
+        repo.path,
+        '--quiet',
+        ...extra,
+      ]);
       expect(code, 0);
       final file = File(p.join(repo.path, 'ctx.txt'));
       expect(file.existsSync(), isTrue, reason: 'the probe step ran');
       return <String, String>{
         for (final line in file.readAsLinesSync())
-          line.substring(0, line.indexOf('=')):
-              line.substring(line.indexOf('=') + 1),
+          line.substring(0, line.indexOf('=')): line.substring(
+            line.indexOf('=') + 1,
+          ),
       };
     }
 
     test('base_ref, event.before and sha come from the checkout', () async {
       final context = await runAndRead();
-      expect(context['before'], headSha,
-          reason: 'the merge base with the default base is HEAD here');
-      expect(context['base'], 'master',
-          reason: 'origin/master is stripped to the branch name');
+      expect(
+        context['before'],
+        headSha,
+        reason: 'the merge base with the default base is HEAD here',
+      );
+      expect(
+        context['base'],
+        'master',
+        reason: 'origin/master is stripped to the branch name',
+      );
       expect(context['sha'], headSha);
     });
 
-    test('the default base is origin/master, so before is the merge base',
-        () async {
-      final parent = headSha;
-      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('two\n');
-      git(<String>['add', '-A']);
-      git(<String>['commit', '-qm', 'second']);
-      final context = await runAndRead();
-      expect(context['before'], parent,
-          reason: 'origin/master is one commit behind HEAD');
-      expect(context['sha'], isNot(parent));
-    });
+    test(
+      'the default base is origin/master, so before is the merge base',
+      () async {
+        final parent = headSha;
+        File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('two\n');
+        git(<String>['add', '-A']);
+        git(<String>['commit', '-qm', 'second']);
+        final context = await runAndRead();
+        expect(
+          context['before'],
+          parent,
+          reason: 'origin/master is one commit behind HEAD',
+        );
+        expect(context['sha'], isNot(parent));
+      },
+    );
 
     test('--base strips the remotes/ prefix to the branch name', () async {
-      final context =
-          await runAndRead(<String>['--base', 'remotes/origin/master']);
+      final context = await runAndRead(<String>[
+        '--base',
+        'remotes/origin/master',
+      ]);
       expect(context['base'], 'master');
     });
 
@@ -423,16 +462,22 @@ jobs:
       );
     });
 
-    test('--diff-only leaves base_ref empty for the pushed-range scope',
-        () async {
-      final context = await runAndRead(<String>['--diff-only']);
-      expect(context['base'], '');
-    });
+    test(
+      '--diff-only leaves base_ref empty for the pushed-range scope',
+      () async {
+        final context = await runAndRead(<String>['--diff-only']);
+        expect(context['base'], '');
+      },
+    );
 
     test('a disk floor the volume cannot meet aborts with exit 4', () async {
       expect(
-        await runLocalCi(
-            <String>['--repo', repo.path, '--min-free-mb', '999999999']),
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--min-free-mb',
+          '999999999',
+        ]),
         4,
       );
     });
@@ -463,8 +508,11 @@ jobs:
         ]),
         0,
       );
-      expect(worktreeCount(), 1,
-          reason: 'the throwaway worktree is unregistered afterwards');
+      expect(
+        worktreeCount(),
+        1,
+        reason: 'the throwaway worktree is unregistered afterwards',
+      );
     });
 
     test('--keep-worktree leaves the merge worktree registered', () async {
@@ -485,17 +533,24 @@ jobs:
         ]),
         0,
       );
-      expect(worktreeCount(), 2,
-          reason: '--keep-worktree keeps the registration');
+      expect(
+        worktreeCount(),
+        2,
+        reason: '--keep-worktree keeps the registration',
+      );
       final kept = gitOut(<String>['worktree', 'list', '--porcelain'])
           .split('\n')
           .where((line) => line.startsWith('worktree '))
           .map((line) => line.substring('worktree '.length))
           .toList()[1];
       addTearDown(() => Directory(kept).parent.deleteSync(recursive: true));
-      expect(Directory(kept).existsSync(), isTrue,
-          reason: '--keep-worktree leaves the directory on disk, not just a '
-              'dangling registration');
+      expect(
+        Directory(kept).existsSync(),
+        isTrue,
+        reason:
+            '--keep-worktree leaves the directory on disk, not just a '
+            'dangling registration',
+      );
     });
 
     test('a merge conflict is exit 2 and its worktree is removed', () async {
@@ -518,8 +573,11 @@ jobs:
         ]),
         2,
       );
-      expect(worktreeCount(), 1,
-          reason: 'the conflicted worktree is unregistered too');
+      expect(
+        worktreeCount(),
+        1,
+        reason: 'the conflicted worktree is unregistered too',
+      );
     });
   });
 }

@@ -12,17 +12,18 @@ void main() {
     repo = Directory.systemTemp.createTempSync('zuraffa_ci_plan_');
     final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
       ..createSync(recursive: true);
-    File(p.join(workflows.path, 'pr_ci.yaml')).writeAsStringSync(
-      File('test/fixtures/pr_ci.yaml').readAsStringSync(),
-    );
+    File(
+      p.join(workflows.path, 'pr_ci.yaml'),
+    ).writeAsStringSync(File('test/fixtures/pr_ci.yaml').readAsStringSync());
     workflow = WorkflowLoader(repo.path).loadAll().single;
   });
 
   tearDown(() => repo.deleteSync(recursive: true));
 
   test('the mutation sweep is left out by default and named in the notes', () {
-    final plan =
-        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+    ).buildForWorkflow(workflow);
     final ids = plan.jobs.map((job) => job.job.id).toList();
 
     expect(ids, isNot(contains('mutation_gate_shards')));
@@ -33,40 +34,44 @@ void main() {
   });
 
   test('--include-mutation adds every shard of the sweep', () {
-    final plan =
-        PlanBuilder(includeMutationSweeps: true).buildForWorkflow(workflow);
-    final shards =
-        plan.jobs.where((job) => job.job.id == 'mutation_gate_shards');
+    final plan = PlanBuilder(
+      includeMutationSweeps: true,
+    ).buildForWorkflow(workflow);
+    final shards = plan.jobs.where(
+      (job) => job.job.id == 'mutation_gate_shards',
+    );
 
     expect(shards, hasLength(2));
     expect(
-        shards.map((job) => job.label),
-        containsAll(<String>[
-          'mutation_gate_shards [shard=0]',
-          'mutation_gate_shards [shard=1]',
-        ]));
+      shards.map((job) => job.label),
+      containsAll(<String>[
+        'mutation_gate_shards [shard=0]',
+        'mutation_gate_shards [shard=1]',
+      ]),
+    );
   });
 
   test('a matrix job expands to one plan entry per combination', () {
-    final plan =
-        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+    ).buildForWorkflow(workflow);
     final matrixEntries = plan.jobs.where((job) => job.job.id == 'matrix_job');
 
     expect(matrixEntries, hasLength(2));
     expect(
-        matrixEntries.map((job) => job.label),
-        containsAll(<String>[
-          'matrix_job [sdk=3.5]',
-          'matrix_job [sdk=3.6]',
-        ]));
+      matrixEntries.map((job) => job.label),
+      containsAll(<String>['matrix_job [sdk=3.5]', 'matrix_job [sdk=3.6]']),
+    );
   });
 
   test('a needs target is ordered before its dependent', () {
-    final plan =
-        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+    ).buildForWorkflow(workflow);
     final guardIndex = plan.jobs.indexWhere((job) => job.job.id == 'guard');
-    final matrixIndex =
-        plan.jobs.indexWhere((job) => job.job.id == 'matrix_job');
+    final matrixIndex = plan.jobs.indexWhere(
+      (job) => job.job.id == 'matrix_job',
+    );
 
     expect(guardIndex, isNonNegative);
     expect(guardIndex, lessThan(matrixIndex));
@@ -87,8 +92,10 @@ void main() {
       jobFilter: <String>{'matrix_job'},
     ).buildForWorkflow(workflow);
 
-    expect(plan.notes.join('\n'),
-        contains('its `needs: guard` job is not in this run'));
+    expect(
+      plan.notes.join('\n'),
+      contains('its `needs: guard` job is not in this run'),
+    );
   });
 
   test('a job that grades a sweep is skipped while the sweeps are off', () {
@@ -109,35 +116,41 @@ void main() {
       jobs: <String, CiJob>{...workflow.jobs, 'mutation_gate': grader},
     );
 
-    final plan =
-        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(withGrader);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+    ).buildForWorkflow(withGrader);
 
     expect(
-        plan.jobs.map((job) => job.job.id), isNot(contains('mutation_gate')));
+      plan.jobs.map((job) => job.job.id),
+      isNot(contains('mutation_gate')),
+    );
     expect(
       plan.notes.join('\n'),
       contains(
-          'mutation_gate: skipped (it grades a mutation sweep that is off)'),
+        'mutation_gate: skipped (it grades a mutation sweep that is off)',
+      ),
     );
   });
 
   test('the mutation preset keeps the sweeps and drops everything else', () {
-    final plan = PlanBuilder(includeMutationSweeps: true, mutationOnly: true)
-        .buildForWorkflow(workflow);
+    final plan = PlanBuilder(
+      includeMutationSweeps: true,
+      mutationOnly: true,
+    ).buildForWorkflow(workflow);
 
-    expect(
-      plan.jobs.map((job) => job.job.id).toSet(),
-      <String>{'mutation_gate_shards'},
-      reason: 'the fixture\'s only mutation job is the sweep',
-    );
+    expect(plan.jobs.map((job) => job.job.id).toSet(), <String>{
+      'mutation_gate_shards',
+    }, reason: 'the fixture\'s only mutation job is the sweep');
     expect(plan.notes.join('\n'), contains('not a mutation job'));
   });
 
   test('cost hints separate the hours-long sweeps from the fast gates', () {
-    final plan =
-        PlanBuilder(includeMutationSweeps: true).buildForWorkflow(workflow);
-    final sweep =
-        plan.jobs.firstWhere((job) => job.job.id == 'mutation_gate_shards');
+    final plan = PlanBuilder(
+      includeMutationSweeps: true,
+    ).buildForWorkflow(workflow);
+    final sweep = plan.jobs.firstWhere(
+      (job) => job.job.id == 'mutation_gate_shards',
+    );
     final guard = plan.jobs.firstWhere((job) => job.job.id == 'guard');
 
     expect(sweep.costHint, 'hours');
@@ -160,8 +173,10 @@ void main() {
       jobs: <String, CiJob>{'mac': offPlatform},
     );
 
-    final plan = PlanBuilder(includeMutationSweeps: false, hostOs: 'linux')
-        .buildForWorkflow(workflow);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+      hostOs: 'linux',
+    ).buildForWorkflow(workflow);
 
     expect(plan.jobs.single.offPlatform, isTrue);
   });
@@ -182,42 +197,46 @@ void main() {
       jobs: <String, CiJob>{'linux': onPlatform},
     );
 
-    final plan = PlanBuilder(includeMutationSweeps: false, hostOs: 'linux')
-        .buildForWorkflow(workflow);
-
-    expect(plan.jobs.single.offPlatform, isFalse);
-  });
-
-  test('--run-off-platform runs a foreign job and names the OS it targeted',
-      () {
-    // The fleet's pure-Dart packages gate on `ubuntu-latest`, so on a macOS
-    // host every job was INCONCLUSIVE-OFF-PLATFORM and a local run graded
-    // nothing. Opting in must execute the job and keep the target OS on the
-    // plan entry, which is what the report uses to label the verdict.
-    final linux = CiJob(
-      id: 'linux',
-      name: 'linux',
-      needs: const <String>[],
-      runsOn: const <String>['ubuntu-latest'],
-      matrix: const <String, List<String>>{},
-      steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
-    );
-    final workflow = CiWorkflow(
-      file: 'ci.yaml',
-      name: 'ci',
-      triggers: const <String>['pull_request'],
-      jobs: <String, CiJob>{'linux': linux},
-    );
-
     final plan = PlanBuilder(
       includeMutationSweeps: false,
-      hostOs: 'macos',
-      runOffPlatform: true,
+      hostOs: 'linux',
     ).buildForWorkflow(workflow);
 
     expect(plan.jobs.single.offPlatform, isFalse);
-    expect(plan.jobs.single.foreignOs, 'linux');
   });
+
+  test(
+    '--run-off-platform runs a foreign job and names the OS it targeted',
+    () {
+      // The fleet's pure-Dart packages gate on `ubuntu-latest`, so on a macOS
+      // host every job was INCONCLUSIVE-OFF-PLATFORM and a local run graded
+      // nothing. Opting in must execute the job and keep the target OS on the
+      // plan entry, which is what the report uses to label the verdict.
+      final linux = CiJob(
+        id: 'linux',
+        name: 'linux',
+        needs: const <String>[],
+        runsOn: const <String>['ubuntu-latest'],
+        matrix: const <String, List<String>>{},
+        steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
+      );
+      final workflow = CiWorkflow(
+        file: 'ci.yaml',
+        name: 'ci',
+        triggers: const <String>['pull_request'],
+        jobs: <String, CiJob>{'linux': linux},
+      );
+
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'macos',
+        runOffPlatform: true,
+      ).buildForWorkflow(workflow);
+
+      expect(plan.jobs.single.offPlatform, isFalse);
+      expect(plan.jobs.single.foreignOs, 'linux');
+    },
+  );
 
   test('--run-off-platform leaves an on-platform job without a foreign OS', () {
     final linux = CiJob(
@@ -242,8 +261,11 @@ void main() {
     ).buildForWorkflow(workflow);
 
     expect(plan.jobs.single.offPlatform, isFalse);
-    expect(plan.jobs.single.foreignOs, isNull,
-        reason: 'runs-on matches this host, so nothing is being overridden');
+    expect(
+      plan.jobs.single.foreignOs,
+      isNull,
+      reason: 'runs-on matches this host, so nothing is being overridden',
+    );
   });
 
   test('runs-on can name the OS through a matrix value', () {
@@ -264,8 +286,10 @@ void main() {
       jobs: <String, CiJob>{'build': matrixed},
     );
 
-    final plan = PlanBuilder(includeMutationSweeps: false, hostOs: 'linux')
-        .buildForWorkflow(workflow);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+      hostOs: 'linux',
+    ).buildForWorkflow(workflow);
 
     expect(plan.jobs.map((job) => job.offPlatform), <bool>[false, true]);
   });
@@ -278,28 +302,30 @@ void main() {
       jobs: workflow.jobs.values
           .where((job) => job.isMutationSweep)
           .fold<Map<String, CiJob>>(
-              <String, CiJob>{}, (map, job) => map..[job.id] = job),
+            <String, CiJob>{},
+            (map, job) => map..[job.id] = job,
+          ),
     );
 
     expect(
-        PlanBuilder(includeMutationSweeps: false)
-            .build(<CiWorkflow>[onlySweep]),
-        isEmpty);
+      PlanBuilder(includeMutationSweeps: false).build(<CiWorkflow>[onlySweep]),
+      isEmpty,
+    );
   });
 
   CiJob plainJob(String id, {List<String> needs = const <String>[]}) => CiJob(
-        id: id,
-        name: id,
-        needs: needs,
-        matrix: const <String, List<String>>{},
-        steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
-      );
+    id: id,
+    name: id,
+    needs: needs,
+    matrix: const <String, List<String>>{},
+    steps: <CiStep>[CiStep(name: 'run', run: 'echo hi')],
+  );
 
   PlannedJob planned(String id) => PlannedJob(
-        workflowFile: 'ci.yaml',
-        job: plainJob(id),
-        matrix: const <String, String>{},
-      );
+    workflowFile: 'ci.yaml',
+    job: plainJob(id),
+    matrix: const <String, String>{},
+  );
 
   test('every cost-hint branch is reached by its own keyword', () {
     expect(planned('mutation_scope').costHint, 'tens of minutes');
@@ -307,10 +333,7 @@ void main() {
     expect(planned('scaffold_app').costHint, 'minutes (spawns compilers)');
     expect(planned('compiles_demo').costHint, 'minutes (spawns compilers)');
     expect(planned('smoke_check').costHint, 'minutes (spawns compilers)');
-    expect(
-      planned('unit_tests').costHint,
-      'under a minute to a few minutes',
-    );
+    expect(planned('unit_tests').costHint, 'under a minute to a few minutes');
   });
 
   test('a needs cycle terminates and plans every job exactly once', () {
@@ -324,11 +347,14 @@ void main() {
       },
     );
 
-    final plan =
-        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(cyclic);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+    ).buildForWorkflow(cyclic);
 
-    expect(plan.jobs.map((job) => job.job.id).toList()..sort(),
-        <String>['a', 'b']);
+    expect(plan.jobs.map((job) => job.job.id).toList()..sort(), <String>[
+      'a',
+      'b',
+    ]);
   });
 
   test('a need is visited before the job that needs it', () {
@@ -342,13 +368,11 @@ void main() {
       },
     );
 
-    final plan =
-        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(ordered);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+    ).buildForWorkflow(ordered);
 
-    expect(
-      plan.jobs.map((job) => job.job.id).toList(),
-      <String>['lib', 'app'],
-    );
+    expect(plan.jobs.map((job) => job.job.id).toList(), <String>['lib', 'app']);
   });
 
   test('a job with no runnable step is skipped with a note', () {
@@ -367,16 +391,18 @@ void main() {
       },
     );
 
-    final plan =
-        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(empty);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+    ).buildForWorkflow(empty);
 
     expect(plan.jobs, isEmpty);
     expect(plan.notes, <String>['noop: skipped (no runnable step)']);
   });
 
   test('the sweep-skip note names the exact flag', () {
-    final plan =
-        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+    ).buildForWorkflow(workflow);
 
     expect(
       plan.notes,

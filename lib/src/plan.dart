@@ -62,8 +62,11 @@ class PlannedJob {
 
 /// The ordered plan for one workflow.
 class WorkflowPlan {
-  WorkflowPlan(
-      {required this.workflow, required this.jobs, required this.notes});
+  WorkflowPlan({
+    required this.workflow,
+    required this.jobs,
+    required this.notes,
+  });
 
   final CiWorkflow workflow;
 
@@ -130,7 +133,8 @@ class PlanBuilder {
       }
       if (job.isMutationSweep && !includeMutationSweeps) {
         notes.add(
-            '${job.id}: skipped (mutation sweep — pass --include-mutation to run it)');
+          '${job.id}: skipped (mutation sweep — pass --include-mutation to run it)',
+        );
         continue;
       }
       if (jobFilter.isNotEmpty) {
@@ -152,8 +156,9 @@ class PlanBuilder {
         (need) => workflow.jobs[need]?.isMutationSweep ?? false,
       );
       if (needsSweep && !includeMutationSweeps) {
-        notes
-            .add('${job.id}: skipped (it grades a mutation sweep that is off)');
+        notes.add(
+          '${job.id}: skipped (it grades a mutation sweep that is off)',
+        );
         continue;
       }
       selected[job.id] = job;
@@ -161,21 +166,21 @@ class PlanBuilder {
 
     final ordered = <PlannedJob>[];
     final visited = <String>{};
-    final visiting = <String>{};
 
     void visit(String jobId) {
-      if (visited.contains(jobId) || visiting.contains(jobId)) return;
+      if (visited.contains(jobId)) return;
       final job = selected[jobId];
       if (job == null) return;
-      visiting.add(jobId);
+      // Pre-order: a cycle that re-enters this job stops at the guard above,
+      // so the guard set is the visited set and a second `visiting` set (whose
+      // removal no test could observe) does not exist.
+      visited.add(jobId);
       for (final need in job.needs) {
         if (!selected.containsKey(need)) {
           notes.add('$jobId: its `needs: $need` job is not in this run');
         }
         visit(need);
       }
-      visiting.remove(jobId);
-      visited.add(jobId);
       for (final combination in job.matrixCombinations) {
         final targetOs = runsOnOs(job.runsOn, matrix: combination);
         final foreign = targetOs != null && targetOs != _hostOs;

@@ -59,10 +59,12 @@ class JobWorktrees {
   /// would grade a tree nobody asked about. The caller refuses rather than
   /// quietly grading the wrong commit.
   bool get hasUncommittedChanges {
-    final result = Process.runSync(
-      'git',
-      <String>['-C', repoRoot, 'status', '--porcelain'],
-    );
+    final result = Process.runSync('git', <String>[
+      '-C',
+      repoRoot,
+      'status',
+      '--porcelain',
+    ]);
     if (result.exitCode != 0) return true;
     return result.stdout.toString().trim().isNotEmpty;
   }
@@ -73,31 +75,25 @@ class JobWorktrees {
     final directory = Directory(p.join(runnerTemp.path, 'jobs', slug(label)));
     directory.parent.createSync(recursive: true);
     if (directory.existsSync()) {
-      Process.runSync(
-        'git',
-        <String>[
-          '-C',
-          repoRoot,
-          'worktree',
-          'remove',
-          '--force',
-          directory.path
-        ],
-      );
-      if (directory.existsSync()) directory.deleteSync(recursive: true);
-    }
-    final added = Process.runSync(
-      'git',
-      <String>[
+      Process.runSync('git', <String>[
         '-C',
         repoRoot,
         'worktree',
-        'add',
-        '--detach',
+        'remove',
+        '--force',
         directory.path,
-        'HEAD'
-      ],
-    );
+      ]);
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    }
+    final added = Process.runSync('git', <String>[
+      '-C',
+      repoRoot,
+      'worktree',
+      'add',
+      '--detach',
+      directory.path,
+      'HEAD',
+    ]);
     if (added.exitCode != 0) return null;
     _created.add(directory);
     return directory.path;
@@ -108,17 +104,14 @@ class JobWorktrees {
     for (final directory in _created) {
       if (!directory.existsSync()) continue;
       if (keep) continue;
-      Process.runSync(
-        'git',
-        <String>[
-          '-C',
-          repoRoot,
-          'worktree',
-          'remove',
-          '--force',
-          directory.path
-        ],
-      );
+      Process.runSync('git', <String>[
+        '-C',
+        repoRoot,
+        'worktree',
+        'remove',
+        '--force',
+        directory.path,
+      ]);
       if (directory.existsSync()) {
         directory.deleteSync(recursive: true);
       }

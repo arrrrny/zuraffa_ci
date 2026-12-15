@@ -32,8 +32,9 @@ String renderResults(List<JobResult> results, {SecretMasker? masker}) {
     return buffer.toString();
   }
 
-  final width =
-      results.map((r) => r.label.length).reduce((a, b) => a > b ? a : b);
+  final width = results
+      .map((r) => r.label.length)
+      .reduce((a, b) => a > b ? a : b);
   buffer.writeln('');
   buffer.writeln('${'job'.padRight(width)}  verdict  duration');
   buffer.writeln('${'-' * width}  -------  --------');
@@ -122,8 +123,9 @@ String formatSeconds(double seconds) {
 /// for the whole of CI.
 String renderScopeNotice(List<CiWorkflow> workflows, List<WorkflowPlan> plans) {
   final ran = plans.map((plan) => plan.workflow.file).toSet();
-  final omitted =
-      workflows.where((w) => !ran.contains(w.file)).map((w) => w.file);
+  final omitted = workflows
+      .where((w) => !ran.contains(w.file))
+      .map((w) => w.file);
   if (omitted.isEmpty) return '';
   return 'workflows with no local job: ${omitted.join(', ')}\n';
 }

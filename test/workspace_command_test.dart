@@ -17,7 +17,10 @@ void main() {
   late List<String> errors;
 
   Future<ProcessResult> fakeRun(
-      String executable, List<String> arguments, String directory) async {
+    String executable,
+    List<String> arguments,
+    String directory,
+  ) async {
     calls.add(<String>[
       executable,
       ...arguments,
@@ -27,11 +30,11 @@ void main() {
   }
 
   WorkspaceCommand command({ProcessStep? runProcess}) => WorkspaceCommand(
-        root: root.path,
-        runProcess: runProcess ?? fakeRun,
-        emit: lines.add,
-        emitError: errors.add,
-      );
+    root: root.path,
+    runProcess: runProcess ?? fakeRun,
+    emit: lines.add,
+    emitError: errors.add,
+  );
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('zuraffa_ci_wscmd_');
@@ -79,8 +82,9 @@ dependencies:
   demo_platform_interface: ^1.0.0
 ''');
     // Not a package: no pubspec. Never discovered.
-    Directory(p.join(root.path, 'packages', 'empty'))
-        .createSync(recursive: true);
+    Directory(
+      p.join(root.path, 'packages', 'empty'),
+    ).createSync(recursive: true);
     // Not a conventional federated directory. Never discovered.
     write(root.path, 'unrelated/pubspec.yaml', 'name: unrelated\n');
   }
@@ -93,20 +97,23 @@ dependencies:
       final names = packages.map((package) => package.name).toList();
 
       expect(
-          names,
-          containsAll(<String>[
-            'demo',
-            'core',
-            'ui_kit',
-            'demo_platform_interface',
-            'demo_android',
-          ]));
+        names,
+        containsAll(<String>[
+          'demo',
+          'core',
+          'ui_kit',
+          'demo_platform_interface',
+          'demo_android',
+        ]),
+      );
       expect(names, isNot(contains('unrelated')));
       expect(names, isNot(contains('empty')));
       // The root package is a member too, and is not duplicated.
       expect(names.where((name) => name == 'demo').length, 1);
       expect(
-          packages.firstWhere((package) => package.name == 'demo').path, '.');
+        packages.firstWhere((package) => package.name == 'demo').path,
+        '.',
+      );
     });
 
     test('a package listed twice is discovered once', () {
@@ -178,8 +185,10 @@ dependencies:
       final packages = command().discover();
       final ordered = command().topologicalOrder(packages);
 
-      expect(ordered.map((package) => package.name),
-          containsAll(<String>['demo', 'a', 'b']));
+      expect(
+        ordered.map((package) => package.name),
+        containsAll(<String>['demo', 'a', 'b']),
+      );
       expect(lines.join('\n'), contains('cycle'));
     });
   });
@@ -207,8 +216,10 @@ dev_dependencies:
       expect(await command().run(<String>['test']), 0);
 
       final rendered = calls.map((call) => call.join(' ')).toList();
-      expect(rendered,
-          contains('flutter test --concurrency=2 @packages/onlytest'));
+      expect(
+        rendered,
+        contains('flutter test --concurrency=2 @packages/onlytest'),
+      );
     });
 
     test('--test-concurrency overrides the default', () async {
@@ -219,8 +230,10 @@ dev_dependencies:
         0,
       );
       expect(calls.any((call) => call.contains('--concurrency=4')), isTrue);
-      expect(calls.any((call) => call.contains('-j') && call.contains('4')),
-          isTrue);
+      expect(
+        calls.any((call) => call.contains('-j') && call.contains('4')),
+        isTrue,
+      );
     });
 
     test('a bad concurrency is a usage error', () async {
@@ -240,13 +253,16 @@ dev_dependencies:
 
       expect(await command().run(<String>['format']), 0);
 
-      final formats =
-          calls.where((call) => call[0] == 'dart' && call[1] == 'format');
-      expect(formats.length, 5);
-      expect(
-        formats.first.sublist(0, 4),
-        <String>['dart', 'format', '--output=none', '--set-exit-if-changed'],
+      final formats = calls.where(
+        (call) => call[0] == 'dart' && call[1] == 'format',
       );
+      expect(formats.length, 5);
+      expect(formats.first.sublist(0, 4), <String>[
+        'dart',
+        'format',
+        '--output=none',
+        '--set-exit-if-changed',
+      ]);
     });
 
     test('analyze runs dart analyze --fatal-infos in every package', () async {
@@ -254,11 +270,15 @@ dev_dependencies:
 
       expect(await command().run(<String>['analyze']), 0);
 
-      final analyzes =
-          calls.where((call) => call[0] == 'dart' && call[1] == 'analyze');
+      final analyzes = calls.where(
+        (call) => call[0] == 'dart' && call[1] == 'analyze',
+      );
       expect(analyzes.length, 5);
-      expect(analyzes.first.sublist(0, 3),
-          <String>['dart', 'analyze', '--fatal-infos']);
+      expect(analyzes.first.sublist(0, 3), <String>[
+        'dart',
+        'analyze',
+        '--fatal-infos',
+      ]);
     });
 
     test('all runs format, analyze, test per package in that order', () async {
@@ -277,33 +297,49 @@ dev_dependencies:
       ]);
     });
 
-    test('an operation is announced, and a failure prints its output',
-        () async {
-      seedWorkspace();
-      Future<ProcessResult> failing(
-          String executable, List<String> arguments, String directory) async {
-        calls.add(<String>[executable, ...arguments]);
-        return ProcessResult(0, 1, 'boom', 'err');
-      }
+    test(
+      'an operation is announced, and a failure prints its output',
+      () async {
+        seedWorkspace();
+        Future<ProcessResult> failing(
+          String executable,
+          List<String> arguments,
+          String directory,
+        ) async {
+          calls.add(<String>[executable, ...arguments]);
+          return ProcessResult(0, 1, 'boom', 'err');
+        }
 
-      expect(await command(runProcess: failing).run(<String>['format']), 1);
-      expect(
-        lines.first,
-        matches(RegExp(r'^workspace: \S+ \(.*\): dart format --output=none '
-            r'--set-exit-if-changed \.$')),
-      );
-      expect(lines.join('\n'), contains('boom'));
-      expect(lines.last, contains('format failed (exit 1)'));
-    });
+        expect(await command(runProcess: failing).run(<String>['format']), 1);
+        expect(
+          lines.first,
+          matches(
+            RegExp(
+              r'^workspace: \S+ \(.*\): dart format --output=none '
+              r'--set-exit-if-changed \.$',
+            ),
+          ),
+        );
+        expect(lines.join('\n'), contains('boom'));
+        expect(lines.last, contains('format failed (exit 1)'));
+      },
+    );
 
     test('a failing command fails the run and stops the chain', () async {
       seedWorkspace();
       var seen = 0;
       Future<ProcessResult> failing(
-          String executable, List<String> arguments, String directory) async {
+        String executable,
+        List<String> arguments,
+        String directory,
+      ) async {
         seen += 1;
-        return ProcessResult(seen, arguments.contains('analyze') ? 1 : 0, '',
-            arguments.contains('analyze') ? 'error: boom' : '');
+        return ProcessResult(
+          seen,
+          arguments.contains('analyze') ? 1 : 0,
+          '',
+          arguments.contains('analyze') ? 'error: boom' : '',
+        );
       }
 
       expect(await command(runProcess: failing).run(<String>['all']), 1);
@@ -342,8 +378,11 @@ workspace:
   - 42
   - vendor/core
 ''');
-      write(root.path, 'vendor/core/pubspec.yaml',
-          'name: core\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'vendor/core/pubspec.yaml',
+        'name: core\nversion: 1.0.0\n',
+      );
       expect(
         command().discover().map((package) => package.name),
         contains('core'),
@@ -373,8 +412,11 @@ version: 1.0.0
 workspace:
   - packages/ui
 ''');
-      write(root.path, 'packages/ui/pubspec.yaml',
-          'name: ui_kit\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/ui/pubspec.yaml',
+        'name: ui_kit\nversion: 1.0.0\n',
+      );
       expect(command().discover(packagesGlob: 'packages*ui'), isEmpty);
     });
 
@@ -385,8 +427,11 @@ version: 1.0.0
 workspace:
   - packages/core
 ''');
-      write(root.path, 'packages/core/pubspec.yaml',
-          'name: core\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/core/pubspec.yaml',
+        'name: core\nversion: 1.0.0\n',
+      );
       expect(command().discover(packagesGlob: 'packages?core'), isEmpty);
     });
 
@@ -397,8 +442,11 @@ version: 1.0.0
 workspace:
   - packages/ui
 ''');
-      write(root.path, 'packages/ui/pubspec.yaml',
-          'name: ui_kit\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/ui/pubspec.yaml',
+        'name: ui_kit\nversion: 1.0.0\n',
+      );
       expect(
         command()
             .discover(packagesGlob: 'ui?kit')
@@ -414,8 +462,11 @@ version: 1.0.0
 workspace:
   - packages/ui
 ''');
-      write(root.path, 'packages/ui/pubspec.yaml',
-          'name: ui_kit\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/ui/pubspec.yaml',
+        'name: ui_kit\nversion: 1.0.0\n',
+      );
       // `**` at the start of the pattern: the one position where the branch's
       // index advance is unambiguous.
       expect(
@@ -431,8 +482,11 @@ version: 1.0.0
 workspace:
   - packages/core_extra
 ''');
-      write(root.path, 'packages/core_extra/pubspec.yaml',
-          'name: core_extra\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/core_extra/pubspec.yaml',
+        'name: core_extra\nversion: 1.0.0\n',
+      );
       expect(command().discover(packagesGlob: 'core'), isEmpty);
     });
 
@@ -445,18 +499,24 @@ workspace:
       );
       expect(
         text,
-        contains("Discovers the workspace's packages - the root pubspec's "
-            'workspace: entries and'),
+        contains(
+          "Discovers the workspace's packages - the root pubspec's "
+          'workspace: entries and',
+        ),
       );
       expect(
         text,
-        contains('the federated packages/*, *_platform_interface, *_android, '
-            '*_ios, *_macos,'),
+        contains(
+          'the federated packages/*, *_platform_interface, *_android, '
+          '*_ios, *_macos,',
+        ),
       );
       expect(
         text,
-        contains('*_windows, *_linux and *_web directories - orders them by '
-            'internal'),
+        contains(
+          '*_windows, *_linux and *_web directories - orders them by '
+          'internal',
+        ),
       );
       expect(
         text,

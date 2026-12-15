@@ -16,25 +16,42 @@
   <files>
     <file>lib/src/actions.dart</file>
     <file>lib/src/artifacts.dart</file>
+    <file>lib/src/cleanup.dart</file>
     <file>lib/src/cli.dart</file>
+    <file>lib/src/cli/git.dart</file>
+    <file>lib/src/cli/options.dart</file>
+    <file>lib/src/cli/settings.dart</file>
+    <file>lib/src/coverage/bootstrap.dart</file>
     <file>lib/src/coverage/command.dart</file>
     <file>lib/src/coverage/exemptions.dart</file>
     <file>lib/src/coverage/lcov.dart</file>
+    <file>lib/src/coverage/measurement.dart</file>
     <file>lib/src/expression.dart</file>
+    <file>lib/src/glob.dart</file>
     <file>lib/src/janitor/command.dart</file>
     <file>lib/src/janitor/executor.dart</file>
     <file>lib/src/janitor/github.dart</file>
     <file>lib/src/janitor/planner.dart</file>
     <file>lib/src/janitor/report.dart</file>
     <file>lib/src/janitor/runs.dart</file>
+    <file>lib/src/manifest/lockstep.dart</file>
+    <file>lib/src/manifest/pubspec_rules.dart</file>
+    <file>lib/src/manifest/registry.dart</file>
+    <file>lib/src/manifest/scan.dart</file>
+    <file>lib/src/manifest/sources.dart</file>
     <file>lib/src/manifest_check.dart</file>
     <file>lib/src/model.dart</file>
+    <file>lib/src/paths.dart</file>
     <file>lib/src/plan.dart</file>
+    <file>lib/src/process.dart</file>
     <file>lib/src/publish_check.dart</file>
     <file>lib/src/report.dart</file>
     <file>lib/src/runner.dart</file>
+    <file>lib/src/runner/job_state.dart</file>
+    <file>lib/src/runner/step_process.dart</file>
     <file>lib/src/script_guard.dart</file>
     <file>lib/src/secrets.dart</file>
+    <file>lib/src/strings.dart</file>
     <file>lib/src/tuning.dart</file>
     <file>lib/src/workflow_loader.dart</file>
     <file>lib/src/workspace.dart</file>
@@ -45,11 +62,6 @@
   </commands>
   <exclude>
     <!-- Equivalent-mutant proofs, each with the reason it cannot be killed. -->
-    <!-- `visiting` is a cycle guard; `visited` already prevents a second
-         planning of the same job, so dropping the removal only grows the
-         guard set and changes no plan (test/plan_test.dart pins cycles and
-         diamonds). -->
-    <regex pattern="visiting\.remove\(jobId\);" />
     <!-- Both call sites normalise `_` to `-` only to look for the words
          `mutation` and `shard`, neither of which contains an underscore: the
          separator choice cannot change the answer. Each pattern is anchored
@@ -67,15 +79,6 @@
          empty needle set, or over the empty string), so the `&&` variant
          changes no observable output (test/secrets_test.dart pins both). -->
     <regex pattern="if \(_needles\.isEmpty \|\| input\.isEmpty\) return input;" />
-    <!-- Advance past the second `*` of `**`. The mutant sets `i` back to 1
-         instead of advancing: after the emitted `.*` the reprocessed `*`
-         becomes `[^/]*`, which is nullable and preceded by `.*`, so the
-         matched language is unchanged (x[^/]*y after .* equals .*y); and for a
-         `**` not at index 0 the branch re-enters forever, so the mutant can
-         hang but never return a different answer. test/workspace_command_test
-         pins `**` matching. The pattern is anchored on the emitted `.*` so it
-         covers this one advance, not every `i += 1;` in the tree. -->
-    <regex pattern="buffer\.write\('\.\*'\);\n\s*i \+= 1;" />
     <!-- `_tail`'s bound: with `<=` every branch returns the same list. When
          the input fits, the guard returns it; the else-branch's
          `sublist(length - count)` is `sublist(0)` for exactly `count` items

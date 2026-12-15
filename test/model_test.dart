@@ -110,8 +110,10 @@ void main() {
     test('splits toolchain actions from ones a local run cannot honour', () {
       final checkout = CiStep(name: 'checkout', uses: 'actions/checkout@v4');
       final upload = CiStep(name: 'upload', uses: 'actions/upload-artifact@v4');
-      final download =
-          CiStep(name: 'download', uses: 'actions/download-artifact@v4');
+      final download = CiStep(
+        name: 'download',
+        uses: 'actions/download-artifact@v4',
+      );
       final cache = CiStep(name: 'cache', uses: 'actions/cache@v4');
       final setup = CiStep(name: 'dart', uses: 'dart-lang/setup-dart@v1');
       final run = CiStep(name: 'run', run: 'dart test');
@@ -132,8 +134,10 @@ void main() {
       expect(cache.isCacheAction, isTrue);
       expect(cache.isUnsupportedAction, isFalse);
       expect(
-        CiStep(name: 'rust-cache', uses: 'Swatinem/rust-cache@v2')
-            .isCacheAction,
+        CiStep(
+          name: 'rust-cache',
+          uses: 'Swatinem/rust-cache@v2',
+        ).isCacheAction,
         isTrue,
       );
     });
@@ -160,19 +164,25 @@ void main() {
 
   test('a mutation sweep job is recognised by its sharded id', () {
     CiJob job(String id) => CiJob(
-          id: id,
-          name: id,
-          needs: const <String>[],
-          matrix: const <String, List<String>>{},
-          steps: const <CiStep>[],
-        );
+      id: id,
+      name: id,
+      needs: const <String>[],
+      matrix: const <String, List<String>>{},
+      steps: const <CiStep>[],
+    );
 
     expect(job('mutation_gate_shards').isMutationSweep, isTrue);
-    expect(job('mutation-scope-shards').isMutationSweep, isTrue,
-        reason: 'zuraffa_codegen spells the same job with hyphens');
+    expect(
+      job('mutation-scope-shards').isMutationSweep,
+      isTrue,
+      reason: 'zuraffa_codegen spells the same job with hyphens',
+    );
     expect(job('mutation_scope').isMutationSweep, isFalse);
-    expect(job('mutation-scope-check').isMutationSweep, isFalse,
-        reason: 'the scope check is a census, not a sweep');
+    expect(
+      job('mutation-scope-check').isMutationSweep,
+      isFalse,
+      reason: 'the scope check is a census, not a sweep',
+    );
     expect(job('mutation-gate').isMutationSweep, isFalse);
     expect(job('test').isMutationSweep, isFalse);
   });
@@ -189,18 +199,24 @@ void main() {
 
     test('expands a matrix value, including spaced and dashed ids', () {
       expect(
-        model.runsOnOs(<String>[r'${{ matrix.os }}'],
-            matrix: const <String, String>{'os': 'ubuntu-latest'}),
+        model.runsOnOs(
+          <String>[r'${{ matrix.os }}'],
+          matrix: const <String, String>{'os': 'ubuntu-latest'},
+        ),
         'linux',
       );
       expect(
-        model.runsOnOs(<String>[r'${{  matrix.sdk-version  }}'],
-            matrix: const <String, String>{'sdk-version': 'linux'}),
+        model.runsOnOs(
+          <String>[r'${{  matrix.sdk-version  }}'],
+          matrix: const <String, String>{'sdk-version': 'linux'},
+        ),
         'linux',
       );
       expect(
-        model.runsOnOs(<String>[r'${{ matrix.B1 }}'],
-            matrix: const <String, String>{'B1': 'macos-14'}),
+        model.runsOnOs(
+          <String>[r'${{ matrix.B1 }}'],
+          matrix: const <String, String>{'B1': 'macos-14'},
+        ),
         'macos',
       );
     });
@@ -210,27 +226,32 @@ void main() {
     CiJob job({
       Map<String, List<String>> matrix = const <String, List<String>>{},
       List<Map<String, String>> include = const <Map<String, String>>[],
-    }) =>
-        CiJob(
-          id: 'x',
-          name: 'x',
-          needs: const <String>[],
-          matrix: matrix,
-          matrixInclude: include,
-          steps: const <CiStep>[],
-        );
+    }) => CiJob(
+      id: 'x',
+      name: 'x',
+      needs: const <String>[],
+      matrix: matrix,
+      matrixInclude: include,
+      steps: const <CiStep>[],
+    );
 
     test('a dimension alone or an include alone is enough', () {
       expect(
-          job(matrix: const <String, List<String>>{
+        job(
+          matrix: const <String, List<String>>{
             'os': <String>['linux'],
-          }).isParameterised,
-          isTrue);
+          },
+        ).isParameterised,
+        isTrue,
+      );
       expect(
-          job(include: const <Map<String, String>>[
+        job(
+          include: const <Map<String, String>>[
             <String, String>{'os': 'linux'},
-          ]).isParameterised,
-          isTrue);
+          ],
+        ).isParameterised,
+        isTrue,
+      );
       expect(job().isParameterised, isFalse);
     });
   });
@@ -238,8 +259,10 @@ void main() {
   test('an unknown action is unsupported; a toolchain action is not', () {
     expect(CiStep(name: 'none').isUnsupportedAction, isFalse);
     expect(
-      CiStep(name: 'unknown', uses: 'some/unknown-action@v1')
-          .isUnsupportedAction,
+      CiStep(
+        name: 'unknown',
+        uses: 'some/unknown-action@v1',
+      ).isUnsupportedAction,
       isTrue,
     );
     expect(

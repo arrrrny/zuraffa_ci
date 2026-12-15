@@ -10,8 +10,13 @@ import 'package:zuraffa_ci/zuraffa_ci.dart';
 /// remove` (or prune) clears the entry, so an assertion on the filesystem
 /// alone cannot see whether the removal really ran.
 List<String> registeredWorktrees(Directory repo) {
-  final result = Process.runSync(
-      'git', <String>['-C', repo.path, 'worktree', 'list', '--porcelain']);
+  final result = Process.runSync('git', <String>[
+    '-C',
+    repo.path,
+    'worktree',
+    'list',
+    '--porcelain',
+  ]);
   expect(result.exitCode, 0);
   return <String>[
     for (final line in (result.stdout as String).split('\n'))
@@ -23,8 +28,13 @@ List<String> registeredWorktrees(Directory repo) {
 Directory gitRepo() {
   final dir = Directory.systemTemp.createTempSync('zuraffa_ci_ws_');
   Process.runSync('git', <String>['-C', dir.path, 'init', '-q']);
-  Process.runSync(
-      'git', <String>['-C', dir.path, 'config', 'user.email', 't@x']);
+  Process.runSync('git', <String>[
+    '-C',
+    dir.path,
+    'config',
+    'user.email',
+    't@x',
+  ]);
   Process.runSync('git', <String>['-C', dir.path, 'config', 'user.name', 't']);
   File(p.join(dir.path, 'tracked.txt')).writeAsStringSync('committed\n');
   Process.runSync('git', <String>['-C', dir.path, 'add', '-A']);
@@ -55,8 +65,10 @@ void main() {
       final second = worktrees.checkout('job b');
 
       expect(first, isNot(equals(second)));
-      expect(File(p.join(first!, 'tracked.txt')).readAsStringSync(),
-          'committed\n');
+      expect(
+        File(p.join(first!, 'tracked.txt')).readAsStringSync(),
+        'committed\n',
+      );
       expect(File(p.join(second!, 'tracked.txt')).existsSync(), isTrue);
       // A worktree, not a copy: one `.git` directory, reached by a file.
       expect(File(p.join(first, '.git')).existsSync(), isTrue);
@@ -73,10 +85,14 @@ void main() {
       File(p.join(first, 'shard-config.xml')).writeAsStringSync('shard a\n');
       File(p.join(second, 'shard-config.xml')).writeAsStringSync('shard b\n');
 
-      expect(File(p.join(first, 'shard-config.xml')).readAsStringSync(),
-          'shard a\n');
-      expect(File(p.join(second, 'shard-config.xml')).readAsStringSync(),
-          'shard b\n');
+      expect(
+        File(p.join(first, 'shard-config.xml')).readAsStringSync(),
+        'shard a\n',
+      );
+      expect(
+        File(p.join(second, 'shard-config.xml')).readAsStringSync(),
+        'shard b\n',
+      );
       // ... and neither wrote into the repository it came from.
       expect(File(p.join(repo.path, 'shard-config.xml')).existsSync(), isFalse);
     });
@@ -105,13 +121,17 @@ void main() {
       final checkout = worktrees.checkout('job a')!;
       // The worktree holds HEAD, not the dirty working file: grading it would
       // grade a tree the caller never asked about.
-      expect(File(p.join(checkout, 'tracked.txt')).readAsStringSync(),
-          'committed\n');
+      expect(
+        File(p.join(checkout, 'tracked.txt')).readAsStringSync(),
+        'committed\n',
+      );
     });
 
     test('slug makes a job label safe for a path', () {
-      expect(JobWorktrees.slug('mutation_gate_shards [shard=0]'),
-          'mutation_gate_shards-shard-0-');
+      expect(
+        JobWorktrees.slug('mutation_gate_shards [shard=0]'),
+        'mutation_gate_shards-shard-0-',
+      );
       expect(JobWorktrees.slug('test'), 'test');
       expect(JobWorktrees.slug('a/b:c d'), 'a-b-c-d');
     });
@@ -161,8 +181,9 @@ void main() {
 
       expect(Directory(checkout).existsSync(), isFalse);
       expect(
-          registeredWorktrees(repo).where((path) => path.startsWith(temp.path)),
-          isEmpty);
+        registeredWorktrees(repo).where((path) => path.startsWith(temp.path)),
+        isEmpty,
+      );
     });
 
     test('dispose deletes a directory git no longer owns', () {

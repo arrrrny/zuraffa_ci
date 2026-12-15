@@ -15,8 +15,11 @@ void main() {
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
     void git(List<String> arguments) {
-      final result =
-          Process.runSync('git', <String>['-C', repo.path, ...arguments]);
+      final result = Process.runSync('git', <String>[
+        '-C',
+        repo.path,
+        ...arguments,
+      ]);
       if (result.exitCode != 0) {
         throw StateError('git ${arguments.join(' ')}: ${result.stderr}');
       }
@@ -57,7 +60,7 @@ jobs:
       ],
       environment: <String, String>{
         ...Platform.environment,
-        'TMPDIR': tmp.path
+        'TMPDIR': tmp.path,
       },
     );
     unawaited(process.stdout.drain<void>());
@@ -70,8 +73,10 @@ jobs:
     expect(file.existsSync(), isTrue, reason: 'the step never started');
     final stepPid = int.parse(file.readAsStringSync().trim());
     bool alive() =>
-        Process.runSync('bash', <String>['-c', 'kill -0 $stepPid 2>/dev/null'])
-            .exitCode ==
+        Process.runSync('bash', <String>[
+          '-c',
+          'kill -0 $stepPid 2>/dev/null',
+        ]).exitCode ==
         0;
 
     process.kill(ProcessSignal.sigint);
@@ -82,10 +87,13 @@ jobs:
     }
     expect(alive(), isFalse, reason: 'the step process survived the abort');
 
-    final worktrees = Process.runSync(
-      'git',
-      <String>['-C', repo.path, 'worktree', 'list', '--porcelain'],
-    ).stdout.toString();
+    final worktrees = Process.runSync('git', <String>[
+      '-C',
+      repo.path,
+      'worktree',
+      'list',
+      '--porcelain',
+    ]).stdout.toString();
     expect('worktree '.allMatches(worktrees).length, 1);
     final metadata = Directory(p.join(repo.path, '.git', 'worktrees'));
     expect(
@@ -94,9 +102,9 @@ jobs:
       reason: 'stale worktree metadata was not pruned',
     );
     expect(
-      tmp
-          .listSync()
-          .where((entity) => p.basename(entity.path).startsWith('zuraffa_ci_')),
+      tmp.listSync().where(
+        (entity) => p.basename(entity.path).startsWith('zuraffa_ci_'),
+      ),
       isEmpty,
       reason: 'the runner temp tree survived the abort',
     );

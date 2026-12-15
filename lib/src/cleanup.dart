@@ -59,7 +59,7 @@ class CleanupRegistry {
     if (_sigint != null) return;
     void abort(int code) {
       runCleanup();
-      disposeSignalHandlers();
+      unawaited(disposeSignalHandlers());
       if (onAbort != null) {
         onAbort(code);
       } else {
@@ -72,10 +72,10 @@ class CleanupRegistry {
   }
 
   /// Cancels the handlers, restoring the default signal behaviour.
-  void disposeSignalHandlers() {
-    _sigint?.cancel();
+  Future<void> disposeSignalHandlers() async {
+    await _sigint?.cancel();
     _sigint = null;
-    _sigterm?.cancel();
+    await _sigterm?.cancel();
     _sigterm = null;
   }
 }

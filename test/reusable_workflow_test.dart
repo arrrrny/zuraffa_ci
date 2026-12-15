@@ -10,8 +10,8 @@ void main() {
   String hostRunner() => Platform.isMacOS
       ? 'macos-latest'
       : Platform.isWindows
-          ? 'windows-latest'
-          : 'ubuntu-latest';
+      ? 'windows-latest'
+      : 'ubuntu-latest';
 
   void write(String relative, String contents) {
     final file = File(p.join(repo.path, relative));
@@ -28,9 +28,10 @@ void main() {
 
   tearDown(() => repo.deleteSync(recursive: true));
 
-  test('a local reusable workflow runs with inputs and blocks its caller',
-      () async {
-    write('.github/workflows/ci.yaml', r'''
+  test(
+    'a local reusable workflow runs with inputs and blocks its caller',
+    () async {
+      write('.github/workflows/ci.yaml', r'''
 name: caller
 on:
   pull_request:
@@ -45,7 +46,7 @@ jobs:
     steps:
       - run: test -f callee-ran.txt && touch after-ran.txt
 ''');
-    write('.github/workflows/callee.yml', r'''
+      write('.github/workflows/callee.yml', r'''
 name: callee
 on:
   workflow_call:
@@ -59,17 +60,18 @@ jobs:
       - run: echo "hello ${{ inputs.who }}" > callee-ran.txt
 ''');
 
-    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
-    expect(
-      File(p.join(repo.path, 'callee-ran.txt')).readAsStringSync().trim(),
-      'hello world',
-    );
-    expect(
-      File(p.join(repo.path, 'after-ran.txt')).existsSync(),
-      isTrue,
-      reason: 'the caller job must wait for the reusable workflow',
-    );
-  });
+      expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
+      expect(
+        File(p.join(repo.path, 'callee-ran.txt')).readAsStringSync().trim(),
+        'hello world',
+      );
+      expect(
+        File(p.join(repo.path, 'after-ran.txt')).existsSync(),
+        isTrue,
+        reason: 'the caller job must wait for the reusable workflow',
+      );
+    },
+  );
 
   test('a reusable workflow caller keeps its own needs, if and env', () async {
     write('.github/workflows/ci.yaml', r'''
@@ -120,8 +122,9 @@ jobs:
       - run: echo build
 ''');
 
-    final workflow =
-        WorkflowLoader(repo.path).loadForEvent('pull_request').single;
+    final workflow = WorkflowLoader(
+      repo.path,
+    ).loadForEvent('pull_request').single;
     expect(
       workflow.jobs.keys,
       containsAll(<String>['call__prep', 'call__build']),
@@ -155,8 +158,9 @@ jobs:
       - run: echo greet
 ''');
 
-    final workflow =
-        WorkflowLoader(repo.path).loadForEvent('pull_request').single;
+    final workflow = WorkflowLoader(
+      repo.path,
+    ).loadForEvent('pull_request').single;
     expect(
       workflow.jobs['after']!.needs,
       containsAll(<String>['setup', 'call__greet']),
@@ -234,9 +238,9 @@ jobs:
 ''');
     for (var level = 0; level <= 6; level++) {
       write(
-          '.github/workflows/level$level.yml',
-          level == 6
-              ? '''
+        '.github/workflows/level$level.yml',
+        level == 6
+            ? '''
 on: [workflow_call]
 jobs:
   bottom:
@@ -244,12 +248,13 @@ jobs:
     steps:
       - run: echo bottom
 '''
-              : '''
+            : '''
 on: [workflow_call]
 jobs:
   call:
     uses: ./.github/workflows/level${level + 1}.yml
-''');
+''',
+      );
     }
 
     expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
@@ -277,17 +282,23 @@ jobs:
     uses: ./.github/workflows/a.yml
 ''');
 
-    final result = await Process.run(
-      Platform.resolvedExecutable,
-      <String>['run', 'bin/local_ci.dart', '--repo', repo.path, '--quiet'],
-    );
+    final result = await Process.run(Platform.resolvedExecutable, <String>[
+      'run',
+      'bin/local_ci.dart',
+      '--repo',
+      repo.path,
+      '--quiet',
+    ]);
 
     expect(result.exitCode, 2);
     expect(result.stderr, contains('reusable workflow cycle:'));
     expect(
-        result.stderr,
-        contains('a.yml -> ${p.join(repo.path, '.github/workflows/b.yml')} -> '
-            '${p.join(repo.path, '.github/workflows/a.yml')}'));
+      result.stderr,
+      contains(
+        'a.yml -> ${p.join(repo.path, '.github/workflows/b.yml')} -> '
+        '${p.join(repo.path, '.github/workflows/a.yml')}',
+      ),
+    );
   });
 
   test('a chain of five inlined workflows still runs', () async {
@@ -301,9 +312,9 @@ jobs:
 ''');
     for (var level = 0; level <= 4; level++) {
       write(
-          '.github/workflows/l$level.yml',
-          level == 4
-              ? '''
+        '.github/workflows/l$level.yml',
+        level == 4
+            ? '''
 on: [workflow_call]
 jobs:
   bottom:
@@ -311,18 +322,16 @@ jobs:
     steps:
       - run: echo bottom
 '''
-              : '''
+            : '''
 on: [workflow_call]
 jobs:
   call:
     uses: ./.github/workflows/l${level + 1}.yml
-''');
+''',
+      );
     }
 
-    expect(
-      await runLocalCi(<String>['--repo', repo.path, '--quiet']),
-      0,
-    );
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
   });
 
   test('a chain of six inlined workflows is already too deep', () async {
@@ -336,9 +345,9 @@ jobs:
 ''');
     for (var level = 0; level <= 5; level++) {
       write(
-          '.github/workflows/l$level.yml',
-          level == 5
-              ? '''
+        '.github/workflows/l$level.yml',
+        level == 5
+            ? '''
 on: [workflow_call]
 jobs:
   bottom:
@@ -346,12 +355,13 @@ jobs:
     steps:
       - run: echo bottom
 '''
-              : '''
+            : '''
 on: [workflow_call]
 jobs:
   call:
     uses: ./.github/workflows/l${level + 1}.yml
-''');
+''',
+      );
     }
 
     expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);

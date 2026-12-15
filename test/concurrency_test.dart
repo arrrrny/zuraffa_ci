@@ -8,31 +8,19 @@ void main() {
   group('optimalParallelism', () {
     test('divides the cores by the per-job test concurrency', () {
       expect(
-        optimalParallelism(
-          cores: 8,
-          memoryBytes: 1 << 40,
-          testConcurrency: 2,
-        ),
+        optimalParallelism(cores: 8, memoryBytes: 1 << 40, testConcurrency: 2),
         3,
         reason: '7 usable cores, 2 per job',
       );
       expect(
-        optimalParallelism(
-          cores: 12,
-          memoryBytes: 1 << 40,
-          testConcurrency: 1,
-        ),
+        optimalParallelism(cores: 12, memoryBytes: 1 << 40, testConcurrency: 1),
         11,
       );
     });
 
     test('never goes below one job', () {
       expect(
-        optimalParallelism(
-          cores: 4,
-          memoryBytes: 1 << 40,
-          testConcurrency: 8,
-        ),
+        optimalParallelism(cores: 4, memoryBytes: 1 << 40, testConcurrency: 8),
         1,
       );
     });
@@ -71,8 +59,10 @@ jobs:
 
     Future<JobResult> run({int? testConcurrency}) async {
       final parsed = WorkflowLoader(repo.path).loadAll().single;
-      final plan = PlanBuilder(includeMutationSweeps: false, hostOs: 'linux')
-          .buildForWorkflow(parsed);
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'linux',
+      ).buildForWorkflow(parsed);
       final results = await LocalCiRunner(
         repoRoot: repo.path,
         runnerTemp: runnerTemp,
