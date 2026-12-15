@@ -166,21 +166,21 @@ class PlanBuilder {
 
     final ordered = <PlannedJob>[];
     final visited = <String>{};
-    final visiting = <String>{};
 
     void visit(String jobId) {
-      if (visited.contains(jobId) || visiting.contains(jobId)) return;
+      if (visited.contains(jobId)) return;
       final job = selected[jobId];
       if (job == null) return;
-      visiting.add(jobId);
+      // Pre-order: a cycle that re-enters this job stops at the guard above,
+      // so the guard set is the visited set and a second `visiting` set (whose
+      // removal no test could observe) does not exist.
+      visited.add(jobId);
       for (final need in job.needs) {
         if (!selected.containsKey(need)) {
           notes.add('$jobId: its `needs: $need` job is not in this run');
         }
         visit(need);
       }
-      visiting.remove(jobId);
-      visited.add(jobId);
       for (final combination in job.matrixCombinations) {
         final targetOs = runsOnOs(job.runsOn, matrix: combination);
         final foreign = targetOs != null && targetOs != _hostOs;

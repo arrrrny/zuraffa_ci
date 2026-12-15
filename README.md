@@ -60,6 +60,7 @@ analyze/test jobs through `scripts/local_ci.sh`, and a 100% mutation gate
 ```bash
 ./scripts/local_ci.sh                 # the same CI, locally
 dart test -j 2                        # the suite (concurrency is capped on purpose)
+dart run api_summary --check          # the public API matches the api.txt golden
 dart run zuraffa_mutation_gate:zmutation_gate \
   --config mutation-scope.xml --weights mutation-weights.txt
 ```
