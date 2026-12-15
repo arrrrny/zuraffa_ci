@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import 'strings.dart';
+
 import 'model.dart';
 
 /// Loads the workflows under [repoRoot]/.github/workflows that a pull request
@@ -348,7 +350,7 @@ class WorkflowLoader {
       steps.add(
         CiStep(
           name: stepMap['name']?.toString() ??
-              (run == null ? uses ?? 'step $index' : _firstLine(run)),
+              (run == null ? uses ?? 'step $index' : firstLine(run, maxLength: 60, empty: "")),
           run: run,
           uses: uses,
           workingDirectory: stepMap['working-directory']?.toString() ??
@@ -513,11 +515,6 @@ class WorkflowLoader {
     final list = _asList(on);
     if (list != null) return list.map((value) => value.toString()).toList();
     return const <String>[];
-  }
-
-  static String _firstLine(String run) {
-    final first = run.trim().split('\n').first.trim();
-    return first.length > 60 ? '${first.substring(0, 60)}…' : first;
   }
 
   static Map<Object?, Object?>? _asMap(Object? node) {

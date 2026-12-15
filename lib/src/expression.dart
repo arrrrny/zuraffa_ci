@@ -169,8 +169,9 @@ class ExpressionContext {
         return '1';
     }
 
-    final needs = RegExp(r'^needs\.([A-Za-z0-9_-]+)\.outputs\.(.+)$')
-        .firstMatch(expression);
+    final needs = RegExp(
+      r'^needs\.([A-Za-z0-9_-]+)\.outputs\.(.+)$',
+    ).firstMatch(expression);
     if (needs != null) {
       final jobId = needs.group(1)!;
       final key = needs.group(2)!;
@@ -181,8 +182,9 @@ class ExpressionContext {
       return outputs[key]!;
     }
 
-    final steps = RegExp(r'^steps\.([A-Za-z0-9_-]+)\.outputs\.(.+)$')
-        .firstMatch(expression);
+    final steps = RegExp(
+      r'^steps\.([A-Za-z0-9_-]+)\.outputs\.(.+)$',
+    ).firstMatch(expression);
     if (steps != null) {
       final stepId = steps.group(1)!;
       final key = steps.group(2)!;
@@ -344,4 +346,297 @@ String? _lookupSecret(Map<String, String> secrets, String name) {
     if (entry.key.toLowerCase() == lower) return entry.value;
   }
   return null;
+}
+
+/// Evaluates an `if:` expression: `always()`, `success()`, `failure()`,
+/// `cancelled()`, `contains()`, `startsWith()`, `endsWith()`, `&&`, `||`,
+/// `!`, `==`, `!=` and parentheses, with the same context expansion the
+/// steps use.
+///
+/// Returns null when the condition is outside that subset or reads a context
+/// this run cannot supply, so the caller runs the step and records a gap
+/// rather than guessing a verdict.
+bool? evaluateCondition(
+  String raw,
+  ExpressionContext context, {
+  bool success = true,
+  bool failure = false,
+  bool cancelled = false,
+}) {
+  var expression = raw.trim();
+  final wrapped = RegExp(
+    r'^\$\{\{(.*)\}\}$',
+    dotAll: true,
+  ).firstMatch(expression);
+  if (wrapped != null) expression = wrapped.group(1)!.trim();
+
+  try {
+    final parser = _ConditionParser(
+      _tokenizeCondition(expression),
+      context,
+      success: success,
+      failure: failure,
+      cancelled: cancelled,
+    );
+    final value = parser.parseOr();
+    if (!parser.atEnd) return null;
+    return _truthy(value);
+  } on _UnknownCondition {
+    return null;
+  } on FormatException {
+    return null;
+  }
+}
+
+bool _truthy(Object? value) {
+  if (value is bool) return value;
+  if (value == null) return false;
+  return value.toString().isNotEmpty;
+}
+
+/// A token of an `if:` expression.
+class _ConditionToken {
+  const _ConditionToken.identifier(this.value)
+    : isString = false,
+      isOperator = false;
+  const _ConditionToken.string(this.value)
+    : isString = true,
+      isOperator = false;
+  const _ConditionToken.operator(this.value)
+    : isString = false,
+      isOperator = true;
+
+  final String value;
+  final bool isString;
+  final bool isOperator;
+}
+
+/// Raised when an `if:` reads a context this run cannot supply, or calls a
+/// function outside the supported set. The caller reports "unknown" instead
+/// of a guessed verdict.
+class _UnknownCondition implements Exception {
+  const _UnknownCondition();
+}
+
+/// Splits an `if:` expression into identifiers, quoted strings, operators and
+/// parentheses.
+List<_ConditionToken> _tokenizeCondition(String input) {
+  final tokens = <_ConditionToken>[];
+  var index = 0;
+  while (index < input.length) {
+    final char = input[index];
+    if (char.trim().isEmpty) {
+      index += 1;
+      continue;
+    }
+    if (char == "'" || char == '"') {
+      final quote = char;
+      final buffer = StringBuffer();
+      index += 1;
+      while (index < input.length && input[index] != quote) {
+        if (input[index] == r'\' && index + 1 < input.length) {
+          index += 1;
+        }
+        buffer.write(input[index]);
+        index += 1;
+      }
+      if (index >= input.length) {
+        throw const FormatException('unterminated string');
+      }
+      index += 1;
+      tokens.add(_ConditionToken.string(buffer.toString()));
+      continue;
+    }
+    final pair = index + 1 < input.length
+        ? input.substring(index, index + 2)
+        : null;
+    if (pair == '&&' || pair == '||' || pair == '==' || pair == '!=') {
+      tokens.add(_ConditionToken.operator(pair!));
+      index += 2;
+      continue;
+    }
+    if (char == '!' || char == '(' || char == ')' || char == ',') {
+      tokens.add(_ConditionToken.operator(char));
+      index += 1;
+      continue;
+    }
+    final start = index;
+    while (index < input.length && !' \t\r\n(),!&|='.contains(input[index])) {
+      index += 1;
+    }
+    if (index == start) {
+      index += 1;
+      continue;
+    }
+    tokens.add(_ConditionToken.identifier(input.substring(start, index)));
+  }
+  return tokens;
+}
+
+/// A recursive-descent parser for the `if:` subset, with GitHub's truthiness.
+class _ConditionParser {
+  _ConditionParser(
+    this.tokens,
+    this.context, {
+    required this.success,
+    required this.failure,
+    required this.cancelled,
+  });
+
+  final List<_ConditionToken> tokens;
+  final ExpressionContext context;
+  final bool success;
+  final bool failure;
+  final bool cancelled;
+
+  var _index = 0;
+
+  bool get atEnd => _index >= tokens.length;
+
+  _ConditionToken? get _peek => _index < tokens.length ? tokens[_index] : null;
+
+  _ConditionToken _next() {
+    if (_index >= tokens.length) {
+      throw const FormatException('unexpected end of condition');
+    }
+    return tokens[_index++];
+  }
+
+  bool _matchOperator(String operator) {
+    final token = _peek;
+    if (token != null && token.isOperator && token.value == operator) {
+      _index += 1;
+      return true;
+    }
+    return false;
+  }
+
+  Object? parseOr() {
+    var value = parseAnd();
+    while (_matchOperator('||')) {
+      final right = parseAnd();
+      value = _truthy(value) || _truthy(right);
+    }
+    return value;
+  }
+
+  Object? parseAnd() {
+    var value = parseNot();
+    while (_matchOperator('&&')) {
+      final right = parseNot();
+      value = _truthy(value) && _truthy(right);
+    }
+    return value;
+  }
+
+  Object? parseNot() {
+    if (_matchOperator('!')) return !_truthy(parseNot());
+    return parsePrimary();
+  }
+
+  Object? parsePrimary() {
+    if (_matchOperator('(')) {
+      final value = parseOr();
+      if (!_matchOperator(')')) {
+        throw const FormatException('missing )');
+      }
+      return value;
+    }
+    final left = parseValue();
+    final operator = _peek;
+    if (operator != null &&
+        operator.isOperator &&
+        (operator.value == '==' || operator.value == '!=')) {
+      _index += 1;
+      final right = parseValue();
+      final equal = _looseEquals(left, right);
+      return operator.value == '==' ? equal : !equal;
+    }
+    return left;
+  }
+
+  Object? parseValue() {
+    final token = _next();
+    if (token.isString) return token.value;
+    if (token.isOperator) {
+      throw const FormatException('unexpected operator');
+    }
+    final identifier = token.value;
+    if (identifier == 'true') return true;
+    if (identifier == 'false') return false;
+    if (identifier == 'null') return null;
+    if (_peek != null && _peek!.isOperator && _peek!.value == '(') {
+      _index += 1;
+      final arguments = <Object?>[];
+      if (!(_peek != null && _peek!.isOperator && _peek!.value == ')')) {
+        arguments.add(parseOr());
+        while (_matchOperator(',')) {
+          arguments.add(parseOr());
+        }
+      }
+      if (!_matchOperator(')')) {
+        throw const FormatException('missing )');
+      }
+      return _call(identifier, arguments);
+    }
+    try {
+      return context.expand('\${{ $identifier }}');
+    } on UnsupportedExpression {
+      throw const _UnknownCondition();
+    }
+  }
+
+  Object? _call(String name, List<Object?> arguments) {
+    String text(Object? value) => value?.toString() ?? '';
+    switch (name) {
+      case 'always':
+        return true;
+      case 'success':
+        return success;
+      case 'failure':
+        return failure;
+      case 'cancelled':
+        return cancelled;
+      case 'contains':
+        if (arguments.length < 2) {
+          throw const FormatException('contains needs two arguments');
+        }
+        return text(arguments[0]).contains(text(arguments[1]));
+      case 'startsWith':
+        if (arguments.length < 2) {
+          throw const FormatException('startsWith needs two arguments');
+        }
+        return text(arguments[0]).startsWith(text(arguments[1]));
+      case 'endsWith':
+        if (arguments.length < 2) {
+          throw const FormatException('endsWith needs two arguments');
+        }
+        return text(arguments[0]).endsWith(text(arguments[1]));
+      case 'fromJSON':
+        if (arguments.isEmpty) {
+          throw const FormatException('fromJSON needs one argument');
+        }
+        return jsonDecode(text(arguments[0]));
+      case 'toJSON':
+        if (arguments.isEmpty) {
+          throw const FormatException('toJSON needs one argument');
+        }
+        return jsonEncode(arguments[0]);
+      case 'hashFiles':
+        return context.hashFiles(arguments.map(text).toList());
+    }
+    throw const _UnknownCondition();
+  }
+
+  /// GitHub compares loosely: a boolean against its `'true'`/`'false'`
+  /// spelling, null against the empty string, and strings case-insensitively
+  /// (`'ABC' == 'abc'` is true there).
+  static bool _looseEquals(Object? left, Object? right) {
+    String text(Object? value) {
+      if (value is bool) return value ? 'true' : 'false';
+      return value?.toString() ?? '';
+    }
+
+    return text(left).toLowerCase() == text(right).toLowerCase();
+  }
 }

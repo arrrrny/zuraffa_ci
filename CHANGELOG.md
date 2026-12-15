@@ -1,5 +1,33 @@
 ## [Unreleased]
 
+### Changed
+
+- **One helper for each duplicated job**: a single glob-to-RegExp
+  (`lib/src/glob.dart`, standard semantics: `?` never crosses a separator and
+  `**/` spans zero or more directories), one path-containment check, one
+  `firstLine`/`splitAll`, and one `Process.run` default. The three glob copies
+  disagreed on `?` and `**/`.
+- **The monoliths are decomposed**: `runner.dart` (1633 lines) is now the
+  orchestration over `runner/step_process.dart` (process group, stream pump,
+  watchdogs, signals) and `runner/job_state.dart`; `manifest_check.dart` is a
+  facade over `manifest/{scan,lockstep,registry,sources,pubspec_rules}.dart`;
+  `coverage/command.dart` over `coverage/{bootstrap,measurement}.dart`; and
+  `cli.dart` over `cli/{options,settings,git}.dart`.
+- **`evaluateCondition` moved to `expression.dart`** (still reachable through
+  the barrel) beside the parser it drives.
+- **The mutation scope has an inventory gate**: `mutation-scope.xml` must list
+  every `lib/src` source exactly once, every exclusion proof must still match
+  a source, and `mutation-weights.txt` must describe exactly the scoped files
+  (`test/mutation_scope_inventory_test.dart`). The `visiting` cycle guard was
+  replaced by pre-order marking in `plan.dart`, so its unanchored exclusion is
+  gone.
+- **`api.txt` is a committed golden**, checked by `dart run api_summary
+  --check` in CI: the public API changes only as a reviewed diff.
+- **`lints: ^6.1.0` plus `unawaited_futures`, `discarded_futures`,
+  `close_sinks` and `cancel_subscriptions`**, with every finding fixed. The
+  SDK floor is `^3.8.0` (the dev toolchain's floor), and the tree is formatted
+  in the tall style that language version selects.
+
 ### Added
 
 - **`zci manifest-check` enforces the strict single-registry law** (issue

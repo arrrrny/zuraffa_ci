@@ -1,0 +1,124 @@
+part of '../manifest_check.dart';
+
+void _checkSources(
+  String root,
+  List<_ManifestPackage> packages,
+  List<ManifestViolation> violations,
+) {
+  final partDirective = RegExp(r"""part\s+['"][^'"]*\.g\.dart['"]\s*;""");
+  // Split like the banned-symbol table: the scanner must not match itself.
+  final header = RegExp(
+    r'source:zuraffa'
+    r'_core@([^\s|]+)',
+  );
+  for (final package in packages) {
+    // One walk and one read per file feeds both source scanners.
+    for (final file in _dartFiles(package.directory)) {
+      final content = _readSource(file);
+      if (content == null) continue;
+      final relative = p.relative(file.path, from: root);
+      // The nearest lock decides: a nested package with its own lock must not
+      // be graded against the monorepo root's resolution.
+      final resolved = _resolvedZuraffaCore(root, file.parent.path);
+      if (content.contains('@Zorphy') && partDirective.hasMatch(content)) {
+        violations.add(
+          ManifestViolation(
+            path: relative,
+            message:
+                'a @Zorphy class must not generate a part .g.dart file '
+                '(use the zorphy generator output, not part)',
+          ),
+        );
+      }
+      for (var i = 0; i < ManifestCheck.bannedSymbols.length; i++) {
+        if (_bannedSymbolPatterns[i].hasMatch(content)) {
+          violations.add(
+            ManifestViolation(
+              path: relative,
+              message: "banned symbol '${ManifestCheck.bannedSymbols[i]}'",
+            ),
+          );
+        }
+      }
+      for (final match in header.allMatches(content)) {
+        final claimed = match.group(1)!;
+        if (resolved == null) {
+          violations.add(
+            ManifestViolation(
+              path: relative,
+              message:
+                  'proof.v2 header names zuraffa_core@$claimed but '
+                  'pubspec.lock does not resolve zuraffa_core',
+            ),
+          );
+        } else if (!_sameVersion(claimed, resolved)) {
+          violations.add(
+            ManifestViolation(
+              path: relative,
+              message:
+                  'proof.v2 header names zuraffa_core@$claimed but '
+                  'pubspec.lock resolves zuraffa_core $resolved',
+            ),
+          );
+        }
+      }
+    }
+  }
+}
+
+/// zuraffa_core's resolved version for [directory]: the nearest
+/// `pubspec.lock` at or above it, up to [root].
+///
+/// One read per lock file, keyed by its path: a package tree may hold many
+/// nested packages sharing the workspace root's lock.
+final Map<String, String?> _lockVersions = <String, String?>{};
+
+String? _resolvedZuraffaCore(String root, String directory) {
+  var current = p.normalize(directory);
+  final rootPath = p.normalize(root);
+  while (true) {
+    final lock = File(p.join(current, 'pubspec.lock'));
+    if (lock.existsSync()) {
+      return _lockVersions.putIfAbsent(
+        lock.path,
+        () => _zuraffaCoreVersion(lock),
+      );
+    }
+    if (current == rootPath) return null;
+    final parent = p.dirname(current);
+    if (parent == current ||
+        (!p.isWithin(rootPath, parent) && parent != rootPath)) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
+/// zuraffa_core's resolved version in [lock], or null when it does not carry it.
+String? _zuraffaCoreVersion(File lock) {
+  final doc = _readYaml(lock);
+  final packages = doc?['packages'];
+  if (packages is! YamlMap) return null;
+  final core = packages['zuraffa_core'];
+  if (core is! YamlMap) return null;
+  final version = core['version'];
+  return version is String ? version : null;
+}
+
+bool _sameVersion(String a, String b) {
+  try {
+    return Version.parse(a) == Version.parse(b);
+  } on FormatException {
+    return a == b;
+  }
+}
+
+/// [ManifestCheck.bannedSymbols] as whole-token patterns.
+///
+/// A plain substring match flags unrelated identifiers - `ApiResult.success`,
+/// `MyCancelToken`, `CancellationToken`, `SearchQueryParams` - and a false
+/// positive fails a clean repo at the CI gate.
+final List<RegExp> _bannedSymbolPatterns = <RegExp>[
+  for (final symbol in ManifestCheck.bannedSymbols)
+    RegExp('\\b${RegExp.escape(symbol)}\\b'),
+];

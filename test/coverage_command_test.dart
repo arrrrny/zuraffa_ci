@@ -59,9 +59,9 @@ class Harness {
   }
 
   List<String> get measuredPaths => <String>[
-        for (final file in json['files'] as List<Object?>)
-          (file as Map<String, Object?>)['path']! as String,
-      ];
+    for (final file in json['files'] as List<Object?>)
+      (file as Map<String, Object?>)['path']! as String,
+  ];
 
   /// The `--coverage=` directory the suite was invoked with.
   String get coverageArg => calls
@@ -70,61 +70,61 @@ class Harness {
       .substring('--coverage='.length);
 
   Future<int> run(Directory root, List<String> arguments) => CoverageCommand(
-        root: root.path,
-        runProcess: (executable, argv, directory) async {
-          calls.add(<String>[executable, ...argv, '@$directory']);
-          if (argv.first == 'test') {
-            final bootstrap = argv.last;
-            bootstrapPath = bootstrap;
-            testDirArg = argv[argv.length - 2];
-            final file = File(bootstrap);
-            bootstrapText = file.existsSync() ? file.readAsStringSync() : null;
-            if (executable == 'flutter') {
-              // `flutter test --coverage-path` writes lcov itself, in place.
-              final out = argv[argv.indexOf('--coverage-path') + 1];
-              if (writeLcov) {
-                File(out)
-                  ..parent.createSync(recursive: true)
-                  ..writeAsStringSync(lcovText ?? lcov(root));
-              }
-              return ProcessResult(0, suiteExit, suiteOutput, '');
-            }
-            // The SDK writes a suite's coverage beside the suite file when that
-            // path is absolute (the bootstrap always is), and into the
-            // --coverage directory otherwise.
-            File('$bootstrap.vm.json').writeAsStringSync('{}');
-            final coverage = argv
-                .firstWhere((argument) => argument.startsWith('--coverage='))
-                .substring('--coverage='.length);
-            File(p.join(coverage, 'test', 'a_test.dart.vm.json'))
+    root: root.path,
+    runProcess: (executable, argv, directory) async {
+      calls.add(<String>[executable, ...argv, '@$directory']);
+      if (argv.first == 'test') {
+        final bootstrap = argv.last;
+        bootstrapPath = bootstrap;
+        testDirArg = argv[argv.length - 2];
+        final file = File(bootstrap);
+        bootstrapText = file.existsSync() ? file.readAsStringSync() : null;
+        if (executable == 'flutter') {
+          // `flutter test --coverage-path` writes lcov itself, in place.
+          final out = argv[argv.indexOf('--coverage-path') + 1];
+          if (writeLcov) {
+            File(out)
               ..parent.createSync(recursive: true)
-              ..writeAsStringSync('{}');
-            return ProcessResult(0, suiteExit, suiteOutput, '');
+              ..writeAsStringSync(lcovText ?? lcov(root));
           }
-          if (argv.length > 1 && argv[1] == 'coverage:format_coverage') {
-            final inDir = argv
-                .firstWhere((argument) => argument.startsWith('--in='))
-                .substring('--in='.length);
-            foldedFiles = <String>[
-              for (final entity in Directory(inDir).listSync(recursive: true))
-                if (entity is File) p.basename(entity.path),
-            ]..sort();
-            final out = argv
-                .firstWhere((argument) => argument.startsWith('--out='))
-                .substring('--out='.length);
-            if (writeLcov) {
-              File(out)
-                ..parent.createSync(recursive: true)
-                ..writeAsStringSync(lcovText ?? lcov(root));
-            }
-            return ProcessResult(1, formatExit, '', '');
-          }
-          return ProcessResult(2, 64, '', 'unexpected command');
-        },
-        report: report.add,
-        emit: emitted.add,
-        makeWorkdir: () => Directory.systemTemp.createTempSync('zci_cov_test_'),
-      ).run(arguments);
+          return ProcessResult(0, suiteExit, suiteOutput, '');
+        }
+        // The SDK writes a suite's coverage beside the suite file when that
+        // path is absolute (the bootstrap always is), and into the
+        // --coverage directory otherwise.
+        File('$bootstrap.vm.json').writeAsStringSync('{}');
+        final coverage = argv
+            .firstWhere((argument) => argument.startsWith('--coverage='))
+            .substring('--coverage='.length);
+        File(p.join(coverage, 'test', 'a_test.dart.vm.json'))
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('{}');
+        return ProcessResult(0, suiteExit, suiteOutput, '');
+      }
+      if (argv.length > 1 && argv[1] == 'coverage:format_coverage') {
+        final inDir = argv
+            .firstWhere((argument) => argument.startsWith('--in='))
+            .substring('--in='.length);
+        foldedFiles = <String>[
+          for (final entity in Directory(inDir).listSync(recursive: true))
+            if (entity is File) p.basename(entity.path),
+        ]..sort();
+        final out = argv
+            .firstWhere((argument) => argument.startsWith('--out='))
+            .substring('--out='.length);
+        if (writeLcov) {
+          File(out)
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync(lcovText ?? lcov(root));
+        }
+        return ProcessResult(1, formatExit, '', '');
+      }
+      return ProcessResult(2, 64, '', 'unexpected command');
+    },
+    report: report.add,
+    emit: emitted.add,
+    makeWorkdir: () => Directory.systemTemp.createTempSync('zci_cov_test_'),
+  ).run(arguments);
 }
 
 /// The lcov a suite would produce for the fixture tree: two measured lib files,
@@ -229,22 +229,30 @@ void main() {
   });
 
   group('the bootstrap', () {
-    test('lives outside the checkout and leaves the tree byte-identical',
-        () async {
-      // `dart test --coverage` records only COMPILED files, so a lib source no
-      // test imports is absent from the report and would pass vacuously. The
-      // bootstrap closes that hole — and it must not edit the tree it measures.
-      final before = snapshot(root);
-      await harness.run(root, <String>['--min', '0']);
-      final after = snapshot(root);
+    test(
+      'lives outside the checkout and leaves the tree byte-identical',
+      () async {
+        // `dart test --coverage` records only COMPILED files, so a lib source no
+        // test imports is absent from the report and would pass vacuously. The
+        // bootstrap closes that hole — and it must not edit the tree it measures.
+        final before = snapshot(root);
+        await harness.run(root, <String>['--min', '0']);
+        final after = snapshot(root);
 
-      expect(after, before, reason: 'the checkout must be byte-identical');
-      expect(harness.bootstrapPath, isNotNull);
-      expect(p.isWithin(root.path, harness.bootstrapPath!), isFalse,
-          reason: 'the bootstrap must live in a temp dir, not the checkout');
-      expect(File(harness.bootstrapPath!).existsSync(), isFalse,
-          reason: 'and it must be gone afterwards');
-    });
+        expect(after, before, reason: 'the checkout must be byte-identical');
+        expect(harness.bootstrapPath, isNotNull);
+        expect(
+          p.isWithin(root.path, harness.bootstrapPath!),
+          isFalse,
+          reason: 'the bootstrap must live in a temp dir, not the checkout',
+        );
+        expect(
+          File(harness.bootstrapPath!).existsSync(),
+          isFalse,
+          reason: 'and it must be gone afterwards',
+        );
+      },
+    );
 
     test('imports every non-generated, non-part lib source', () async {
       await harness.run(root, <String>['--min', '0']);
@@ -252,10 +260,16 @@ void main() {
       expect(bootstrap, contains("import 'package:demo/demo.dart';"));
       expect(bootstrap, contains("import 'package:demo/src/a.dart';"));
       expect(bootstrap, contains("import 'package:demo/src/anchors.dart';"));
-      expect(bootstrap, isNot(contains('package:demo/src/part.dart')),
-          reason: 'a part belongs to another library and cannot be imported');
-      expect(bootstrap, isNot(contains('package:demo/src/a.g.dart')),
-          reason: 'a generated artifact is not a hand-written source');
+      expect(
+        bootstrap,
+        isNot(contains('package:demo/src/part.dart')),
+        reason: 'a part belongs to another library and cannot be imported',
+      );
+      expect(
+        bootstrap,
+        isNot(contains('package:demo/src/a.g.dart')),
+        reason: 'a generated artifact is not a hand-written source',
+      );
       expect(bootstrap, contains("import 'package:test/test.dart';"));
     });
 
@@ -309,8 +323,9 @@ void main() {
         contains("import 'package:flutter_test/flutter_test.dart';"),
       );
       expect(
-        harness.calls
-            .where((call) => call.contains('coverage:format_coverage')),
+        harness.calls.where(
+          (call) => call.contains('coverage:format_coverage'),
+        ),
         isEmpty,
         reason: 'flutter test writes lcov itself',
       );
@@ -322,7 +337,9 @@ void main() {
       root = fixturePackage(flutter: true);
 
       expect(
-          await harness.run(root, <String>['--sdk', 'dart', '--min', '0']), 0);
+        await harness.run(root, <String>['--sdk', 'dart', '--min', '0']),
+        0,
+      );
       expect(harness.calls.first.first, 'dart');
       expect(harness.calls.first, anyElement(startsWith('--coverage=')));
     });
@@ -342,21 +359,29 @@ void main() {
   });
 
   group('the measurement', () {
-    test('counts only the package\'s own lib/, not pub-cache or tests',
-        () async {
+    test('counts only the package\'s own lib/, not pub-cache or tests', () async {
       // The lcov carries ~200 pub-cache records and the suite itself; measuring
       // them would make the floor meaningless.
       expect(await harness.run(root, <String>['--json', '--min', '0']), 0);
       final document = harness.json;
-      expect(document['lines'], 6,
-          reason: 'a(3) + b(2) + anchors(3 minus 2 exempted)');
+      expect(
+        document['lines'],
+        6,
+        reason: 'a(3) + b(2) + anchors(3 minus 2 exempted)',
+      );
       expect(document['covered'], 5);
-      expect(harness.measuredPaths,
-          containsAll(<String>['lib/src/a.dart', 'lib/src/b.dart']));
-      expect(harness.measuredPaths.any((path) => path.contains('pub-cache')),
-          isFalse);
-      expect(harness.measuredPaths.any((path) => path.startsWith('test/')),
-          isFalse);
+      expect(
+        harness.measuredPaths,
+        containsAll(<String>['lib/src/a.dart', 'lib/src/b.dart']),
+      );
+      expect(
+        harness.measuredPaths.any((path) => path.contains('pub-cache')),
+        isFalse,
+      );
+      expect(
+        harness.measuredPaths.any((path) => path.startsWith('test/')),
+        isFalse,
+      );
     });
 
     test('names the line numbers it counts as uncovered', () async {
@@ -381,14 +406,21 @@ void main() {
   group('exemptions', () {
     test('a declaration body is left out and every line is named', () async {
       await harness.run(root, <String>['--json', '--min', '0']);
-      expect(harness.reportText,
-          contains('exempt: lib/src/anchors.dart:6 (\$Anchor)'));
-      expect(harness.reportText,
-          contains('exempt: lib/src/anchors.dart:7 (\$Anchor)'));
       expect(
-          harness.reportText,
-          contains('2 exempted line(s) left out by policy — every one is '
-              'named above'));
+        harness.reportText,
+        contains('exempt: lib/src/anchors.dart:6 (\$Anchor)'),
+      );
+      expect(
+        harness.reportText,
+        contains('exempt: lib/src/anchors.dart:7 (\$Anchor)'),
+      );
+      expect(
+        harness.reportText,
+        contains(
+          '2 exempted line(s) left out by policy — every one is '
+          'named above',
+        ),
+      );
       expect(harness.measuredPaths, contains('lib/src/anchors.dart'));
       final anchors = (harness.json['files'] as List<Object?>)
           .cast<Map<String, Object?>>()
@@ -400,17 +432,21 @@ void main() {
 
     test('--no-exempt measures them and fails the floor', () async {
       expect(
-          await harness.run(root, <String>['--min', '100', '--no-exempt']), 1);
+        await harness.run(root, <String>['--min', '100', '--no-exempt']),
+        1,
+      );
       expect(harness.reportText, contains('lib/src/anchors.dart: 1/3 covered'));
     });
 
     test('a file glob leaves a whole path out', () async {
       // Without a.dart's uncovered line the tree is at 100%.
       expect(
-        await harness.run(
-          root,
-          <String>['--min', '100', '--exempt-file', 'src/a.dart'],
-        ),
+        await harness.run(root, <String>[
+          '--min',
+          '100',
+          '--exempt-file',
+          'src/a.dart',
+        ]),
         0,
       );
       expect(harness.reportText, contains('not measured by policy'));
@@ -423,8 +459,10 @@ void main() {
       await harness.run(root, <String>['--json', '--min', '0']);
       expect(harness.json['generated'], <String>['lib/src/a.g.dart']);
       expect(harness.measuredPaths, isNot(contains('lib/src/a.g.dart')));
-      expect(harness.reportText,
-          contains('1 generated file(s) not measured (.g.dart, .zorphy.dart)'));
+      expect(
+        harness.reportText,
+        contains('1 generated file(s) not measured (.g.dart, .zorphy.dart)'),
+      );
     });
   });
 
@@ -436,8 +474,11 @@ void main() {
       expect(await harness.run(root, <String>['--json']), 3);
       expect(harness.reportText, contains('the suite failed'));
       expect(harness.json['suiteRed'], isTrue);
-      expect(harness.calls, hasLength(1),
-          reason: 'a red suite stops before formatting a report');
+      expect(
+        harness.calls,
+        hasLength(1),
+        reason: 'a red suite stops before formatting a report',
+      );
     });
   });
 
@@ -445,22 +486,29 @@ void main() {
     test('a lib/ with no source is a VACUOUS pass, said out loud', () async {
       final empty = Directory.systemTemp.createTempSync('zci_cov_empty_');
       addTearDown(() => empty.deleteSync(recursive: true));
-      File(p.join(empty.path, 'pubspec.yaml'))
-          .writeAsStringSync('name: empty\nversion: 1.0.0\n');
+      File(
+        p.join(empty.path, 'pubspec.yaml'),
+      ).writeAsStringSync('name: empty\nversion: 1.0.0\n');
       Directory(p.join(empty.path, 'lib')).createSync();
       Directory(p.join(empty.path, 'test')).createSync();
 
       expect(await harness.run(empty, <String>['--min', '100']), 0);
       expect(harness.reportText, contains('VACUOUS PASS'));
       expect(harness.reportText, contains('no .dart source under lib/'));
-      expect(harness.emitted, isEmpty,
-          reason: 'without --json nothing is written on stdout');
+      expect(
+        harness.emitted,
+        isEmpty,
+        reason: 'without --json nothing is written on stdout',
+      );
 
       final asJson = Harness();
       expect(await asJson.run(empty, <String>['--min', '100', '--json']), 0);
       expect(asJson.json['vacuous'], isTrue);
-      expect(asJson.json['percent'], 100,
-          reason: 'nothing to cover is a 100% vacuous pass, never a negative');
+      expect(
+        asJson.json['percent'],
+        100,
+        reason: 'nothing to cover is a 100% vacuous pass, never a negative',
+      );
     });
   });
 
@@ -473,8 +521,12 @@ void main() {
     });
 
     test('--json names the package, the totals and the floor', () async {
-      await harness
-          .run(root, <String>['--json', '--min', '100', '--no-exempt']);
+      await harness.run(root, <String>[
+        '--json',
+        '--min',
+        '100',
+        '--no-exempt',
+      ]);
       final document = harness.json;
       expect(document['package'], 'demo');
       expect(document['lines'], 8);
@@ -521,8 +573,10 @@ void main() {
       addTearDown(() => outside.deleteSync(recursive: true));
 
       expect(
-        await harness
-            .run(root, <String>['--lib', '../${p.basename(outside.path)}']),
+        await harness.run(root, <String>[
+          '--lib',
+          '../${p.basename(outside.path)}',
+        ]),
         2,
       );
       expect(
@@ -536,8 +590,10 @@ void main() {
         await harness.run(root, <String>['--test-dir', '../elsewhere']),
         2,
       );
-      expect(harness.reportText,
-          contains('coverage: --test-dir must live inside the package'));
+      expect(
+        harness.reportText,
+        contains('coverage: --test-dir must live inside the package'),
+      );
     });
 
     test('a formatter that cannot run names the remedy', () async {
@@ -555,10 +611,12 @@ void main() {
       // harness cannot capture, so this one runs the CLI for real. Without
       // the print the process still exits 0, which is why the exit-code test
       // above cannot see the difference.
-      final result = await Process.run(
-        Platform.resolvedExecutable,
-        <String>['run', 'bin/zci.dart', 'coverage', '--help'],
-      );
+      final result = await Process.run(Platform.resolvedExecutable, <String>[
+        'run',
+        'bin/zci.dart',
+        'coverage',
+        '--help',
+      ]);
       expect(result.exitCode, 0);
       expect(result.stdout, contains(coverageHelp));
     });
@@ -572,14 +630,18 @@ void main() {
 
     test('--min below 0 is a usage error and names the range', () async {
       expect(await harness.run(root, <String>['--min=-1']), 2);
-      expect(harness.reportText,
-          contains('coverage: --min needs a percentage between 0 and 100'));
+      expect(
+        harness.reportText,
+        contains('coverage: --min needs a percentage between 0 and 100'),
+      );
     });
 
     test('--test-concurrency below 1 is a usage error', () async {
       expect(await harness.run(root, <String>['--test-concurrency', '0']), 2);
-      expect(harness.reportText,
-          contains('coverage: --test-concurrency needs a number, 1 or more'));
+      expect(
+        harness.reportText,
+        contains('coverage: --test-concurrency needs a number, 1 or more'),
+      );
     });
   });
 
@@ -610,11 +672,14 @@ void main() {
       // The exemption scanner reads each measured source: a report naming a
       // file that is not there is stale, and that is a hard error, not a skip.
       final at = root.resolveSymbolicLinksSync();
-      harness = Harness(lcovText: '''
+      harness = Harness(
+        lcovText:
+            '''
 SF:$at/lib/src/missing.dart
 DA:1,1
 end_of_record
-''');
+''',
+      );
       expect(await harness.run(root, <String>[]), 1);
       expect(harness.reportText, contains('coverage: FAIL'));
       expect(harness.reportText, contains('measured source missing on disk'));
@@ -622,29 +687,40 @@ end_of_record
 
     test('a custom --exempt-declaration pattern is read', () async {
       expect(
-        await harness.run(
-            root, <String>['--min', '0', '--exempt-declaration', r'^Plain$']),
+        await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--exempt-declaration',
+          r'^Plain$',
+        ]),
         0,
       );
-      expect(harness.reportText,
-          contains('exempt: lib/src/anchors.dart:2 (Plain)'));
+      expect(
+        harness.reportText,
+        contains('exempt: lib/src/anchors.dart:2 (Plain)'),
+      );
     });
 
     test('records are sorted by path before they are reported', () async {
       final at = root.resolveSymbolicLinksSync();
       final sep = Platform.pathSeparator;
       String path(String relative) => '$at$sep${relative.replaceAll('/', sep)}';
-      harness = Harness(lcovText: '''
+      harness = Harness(
+        lcovText:
+            '''
 SF:${path('lib/src/b.dart')}
 DA:1,1
 end_of_record
 SF:${path('lib/src/a.dart')}
 DA:1,1
 end_of_record
-''');
+''',
+      );
       expect(await harness.run(root, <String>['--json', '--min', '0']), 0);
-      expect(
-          harness.measuredPaths, <String>['lib/src/a.dart', 'lib/src/b.dart']);
+      expect(harness.measuredPaths, <String>[
+        'lib/src/a.dart',
+        'lib/src/b.dart',
+      ]);
     });
 
     test('a Windows-shaped path in the report is normalised', () async {
@@ -656,11 +732,14 @@ end_of_record
         ..parent.createSync(recursive: true)
         ..writeAsStringSync('int q() => 1;\n');
       final at = root.resolveSymbolicLinksSync();
-      harness = Harness(lcovText: '''
+      harness = Harness(
+        lcovText:
+            '''
 SF:$at/lib/src/a\\b.dart
 DA:1,1
 end_of_record
-''');
+''',
+      );
       expect(await harness.run(root, <String>['--json', '--min', '0']), 0);
       expect(harness.measuredPaths, contains('lib/src/a/b.dart'));
     });
@@ -673,22 +752,35 @@ end_of_record
 
     test('the summary names the package, the ratio and the percent', () async {
       await harness.run(root, <String>['--no-exempt', '--min', '100']);
-      expect(harness.reportText,
-          contains('coverage: demo 5 / 8 executable lines covered (62.50%)'));
+      expect(
+        harness.reportText,
+        contains('coverage: demo 5 / 8 executable lines covered (62.50%)'),
+      );
     });
 
     test('a floor met exactly is a pass, said with >=', () async {
       expect(
-          await harness.run(root, <String>['--no-exempt', '--min', '62.5']), 0);
-      expect(harness.reportText,
-          contains('coverage: pass — 62.50% >= required 62.5%'));
+        await harness.run(root, <String>['--no-exempt', '--min', '62.5']),
+        0,
+      );
+      expect(
+        harness.reportText,
+        contains('coverage: pass — 62.50% >= required 62.5%'),
+      );
     });
 
     test('--json passed follows the same floor boundary', () async {
-      await harness
-          .run(root, <String>['--json', '--no-exempt', '--min', '62.5']);
-      expect(harness.json['passed'], isTrue,
-          reason: 'equal to the floor passes');
+      await harness.run(root, <String>[
+        '--json',
+        '--no-exempt',
+        '--min',
+        '62.5',
+      ]);
+      expect(
+        harness.json['passed'],
+        isTrue,
+        reason: 'equal to the floor passes',
+      );
 
       final below = Harness();
       await below.run(root, <String>['--json', '--no-exempt', '--min', '63']);
@@ -696,8 +788,11 @@ end_of_record
 
       final above = Harness();
       await above.run(root, <String>['--json', '--no-exempt', '--min', '50']);
-      expect(above.json['passed'], isTrue,
-          reason: 'above the floor passes too');
+      expect(
+        above.json['passed'],
+        isTrue,
+        reason: 'above the floor passes too',
+      );
     });
 
     test('zero lines after exemptions is a vacuous pass, said twice', () async {
@@ -706,21 +801,26 @@ end_of_record
         0,
       );
       expect(harness.reportText, contains('VACUOUS PASS — 0 executable lines'));
-      expect(harness.reportText,
-          contains('the 100.0% gate enforces from the first executable line'));
+      expect(
+        harness.reportText,
+        contains('the 100.0% gate enforces from the first executable line'),
+      );
       expect(harness.json['vacuous'], isTrue);
     });
 
     test('a non-string package name is a usage error, never a crash', () async {
-      File(p.join(root.path, 'pubspec.yaml'))
-          .writeAsStringSync('name: 42\nversion: 1.0.0\n');
+      File(
+        p.join(root.path, 'pubspec.yaml'),
+      ).writeAsStringSync('name: 42\nversion: 1.0.0\n');
       expect(await harness.run(root, <String>[]), 2);
       expect(harness.reportText, contains('no package name'));
     });
 
     test('a red suite reports the last 20 lines of its output', () async {
-      final output =
-          List<String>.generate(25, (index) => 'line ${index + 1}').join('\n');
+      final output = List<String>.generate(
+        25,
+        (index) => 'line ${index + 1}',
+      ).join('\n');
       harness = Harness(suiteExit: 1, suiteOutput: '$output\n');
       expect(await harness.run(root, <String>[]), 3);
       expect(harness.reportText, contains('line 25'));

@@ -11,6 +11,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
 import 'cleanup.dart';
+import 'process.dart';
 import 'workspace_command.dart'
     show
         ProcessStep,
@@ -31,8 +32,8 @@ class PublishCheck {
     this.pollInterval = const Duration(seconds: 5),
   })  : client = client ?? http.Client(),
         _ownsClient = client == null,
-        runProcess = runProcess ?? _run,
-        gitProcess = gitProcess ?? _run,
+        runProcess = runProcess ?? processRun,
+        gitProcess = gitProcess ?? processRun,
         emit = emit ?? stdout.writeln,
         sleep = sleep ?? Future<void>.delayed,
         now = now ?? DateTime.now;
@@ -668,10 +669,4 @@ dependency is checked before what depends on it. Then optionally polls
 
 ${parser.usage}''';
 
-  static Future<ProcessResult> _run(
-    String executable,
-    List<String> arguments,
-    String workingDirectory,
-  ) =>
-      Process.run(executable, arguments, workingDirectory: workingDirectory);
 }

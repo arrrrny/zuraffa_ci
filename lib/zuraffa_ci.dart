@@ -43,7 +43,7 @@ export 'src/manifest_check.dart' show ManifestCheck, ManifestViolation;
 export 'src/publish_check.dart' show PublishCheck;
 export 'src/workspace_command.dart'
     show ProcessStep, WorkspaceCommand, WorkspacePackage;
-export 'src/expression.dart' show ExpressionContext;
+export 'src/expression.dart' show ExpressionContext, evaluateCondition;
 export 'src/hooks/command.dart' show HooksCommand;
 export 'src/model.dart'
     show CiConfigError, CiJob, CiStep, CiWorkflow, UnsupportedExpression;

@@ -29,6 +29,9 @@ jobs:
       - run: dart pub get
       - run: dart analyze --fatal-infos
       - run: dart format --set-exit-if-changed .
+      # The public API is a contract: api.txt is the golden, and a change to
+      # it is a reviewed diff, never a silent drift.
+      - run: dart run api_summary --check
 
   test:
     runs-on: ubuntu-latest

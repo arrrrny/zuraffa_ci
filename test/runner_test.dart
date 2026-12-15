@@ -157,17 +157,17 @@ void main() {
   });
 
   LocalCiRunner runner() => LocalCiRunner(
-        repoRoot: repo.path,
-        runnerTemp: runnerTemp,
-        baseBranch: 'master',
-        verbose: false,
-      );
+    repoRoot: repo.path,
+    runnerTemp: runnerTemp,
+    baseBranch: 'master',
+    verbose: false,
+  );
 
   WorkflowPlan planFor(Set<String> jobs) => PlanBuilder(
-        includeMutationSweeps: false,
-        jobFilter: jobs,
-        hostOs: 'linux',
-      ).buildForWorkflow(workflow);
+    includeMutationSweeps: false,
+    jobFilter: jobs,
+    hostOs: 'linux',
+  ).buildForWorkflow(workflow);
 
   /// A parallel run isolates every job in a git worktree, so the fixture repo
   /// must be a committed checkout for those tests.
@@ -188,22 +188,32 @@ void main() {
       runner().runPlan(planFor(<String>{'escape'})),
       throwsA(isA<CiConfigError>()),
     );
-    expect(File(p.join(repo.path, '..', 'escaped.txt')).existsSync(), isFalse,
-        reason: 'the step must never run outside the workspace');
+    expect(
+      File(p.join(repo.path, '..', 'escaped.txt')).existsSync(),
+      isFalse,
+      reason: 'the step must never run outside the workspace',
+    );
   });
 
-  test('a step output is not a job output unless the job declares it',
-      () async {
-    final results = await runner().runPlan(
-        planFor(<String>{'undeclared_producer', 'undeclared_consumer'}));
+  test(
+    'a step output is not a job output unless the job declares it',
+    () async {
+      final results = await runner().runPlan(
+        planFor(<String>{'undeclared_producer', 'undeclared_consumer'}),
+      );
 
-    final consumer =
-        results.firstWhere((result) => result.jobId == 'undeclared_consumer');
-    expect(consumer.status, 'PARTIAL');
-    expect(consumer.notes.join('\n'), contains('unsupported expression'));
-    expect(File(p.join(repo.path, 'undeclared.txt')).existsSync(), isFalse,
-        reason: 'the leak would have let the consumer write the file');
-  });
+      final consumer = results.firstWhere(
+        (result) => result.jobId == 'undeclared_consumer',
+      );
+      expect(consumer.status, 'PARTIAL');
+      expect(consumer.notes.join('\n'), contains('unsupported expression'));
+      expect(
+        File(p.join(repo.path, 'undeclared.txt')).existsSync(),
+        isFalse,
+        reason: 'the leak would have let the consumer write the file',
+      );
+    },
+  );
 
   test('a matrix job is settled only after every combination ran', () async {
     // warmup takes one parallel slot beside the first matrix cell, so the
@@ -211,24 +221,28 @@ void main() {
     // that settles the job id after the first cell lets the dependent start
     // while the second cell still runs, and it reads the first cell's output.
     initGit();
-    final results = await LocalCiRunner(
-      repoRoot: repo.path,
-      runnerTemp: runnerTemp,
-      verbose: false,
-      parallelism: 2,
-    ).runPlan(
-        planFor(<String>{'warmup', 'matrix_producer', 'matrix_consumer'}));
+    final results =
+        await LocalCiRunner(
+          repoRoot: repo.path,
+          runnerTemp: runnerTemp,
+          verbose: false,
+          parallelism: 2,
+        ).runPlan(
+          planFor(<String>{'warmup', 'matrix_producer', 'matrix_consumer'}),
+        );
 
     expect(
       results.where((result) => result.jobId == 'matrix_producer'),
       hasLength(2),
     );
-    final consumer =
-        results.firstWhere((result) => result.jobId == 'matrix_consumer');
+    final consumer = results.firstWhere(
+      (result) => result.jobId == 'matrix_consumer',
+    );
     expect(
       consumer.status,
       'PASS',
-      reason: 'the dependent must read the last combination, after all ran: '
+      reason:
+          'the dependent must read the last combination, after all ran: '
           '${consumer.steps.map((step) => step.output.join(" ")).join(" | ")}',
     );
   });
@@ -251,43 +265,48 @@ void main() {
     );
   });
 
-  test('a passing job carries its GITHUB_OUTPUT to the dependent job',
-      () async {
-    final results =
-        await runner().runPlan(planFor(<String>{'producer', 'consumer'}));
+  test(
+    'a passing job carries its GITHUB_OUTPUT to the dependent job',
+    () async {
+      final results = await runner().runPlan(
+        planFor(<String>{'producer', 'consumer'}),
+      );
 
-    expect(results.map((result) => result.status), everyElement('PASS'));
-    expect(
-      File(p.join(repo.path, 'out.txt')).readAsStringSync().trim(),
-      'got=ok',
-      reason: 'the consumer must expand needs.producer.outputs.verdict',
-    );
-  });
+      expect(results.map((result) => result.status), everyElement('PASS'));
+      expect(
+        File(p.join(repo.path, 'out.txt')).readAsStringSync().trim(),
+        'got=ok',
+        reason: 'the consumer must expand needs.producer.outputs.verdict',
+      );
+    },
+  );
 
-  test('a forced off-platform job runs natively and says which OS it targeted',
-      () async {
-    // `--run-off-platform` exists because the fleet's packages gate on
-    // `ubuntu-latest`: without it every job on a macOS host is
-    // INCONCLUSIVE-OFF-PLATFORM and a local run grades nothing. The job must
-    // run, and the verdict must carry the OS it was written for so nobody
-    // reports a macOS run as a Linux pass.
-    final plan = PlanBuilder(
-      includeMutationSweeps: false,
-      jobFilter: <String>{'envjob'},
-      hostOs: 'windows',
-      runOffPlatform: true,
-    ).buildForWorkflow(workflow);
+  test(
+    'a forced off-platform job runs natively and says which OS it targeted',
+    () async {
+      // `--run-off-platform` exists because the fleet's packages gate on
+      // `ubuntu-latest`: without it every job on a macOS host is
+      // INCONCLUSIVE-OFF-PLATFORM and a local run grades nothing. The job must
+      // run, and the verdict must carry the OS it was written for so nobody
+      // reports a macOS run as a Linux pass.
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: <String>{'envjob'},
+        hostOs: 'windows',
+        runOffPlatform: true,
+      ).buildForWorkflow(workflow);
 
-    final result = (await runner().runPlan(plan)).single;
+      final result = (await runner().runPlan(plan)).single;
 
-    expect(result.status, 'PASS');
-    expect(result.offPlatform, isFalse);
-    expect(
-      result.notes.join('\n'),
-      allOf(contains('ran natively'), contains('(linux)')),
-      reason: 'a forced job must name the OS it targets and this host',
-    );
-  });
+      expect(result.status, 'PASS');
+      expect(result.offPlatform, isFalse);
+      expect(
+        result.notes.join('\n'),
+        allOf(contains('ran natively'), contains('(linux)')),
+        reason: 'a forced job must name the OS it targets and this host',
+      );
+    },
+  );
 
   test(r'a step can put a directory on PATH for the steps after it', () async {
     // `$GITHUB_PATH` is how a workflow makes a tool reachable: the shape
@@ -317,39 +336,48 @@ void main() {
 
     expect(results.single.status, 'FAIL');
     expect(results.single.steps.first.exitCode, 3);
-    expect(results.single.steps, hasLength(1),
-        reason: 'later steps are not run');
+    expect(
+      results.single.steps,
+      hasLength(1),
+      reason: 'later steps are not run',
+    );
     expect(File(p.join(repo.path, 'never.txt')).existsSync(), isFalse);
   });
 
-  test('a workflow-level env reaches both the context and the process',
-      () async {
-    final results = await runner().runPlan(planFor(<String>{'envjob'}));
+  test(
+    'a workflow-level env reaches both the context and the process',
+    () async {
+      final results = await runner().runPlan(planFor(<String>{'envjob'}));
 
-    expect(results.single.status, 'PASS');
-    expect(
-      File(p.join(repo.path, 'env.txt')).readAsStringSync().trim(),
-      'flag=on',
-      reason: r'${{ env.GLOBAL_FLAG }} and $GLOBAL_FLAG must both resolve',
-    );
-  });
+      expect(results.single.status, 'PASS');
+      expect(
+        File(p.join(repo.path, 'env.txt')).readAsStringSync().trim(),
+        'flag=on',
+        reason: r'${{ env.GLOBAL_FLAG }} and $GLOBAL_FLAG must both resolve',
+      );
+    },
+  );
 
-  test('an unreproducible step is skipped and named, and the job is PARTIAL',
-      () async {
-    final results = await runner().runPlan(planFor(<String>{'partial'}));
-    final result = results.single;
+  test(
+    'an unreproducible step is skipped and named, and the job is PARTIAL',
+    () async {
+      final results = await runner().runPlan(planFor(<String>{'partial'}));
+      final result = results.single;
 
-    expect(result.status, 'PARTIAL');
-    expect(result.failed, isFalse);
-    expect(result.notes.join('\n'), contains('is a no-op locally'));
-    expect(
-        result.notes.join('\n'), contains('github.event.pull_request.number'));
-    expect(
-      File(p.join(repo.path, 'after.txt')).existsSync(),
-      isTrue,
-      reason: 'a skipped step must not stop the rest of the job',
-    );
-  });
+      expect(result.status, 'PARTIAL');
+      expect(result.failed, isFalse);
+      expect(result.notes.join('\n'), contains('is a no-op locally'));
+      expect(
+        result.notes.join('\n'),
+        contains('github.event.pull_request.number'),
+      );
+      expect(
+        File(p.join(repo.path, 'after.txt')).existsSync(),
+        isTrue,
+        reason: 'a skipped step must not stop the rest of the job',
+      );
+    },
+  );
 
   test('keepGoing keeps unrelated jobs after a red one', () async {
     final results = await LocalCiRunner(
@@ -359,15 +387,18 @@ void main() {
       keepGoing: true,
     ).runPlan(planFor(<String>{'failing', 'partial'}));
 
-    expect(
-        results.map((result) => result.jobId), <String>['failing', 'partial']);
+    expect(results.map((result) => result.jobId), <String>[
+      'failing',
+      'partial',
+    ]);
     expect(results.first.status, 'FAIL');
     expect(results.last.status, 'PARTIAL');
   });
 
   test('a sweep stages a report and the grader restores it', () async {
-    final results =
-        await runner().runPlan(planFor(<String>{'shard', 'grader'}));
+    final results = await runner().runPlan(
+      planFor(<String>{'shard', 'grader'}),
+    );
 
     expect(results.map((result) => result.status), <String>['PASS', 'PASS']);
     expect(
@@ -388,21 +419,29 @@ void main() {
     expect(results.single.steps.single.seconds, greaterThan(0));
   });
 
-  test('the plan stops at the first failing job instead of running the rest',
-      () async {
-    // The fixture's job order is producer, consumer, failing, partial, so
-    // filtering to these two puts the red first and the survivor second.
-    final results =
-        await runner().runPlan(planFor(<String>{'failing', 'partial'}));
-
-    expect(results.map((result) => result.jobId), <String>['failing']);
-    expect(results.single.status, 'FAIL');
-    expect(
-      File(p.join(repo.path, 'after.txt')).existsSync(),
-      isFalse,
-      reason: 'a job planned after a red one must not run',
-    );
+  test('the public duration helper delegates to the one formatter', () {
+    expect(LocalCiRunner.formatStepDuration(1.25), '1.3s');
+    expect(LocalCiRunner.formatStepDuration(65), '1m5s');
   });
+
+  test(
+    'the plan stops at the first failing job instead of running the rest',
+    () async {
+      // The fixture's job order is producer, consumer, failing, partial, so
+      // filtering to these two puts the red first and the survivor second.
+      final results = await runner().runPlan(
+        planFor(<String>{'failing', 'partial'}),
+      );
+
+      expect(results.map((result) => result.jobId), <String>['failing']);
+      expect(results.single.status, 'FAIL');
+      expect(
+        File(p.join(repo.path, 'after.txt')).existsSync(),
+        isFalse,
+        reason: 'a job planned after a red one must not run',
+      );
+    },
+  );
   group('step conditions', () {
     final context = ExpressionContext(
       repoRoot: '/repo',
@@ -416,34 +455,32 @@ void main() {
 
     test('runs a step whose condition holds', () {
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"steps.emit.outputs.run == 'true'", context),
+        evaluateCondition(r"steps.emit.outputs.run == 'true'", context),
         isTrue,
       );
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"${{ steps.emit.outputs.run == 'true' }}", context),
+        evaluateCondition(r"${{ steps.emit.outputs.run == 'true' }}", context),
         isTrue,
       );
     });
 
     test('skips a step whose condition does not hold', () {
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"steps.swept.outputs.scope != ''", context),
+        evaluateCondition(r"steps.swept.outputs.scope != ''", context),
         isFalse,
       );
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"steps.emit.outputs.run == 'false'", context),
+        evaluateCondition(r"steps.emit.outputs.run == 'false'", context),
         isFalse,
       );
     });
 
     test('honours always() beside a comparison', () {
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"always() && steps.emit.outputs.run == 'true'", context),
+        evaluateCondition(
+          r"always() && steps.emit.outputs.run == 'true'",
+          context,
+        ),
         isTrue,
       );
     });
@@ -451,50 +488,32 @@ void main() {
     test('an unparseable or unresolvable condition is unknown, not false', () {
       // null makes the runner RUN the step and record a gap; returning false
       // would silently drop a step CI executes.
+      expect(evaluateCondition('github.ref == main', context), isNull);
       expect(
-        LocalCiRunner.evaluateCondition('github.ref == main', context),
-        isNull,
-      );
-      expect(
-        LocalCiRunner.evaluateCondition(
-            r"steps.absent.outputs.run == 'true'", context),
+        evaluateCondition(r"steps.absent.outputs.run == 'true'", context),
         isNull,
       );
     });
 
     test('a truncated or empty condition is unknown, not a crash', () {
-      expect(LocalCiRunner.evaluateCondition('', context), isNull);
-      expect(
-        LocalCiRunner.evaluateCondition('github.event_name ==', context),
-        isNull,
-      );
+      expect(evaluateCondition('', context), isNull);
+      expect(evaluateCondition('github.event_name ==', context), isNull);
     });
 
     test('string equality is case-insensitive, as on GitHub', () {
-      expect(
-        LocalCiRunner.evaluateCondition("'ABC' == 'abc'", context),
-        isTrue,
-      );
+      expect(evaluateCondition("'ABC' == 'abc'", context), isTrue);
     });
 
     test('fromJSON, toJSON and hashFiles are callable in an if:', () {
+      expect(evaluateCondition(r"fromJSON('true') == true", context), isTrue);
+      expect(evaluateCondition(r'''toJSON('x') == '"x"' ''', context), isTrue);
       expect(
-        LocalCiRunner.evaluateCondition(r"fromJSON('true') == true", context),
-        isTrue,
-      );
-      expect(
-        LocalCiRunner.evaluateCondition(r'''toJSON('x') == '"x"' ''', context),
-        isTrue,
-      );
-      expect(
-        LocalCiRunner.evaluateCondition(
-            r"hashFiles('**/nothing-here') == ''", context),
+        evaluateCondition(r"hashFiles('**/nothing-here') == ''", context),
         isTrue,
       );
       // A malformed argument is unknown, not a guessed verdict.
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"fromJSON('not json') == true", context),
+        evaluateCondition(r"fromJSON('not json') == true", context),
         isNull,
       );
     });
@@ -614,9 +633,9 @@ jobs:
     setUp(() {
       semanticsRepo = Directory.systemTemp.createTempSync('zuraffa_ci_sem_');
       semanticsTemp = Directory.systemTemp.createTempSync('zuraffa_ci_semt_');
-      final workflows =
-          Directory(p.join(semanticsRepo.path, '.github', 'workflows'))
-            ..createSync(recursive: true);
+      final workflows = Directory(
+        p.join(semanticsRepo.path, '.github', 'workflows'),
+      )..createSync(recursive: true);
       File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(semanticsYaml);
       semanticsWorkflow = WorkflowLoader(semanticsRepo.path).loadAll().single;
     });
@@ -629,165 +648,211 @@ jobs:
     LocalCiRunner semanticsRunner({
       bool Function(String command)? hasExecutable,
       bool keepGoing = false,
-    }) =>
-        LocalCiRunner(
-          repoRoot: semanticsRepo.path,
-          runnerTemp: semanticsTemp,
-          verbose: false,
-          keepGoing: keepGoing,
-          hasExecutable: hasExecutable ?? (_) => true,
-        );
+    }) => LocalCiRunner(
+      repoRoot: semanticsRepo.path,
+      runnerTemp: semanticsTemp,
+      verbose: false,
+      keepGoing: keepGoing,
+      hasExecutable: hasExecutable ?? (_) => true,
+    );
 
-    WorkflowPlan semanticsPlanAll(Set<String> jobs,
-            {String hostOs = 'linux'}) =>
-        PlanBuilder(
-                includeMutationSweeps: false, hostOs: hostOs, jobFilter: jobs)
-            .buildForWorkflow(semanticsWorkflow);
+    WorkflowPlan semanticsPlanAll(
+      Set<String> jobs, {
+      String hostOs = 'linux',
+    }) => PlanBuilder(
+      includeMutationSweeps: false,
+      hostOs: hostOs,
+      jobFilter: jobs,
+    ).buildForWorkflow(semanticsWorkflow);
 
     WorkflowPlan semanticsPlan(String job, {String hostOs = 'linux'}) =>
         semanticsPlanAll(<String>{job}, hostOs: hostOs);
 
-    test('a job-level if that is false skips the job without running it',
-        () async {
-      final results = await semanticsRunner().runPlan(semanticsPlan('skipped'));
+    test(
+      'a job-level if that is false skips the job without running it',
+      () async {
+        final results = await semanticsRunner().runPlan(
+          semanticsPlan('skipped'),
+        );
 
-      expect(results.single.status, 'SKIPPED');
-      expect(File(p.join(semanticsRepo.path, 'never-if.txt')).existsSync(),
-          isFalse);
-    });
+        expect(results.single.status, 'SKIPPED');
+        expect(
+          File(p.join(semanticsRepo.path, 'never-if.txt')).existsSync(),
+          isFalse,
+        );
+      },
+    );
 
-    test('continue-on-error on a step keeps the job running and passing',
-        () async {
-      final results =
-          await semanticsRunner().runPlan(semanticsPlan('advisory_step'));
+    test(
+      'continue-on-error on a step keeps the job running and passing',
+      () async {
+        final results = await semanticsRunner().runPlan(
+          semanticsPlan('advisory_step'),
+        );
 
-      expect(results.single.status, 'PASS');
-      expect(results.single.steps.first.passed, isFalse);
-      expect(results.single.steps.first.advisory, isTrue);
-      expect(
+        expect(results.single.status, 'PASS');
+        expect(results.single.steps.first.passed, isFalse);
+        expect(results.single.steps.first.advisory, isTrue);
+        expect(
           File(p.join(semanticsRepo.path, 'after-advisory.txt')).existsSync(),
-          isTrue);
-    });
+          isTrue,
+        );
+      },
+    );
 
-    test('continue-on-error on a job keeps the workflow from blocking',
-        () async {
-      final results =
-          await semanticsRunner().runPlan(semanticsPlan('advisory_job'));
+    test(
+      'continue-on-error on a job keeps the workflow from blocking',
+      () async {
+        final results = await semanticsRunner().runPlan(
+          semanticsPlan('advisory_job'),
+        );
 
-      expect(results.single.failed, isTrue);
-      expect(results.single.blocking, isFalse);
-    });
+        expect(results.single.failed, isTrue);
+        expect(results.single.blocking, isFalse);
+      },
+    );
 
     test('cache actions are clean no-ops, not gaps', () async {
       final results = await semanticsRunner().runPlan(semanticsPlan('cached'));
 
       expect(results.single.status, 'PASS');
       expect(results.single.gaps, isEmpty);
-      expect(File(p.join(semanticsRepo.path, 'cached-ok.txt')).existsSync(),
-          isTrue);
+      expect(
+        File(p.join(semanticsRepo.path, 'cached-ok.txt')).existsSync(),
+        isTrue,
+      );
     });
 
     test('a container job is a named gap, and its steps still run', () async {
-      final results =
-          await semanticsRunner().runPlan(semanticsPlan('containerized'));
+      final results = await semanticsRunner().runPlan(
+        semanticsPlan('containerized'),
+      );
 
       expect(results.single.status, 'PARTIAL');
-      expect(results.single.notes.join('\n'),
-          contains('container: dart:stable is not emulated'));
-      expect(results.single.notes.join('\n'),
-          contains('services: redis are not emulated'));
-      expect(File(p.join(semanticsRepo.path, 'container-ran.txt')).existsSync(),
-          isTrue);
+      expect(
+        results.single.notes.join('\n'),
+        contains('container: dart:stable is not emulated'),
+      );
+      expect(
+        results.single.notes.join('\n'),
+        contains('services: redis are not emulated'),
+      );
+      expect(
+        File(p.join(semanticsRepo.path, 'container-ran.txt')).existsSync(),
+        isTrue,
+      );
     });
 
     test('a toolchain action fails loudly when the tool is missing', () async {
-      final results = await semanticsRunner(hasExecutable: (_) => false)
-          .runPlan(semanticsPlan('toolchain'));
+      final results = await semanticsRunner(
+        hasExecutable: (_) => false,
+      ).runPlan(semanticsPlan('toolchain'));
 
       expect(results.single.status, 'FAIL');
-      expect(File(p.join(semanticsRepo.path, 'node-ok.txt')).existsSync(),
-          isFalse);
-    });
-
-    test('a toolchain action is a clean no-op when the tool is present',
-        () async {
-      final results =
-          await semanticsRunner(hasExecutable: (command) => command == 'node')
-              .runPlan(semanticsPlan('toolchain'));
-
-      expect(results.single.status, 'PASS');
       expect(
-          File(p.join(semanticsRepo.path, 'node-ok.txt')).existsSync(), isTrue);
+        File(p.join(semanticsRepo.path, 'node-ok.txt')).existsSync(),
+        isFalse,
+      );
     });
+
+    test(
+      'a toolchain action is a clean no-op when the tool is present',
+      () async {
+        final results = await semanticsRunner(
+          hasExecutable: (command) => command == 'node',
+        ).runPlan(semanticsPlan('toolchain'));
+
+        expect(results.single.status, 'PASS');
+        expect(
+          File(p.join(semanticsRepo.path, 'node-ok.txt')).existsSync(),
+          isTrue,
+        );
+      },
+    );
 
     test('an off-platform job is inconclusive and runs nothing', () async {
       final results = await semanticsRunner().runPlan(semanticsPlan('mac'));
 
       expect(results.single.status, 'INCONCLUSIVE-OFF-PLATFORM');
       expect(results.single.offPlatform, isTrue);
-      expect(File(p.join(semanticsRepo.path, 'mac-only.txt')).existsSync(),
-          isFalse);
+      expect(
+        File(p.join(semanticsRepo.path, 'mac-only.txt')).existsSync(),
+        isFalse,
+      );
     });
 
     test('a dependent of an if-skipped job is skipped too', () async {
-      final results = await semanticsRunner()
-          .runPlan(semanticsPlanAll(<String>{'skipped', 'skipped_dep'}));
+      final results = await semanticsRunner().runPlan(
+        semanticsPlanAll(<String>{'skipped', 'skipped_dep'}),
+      );
 
       // A dependent skipped by `needs` is recorded in the runner's skip set,
       // not as a result row - what matters is that it never ran.
-      expect(results.map((result) => result.jobId),
-          isNot(contains('skipped_dep')));
-      expect(File(p.join(semanticsRepo.path, 'dependent-ran.txt')).existsSync(),
-          isFalse);
+      expect(
+        results.map((result) => result.jobId),
+        isNot(contains('skipped_dep')),
+      );
+      expect(
+        File(p.join(semanticsRepo.path, 'dependent-ran.txt')).existsSync(),
+        isFalse,
+      );
     });
 
     test('if: always() after a failed need sees that need’s outputs', () async {
-      await semanticsRunner(keepGoing: true)
-          .runPlan(semanticsPlanAll(<String>{'failing', 'needs_output'}));
+      await semanticsRunner(
+        keepGoing: true,
+      ).runPlan(semanticsPlanAll(<String>{'failing', 'needs_output'}));
 
       expect(
-          File(p.join(semanticsRepo.path, 'needs-output-ran.txt')).existsSync(),
-          isTrue);
+        File(p.join(semanticsRepo.path, 'needs-output-ran.txt')).existsSync(),
+        isTrue,
+      );
     });
 
     test('a quoted continue-on-error is advisory', () async {
-      final results =
-          await semanticsRunner().runPlan(semanticsPlan('advisory_quoted'));
+      final results = await semanticsRunner().runPlan(
+        semanticsPlan('advisory_quoted'),
+      );
 
       expect(results.single.failed, isTrue);
       expect(results.single.blocking, isFalse);
     });
 
-    test('an expression continue-on-error is expanded per matrix combination',
-        () async {
-      final results = await semanticsRunner(keepGoing: true)
-          .runPlan(semanticsPlan('advisory_matrix'));
+    test(
+      'an expression continue-on-error is expanded per matrix combination',
+      () async {
+        final results = await semanticsRunner(
+          keepGoing: true,
+        ).runPlan(semanticsPlan('advisory_matrix'));
 
-      expect(results, hasLength(2));
-      expect(
-        results
-            .where((result) => result.continueOnError)
-            .map((result) => result.matrix['experimental']),
-        <String>['true'],
-      );
-      expect(
-        results
-            .where((result) => result.blocking)
-            .map((result) => result.matrix['experimental']),
-        <String>['false'],
-      );
-    });
+        expect(results, hasLength(2));
+        expect(
+          results
+              .where((result) => result.continueOnError)
+              .map((result) => result.matrix['experimental']),
+          <String>['true'],
+        );
+        expect(
+          results
+              .where((result) => result.blocking)
+              .map((result) => result.matrix['experimental']),
+          <String>['false'],
+        );
+      },
+    );
 
     test('shell: sh runs sh -e, without bash’s pipefail', () async {
-      final results =
-          await semanticsRunner().runPlan(semanticsPlan('sh_pipeline'));
+      final results = await semanticsRunner().runPlan(
+        semanticsPlan('sh_pipeline'),
+      );
 
       expect(results.single.status, 'PASS');
     });
 
     test('the default bash shell keeps pipefail', () async {
-      final results =
-          await semanticsRunner().runPlan(semanticsPlan('bash_pipeline'));
+      final results = await semanticsRunner().runPlan(
+        semanticsPlan('bash_pipeline'),
+      );
 
       expect(results.single.status, 'FAIL');
     });
@@ -884,11 +949,12 @@ jobs:
       gitTemp = Directory.systemTemp.createTempSync('zuraffa_ci_part_');
       final workflows = Directory(p.join(gitRepo.path, '.github', 'workflows'))
         ..createSync(recursive: true);
-      File(p.join(workflows.path, 'ci.yaml'))
-          .writeAsStringSync(parallelWorkflowYaml);
-      final action =
-          Directory(p.join(gitRepo.path, '.github', 'actions', 'mark'))
-            ..createSync(recursive: true);
+      File(
+        p.join(workflows.path, 'ci.yaml'),
+      ).writeAsStringSync(parallelWorkflowYaml);
+      final action = Directory(
+        p.join(gitRepo.path, '.github', 'actions', 'mark'),
+      )..createSync(recursive: true);
       File(p.join(action.path, 'action.yml')).writeAsStringSync('''
 name: mark
 inputs:
@@ -906,13 +972,28 @@ runs:
       run: echo "value=\${{ inputs.tag }}" >> "\$GITHUB_OUTPUT"
 ''');
       Process.runSync('git', <String>['-C', gitRepo.path, 'init', '-q']);
-      Process.runSync(
-          'git', <String>['-C', gitRepo.path, 'config', 'user.email', 't@x']);
-      Process.runSync(
-          'git', <String>['-C', gitRepo.path, 'config', 'user.name', 't']);
+      Process.runSync('git', <String>[
+        '-C',
+        gitRepo.path,
+        'config',
+        'user.email',
+        't@x',
+      ]);
+      Process.runSync('git', <String>[
+        '-C',
+        gitRepo.path,
+        'config',
+        'user.name',
+        't',
+      ]);
       Process.runSync('git', <String>['-C', gitRepo.path, 'add', '-A']);
-      Process.runSync(
-          'git', <String>['-C', gitRepo.path, 'commit', '-qm', 'fixture']);
+      Process.runSync('git', <String>[
+        '-C',
+        gitRepo.path,
+        'commit',
+        '-qm',
+        'fixture',
+      ]);
       parallelWorkflow = WorkflowLoader(gitRepo.path).loadAll().single;
     });
 
@@ -933,60 +1014,72 @@ runs:
         );
 
     WorkflowPlan parallelPlan(Set<String> jobs) => PlanBuilder(
-          includeMutationSweeps: false,
-          jobFilter: jobs,
-          hostOs: 'linux',
-        ).buildForWorkflow(parallelWorkflow);
+      includeMutationSweeps: false,
+      jobFilter: jobs,
+      hostOs: 'linux',
+    ).buildForWorkflow(parallelWorkflow);
 
     test('two jobs writing one filename each keep their own copy', () async {
       // The property the isolation exists for: both jobs write
       // shard-config.xml, and each must read back its own line.
-      final results = await parallelRunner()
-          .runPlan(parallelPlan(<String>{'alpha', 'beta'}));
+      final results = await parallelRunner().runPlan(
+        parallelPlan(<String>{'alpha', 'beta'}),
+      );
 
       expect(results.map((result) => result.status), everyElement('PASS'));
       // Nothing leaked into the repository the worktrees came from.
       expect(
-          File(p.join(gitRepo.path, 'shard-config.xml')).existsSync(), isFalse);
+        File(p.join(gitRepo.path, 'shard-config.xml')).existsSync(),
+        isFalse,
+      );
     });
 
     test('a serial run uses the repository itself', () async {
-      final results = await parallelRunner(parallelism: 1)
-          .runPlan(parallelPlan(<String>{'first'}));
+      final results = await parallelRunner(
+        parallelism: 1,
+      ).runPlan(parallelPlan(<String>{'first'}));
 
       expect(results.single.status, 'PASS');
       expect(File(p.join(gitRepo.path, 'produced.txt')).existsSync(), isTrue);
     });
 
     test('a dependent job is held until the job it needs has run', () async {
-      final results = await parallelRunner()
-          .runPlan(parallelPlan(<String>{'first', 'second'}));
+      final results = await parallelRunner().runPlan(
+        parallelPlan(<String>{'first', 'second'}),
+      );
 
       expect(results.map((result) => result.status), everyElement('PASS'));
-      expect(
-          results.map((result) => result.jobId), <String>['first', 'second']);
+      expect(results.map((result) => result.jobId), <String>[
+        'first',
+        'second',
+      ]);
       // Each job has its own checkout, exactly as on GitHub: a file one job
       // writes is not visible to the next unless it travels as an artifact.
       expect(File(p.join(gitRepo.path, 'ordered.txt')).existsSync(), isFalse);
     });
 
-    test('two concurrent jobs keep their own env and composite outputs',
-        () async {
-      // `_JobState` must be per job: with one shared field, each job's
-      // `$GITHUB_ENV` write and composite output leak into the other's reads.
-      final results = await parallelRunner()
-          .runPlan(parallelPlan(<String>{'iso_alpha', 'iso_beta'}));
+    test(
+      'two concurrent jobs keep their own env and composite outputs',
+      () async {
+        // `_JobState` must be per job: with one shared field, each job's
+        // `$GITHUB_ENV` write and composite output leak into the other's reads.
+        final results = await parallelRunner().runPlan(
+          parallelPlan(<String>{'iso_alpha', 'iso_beta'}),
+        );
 
-      expect(results.map((result) => result.status), everyElement('PASS'));
-      expect(
-        results.map((result) => result.jobId).toSet(),
-        <String>{'iso_alpha', 'iso_beta'},
-      );
-    });
+        expect(results.map((result) => result.status), everyElement('PASS'));
+        expect(results.map((result) => result.jobId).toSet(), <String>{
+          'iso_alpha',
+          'iso_beta',
+        });
+      },
+    );
 
     test('a step past the timeout is killed and fails its job', () async {
-      final results = await parallelRunner(parallelism: 1, timeout: 1)
-          .runPlan(parallelPlan(<String>{'slow'}));
+      final results = await parallelRunner(
+        parallelism: 1,
+        timeout: 1,
+      ).runPlan(parallelPlan(<String>{'slow'}));
 
       final slow = results.single;
       expect(slow.status, 'FAIL');
@@ -994,17 +1087,21 @@ runs:
       expect(slow.steps.single.output.join('\n'), contains('timed out'));
     });
 
-    test('a thrown job waits for its siblings before the worktrees go',
-        () async {
-      await expectLater(
-        parallelRunner().runPlan(parallelPlan(<String>{'escaping', 'linger'})),
-        throwsA(isA<CiConfigError>()),
-      );
-      expect(
-        File(p.join(gitRepo.path, '..', 'escaped.txt')).existsSync(),
-        isFalse,
-        reason: 'the escaping step must never run',
-      );
-    });
+    test(
+      'a thrown job waits for its siblings before the worktrees go',
+      () async {
+        await expectLater(
+          parallelRunner().runPlan(
+            parallelPlan(<String>{'escaping', 'linger'}),
+          ),
+          throwsA(isA<CiConfigError>()),
+        );
+        expect(
+          File(p.join(gitRepo.path, '..', 'escaped.txt')).existsSync(),
+          isFalse,
+          reason: 'the escaping step must never run',
+        );
+      },
+    );
   });
 }

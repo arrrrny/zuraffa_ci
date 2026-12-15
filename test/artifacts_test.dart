@@ -46,8 +46,9 @@ void main() {
       reason: 'the least common ancestor of one directory is the directory',
     );
     expect(
-      File(p.join(store.path, 'mutation-shard-0', 'nested', 'extra.txt'))
-          .existsSync(),
+      File(
+        p.join(store.path, 'mutation-shard-0', 'nested', 'extra.txt'),
+      ).existsSync(),
       isTrue,
     );
   });
@@ -104,9 +105,9 @@ void main() {
 
     expect(restored..sort(), <String>['mutation-shard-0', 'mutation-shard-1']);
     expect(
-      File(p.join(
-              repo.path, 'shard-reports', 'mutation-shard-1', 'report-1.xml'))
-          .existsSync(),
+      File(
+        p.join(repo.path, 'shard-reports', 'mutation-shard-1', 'report-1.xml'),
+      ).existsSync(),
       isTrue,
       reason: 'graders glob one directory per shard, as the workflow expects',
     );
@@ -145,7 +146,13 @@ void main() {
       paths: <String>['mutation-out/**/*.xml'],
       repoRoot: repo.path,
     );
-    expect(deep, hasLength(2), reason: '** must cross x/y');
+    expect(
+      deep,
+      hasLength(3),
+      reason:
+          '**/ spans zero or more directories: it crosses x/y and also '
+          'matches the report at the root',
+    );
 
     final shallow = artifacts.upload(
       name: 'shallow',
@@ -230,7 +237,8 @@ void main() {
       repoRoot: repo.path,
     );
 
-    expect(artifacts.names, <String>['a_b_c'],
-        reason: 'only [A-Za-z0-9._-] survives');
+    expect(artifacts.names, <String>[
+      'a_b_c',
+    ], reason: 'only [A-Za-z0-9._-] survives');
   });
 }

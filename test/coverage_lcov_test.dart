@@ -208,21 +208,28 @@ end_of_record
       final coverage = FileCoverage(
         path: 'lib/declarations.dart',
         record: LcovRecord(
-            path: '/work/pkg/lib/declarations.dart', lines: const []),
+          path: '/work/pkg/lib/declarations.dart',
+          lines: const [],
+        ),
       );
       expect(coverage.percent, 100);
       expect(coverage.uncoveredLines, isEmpty);
     });
 
-    test('dropping a line rewrites the record, and the rewrite is idempotent',
-        () {
-      final record = LcovReport.parse(sampleLcov).records.first;
-      final exempted = record.withoutLine(3);
-      expect(exempted.found, 2);
-      expect(exempted.hit, 1);
-      expect(exempted.uncoveredLines, <int>[2]);
-      expect(exempted.withoutLine(3).found, 2,
-          reason: 'a line already dropped is not dropped twice');
-    });
+    test(
+      'dropping a line rewrites the record, and the rewrite is idempotent',
+      () {
+        final record = LcovReport.parse(sampleLcov).records.first;
+        final exempted = record.withoutLine(3);
+        expect(exempted.found, 2);
+        expect(exempted.hit, 1);
+        expect(exempted.uncoveredLines, <int>[2]);
+        expect(
+          exempted.withoutLine(3).found,
+          2,
+          reason: 'a line already dropped is not dropped twice',
+        );
+      },
+    );
   });
 }

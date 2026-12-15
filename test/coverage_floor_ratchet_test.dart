@@ -34,7 +34,7 @@ import 'package:test/test.dart';
 ///
 /// Move it up in the same commit that raises `coverage-floor.txt`. It never
 /// decreases — that is the whole ratchet.
-const double recordedFloor = 90.26;
+const double recordedFloor = 92.96;
 
 /// The repositories the fleet record must account for.
 ///
@@ -68,7 +68,8 @@ double committedFloor() {
   expect(
     lines,
     hasLength(1),
-    reason: 'coverage-floor.txt is ONE line: the percentage '
+    reason:
+        'coverage-floor.txt is ONE line: the percentage '
         r'`scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"` is '
         'handed. Found $lines.',
   );
@@ -137,7 +138,8 @@ void main() {
     expect(
       floor,
       lessThanOrEqualTo(100),
-      reason: '100 is the destination this floor moves toward, never past it: '
+      reason:
+          '100 is the destination this floor moves toward, never past it: '
           '$floor is not a line-coverage percentage.',
     );
   });
@@ -169,7 +171,8 @@ void main() {
     expect(
       wired,
       isNotEmpty,
-      reason: 'No workflow runs `scripts/check_coverage.sh --min '
+      reason:
+          'No workflow runs `scripts/check_coverage.sh --min '
           r'"$(cat coverage-floor.txt)"`. The shim is the adapter and the floor '
           'is the number, but a number no job passes to the gate enforces '
           'nothing: wire the step into the cheapest job that already resolves '
@@ -189,7 +192,8 @@ void main() {
       expect(
         text,
         contains(repo),
-        reason: '$repo is missing from doc/coverage-fleet.md, so the record '
+        reason:
+            '$repo is missing from doc/coverage-fleet.md, so the record '
             'cannot answer "is 100% enforced everywhere?". Every repository is '
             'either gated with a measured percentage and a floor, or named as '
             'exempt with the reason.',

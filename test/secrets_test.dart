@@ -73,19 +73,18 @@ void main() {
     test('masks each non-empty line of a multi-line secret', () {
       final masker = SecretMasker(<String>['first-line\nsecond-line']);
 
-      expect(
-        masker.mask('saw first-line and second-line'),
-        'saw *** and ***',
-      );
+      expect(masker.mask('saw first-line and second-line'), 'saw *** and ***');
     });
 
-    test('short values are not masked: a 3-char secret would hide too much',
-        () {
-      final masker = SecretMasker(<String>['abc', '']);
+    test(
+      'short values are not masked: a 3-char secret would hide too much',
+      () {
+        final masker = SecretMasker(<String>['abc', '']);
 
-      expect(masker.hasSecrets, isFalse);
-      expect(masker.mask('abc stays'), 'abc stays');
-    });
+        expect(masker.hasSecrets, isFalse);
+        expect(masker.mask('abc stays'), 'abc stays');
+      },
+    );
 
     test('the longest needle wins so overlapping secrets fully mask', () {
       final masker = SecretMasker(<String>['abcde', 'abc']);

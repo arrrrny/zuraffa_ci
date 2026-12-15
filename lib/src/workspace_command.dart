@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'glob.dart';
+import 'process.dart';
 
 /// Runs one external command and returns its result.
 typedef ProcessStep = Future<ProcessResult> Function(
@@ -73,7 +74,7 @@ class WorkspaceCommand {
     ProcessStep? runProcess,
     void Function(String)? emit,
     void Function(String)? emitError,
-  })  : runProcess = runProcess ?? _run,
+  })  : runProcess = runProcess ?? processRun,
         emit = emit ?? stdout.writeln,
         emitError = emitError ?? stderr.writeln;
 
@@ -560,7 +561,4 @@ ${parser.usage}''';
     };
   }
 
-  static Future<ProcessResult> _run(
-          String executable, List<String> arguments, String workingDirectory) =>
-      Process.run(executable, arguments, workingDirectory: workingDirectory);
 }

@@ -12,8 +12,8 @@ void main() {
   String hostRunner() => Platform.isMacOS
       ? 'macos-latest'
       : Platform.isWindows
-          ? 'windows-latest'
-          : 'ubuntu-latest';
+      ? 'windows-latest'
+      : 'ubuntu-latest';
 
   void write(String relative, String contents) {
     final file = File(p.join(repo.path, relative));
@@ -75,8 +75,9 @@ runs:
 
   Future<List<JobResult>> run() async {
     final workflow = WorkflowLoader(repo.path).loadAll().single;
-    final plan =
-        PlanBuilder(includeMutationSweeps: false).buildForWorkflow(workflow);
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+    ).buildForWorkflow(workflow);
     return LocalCiRunner(
       repoRoot: repo.path,
       runnerTemp: runnerTemp,
@@ -103,16 +104,16 @@ runs:
           .join(', '),
     );
     expect(
-      File(p.join(repo.path, 'sub', 'action-output.txt'))
-          .readAsStringSync()
-          .trim(),
+      File(
+        p.join(repo.path, 'sub', 'action-output.txt'),
+      ).readAsStringSync().trim(),
       'hello world',
       reason: 'the caller working-directory must be preserved',
     );
     expect(
-      File(p.join(repo.path, 'sub', 'action-path.txt'))
-          .readAsStringSync()
-          .trim(),
+      File(
+        p.join(repo.path, 'sub', 'action-path.txt'),
+      ).readAsStringSync().trim(),
       p.join(repo.path, '.github', 'actions', 'greet'),
     );
   });
@@ -140,10 +141,7 @@ jobs:
       - run: echo guard
 ''');
 
-    expect(
-      await runLocalCi(<String>['--repo', repo.path, '--quiet']),
-      2,
-    );
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
   });
 
   test('nesting deeper than 5 is a config error, exit 2', () async {
@@ -173,22 +171,21 @@ jobs:
       - run: echo guard
 ''');
 
-    expect(
-      await runLocalCi(<String>['--repo', repo.path, '--quiet']),
-      2,
-    );
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
   });
   group('loadCompositeAction', () {
     late Directory root;
     setUp(() {
       root = Directory.systemTemp.createTempSync('zuraffa_ci_action_');
-      Directory(p.join(root.path, '.github/actions/x'))
-          .createSync(recursive: true);
+      Directory(
+        p.join(root.path, '.github/actions/x'),
+      ).createSync(recursive: true);
     });
 
     void writeAction(String contents) {
-      File(p.join(root.path, '.github/actions/x/action.yml'))
-          .writeAsStringSync(contents);
+      File(
+        p.join(root.path, '.github/actions/x/action.yml'),
+      ).writeAsStringSync(contents);
     }
 
     test('a runs node that is not a map is not a composite action', () {

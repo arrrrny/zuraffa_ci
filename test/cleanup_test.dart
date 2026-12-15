@@ -58,10 +58,10 @@ void main() {
     // SIGINT is delivered in a child process: inside the test process it also
     // reaches the test runner, which tears the test down. One handler pair
     // counts a single SIGINT once; two pairs would print aborts=2.
-    final result = await Process.run(
-      Platform.resolvedExecutable,
-      <String>['run', 'test/fixtures/cleanup_signal_probe.dart'],
-    );
+    final result = await Process.run(Platform.resolvedExecutable, <String>[
+      'run',
+      'test/fixtures/cleanup_signal_probe.dart',
+    ]);
 
     expect(result.exitCode, 0, reason: '${result.stderr}');
     expect(result.stdout, contains('aborts=1'));

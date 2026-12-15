@@ -139,7 +139,7 @@ class CiStep {
   /// The step's `id:`, which `${{ steps.<id>.outputs.<name> }}` addresses.
   final String? id;
 
-  /// The step's raw `if:`, evaluated by [LocalCiRunner.evaluateCondition].
+  /// The step's raw `if:`, evaluated by `evaluateCondition` (expression.dart).
   final String? ifCondition;
 
   /// The raw `continue-on-error:` value: `true`, `'true'`, or an expression
@@ -259,7 +259,7 @@ class CiJob {
   /// The job's own `defaults.run.shell`, if it declares one.
   final String? defaultShell;
 
-  /// The job-level `if:`, evaluated by [LocalCiRunner.evaluateCondition].
+  /// The job-level `if:`, evaluated by `evaluateCondition` (expression.dart).
   final String? ifCondition;
 
   /// The raw `continue-on-error:` value, evaluated by the runner per matrix
