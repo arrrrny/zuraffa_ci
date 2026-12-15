@@ -24,10 +24,12 @@ List<String> renderJanitorPlan({
       .map((repo) => repo.repo.length)
       .fold<int>(0, (widest, length) => length > widest ? length : widest);
   for (final repo in plan.repos) {
-    lines.add('  ${repo.repo.padRight(width)}  '
-        'cancel ${repo.cancels.length}  '
-        'delete ${repo.deletes.length}  '
-        'keep ${repo.keptCount}');
+    lines.add(
+      '  ${repo.repo.padRight(width)}  '
+      'cancel ${repo.cancels.length}  '
+      'delete ${repo.deletes.length}  '
+      'keep ${repo.keptCount}',
+    );
     if (!verbose) continue;
     for (final action in <JanitorAction>[...repo.cancels, ...repo.deletes]) {
       lines.add('    ${action.auditLine}');
@@ -36,11 +38,15 @@ List<String> renderJanitorPlan({
       lines.add('    $kept');
     }
   }
-  lines.add('plan: ${plan.cancels.length} cancel, '
-      '${plan.deletes.length} delete, ${plan.kept} keep');
+  lines.add(
+    'plan: ${plan.cancels.length} cancel, '
+    '${plan.deletes.length} delete, ${plan.kept} keep',
+  );
   if (plan.capReached) {
-    lines.add('cap ${plan.cap} reached: ${plan.dropped} more mutation(s) wait '
-        'for a later invocation');
+    lines.add(
+      'cap ${plan.cap} reached: ${plan.dropped} more mutation(s) wait '
+      'for a later invocation',
+    );
   }
   return lines;
 }
@@ -59,14 +65,17 @@ List<String> renderJanitorSummary(
   for (final failure in outcome.failures) {
     lines.add('janitor: ${failure.auditLine}');
   }
-  lines.add('janitor: ${outcome.cancelled} cancelled, '
-      '${outcome.deleted} deleted, ${plan.kept} kept, '
-      '${outcome.failed} failed');
+  lines.add(
+    'janitor: ${outcome.cancelled} cancelled, '
+    '${outcome.deleted} deleted, ${plan.kept} kept, '
+    '${outcome.failed} failed',
+  );
   if (outcome.stoppedByRateFloor) {
-    lines
-        .add('janitor: rate floor — stopped with ${outcome.notRun} mutation(s) '
-            'not run; the budget is (${outcome.rate}) and the rest is a later '
-            'invocation');
+    lines.add(
+      'janitor: rate floor — stopped with ${outcome.notRun} mutation(s) '
+      'not run; the budget is (${outcome.rate}) and the rest is a later '
+      'invocation',
+    );
   }
   return lines;
 }

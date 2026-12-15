@@ -57,7 +57,7 @@ class JanitorAction {
   /// why, and what made it stale.
   String get auditLine => kind == JanitorActionKind.cancel
       ? 'cancel $repo#$runId ($workflow, ${branch ?? '(no branch)'}, '
-          'superseded by $supersededBy)'
+            'superseded by $supersededBy)'
       : 'delete $repo#$runId ($workflow, ${isoSeconds(createdAt)})';
 
   /// The same line without the run id, for a report that names the run once.
@@ -118,12 +118,12 @@ class JanitorPlan {
   final DateTime now;
 
   List<JanitorAction> get cancels => <JanitorAction>[
-        for (final repo in repos) ...repo.cancels,
-      ];
+    for (final repo in repos) ...repo.cancels,
+  ];
 
   List<JanitorAction> get deletes => <JanitorAction>[
-        for (final repo in repos) ...repo.deletes,
-      ];
+    for (final repo in repos) ...repo.deletes,
+  ];
 
   /// Cancels first: the urgent pass runs before the housekeeping one.
   List<JanitorAction> get actions => <JanitorAction>[...cancels, ...deletes];
@@ -181,7 +181,8 @@ JanitorPlan planJanitor({
         cancels: cancels[draft.repo]!,
         deletes: deletes[draft.repo]!,
         kept: draft.kept,
-        keptCount: draft.totalRuns -
+        keptCount:
+            draft.totalRuns -
             cancels[draft.repo]!.length -
             deletes[draft.repo]!.length,
         notes: draft.notes,
@@ -257,8 +258,9 @@ _RepoDraft _draftFor(
     }
 
     if (!run.completed) {
-      draft.kept
-          .add('keep $repo#${run.id} ($label: ${run.status}, not completed)');
+      draft.kept.add(
+        'keep $repo#${run.id} ($label: ${run.status}, not completed)',
+      );
       continue;
     }
 
@@ -291,8 +293,10 @@ _RepoDraft _draftFor(
     );
   }
 
-  draft.notes.add('${draft.totalRuns} run(s) read, '
-      '${draft.cancels.length} superseded, ${draft.deletes.length} past the window');
+  draft.notes.add(
+    '${draft.totalRuns} run(s) read, '
+    '${draft.cancels.length} superseded, ${draft.deletes.length} past the window',
+  );
   return draft;
 }
 

@@ -95,9 +95,13 @@ Future<JanitorOutcome> executeJanitorPlan(
     if (stopped) return;
     final request = action.kind == JanitorActionKind.cancel
         ? GitHubRequest(
-            'POST', '/repos/${action.repo}/actions/runs/${action.runId}/cancel')
+            'POST',
+            '/repos/${action.repo}/actions/runs/${action.runId}/cancel',
+          )
         : GitHubRequest(
-            'DELETE', '/repos/${action.repo}/actions/runs/${action.runId}');
+            'DELETE',
+            '/repos/${action.repo}/actions/runs/${action.runId}',
+          );
     try {
       final reply = await client.call(request);
       final repo = outcome.forRepo(action.repo);
@@ -111,8 +115,11 @@ Future<JanitorOutcome> executeJanitorPlan(
         }
         audit?.call(action.auditLine);
       } else {
-        final failure =
-            JanitorFailure(action, reply.statusCode, firstLine(reply.body));
+        final failure = JanitorFailure(
+          action,
+          reply.statusCode,
+          firstLine(reply.body),
+        );
         outcome.failed += 1;
         repo.failed += 1;
         outcome.failures.add(failure);

@@ -51,34 +51,29 @@ void main() {
   LocalCiRunner runner({
     Map<String, String> secrets = const <String, String>{},
     void Function(String line)? onEvent,
-  }) =>
-      LocalCiRunner(
-        repoRoot: repo.path,
-        runnerTemp: runnerTemp,
-        baseBranch: 'master',
-        verbose: false,
-        secrets: secrets,
-        onEvent: onEvent,
-      );
+  }) => LocalCiRunner(
+    repoRoot: repo.path,
+    runnerTemp: runnerTemp,
+    baseBranch: 'master',
+    verbose: false,
+    secrets: secrets,
+    onEvent: onEvent,
+  );
 
   WorkflowPlan planFor(String job) => PlanBuilder(
-        includeMutationSweeps: false,
-        jobFilter: <String>{job},
-        hostOs: 'linux',
-      ).buildForWorkflow(workflow);
+    includeMutationSweeps: false,
+    jobFilter: <String>{job},
+    hostOs: 'linux',
+  ).buildForWorkflow(workflow);
 
-  test(
-      'a step whose if: is false only because a secret is unset is '
+  test('a step whose if: is false only because a secret is unset is '
       'SKIPPED-SECRET-UNSET, not PARTIAL', () async {
     final results = await runner().runPlan(planFor('deploy'));
     final result = results.single;
 
     expect(result.status, 'PASS', reason: 'the unset secret is not a gap');
     expect(result.gaps, isEmpty);
-    expect(
-      result.steps.first.skippedReason,
-      contains('SKIPPED-SECRET-UNSET'),
-    );
+    expect(result.steps.first.skippedReason, contains('SKIPPED-SECRET-UNSET'));
     expect(File(p.join(repo.path, 'deployed.txt')).existsSync(), isFalse);
     expect(File(p.join(repo.path, 'after.txt')).existsSync(), isTrue);
   });
@@ -92,16 +87,18 @@ void main() {
     expect(File(p.join(repo.path, 'deployed.txt')).existsSync(), isTrue);
   });
 
-  test('a step that prints a secret has it masked in the recorded output',
-      () async {
-    final results = await runner(
-      secrets: <String, String>{'DEPLOY_TOKEN': 'token-value'},
-    ).runPlan(planFor('echo'));
-    final output = results.single.steps.single.output.join('\n');
+  test(
+    'a step that prints a secret has it masked in the recorded output',
+    () async {
+      final results = await runner(
+        secrets: <String, String>{'DEPLOY_TOKEN': 'token-value'},
+      ).runPlan(planFor('echo'));
+      final output = results.single.steps.single.output.join('\n');
 
-    expect(output, contains('***'));
-    expect(output, isNot(contains('token-value')));
-  });
+      expect(output, contains('***'));
+      expect(output, isNot(contains('token-value')));
+    },
+  );
 
   test('a live status line is masked as well as the step output', () async {
     final events = <String>[];

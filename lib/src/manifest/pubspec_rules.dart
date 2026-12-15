@@ -12,7 +12,8 @@ void _checkBannedDependencies(
       violations.add(
         ManifestViolation(
           path: package.path,
-          message: "production dependencies must not contain "
+          message:
+              "production dependencies must not contain "
               "'${banned.key}' - ${banned.value}",
         ),
       );
@@ -36,8 +37,8 @@ void _checkPinnedDependencies(
       final pinText = pin is String
           ? pin
           : pin is YamlMap && pin['version'] is String
-              ? pin['version'] as String
-              : null;
+          ? pin['version'] as String
+          : null;
       if (pinText != null) {
         VersionConstraint? constraint;
         try {
@@ -56,7 +57,8 @@ void _checkPinnedDependencies(
           violations.add(
             ManifestViolation(
               path: package.path,
-              message: "zorphy_annotation constraint '$pinText' must allow "
+              message:
+                  "zorphy_annotation constraint '$pinText' must allow "
                   '>=3.8.0 - a stale emergency pin blocks solver alignment',
             ),
           );
@@ -68,8 +70,9 @@ void _checkPinnedDependencies(
       doc: package.doc,
       violations: violations,
     );
-    final overridesFile =
-        File(p.join(package.directory, 'pubspec_overrides.yaml'));
+    final overridesFile = File(
+      p.join(package.directory, 'pubspec_overrides.yaml'),
+    );
     if (!overridesFile.existsSync()) continue;
     final overridesPath = p.relative(overridesFile.path, from: root);
     final overridesDoc = _readYaml(overridesFile);
@@ -97,13 +100,15 @@ void _checkCommittedOverrides({
 }) {
   final overrides = doc['dependency_overrides'];
   if (overrides is! YamlMap || overrides.isEmpty) return;
-  final allPubDevOnly = overrides.keys
-      .every((key) => key is String && ManifestCheck.isPubDevExclusive(key));
+  final allPubDevOnly = overrides.keys.every(
+    (key) => key is String && ManifestCheck.isPubDevExclusive(key),
+  );
   if (allPubDevOnly) return;
   violations.add(
     ManifestViolation(
       path: path,
-      message: 'remove committed dependency_overrides: before merging '
+      message:
+          'remove committed dependency_overrides: before merging '
           '(an app resolving its own lockfile is exempt under '
           '--profile app)',
     ),

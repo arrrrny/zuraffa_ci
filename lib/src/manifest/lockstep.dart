@@ -27,7 +27,8 @@ void _checkVersionLockstep(String root, List<ManifestViolation> violations) {
       violations.add(
         ManifestViolation(
           path: _pubspecPath(root, member),
-          message: "workspace member '${member.name}' is at version "
+          message:
+              "workspace member '${member.name}' is at version "
               "'$version', out of lockstep with '$expected'",
         ),
       );
@@ -63,7 +64,8 @@ void _checkVersionLockstep(String root, List<ManifestViolation> violations) {
           violations.add(
             ManifestViolation(
               path: member.path,
-              message: "unparseable constraint '$value' on internal "
+              message:
+                  "unparseable constraint '$value' on internal "
                   "dependency '$name'",
             ),
           );
@@ -73,7 +75,8 @@ void _checkVersionLockstep(String root, List<ManifestViolation> violations) {
           violations.add(
             ManifestViolation(
               path: member.path,
-              message: "internal constraint '$name: $value' excludes "
+              message:
+                  "internal constraint '$name: $value' excludes "
                   "$name $resolved",
             ),
           );

@@ -62,37 +62,38 @@ description: A demo package.
     http.Client? client,
     int exitCode = 0,
     Future<void> Function(Duration)? sleep,
-  }) =>
-      PublishCheck(
-        root: root.path,
-        gitProcess: gitProcess,
-        runProcess: runProcess ??
-            ((executable, arguments, directory) async {
-              final result = await fakeRun(executable, arguments, directory);
-              return exitCode == 0
-                  ? result
-                  : ProcessResult(
-                      result.pid,
-                      exitCode,
-                      '',
-                      'Package validation found the following error',
-                    );
-            }),
-        client: client ?? MockClient((_) async => http.Response('', 404)),
-        emit: lines.add,
-        pollInterval: const Duration(seconds: 5),
-        // A poll loop with no stop is a hang, not a slow test: an hour of
-        // fake time means the deadline check stopped working, so fail the
-        // test instead of looping forever.
-        sleep: sleep ??
-            (duration) async {
-              clock = clock.add(duration);
-              if (clock.difference(DateTime(2026)).inHours >= 1) {
-                throw StateError('the poll never stopped');
-              }
-            },
-        now: () => clock,
-      );
+  }) => PublishCheck(
+    root: root.path,
+    gitProcess: gitProcess,
+    runProcess:
+        runProcess ??
+        ((executable, arguments, directory) async {
+          final result = await fakeRun(executable, arguments, directory);
+          return exitCode == 0
+              ? result
+              : ProcessResult(
+                  result.pid,
+                  exitCode,
+                  '',
+                  'Package validation found the following error',
+                );
+        }),
+    client: client ?? MockClient((_) async => http.Response('', 404)),
+    emit: lines.add,
+    pollInterval: const Duration(seconds: 5),
+    // A poll loop with no stop is a hang, not a slow test: an hour of
+    // fake time means the deadline check stopped working, so fail the
+    // test instead of looping forever.
+    sleep:
+        sleep ??
+        (duration) async {
+          clock = clock.add(duration);
+          if (clock.difference(DateTime(2026)).inHours >= 1) {
+            throw StateError('the poll never stopped');
+          }
+        },
+    now: () => clock,
+  );
 
   String output() => lines.join('\n');
 
@@ -111,7 +112,8 @@ description: A demo package.
       expect(
         sawPubspecInWorktree,
         isTrue,
-        reason: 'the dry run must see a checked-out pubspec, not the '
+        reason:
+            'the dry run must see a checked-out pubspec, not the '
             'caller\'s working tree',
       );
     });
@@ -154,8 +156,9 @@ workspace:
       }
 
       expect(
-        await check(gitProcess: gitFake)
-            .run(<String>['--package', 'demo', '--version', '1.0.0']),
+        await check(
+          gitProcess: gitFake,
+        ).run(<String>['--package', 'demo', '--version', '1.0.0']),
         0,
       );
       expect(
@@ -200,8 +203,9 @@ workspace:
 
     test('a failing dry-run fails the check', () async {
       expect(
-        await check(exitCode: 1)
-            .run(<String>['--package', 'demo', '--version', '1.0.0']),
+        await check(
+          exitCode: 1,
+        ).run(<String>['--package', 'demo', '--version', '1.0.0']),
         1,
       );
       expect(output(), contains('Package validation found'));
@@ -284,8 +288,10 @@ workspace:
       expect(attempts, greaterThanOrEqualTo(2));
       expect(
         output(),
-        contains('publish-check: timed out after 10s waiting for '
-            'demo 1.0.0 on pub.dev'),
+        contains(
+          'publish-check: timed out after 10s waiting for '
+          'demo 1.0.0 on pub.dev',
+        ),
       );
     });
 
@@ -333,12 +339,15 @@ workspace:
       expect(
         output(),
         contains(
-            'Usage: zci publish-check --package <name> --version <semver>'),
+          'Usage: zci publish-check --package <name> --version <semver>',
+        ),
       );
       expect(
         output(),
-        contains('Runs `dart pub publish --dry-run` in a clean git worktree '
-            'at HEAD'),
+        contains(
+          'Runs `dart pub publish --dry-run` in a clean git worktree '
+          'at HEAD',
+        ),
       );
     });
 
@@ -402,8 +411,7 @@ workspace:
   });
 
   group('check-consumer', () {
-    test(
-        'materializes a throwaway consumer with local dependency_overrides '
+    test('materializes a throwaway consumer with local dependency_overrides '
         'and runs pub get + analyze --fatal-infos', () async {
       String? capturedPubspec;
       String? capturedProbe;
@@ -416,10 +424,12 @@ workspace:
         if (arguments.length >= 2 &&
             arguments[0] == 'pub' &&
             arguments[1] == 'get') {
-          capturedPubspec =
-              File(p.join(directory, 'pubspec.yaml')).readAsStringSync();
-          capturedProbe =
-              File(p.join(directory, 'lib', 'probe.dart')).readAsStringSync();
+          capturedPubspec = File(
+            p.join(directory, 'pubspec.yaml'),
+          ).readAsStringSync();
+          capturedProbe = File(
+            p.join(directory, 'lib', 'probe.dart'),
+          ).readAsStringSync();
         }
         return ProcessResult(calls.length, 0, 'OK', '');
       }
@@ -458,8 +468,10 @@ workspace:
       );
       expect(
         output(),
-        contains('publish-check: consumer zuraffa_core clean against '
-            'demo 1.0.0'),
+        contains(
+          'publish-check: consumer zuraffa_core clean against '
+          'demo 1.0.0',
+        ),
       );
     });
 
@@ -492,8 +504,10 @@ workspace:
       expect(calls, hasLength(2));
       expect(
         output(),
-        contains('publish-check: consumer zuraffa_core pub get failed '
-            '(exit 65)'),
+        contains(
+          'publish-check: consumer zuraffa_core pub get failed '
+          '(exit 65)',
+        ),
       );
     });
 
@@ -524,8 +538,10 @@ workspace:
       expect(calls, hasLength(3));
       expect(
         output(),
-        contains('publish-check: consumer zuraffa_core failed analyze '
-            'against demo 1.0.0 (exit 3)'),
+        contains(
+          'publish-check: consumer zuraffa_core failed analyze '
+          'against demo 1.0.0 (exit 3)',
+        ),
       );
     });
 

@@ -86,17 +86,14 @@ Future<int> runLocalCi(List<String> arguments) async {
 
   void removeMergeWorktree() {
     if (keepWorktree || mergeWorktree == null) return;
-    Process.runSync(
-      'git',
-      <String>[
-        '-C',
-        repoRoot,
-        'worktree',
-        'remove',
-        '--force',
-        mergeWorktree.path
-      ],
-    );
+    Process.runSync('git', <String>[
+      '-C',
+      repoRoot,
+      'worktree',
+      'remove',
+      '--force',
+      mergeWorktree.path,
+    ]);
     Process.runSync('git', <String>['-C', repoRoot, 'worktree', 'prune']);
   }
 
@@ -115,7 +112,8 @@ Future<int> runLocalCi(List<String> arguments) async {
       cleanup.register(removeMergeWorktree);
       runRoot = merged.path;
       stdout.writeln(
-          'merged $mergeWith into a throwaway worktree: ${merged.path}');
+        'merged $mergeWith into a throwaway worktree: ${merged.path}',
+      );
     }
 
     final loader = WorkflowLoader(runRoot);
@@ -130,7 +128,8 @@ Future<int> runLocalCi(List<String> arguments) async {
       final parked = loader.loadForEvent('workflow_dispatch');
       if (parked.isNotEmpty) {
         stderr.writeln(
-            'local_ci: no pull_request workflow found; falling back to workflow_dispatch (private repo CI is parked)');
+          'local_ci: no pull_request workflow found; falling back to workflow_dispatch (private repo CI is parked)',
+        );
         workflows = parked;
       }
     }
@@ -147,7 +146,8 @@ Future<int> runLocalCi(List<String> arguments) async {
 
     if (workflows.isEmpty) {
       stderr.writeln(
-          'local_ci: no $event workflow found under ${p.join(runRoot, '.github/workflows')}');
+        'local_ci: no $event workflow found under ${p.join(runRoot, '.github/workflows')}',
+      );
       return 2;
     }
 
@@ -183,7 +183,8 @@ Future<int> runLocalCi(List<String> arguments) async {
     if ((args['dry-run'] as bool) || (args['plan'] as bool)) {
       stdout.write(renderPlan(plans));
       stdout.write(
-          renderScopeNotice(<CiWorkflow>[...workflows, ...inactive], plans));
+        renderScopeNotice(<CiWorkflow>[...workflows, ...inactive], plans),
+      );
       return 0;
     }
 
@@ -192,8 +193,9 @@ Future<int> runLocalCi(List<String> arguments) async {
       final free = freeDiskMb(runRoot);
       if (free != null && free < minFreeMb) {
         stderr.writeln(
-            '[zuraffa_ci] DISK-FULL: ${free}MB free on $runRoot is below the '
-            '${minFreeMb}MB floor (--min-free-mb / LOCAL_CI_MIN_FREE_MB)');
+          '[zuraffa_ci] DISK-FULL: ${free}MB free on $runRoot is below the '
+          '${minFreeMb}MB floor (--min-free-mb / LOCAL_CI_MIN_FREE_MB)',
+        );
         return 4;
       }
     }
@@ -210,20 +212,21 @@ Future<int> runLocalCi(List<String> arguments) async {
     if (baseRef.isEmpty) {
       throw CiConfigError('--base needs a non-empty ref');
     }
-    final eventBefore = (args['before'] as String?) ??
-        _gitOutput(
-          repoRoot,
-          <String>['merge-base', baseRef, 'HEAD'],
-        );
+    final eventBefore =
+        (args['before'] as String?) ??
+        _gitOutput(repoRoot, <String>['merge-base', baseRef, 'HEAD']);
     // A worktree is checked out at HEAD, so uncommitted changes would be graded
     // as their last commit - a different tree than the one on disk.
     if (parallelism > 1 &&
-        JobWorktrees(repoRoot: runRoot, runnerTemp: runnerTemp)
-            .hasUncommittedChanges) {
+        JobWorktrees(
+          repoRoot: runRoot,
+          runnerTemp: runnerTemp,
+        ).hasUncommittedChanges) {
       throw CiConfigError(
-          '--parallel needs a committed tree: a worktree is checked out at '
-          'HEAD, so uncommitted changes would not be graded. Commit them, or '
-          'use --merge-with to grade a merge in a clean worktree.');
+        '--parallel needs a committed tree: a worktree is checked out at '
+        'HEAD, so uncommitted changes would not be graded. Commit them, or '
+        'use --merge-with to grade a merge in a clean worktree.',
+      );
     }
 
     final runner = LocalCiRunner(
@@ -277,8 +280,12 @@ Future<int> runLocalCi(List<String> arguments) async {
     return 2;
   } finally {
     if (mergeWorktree != null && !keepWorktree) {
-      await _git(repoRoot,
-          <String>['worktree', 'remove', '--force', mergeWorktree.path]);
+      await _git(repoRoot, <String>[
+        'worktree',
+        'remove',
+        '--force',
+        mergeWorktree.path,
+      ]);
       // A removal git refused would otherwise leave `.git/worktrees` metadata
       // pointing at the directory this finally deletes.
       await _git(repoRoot, <String>['worktree', 'prune']);

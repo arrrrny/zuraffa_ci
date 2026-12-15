@@ -52,11 +52,12 @@ class CoverageCommand {
     Directory Function()? makeWorkdir,
     void Function(String line)? report,
     void Function(String document)? emit,
-  })  : runProcess = runProcess ?? processRun,
-        _makeWorkdir = makeWorkdir ??
-            (() => Directory.systemTemp.createTempSync('zci_coverage_')),
-        _report = report ?? stderr.writeln,
-        _emit = emit ?? stdout.writeln;
+  }) : runProcess = runProcess ?? processRun,
+       _makeWorkdir =
+           makeWorkdir ??
+           (() => Directory.systemTemp.createTempSync('zci_coverage_')),
+       _report = report ?? stderr.writeln,
+       _emit = emit ?? stdout.writeln;
 
   /// The package to measure.
   final String root;
@@ -72,43 +73,64 @@ class CoverageCommand {
   /// artifacts, not hand-written sources.
   static const List<String> generatedSuffixes = <String>[
     '.g.dart',
-    '.zorphy.dart'
+    '.zorphy.dart',
   ];
 
   Future<int> run(List<String> arguments) async {
     final parser = ArgParser()
-      ..addOption('min',
-          defaultsTo: '100',
-          help: 'Required line-coverage percentage of the package\'s own lib/.')
-      ..addOption('lcov',
-          help: 'Write the lcov report here. Default: the temp workdir, so '
-              'nothing lands in the checkout.')
-      ..addOption('lib',
-          defaultsTo: 'lib',
-          help: 'The tree whose lines are measured (relative to the package).')
-      ..addOption('test-dir',
-          defaultsTo: 'test',
-          help: 'The suite to run with the bootstrap appended.')
-      ..addOption('test-concurrency',
-          defaultsTo: '2',
-          help: 'The `dart test -j` value for the suite (default 2).')
-      ..addMultiOption('exempt-file',
-          valueHelp: 'glob',
-          help: 'Leave a whole lib path out of the measurement (repeatable, '
-              'e.g. "src/**/*.g.dart").')
-      ..addMultiOption('exempt-declaration',
-          valueHelp: 'regex',
-          help:
-              'Exempt the body of any top-level declaration whose simple name '
-              'matches (repeatable). Default: ^\\\$ — the zorphy '
-              'generator-input archetypes.')
-      ..addFlag('no-exempt',
-          negatable: false,
-          help: 'Measure every line: no declaration or file exemption.')
-      ..addFlag('json',
-          negatable: false,
-          help: 'Print the machine-readable report on stdout. The human report '
-              'goes to stderr.')
+      ..addOption(
+        'min',
+        defaultsTo: '100',
+        help: 'Required line-coverage percentage of the package\'s own lib/.',
+      )
+      ..addOption(
+        'lcov',
+        help:
+            'Write the lcov report here. Default: the temp workdir, so '
+            'nothing lands in the checkout.',
+      )
+      ..addOption(
+        'lib',
+        defaultsTo: 'lib',
+        help: 'The tree whose lines are measured (relative to the package).',
+      )
+      ..addOption(
+        'test-dir',
+        defaultsTo: 'test',
+        help: 'The suite to run with the bootstrap appended.',
+      )
+      ..addOption(
+        'test-concurrency',
+        defaultsTo: '2',
+        help: 'The `dart test -j` value for the suite (default 2).',
+      )
+      ..addMultiOption(
+        'exempt-file',
+        valueHelp: 'glob',
+        help:
+            'Leave a whole lib path out of the measurement (repeatable, '
+            'e.g. "src/**/*.g.dart").',
+      )
+      ..addMultiOption(
+        'exempt-declaration',
+        valueHelp: 'regex',
+        help:
+            'Exempt the body of any top-level declaration whose simple name '
+            'matches (repeatable). Default: ^\\\$ — the zorphy '
+            'generator-input archetypes.',
+      )
+      ..addFlag(
+        'no-exempt',
+        negatable: false,
+        help: 'Measure every line: no declaration or file exemption.',
+      )
+      ..addFlag(
+        'json',
+        negatable: false,
+        help:
+            'Print the machine-readable report on stdout. The human report '
+            'goes to stderr.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
     final ArgResults args;
@@ -136,8 +158,10 @@ class CoverageCommand {
 
     final package = _packageName(root);
     if (package == null) {
-      _report('coverage: no package name — ${p.join(root, 'pubspec.yaml')} is '
-          'missing, or carries no "name:"');
+      _report(
+        'coverage: no package name — ${p.join(root, 'pubspec.yaml')} is '
+        'missing, or carries no "name:"',
+      );
       return 2;
     }
 
@@ -166,8 +190,10 @@ class CoverageCommand {
       return 2;
     }
     if (!testDir.existsSync()) {
-      _report('coverage: no $testRelative/ directory under $root — there is no '
-          'suite to measure');
+      _report(
+        'coverage: no $testRelative/ directory under $root — there is no '
+        'suite to measure',
+      );
       return 2;
     }
 
@@ -179,21 +205,24 @@ class CoverageCommand {
       // is the point — a silent green is what this replaces.
       _report('coverage: VACUOUS PASS — no .dart source under $libRelative/');
       _report(
-          'coverage: nothing to cover yet; the $min% gate enforces from the '
-          'first source');
+        'coverage: nothing to cover yet; the $min% gate enforces from the '
+        'first source',
+      );
       if (asJson) {
-        _emit(_json(
-          package: package,
-          min: min,
-          vacuous: true,
-          files: const <FileCoverage>[],
-          covered: 0,
-          lines: 0,
-          exemptedLines: 0,
-          exemptedFiles: const <String>[],
-          generated: const <String>[],
-          suiteRed: false,
-        ));
+        _emit(
+          _json(
+            package: package,
+            min: min,
+            vacuous: true,
+            files: const <FileCoverage>[],
+            covered: 0,
+            lines: 0,
+            exemptedLines: 0,
+            exemptedFiles: const <String>[],
+            generated: const <String>[],
+            suiteRed: false,
+          ),
+        );
       }
       return 0;
     }
@@ -216,61 +245,58 @@ class CoverageCommand {
       final lcovPath =
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
 
-      final suite = await runProcess(
-        'dart',
-        <String>[
-          'test',
-          '--coverage=$coverageDir',
-          '-j',
-          '$concurrency',
-          _slashes(relativeTest),
-          bootstrap,
-        ],
-        root,
-      );
+      final suite = await runProcess('dart', <String>[
+        'test',
+        '--coverage=$coverageDir',
+        '-j',
+        '$concurrency',
+        _slashes(relativeTest),
+        bootstrap,
+      ], root);
       if (suite.exitCode != 0) {
         // Coverage of a red suite is not a verdict: some lines did not run
         // because the suite stopped, not because they are untested.
         _report(
-            'coverage: the suite failed — coverage of a red suite cannot be '
-            'trusted (exit ${suite.exitCode})');
+          'coverage: the suite failed — coverage of a red suite cannot be '
+          'trusted (exit ${suite.exitCode})',
+        );
         for (final line in _tail('${suite.stdout}\n${suite.stderr}')) {
           _report('  $line');
         }
         if (asJson) {
-          _emit(_json(
-            package: package,
-            min: min,
-            vacuous: false,
-            files: const <FileCoverage>[],
-            covered: 0,
-            lines: 0,
-            exemptedLines: 0,
-            exemptedFiles: const <String>[],
-            generated: const <String>[],
-            suiteRed: true,
-          ));
+          _emit(
+            _json(
+              package: package,
+              min: min,
+              vacuous: false,
+              files: const <FileCoverage>[],
+              covered: 0,
+              lines: 0,
+              exemptedLines: 0,
+              exemptedFiles: const <String>[],
+              generated: const <String>[],
+              suiteRed: true,
+            ),
+          );
         }
         return 3;
       }
 
       _foldBootstrapCoverage(workdir, coverageDir);
 
-      final formatted = await runProcess(
-        'dart',
-        <String>[
-          'run',
-          'coverage:format_coverage',
-          '--lcov',
-          '--in=$coverageDir',
-          '--out=$lcovPath',
-        ],
-        root,
-      );
+      final formatted = await runProcess('dart', <String>[
+        'run',
+        'coverage:format_coverage',
+        '--lcov',
+        '--in=$coverageDir',
+        '--out=$lcovPath',
+      ], root);
       if (formatted.exitCode != 0) {
-        _report('coverage: could not format the report ($lcovPath) — the '
-            'coverage package must be resolvable from this package, which it is '
-            'when `test` is a dev dependency');
+        _report(
+          'coverage: could not format the report ($lcovPath) — the '
+          'coverage package must be resolvable from this package, which it is '
+          'when `test` is a dev dependency',
+        );
         for (final line in _tail('${formatted.stdout}\n${formatted.stderr}')) {
           _report('  $line');
         }
@@ -287,8 +313,8 @@ class CoverageCommand {
           : ExemptionPolicy(
               declarationPatterns:
                   (args['exempt-declaration'] as List<String>).isEmpty
-                      ? null
-                      : args['exempt-declaration'] as List<String>,
+                  ? null
+                  : args['exempt-declaration'] as List<String>,
               filePatterns: args['exempt-file'] as List<String>,
             );
 

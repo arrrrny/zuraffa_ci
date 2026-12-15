@@ -64,14 +64,8 @@ void main() {
       },
     );
 
-    expect(
-      withOutputs.expand(r'${{ needs.B1.outputs.out1 }}'),
-      'needs-value',
-    );
-    expect(
-      withOutputs.expand(r'${{ steps.B1.outputs.out1 }}'),
-      'steps-value',
-    );
+    expect(withOutputs.expand(r'${{ needs.B1.outputs.out1 }}'), 'needs-value');
+    expect(withOutputs.expand(r'${{ steps.B1.outputs.out1 }}'), 'steps-value');
   });
 
   test('runner.os names the host OS, not a hardcoded Linux', () {
@@ -84,8 +78,10 @@ void main() {
   });
 
   test('resolves the event being simulated', () {
-    expect(context.expand(r'event=${{ github.event_name }}'),
-        'event=pull_request');
+    expect(
+      context.expand(r'event=${{ github.event_name }}'),
+      'event=pull_request',
+    );
   });
 
   test('reads an output the previous step of the same job wrote', () {
@@ -113,13 +109,17 @@ void main() {
       eventBefore: 'def456',
     );
 
-    expect(withRange.expand(r'before=${{ github.event.before }}'),
-        'before=def456');
+    expect(
+      withRange.expand(r'before=${{ github.event.before }}'),
+      'before=def456',
+    );
     // A pull_request run carries no `before`, so the field stays unsupported
     // rather than expanding to an empty range that would judge nothing.
     expect(
-      () => ExpressionContext(repoRoot: '/repo', runnerTemp: temp)
-          .expand(r'${{ github.event.before }}'),
+      () => ExpressionContext(
+        repoRoot: '/repo',
+        runnerTemp: temp,
+      ).expand(r'${{ github.event.before }}'),
       throwsA(isA<UnsupportedExpression>()),
     );
   });

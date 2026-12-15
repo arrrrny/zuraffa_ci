@@ -126,8 +126,9 @@ class ExpressionContext {
         return '1';
     }
 
-    final needs = RegExp(r'^needs\.([A-Za-z0-9_-]+)\.outputs\.(.+)$')
-        .firstMatch(expression);
+    final needs = RegExp(
+      r'^needs\.([A-Za-z0-9_-]+)\.outputs\.(.+)$',
+    ).firstMatch(expression);
     if (needs != null) {
       final jobId = needs.group(1)!;
       final key = needs.group(2)!;
@@ -138,8 +139,9 @@ class ExpressionContext {
       return outputs[key]!;
     }
 
-    final steps = RegExp(r'^steps\.([A-Za-z0-9_-]+)\.outputs\.(.+)$')
-        .firstMatch(expression);
+    final steps = RegExp(
+      r'^steps\.([A-Za-z0-9_-]+)\.outputs\.(.+)$',
+    ).firstMatch(expression);
     if (steps != null) {
       final stepId = steps.group(1)!;
       final key = steps.group(2)!;
@@ -249,14 +251,14 @@ bool _truthy(Object? value) {
 /// A token of an `if:` expression.
 class _ConditionToken {
   const _ConditionToken.identifier(this.value)
-      : isString = false,
-        isOperator = false;
+    : isString = false,
+      isOperator = false;
   const _ConditionToken.string(this.value)
-      : isString = true,
-        isOperator = false;
+    : isString = true,
+      isOperator = false;
   const _ConditionToken.operator(this.value)
-      : isString = false,
-        isOperator = true;
+    : isString = false,
+      isOperator = true;
 
   final String value;
   final bool isString;
@@ -299,8 +301,9 @@ List<_ConditionToken> _tokenizeCondition(String input) {
       tokens.add(_ConditionToken.string(buffer.toString()));
       continue;
     }
-    final pair =
-        index + 1 < input.length ? input.substring(index, index + 2) : null;
+    final pair = index + 1 < input.length
+        ? input.substring(index, index + 2)
+        : null;
     if (pair == '&&' || pair == '||' || pair == '==' || pair == '!=') {
       tokens.add(_ConditionToken.operator(pair!));
       index += 2;

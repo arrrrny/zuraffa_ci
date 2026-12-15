@@ -12,17 +12,16 @@ final DateTime now = DateTime.utc(2026, 12, 11, 12);
 JanitorPlan plan({
   Duration olderThan = const Duration(days: 30),
   int cap = 1000,
-}) =>
-    planJanitor(
-      runsByRepo: fixtureRuns(),
-      now: now,
-      olderThan: olderThan,
-      cap: cap,
-    );
+}) => planJanitor(
+  runsByRepo: fixtureRuns(),
+  now: now,
+  olderThan: olderThan,
+  cap: cap,
+);
 
 List<String> refs(Iterable<JanitorAction> actions) => <String>[
-      for (final action in actions) '${action.repo}#${action.runId}',
-    ];
+  for (final action in actions) '${action.repo}#${action.runId}',
+];
 
 void main() {
   group('the mixed fixture', () {
@@ -31,26 +30,25 @@ void main() {
     setUp(() => built = plan());
 
     test(
-        'cancels exactly the active runs a newer run of their workflow replaced',
-        () {
-      // 490 is in_progress on feat/x while 491 is queued on the same branch, and
-      // 493 is older than its branch's CI Gate tip. The workflow's
-      // `concurrency: cancel-in-progress` never reaches these: they were left
-      // behind by a rebase and hold a runner slot. 599 is a Release run on
-      // v3.8.0 where the newer run (600) is a CI Gate run — a different
-      // workflow, so it is not a supersession.
-      expect(
-        refs(built.cancels),
-        <String>[
+      'cancels exactly the active runs a newer run of their workflow replaced',
+      () {
+        // 490 is in_progress on feat/x while 491 is queued on the same branch, and
+        // 493 is older than its branch's CI Gate tip. The workflow's
+        // `concurrency: cancel-in-progress` never reaches these: they were left
+        // behind by a rebase and hold a runner slot. 599 is a Release run on
+        // v3.8.0 where the newer run (600) is a CI Gate run — a different
+        // workflow, so it is not a supersession.
+        expect(refs(built.cancels), <String>[
           'arrrrny/zorphy#493',
           'arrrrny/zuraffa#490',
-        ],
-      );
-    });
+        ]);
+      },
+    );
 
     test('each repo plan records what it read and what it decided', () {
-      final repoPlan =
-          built.repos.firstWhere((r) => r.repo == 'arrrrny/zuraffa');
+      final repoPlan = built.repos.firstWhere(
+        (r) => r.repo == 'arrrrny/zuraffa',
+      );
       expect(repoPlan.notes, <String>[
         '${repoPlan.totalRuns} run(s) read, '
             '${repoPlan.cancels.length} superseded, '
@@ -73,16 +71,13 @@ void main() {
     });
 
     test('deletes only completed runs older than the cutoff', () {
-      expect(
-        refs(built.deletes),
-        <String>[
-          'arrrrny/zorphy#590',
-          'arrrrny/zorphy#570',
-          'arrrrny/zuraffa#450',
-          'arrrrny/zuraffa#499',
-          'arrrrny/zuraffa#460',
-        ],
-      );
+      expect(refs(built.deletes), <String>[
+        'arrrrny/zorphy#590',
+        'arrrrny/zorphy#570',
+        'arrrrny/zuraffa#450',
+        'arrrrny/zuraffa#499',
+        'arrrrny/zuraffa#460',
+      ]);
     });
 
     test('never deletes a run that is not completed', () {
@@ -127,23 +122,29 @@ void main() {
 
     test('counts what it leaves alone, per repo and in total', () {
       expect(built.kept, 10);
-      expect(built.repos.firstWhere((r) => r.repo == 'arrrrny/zuraffa').kept,
-          hasLength(5));
-      expect(built.repos.firstWhere((r) => r.repo == 'arrrrny/zorphy').kept,
-          hasLength(5));
+      expect(
+        built.repos.firstWhere((r) => r.repo == 'arrrrny/zuraffa').kept,
+        hasLength(5),
+      );
+      expect(
+        built.repos.firstWhere((r) => r.repo == 'arrrrny/zorphy').kept,
+        hasLength(5),
+      );
     });
   });
 
   group('the window', () {
-    test('a zero window reaches every completed run that is not a branch head',
-        () {
-      // The same fixture with --older-than 0: 496 is now old enough to be dead
-      // weight, and it goes; 470 and 580 stay, because they are heads.
-      final swept = builtZero();
-      expect(refs(swept.deletes), contains('arrrrny/zuraffa#496'));
-      expect(refs(swept.deletes), hasLength(6));
-      expect(swept.kept, 9);
-    });
+    test(
+      'a zero window reaches every completed run that is not a branch head',
+      () {
+        // The same fixture with --older-than 0: 496 is now old enough to be dead
+        // weight, and it goes; 470 and 580 stay, because they are heads.
+        final swept = builtZero();
+        expect(refs(swept.deletes), contains('arrrrny/zuraffa#496'));
+        expect(refs(swept.deletes), hasLength(6));
+        expect(swept.kept, 9);
+      },
+    );
   });
 
   group('the cap', () {
@@ -160,8 +161,10 @@ void main() {
     test('a cap above the cancels spills into the deletes', () {
       final capped = builtFour();
       expect(refs(capped.cancels), hasLength(2));
-      expect(refs(capped.deletes),
-          <String>['arrrrny/zorphy#590', 'arrrrny/zorphy#570']);
+      expect(refs(capped.deletes), <String>[
+        'arrrrny/zorphy#590',
+        'arrrrny/zorphy#570',
+      ]);
       expect(capped.capReached, isTrue);
     });
 
@@ -187,28 +190,32 @@ void main() {
 
   group('the audit line', () {
     test(
-        'a cancel names the workflow, the branch and the run that superseded it',
-        () {
-      final cancel = plan().cancels.first;
-      expect(
+      'a cancel names the workflow, the branch and the run that superseded it',
+      () {
+        final cancel = plan().cancels.first;
+        expect(
           cancel.auditLine,
           'cancel arrrrny/zorphy#493 '
-          '(CI Gate, chore/docs, superseded by 494)');
-    });
+          '(CI Gate, chore/docs, superseded by 494)',
+        );
+      },
+    );
 
     test('a delete names the workflow and the creation time', () {
       final delete = plan().deletes.first;
-      expect(delete.auditLine,
-          'delete arrrrny/zorphy#590 (CI Gate, 2026-10-01T06:00:00Z)');
+      expect(
+        delete.auditLine,
+        'delete arrrrny/zorphy#590 (CI Gate, 2026-10-01T06:00:00Z)',
+      );
     });
   });
 
   group('supersession is scoped by workflow', () {
     JanitorPlan planOf(List<WorkflowRun> runs) => planJanitor(
-          runsByRepo: <String, List<WorkflowRun>>{'arrrrny/zuraffa': runs},
-          now: now,
-          olderThan: const Duration(days: 30),
-        );
+      runsByRepo: <String, List<WorkflowRun>>{'arrrrny/zuraffa': runs},
+      now: now,
+      olderThan: const Duration(days: 30),
+    );
 
     WorkflowRun run(
       int id,
@@ -217,28 +224,29 @@ void main() {
       String status,
       int hour, {
       int? workflowId,
-    }) =>
-        WorkflowRun(
-          id: id,
-          workflowId: workflowId ?? (name == 'CI Gate' ? 1 : name.hashCode),
-          name: name,
-          headBranch: branch,
-          status: status,
-          conclusion: status == 'completed' ? 'success' : null,
-          createdAt: DateTime.utc(2026, 12, 11, hour),
-        );
+    }) => WorkflowRun(
+      id: id,
+      workflowId: workflowId ?? (name == 'CI Gate' ? 1 : name.hashCode),
+      name: name,
+      headBranch: branch,
+      status: status,
+      conclusion: status == 'completed' ? 'success' : null,
+      createdAt: DateTime.utc(2026, 12, 11, hour),
+    );
 
-    test('a newer run of another workflow on the branch does not supersede',
-        () {
-      // A scheduled janitor run is the newest run of master, but it is not a
-      // newer run of the CI Gate workflow: the active CI Gate run is the one
-      // somebody is waiting for and must survive.
-      final built = planOf(<WorkflowRun>[
-        run(602, 'Janitor', 'master', 'in_progress', 6),
-        run(501, 'CI Gate', 'master', 'in_progress', 5),
-      ]);
-      expect(refs(built.cancels), isEmpty);
-    });
+    test(
+      'a newer run of another workflow on the branch does not supersede',
+      () {
+        // A scheduled janitor run is the newest run of master, but it is not a
+        // newer run of the CI Gate workflow: the active CI Gate run is the one
+        // somebody is waiting for and must survive.
+        final built = planOf(<WorkflowRun>[
+          run(602, 'Janitor', 'master', 'in_progress', 6),
+          run(501, 'CI Gate', 'master', 'in_progress', 5),
+        ]);
+        expect(refs(built.cancels), isEmpty);
+      },
+    );
 
     test('a newer run of the same workflow on the branch still supersedes', () {
       final built = planOf(<WorkflowRun>[
@@ -273,14 +281,14 @@ void main() {
 
   group('JanitorAction', () {
     JanitorAction action(JanitorActionKind kind) => JanitorAction(
-          kind: kind,
-          repo: 'o/r',
-          runId: 7,
-          branch: 'b',
-          workflow: 'CI Gate',
-          createdAt: DateTime.utc(2026, 9, 15, 8),
-          supersededBy: 8,
-        );
+      kind: kind,
+      repo: 'o/r',
+      runId: 7,
+      branch: 'b',
+      workflow: 'CI Gate',
+      createdAt: DateTime.utc(2026, 9, 15, 8),
+      supersededBy: 8,
+    );
 
     test('verb names the pass', () {
       expect(action(JanitorActionKind.cancel).verb, 'cancel');
@@ -301,13 +309,13 @@ void main() {
 
   test('JanitorRepoPlan.mutations counts both passes', () {
     JanitorAction action(JanitorActionKind kind, int id) => JanitorAction(
-          kind: kind,
-          repo: 'o/r',
-          runId: id,
-          branch: 'b',
-          workflow: 'CI',
-          createdAt: DateTime.utc(2026, 9, 15),
-        );
+      kind: kind,
+      repo: 'o/r',
+      runId: id,
+      branch: 'b',
+      workflow: 'CI',
+      createdAt: DateTime.utc(2026, 9, 15),
+    );
     final repoPlan = JanitorRepoPlan(
       repo: 'o/r',
       totalRuns: 5,
@@ -371,10 +379,13 @@ void main() {
       final lines = renderJanitorSummary(built, outcome, dryRun: false);
 
       expect(
-          lines,
-          contains('janitor: ${built.cancels.first.verb} '
-              '${built.cancels.first.repo}#${built.cancels.first.runId} '
-              'failed: denied'));
+        lines,
+        contains(
+          'janitor: ${built.cancels.first.verb} '
+          '${built.cancels.first.repo}#${built.cancels.first.runId} '
+          'failed: denied',
+        ),
+      );
       expect(lines, contains(contains('2 cancelled, 1 deleted')));
       expect(lines, contains(contains('rate floor')));
       expect(lines, contains(contains('4 mutation(s) not run')));
@@ -386,9 +397,11 @@ void main() {
       final failure = JanitorFailure(built.cancels.first, 403, 'denied');
       outcome.failures.add(failure);
 
-      final payload = jsonDecode(
-        renderJanitorJson(plan: built, outcome: outcome, dryRun: false),
-      ) as Map<String, Object?>;
+      final payload =
+          jsonDecode(
+                renderJanitorJson(plan: built, outcome: outcome, dryRun: false),
+              )
+              as Map<String, Object?>;
 
       expect(payload['failures'], <Map<String, Object?>>[
         <String, Object?>{

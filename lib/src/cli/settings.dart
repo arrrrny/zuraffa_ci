@@ -36,11 +36,13 @@ class RunControls {
 /// `local_ci: <message>` and exits 2.
 RunControls _resolveRunControls(ArgResults args) {
   final requested = int.tryParse(
-      (args['jobs'] as String?) ?? (args['parallel'] as String? ?? '1'));
+    (args['jobs'] as String?) ?? (args['parallel'] as String? ?? '1'),
+  );
   if (requested == null || requested < 1) {
     throw CiConfigError('--parallel/--jobs needs a positive integer');
   }
-  final testConcurrencyArg = (args['test-concurrency'] as String?) ??
+  final testConcurrencyArg =
+      (args['test-concurrency'] as String?) ??
       Platform.environment['LOCAL_CI_TEST_CONCURRENCY'];
   final testConcurrency = testConcurrencyArg != null
       ? int.tryParse(testConcurrencyArg)
@@ -52,10 +54,12 @@ RunControls _resolveRunControls(ArgResults args) {
   var parallelism = requested;
   if (args['optimal'] as bool) {
     parallelism = optimalParallelism(testConcurrency: testConcurrency ?? 1);
-    stderr.writeln('local_ci: --optimal chose --parallel $parallelism '
-        '(${Platform.numberOfProcessors} cores, '
-        '${_describeMemory()}, '
-        'test concurrency ${testConcurrency ?? 1})');
+    stderr.writeln(
+      'local_ci: --optimal chose --parallel $parallelism '
+      '(${Platform.numberOfProcessors} cores, '
+      '${_describeMemory()}, '
+      'test concurrency ${testConcurrency ?? 1})',
+    );
   }
   final timeout =
       (args['step-timeout'] as String?) ?? args['timeout'] as String?;
@@ -75,7 +79,8 @@ RunControls _resolveRunControls(ArgResults args) {
     final minutes = raw == null ? null : int.tryParse(raw.trim());
     if (minutes != null && minutes < 0) {
       throw CiConfigError(
-          'LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer');
+        'LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer',
+      );
     }
     if (minutes != null && minutes > _maxIdleMinutes) {
       throw CiConfigError('LOCAL_CI_STEP_IDLE_MINUTES is too large');
@@ -95,7 +100,8 @@ RunControls _resolveRunControls(ArgResults args) {
 
 /// The disk floor in MB, from `--min-free-mb` or the environment.
 int _resolveMinFreeMb(ArgResults args) {
-  final raw = (args['min-free-mb'] as String?) ??
+  final raw =
+      (args['min-free-mb'] as String?) ??
       Platform.environment['LOCAL_CI_MIN_FREE_MB'] ??
       '256';
   final value = int.tryParse(raw);

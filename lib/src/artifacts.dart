@@ -51,8 +51,9 @@ class LocalArtifactStore {
     }
     if (matched.isEmpty) return const <String>[];
 
-    final anchor =
-        _leastCommonAncestor(matched.map((file) => p.dirname(file)).toList());
+    final anchor = _leastCommonAncestor(
+      matched.map((file) => p.dirname(file)).toList(),
+    );
     final target = Directory(p.join(root.path, _sanitise(name)));
     for (final file in matched) {
       final relative = p.isWithin(anchor, file)
@@ -80,11 +81,13 @@ class LocalArtifactStore {
     String? pattern,
   }) {
     if (!root.existsSync()) return const <String>[];
-    final target =
-        p.isAbsolute(destination) ? destination : p.join(repoRoot, destination);
+    final target = p.isAbsolute(destination)
+        ? destination
+        : p.join(repoRoot, destination);
     if (!inside(repoRoot, target)) {
       throw CiConfigError(
-          'artifact destination escapes the repository: $destination');
+        'artifact destination escapes the repository: $destination',
+      );
     }
 
     if (name != null && name.trim().isNotEmpty) {

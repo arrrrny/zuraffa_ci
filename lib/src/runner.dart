@@ -196,9 +196,9 @@ class LocalCiRunner {
   /// Artifacts staged by this run, so an upload in one job is visible to the
   /// download in the next — the seam the sweeps use to reach their grader.
   LocalArtifactStore get artifacts => _artifacts ??= LocalArtifactStore(
-        Directory(p.join(runnerTemp.path, 'artifacts'))
-          ..createSync(recursive: true),
-      );
+    Directory(p.join(runnerTemp.path, 'artifacts'))
+      ..createSync(recursive: true),
+  );
   LocalArtifactStore? _artifacts;
 
   /// Runs every job in [plan] in dependency order, at most [parallelism] at a
@@ -225,8 +225,9 @@ class LocalCiRunner {
         final wave = <PlannedJob>[];
         for (final planned in pending) {
           if (wave.length >= parallelism) break;
-          final needsFailed =
-              planned.job.needs.any((need) => _needsUnsatisfied(need, results));
+          final needsFailed = planned.job.needs.any(
+            (need) => _needsUnsatisfied(need, results),
+          );
           if (needsFailed && !_runsDespiteFailedNeeds(planned)) {
             _emit('  ${planned.label}: SKIP (a `needs` job failed)');
             _skipped.add(planned.job.id);
@@ -253,8 +254,9 @@ class LocalCiRunner {
               planned,
               worktrees,
               isolate,
-              needsFailed: planned.job.needs
-                  .any((need) => _needsUnsatisfied(need, results)),
+              needsFailed: planned.job.needs.any(
+                (need) => _needsUnsatisfied(need, results),
+              ),
             ),
           ),
         );
@@ -466,24 +468,23 @@ class LocalCiRunner {
     required Map<String, String> declaredEnv,
     Map<String, String> inputs = const <String, String>{},
     String? actionPath,
-  }) =>
-      ExpressionContext(
-        repoRoot: workspace.root,
-        runnerTemp: workspace.temp,
-        baseBranch: baseBranch,
-        headBranch: headBranch,
-        commit: commit,
-        eventName: eventName,
-        eventBefore: eventBefore,
-        workflowFile: planned.workflowFile,
-        matrix: planned.matrix,
-        env: <String, String>{...declaredEnv, ...state.jobEnv},
-        secrets: secrets,
-        inputs: <String, String>{...planned.inputs, ...inputs},
-        actionPath: actionPath,
-        needsOutputs: _jobOutputs,
-        stepsOutputs: state.stepOutputs,
-      );
+  }) => ExpressionContext(
+    repoRoot: workspace.root,
+    runnerTemp: workspace.temp,
+    baseBranch: baseBranch,
+    headBranch: headBranch,
+    commit: commit,
+    eventName: eventName,
+    eventBefore: eventBefore,
+    workflowFile: planned.workflowFile,
+    matrix: planned.matrix,
+    env: <String, String>{...declaredEnv, ...state.jobEnv},
+    secrets: secrets,
+    inputs: <String, String>{...planned.inputs, ...inputs},
+    actionPath: actionPath,
+    needsOutputs: _jobOutputs,
+    stepsOutputs: state.stepOutputs,
+  );
 
   /// Runs [steps], expanding local composite actions in place. Returns false
   /// when a non-advisory step failed, so the caller stops too.
@@ -501,11 +502,14 @@ class LocalCiRunner {
     bool inheritedAdvisory = false,
   }) async {
     for (final step in steps) {
-      final context = _context(planned, workspace,
-          state: state,
-          declaredEnv: declaredEnv,
-          inputs: inputs,
-          actionPath: actionPath);
+      final context = _context(
+        planned,
+        workspace,
+        state: state,
+        declaredEnv: declaredEnv,
+        inputs: inputs,
+        actionPath: actionPath,
+      );
 
       if (step.ifCondition != null) {
         context.unsetSecretsRead.clear();
@@ -671,11 +675,16 @@ class LocalCiRunner {
 
       final cwd = workingDirectory == null
           ? (inheritedWorkingDirectory ?? workspace.root)
-          : p.normalize(p.join(
-              inheritedWorkingDirectory ?? workspace.root, workingDirectory));
+          : p.normalize(
+              p.join(
+                inheritedWorkingDirectory ?? workspace.root,
+                workingDirectory,
+              ),
+            );
       if (!inside(workspace.root, cwd)) {
         throw CiConfigError(
-            'working-directory escapes the workspace: $workingDirectory');
+          'working-directory escapes the workspace: $workingDirectory',
+        );
       }
 
       final result = await _runStep(
@@ -683,7 +692,8 @@ class LocalCiRunner {
         script: script,
         cwd: cwd,
         shell: shell,
-        advisory: inheritedAdvisory ||
+        advisory:
+            inheritedAdvisory ||
             _resolveContinueOnError(step.continueOnError, context),
         timeout: stepTimeoutSeconds,
         env: <String, String>{
@@ -751,8 +761,9 @@ class LocalCiRunner {
         }
         return false;
       }
-      workspace
-          .emit('  ✓ ${step.name} (${formatStepDuration(result.seconds)})');
+      workspace.emit(
+        '  ✓ ${step.name} (${formatStepDuration(result.seconds)})',
+      );
     }
     return true;
   }
@@ -802,19 +813,28 @@ class LocalCiRunner {
     }
     for (final entry in step.withInputs.entries) {
       merged.putIfAbsent(
-          entry.key, () => _expandOrKeep(entry.value, callerContext));
+        entry.key,
+        () => _expandOrKeep(entry.value, callerContext),
+      );
     }
 
-    final advisory = inheritedAdvisory ||
+    final advisory =
+        inheritedAdvisory ||
         _resolveContinueOnError(step.continueOnError, callerContext);
     final resolvedWorkingDirectory = step.workingDirectory == null
         ? callerWorkingDirectory
-        : p.normalize(p.join(callerWorkingDirectory ?? workspace.root,
-            _expandOrKeep(step.workingDirectory!, callerContext)));
+        : p.normalize(
+            p.join(
+              callerWorkingDirectory ?? workspace.root,
+              _expandOrKeep(step.workingDirectory!, callerContext),
+            ),
+          );
     if (resolvedWorkingDirectory != null &&
         !inside(workspace.root, resolvedWorkingDirectory)) {
-      throw CiConfigError('working-directory escapes the workspace: '
-          '${step.workingDirectory}');
+      throw CiConfigError(
+        'working-directory escapes the workspace: '
+        '${step.workingDirectory}',
+      );
     }
 
     final ok = await _executeSteps(
@@ -896,10 +916,7 @@ class LocalCiRunner {
   /// Resolves a `continue-on-error:` value against [context]: the YAML boolean,
   /// a quoted `'true'`, or an expression expanded per matrix combination. An
   /// unparseable or unknown value is not advisory, so a failure still blocks.
-  static bool _resolveContinueOnError(
-    String? raw,
-    ExpressionContext context,
-  ) {
+  static bool _resolveContinueOnError(String? raw, ExpressionContext context) {
     if (raw == null) return false;
     return evaluateCondition(raw, context) ?? false;
   }

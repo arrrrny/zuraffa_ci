@@ -55,8 +55,10 @@ echo 'dart pub cache clean'
 
     test('allowClean keeps every command', () {
       const script = 'flutter clean\n';
-      final result =
-          interceptDestructiveCacheCommands(script, allowClean: true);
+      final result = interceptDestructiveCacheCommands(
+        script,
+        allowClean: true,
+      );
 
       expect(result.skipped, isEmpty);
       expect(result.script, script);
@@ -100,14 +102,8 @@ echo 'dart pub cache clean'
         applyTestConcurrency('flutter test --concurrency=4', 2),
         'flutter test --concurrency=4',
       );
-      expect(
-        applyTestConcurrency('flutter test -j 2', 2),
-        'flutter test -j 2',
-      );
-      expect(
-        applyTestConcurrency('flutter test -j2', 2),
-        'flutter test -j2',
-      );
+      expect(applyTestConcurrency('flutter test -j 2', 2), 'flutter test -j 2');
+      expect(applyTestConcurrency('flutter test -j2', 2), 'flutter test -j2');
     });
 
     test('a dart test line inside a heredoc is left alone', () {
@@ -154,8 +150,10 @@ jobs:
 
     Future<JobResult> run({bool allowClean = false}) async {
       final parsed = WorkflowLoader(repo.path).loadAll().single;
-      final plan = PlanBuilder(includeMutationSweeps: false, hostOs: 'linux')
-          .buildForWorkflow(parsed);
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'linux',
+      ).buildForWorkflow(parsed);
       final results = await LocalCiRunner(
         repoRoot: repo.path,
         runnerTemp: runnerTemp,
@@ -166,19 +164,21 @@ jobs:
       return results.single;
     }
 
-    test('the destructive line is skipped without making the job PARTIAL',
-        () async {
-      final result = await run();
+    test(
+      'the destructive line is skipped without making the job PARTIAL',
+      () async {
+        final result = await run();
 
-      expect(result.status, 'PASS');
-      expect(result.gaps, isEmpty);
-      expect(File(p.join(repo.path, 'survived.txt')).existsSync(), isTrue);
-      expect(File(p.join(repo.path, 'cleaned.txt')).existsSync(), isFalse);
-      expect(
-        result.steps.single.output.join('\n'),
-        contains('SKIPPED-DESTRUCTIVE-CACHE-CMD'),
-      );
-    });
+        expect(result.status, 'PASS');
+        expect(result.gaps, isEmpty);
+        expect(File(p.join(repo.path, 'survived.txt')).existsSync(), isTrue);
+        expect(File(p.join(repo.path, 'cleaned.txt')).existsSync(), isFalse);
+        expect(
+          result.steps.single.output.join('\n'),
+          contains('SKIPPED-DESTRUCTIVE-CACHE-CMD'),
+        );
+      },
+    );
 
     test('--allow-clean lets the line run', () async {
       final result = await run(allowClean: true);
@@ -242,13 +242,15 @@ jobs:
     });
 
     group('heredocs', () {
-      test('a heredoc body is data, however long, and ends at its delimiter',
-          () {
-        const script = 'cat <<EOF\nfoo\nflutter clean\nEOF\nflutter clean\n';
-        final result = interceptDestructiveCacheCommands(script);
-        expect(result.skipped, <String>['flutter clean']);
-        expect(result.script.split('\n')[2], 'flutter clean');
-      });
+      test(
+        'a heredoc body is data, however long, and ends at its delimiter',
+        () {
+          const script = 'cat <<EOF\nfoo\nflutter clean\nEOF\nflutter clean\n';
+          final result = interceptDestructiveCacheCommands(script);
+          expect(result.skipped, <String>['flutter clean']);
+          expect(result.script.split('\n')[2], 'flutter clean');
+        },
+      );
 
       test('a tab-stripped heredoc closes on a tab-indented delimiter', () {
         const script = 'cat <<-EOF\n\tflutter clean\n\tEOF\nflutter clean\n';
@@ -281,11 +283,9 @@ jobs:
       test('a heredoc inside a string or a comment does not open one', () {
         for (final line in <String>['echo "cat <<EOF"', '# cat <<EOF']) {
           final script = '$line\nflutter clean\n';
-          expect(
-            interceptDestructiveCacheCommands(script).skipped,
-            <String>['flutter clean'],
-            reason: line,
-          );
+          expect(interceptDestructiveCacheCommands(script).skipped, <String>[
+            'flutter clean',
+          ], reason: line);
         }
       });
 
@@ -298,7 +298,8 @@ jobs:
     group('standalone destructive commands', () {
       test('flags after the command are allowed', () {
         final result = interceptDestructiveCacheCommands(
-            'flutter clean --verbose\nflutter pub cache clean -v\n');
+          'flutter clean --verbose\nflutter pub cache clean -v\n',
+        );
         expect(result.skipped, <String>[
           'flutter clean --verbose',
           'flutter pub cache clean -v',

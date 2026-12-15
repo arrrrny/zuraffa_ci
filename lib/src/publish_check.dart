@@ -25,13 +25,13 @@ class PublishCheck {
     Future<void> Function(Duration)? sleep,
     DateTime Function()? now,
     this.pollInterval = const Duration(seconds: 5),
-  })  : client = client ?? http.Client(),
-        _ownsClient = client == null,
-        runProcess = runProcess ?? processRun,
-        gitProcess = gitProcess ?? processRun,
-        emit = emit ?? stdout.writeln,
-        sleep = sleep ?? Future<void>.delayed,
-        now = now ?? DateTime.now;
+  }) : client = client ?? http.Client(),
+       _ownsClient = client == null,
+       runProcess = runProcess ?? processRun,
+       gitProcess = gitProcess ?? processRun,
+       emit = emit ?? stdout.writeln,
+       sleep = sleep ?? Future<void>.delayed,
+       now = now ?? DateTime.now;
 
   /// The repository root the clean worktree is taken from.
   final String root;
@@ -97,7 +97,8 @@ class PublishCheck {
       ..addMultiOption(
         'check-consumer',
         valueHelp: 'package',
-        help: 'Materialize a throwaway consumer depending on this published '
+        help:
+            'Materialize a throwaway consumer depending on this published '
             'package with a local dependency_overrides for the candidate, '
             'then run `dart pub get` and `dart analyze --fatal-infos`.',
       )
@@ -169,13 +170,10 @@ class PublishCheck {
     int waitSeconds = 180,
     List<String> checkConsumers = const <String>[],
   }) async {
-    final status = await gitProcess(
-        'git',
-        <String>[
-          'status',
-          '--porcelain',
-        ],
-        root);
+    final status = await gitProcess('git', <String>[
+      'status',
+      '--porcelain',
+    ], root);
     if (status.exitCode != 0) {
       emit('publish-check: $root is not a git checkout');
       return 1;
@@ -196,10 +194,14 @@ class PublishCheck {
     final worktree = p.join(temp.path, 'clean');
     final cleanup = CleanupRegistry.instance;
     void removeTemp() {
-      Process.runSync(
-        'git',
-        <String>['-C', root, 'worktree', 'remove', '--force', worktree],
-      );
+      Process.runSync('git', <String>[
+        '-C',
+        root,
+        'worktree',
+        'remove',
+        '--force',
+        worktree,
+      ]);
       Process.runSync('git', <String>['-C', root, 'worktree', 'prune']);
       try {
         if (temp.existsSync()) temp.deleteSync(recursive: true);
@@ -212,16 +214,13 @@ class PublishCheck {
     // worktree, its metadata and the temp directory.
     cleanup.register(removeTemp);
     try {
-      final added = await gitProcess(
-          'git',
-          <String>[
-            'worktree',
-            'add',
-            '--detach',
-            worktree,
-            'HEAD',
-          ],
-          root);
+      final added = await gitProcess('git', <String>[
+        'worktree',
+        'add',
+        '--detach',
+        worktree,
+        'HEAD',
+      ], root);
       if (added.exitCode != 0) {
         emit(
           'publish-check: could not create a clean worktree at HEAD\n'
@@ -263,14 +262,11 @@ class PublishCheck {
         return 1;
       }
 
-      final dry = await runProcess(
-          'dart',
-          <String>[
-            'pub',
-            'publish',
-            '--dry-run',
-          ],
-          packageDirectory);
+      final dry = await runProcess('dart', <String>[
+        'pub',
+        'publish',
+        '--dry-run',
+      ], packageDirectory);
       final output = '${dry.stdout}${dry.stderr}'.trim();
       if (output.isNotEmpty) emit(output);
       if (dry.exitCode != 0) {
@@ -296,15 +292,12 @@ class PublishCheck {
       return await _waitUntilLive(package, version, waitSeconds);
     } finally {
       cleanup.unregister(removeTemp);
-      final removed = await gitProcess(
-          'git',
-          <String>[
-            'worktree',
-            'remove',
-            '--force',
-            worktree,
-          ],
-          root);
+      final removed = await gitProcess('git', <String>[
+        'worktree',
+        'remove',
+        '--force',
+        worktree,
+      ], root);
       if (removed.exitCode != 0) {
         // A worktree git could not remove leaves metadata pointing at the
         // directory this finally deletes; prune it so later git worktree
@@ -358,16 +351,14 @@ dependency_overrides:
   $candidatePackage:
     path: '${candidateDirectory.replaceAll("'", "''")}'
 ''');
-    File(p.join(libDir.path, 'probe.dart'))
-        .writeAsStringSync("export 'package:$consumer/$consumer.dart';\n");
+    File(
+      p.join(libDir.path, 'probe.dart'),
+    ).writeAsStringSync("export 'package:$consumer/$consumer.dart';\n");
 
-    final pubGet = await runProcess(
-        'dart',
-        <String>[
-          'pub',
-          'get',
-        ],
-        consumerDir.path);
+    final pubGet = await runProcess('dart', <String>[
+      'pub',
+      'get',
+    ], consumerDir.path);
     final pubGetOut = '${pubGet.stdout}${pubGet.stderr}'.trim();
     if (pubGetOut.isNotEmpty) emit(pubGetOut);
     if (pubGet.exitCode != 0) {
@@ -378,13 +369,10 @@ dependency_overrides:
       return 1;
     }
 
-    final analyze = await runProcess(
-        'dart',
-        <String>[
-          'analyze',
-          '--fatal-infos',
-        ],
-        consumerDir.path);
+    final analyze = await runProcess('dart', <String>[
+      'analyze',
+      '--fatal-infos',
+    ], consumerDir.path);
     final analyzeOut = '${analyze.stdout}${analyze.stderr}'.trim();
     if (analyzeOut.isNotEmpty) emit(analyzeOut);
     if (analyze.exitCode != 0) {

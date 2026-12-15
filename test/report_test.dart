@@ -141,13 +141,15 @@ void main() {
 
   group('renderJson', () {
     test('carries the verdict, the timings and the plan', () {
-      final decoded = jsonDecode(
-        renderJson(
-          repoRoot: '/repo',
-          results: <JobResult>[result(jobId: 'analyze', seconds: 12)],
-          plans: <WorkflowPlan>[],
-        ),
-      ) as Map<String, Object?>;
+      final decoded =
+          jsonDecode(
+                renderJson(
+                  repoRoot: '/repo',
+                  results: <JobResult>[result(jobId: 'analyze', seconds: 12)],
+                  plans: <WorkflowPlan>[],
+                ),
+              )
+              as Map<String, Object?>;
 
       expect(decoded['repo'], '/repo');
       expect(decoded['passed'], isTrue);
@@ -159,57 +161,70 @@ void main() {
     });
 
     test('a red job makes the run not passed', () {
-      final decoded = jsonDecode(
-        renderJson(
-          repoRoot: '/repo',
-          results: <JobResult>[result(jobId: 'test', exitCode: 2)],
-          plans: <WorkflowPlan>[],
-        ),
-      ) as Map<String, Object?>;
+      final decoded =
+          jsonDecode(
+                renderJson(
+                  repoRoot: '/repo',
+                  results: <JobResult>[result(jobId: 'test', exitCode: 2)],
+                  plans: <WorkflowPlan>[],
+                ),
+              )
+              as Map<String, Object?>;
 
       expect(decoded['passed'], isFalse);
     });
 
     test('a continue-on-error failure does not make the run not passed', () {
-      final decoded = jsonDecode(
-        renderJson(
-          repoRoot: '/repo',
-          results: <JobResult>[
-            result(jobId: 'advisory', exitCode: 2, continueOnError: true),
-          ],
-          plans: <WorkflowPlan>[],
-        ),
-      ) as Map<String, Object?>;
+      final decoded =
+          jsonDecode(
+                renderJson(
+                  repoRoot: '/repo',
+                  results: <JobResult>[
+                    result(
+                      jobId: 'advisory',
+                      exitCode: 2,
+                      continueOnError: true,
+                    ),
+                  ],
+                  plans: <WorkflowPlan>[],
+                ),
+              )
+              as Map<String, Object?>;
 
-      expect(decoded['passed'], isTrue,
-          reason: 'the CLI exits 0 when only advisory jobs fail');
+      expect(
+        decoded['passed'],
+        isTrue,
+        reason: 'the CLI exits 0 when only advisory jobs fail',
+      );
     });
 
     test('a skipped step carries its reason, a run step carries no key', () {
-      final decoded = jsonDecode(
-        renderJson(
-          repoRoot: '/repo',
-          results: <JobResult>[
-            result(jobId: 'mixed'),
-            JobResult(
-              workflowFile: 'ci.yaml',
-              jobId: 'skipped',
-              matrix: const <String, String>{},
-              notes: const <String>[],
-              seconds: 0,
-              steps: <StepResult>[
-                StepResult(
-                  name: 'skipped step',
-                  seconds: 0,
-                  exitCode: null,
-                  skippedReason: 'if: false',
+      final decoded =
+          jsonDecode(
+                renderJson(
+                  repoRoot: '/repo',
+                  results: <JobResult>[
+                    result(jobId: 'mixed'),
+                    JobResult(
+                      workflowFile: 'ci.yaml',
+                      jobId: 'skipped',
+                      matrix: const <String, String>{},
+                      notes: const <String>[],
+                      seconds: 0,
+                      steps: <StepResult>[
+                        StepResult(
+                          name: 'skipped step',
+                          seconds: 0,
+                          exitCode: null,
+                          skippedReason: 'if: false',
+                        ),
+                      ],
+                    ),
+                  ],
+                  plans: <WorkflowPlan>[],
                 ),
-              ],
-            ),
-          ],
-          plans: <WorkflowPlan>[],
-        ),
-      ) as Map<String, Object?>;
+              )
+              as Map<String, Object?>;
 
       final jobs = decoded['jobs'] as List<Object?>;
       final ran = (jobs[0] as Map<String, Object?>)['steps'] as List<Object?>;
@@ -220,19 +235,24 @@ void main() {
     });
 
     test('an all-off-platform run is inconclusive, not a pass', () {
-      final decoded = jsonDecode(
-        renderJson(
-          repoRoot: '/repo',
-          results: <JobResult>[
-            result(jobId: 'mac', offPlatform: true),
-            result(jobId: 'windows', offPlatform: true),
-          ],
-          plans: <WorkflowPlan>[],
-        ),
-      ) as Map<String, Object?>;
+      final decoded =
+          jsonDecode(
+                renderJson(
+                  repoRoot: '/repo',
+                  results: <JobResult>[
+                    result(jobId: 'mac', offPlatform: true),
+                    result(jobId: 'windows', offPlatform: true),
+                  ],
+                  plans: <WorkflowPlan>[],
+                ),
+              )
+              as Map<String, Object?>;
 
-      expect(decoded['passed'], isFalse,
-          reason: 'the CLI exits 3 when every job is off-platform');
+      expect(
+        decoded['passed'],
+        isFalse,
+        reason: 'the CLI exits 3 when every job is off-platform',
+      );
     });
   });
 
@@ -301,11 +321,11 @@ void main() {
 
     test('a workflow left out of the plan is named', () {
       CiWorkflow wf(String file) => CiWorkflow(
-            file: file,
-            name: file,
-            triggers: const <String>['pull_request'],
-            jobs: const <String, CiJob>{},
-          );
+        file: file,
+        name: file,
+        triggers: const <String>['pull_request'],
+        jobs: const <String, CiJob>{},
+      );
 
       final notice = renderScopeNotice(
         <CiWorkflow>[wf('ci.yaml'), wf('docs-build.yml')],

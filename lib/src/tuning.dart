@@ -50,8 +50,10 @@ int? totalMemoryBytes() {
     }
     final meminfo = File('/proc/meminfo');
     if (meminfo.existsSync()) {
-      final match = RegExp(r'^MemTotal:\s+(\d+)\s+kB', multiLine: true)
-          .firstMatch(meminfo.readAsStringSync());
+      final match = RegExp(
+        r'^MemTotal:\s+(\d+)\s+kB',
+        multiLine: true,
+      ).firstMatch(meminfo.readAsStringSync());
       final kb = match == null ? null : int.tryParse(match.group(1)!);
       if (kb != null) return kb * 1024;
     }

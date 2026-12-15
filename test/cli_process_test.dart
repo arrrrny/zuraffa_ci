@@ -13,25 +13,27 @@ import 'package:zuraffa_ci/zuraffa_ci.dart';
 Future<ProcessResult> cli(
   List<String> arguments, {
   Map<String, String>? environment,
-}) =>
-    Process.run(
-      Platform.resolvedExecutable,
-      <String>['run', 'bin/local_ci.dart', ...arguments],
-      environment: environment,
-    );
+}) => Process.run(Platform.resolvedExecutable, <String>[
+  'run',
+  'bin/local_ci.dart',
+  ...arguments,
+], environment: environment);
 
 String hostRunner() => Platform.isMacOS
     ? 'macos-latest'
     : Platform.isWindows
-        ? 'windows-latest'
-        : 'ubuntu-latest';
+    ? 'windows-latest'
+    : 'ubuntu-latest';
 
 /// A throwaway git repo carrying one committed workflow.
 Directory gitRepo({String? workflow, bool commit = true}) {
   final repo = Directory.systemTemp.createTempSync('zuraffa_ci_proc_');
   void git(List<String> arguments) {
-    final result =
-        Process.runSync('git', <String>['-C', repo.path, ...arguments]);
+    final result = Process.runSync('git', <String>[
+      '-C',
+      repo.path,
+      ...arguments,
+    ]);
     if (result.exitCode != 0) {
       throw StateError('git ${arguments.join(' ')}: ${result.stderr}');
     }
@@ -42,8 +44,9 @@ Directory gitRepo({String? workflow, bool commit = true}) {
   git(<String>['config', 'user.name', 'agent']);
   final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
     ..createSync(recursive: true);
-  File(p.join(workflows.path, 'pr.yaml'))
-      .writeAsStringSync(workflow ?? simpleWorkflow());
+  File(
+    p.join(workflows.path, 'pr.yaml'),
+  ).writeAsStringSync(workflow ?? simpleWorkflow());
   File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('one\n');
   if (commit) {
     git(<String>['add', '-A']);
@@ -52,7 +55,8 @@ Directory gitRepo({String? workflow, bool commit = true}) {
   return repo;
 }
 
-String simpleWorkflow() => '''
+String simpleWorkflow() =>
+    '''
 on: [pull_request]
 jobs:
   guard:
@@ -65,10 +69,15 @@ void main() {
   test('an unknown flag names the flag and prints the usage', () async {
     final result = await cli(<String>['--not-a-flag']);
     expect(result.exitCode, 2);
-    expect(result.stderr,
-        contains('Could not find an option named "--not-a-flag"'));
-    expect(result.stderr, contains('--repo'),
-        reason: 'the parser usage follows the message');
+    expect(
+      result.stderr,
+      contains('Could not find an option named "--not-a-flag"'),
+    );
+    expect(
+      result.stderr,
+      contains('--repo'),
+      reason: 'the parser usage follows the message',
+    );
   });
 
   test('a directory that is not a repository is named', () async {
@@ -82,22 +91,30 @@ void main() {
   test('no workflow for the event names the searched directory', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    Directory(p.join(repo.path, '.github', 'workflows'))
-        .deleteSync(recursive: true);
+    Directory(
+      p.join(repo.path, '.github', 'workflows'),
+    ).deleteSync(recursive: true);
     final result = await cli(<String>['--repo', repo.path]);
     expect(result.exitCode, 2);
     expect(
       result.stderr,
-      contains('local_ci: no pull_request workflow found under '
-          '${p.join(repo.resolveSymbolicLinksSync(), '.github/workflows')}'),
+      contains(
+        'local_ci: no pull_request workflow found under '
+        '${p.join(repo.resolveSymbolicLinksSync(), '.github/workflows')}',
+      ),
     );
   });
 
   test('a job filter that matches nothing says the plan is empty', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    final result =
-        await cli(<String>['--repo', repo.path, '--dry-run', '--job', 'nope']);
+    final result = await cli(<String>[
+      '--repo',
+      repo.path,
+      '--dry-run',
+      '--job',
+      'nope',
+    ]);
     expect(result.exitCode, 2);
     expect(result.stderr, contains('local_ci: the plan is empty'));
   });
@@ -106,11 +123,17 @@ void main() {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
     for (final value in <String>['0', 'abc']) {
-      final result =
-          await cli(<String>['--repo', repo.path, '--test-concurrency', value]);
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--test-concurrency',
+        value,
+      ]);
       expect(result.exitCode, 2, reason: 'value $value');
-      expect(result.stderr,
-          contains('local_ci: --test-concurrency needs a positive integer'));
+      expect(
+        result.stderr,
+        contains('local_ci: --test-concurrency needs a positive integer'),
+      );
     }
   });
 
@@ -118,13 +141,19 @@ void main() {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
     for (final value in <String>['0', 'abc']) {
-      final result =
-          await cli(<String>['--repo', repo.path, '--timeout', value]);
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--timeout',
+        value,
+      ]);
       expect(result.exitCode, 2, reason: 'value $value');
       expect(
-          result.stderr,
-          contains(
-              'local_ci: --timeout/--step-timeout needs a positive duration'));
+        result.stderr,
+        contains(
+          'local_ci: --timeout/--step-timeout needs a positive duration',
+        ),
+      );
     }
   });
 
@@ -132,11 +161,17 @@ void main() {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
     for (final value in <String>['0', 'abc']) {
-      final result =
-          await cli(<String>['--repo', repo.path, '--idle-timeout', value]);
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--idle-timeout',
+        value,
+      ]);
       expect(result.exitCode, 2, reason: 'value $value');
-      expect(result.stderr,
-          contains('local_ci: --idle-timeout needs a positive duration'));
+      expect(
+        result.stderr,
+        contains('local_ci: --idle-timeout needs a positive duration'),
+      );
     }
   });
 
@@ -151,7 +186,8 @@ void main() {
     expect(
       result.stderr,
       contains(
-          'local_ci: LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer'),
+        'local_ci: LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer',
+      ),
     );
   });
 
@@ -175,29 +211,43 @@ void main() {
       },
     );
     expect(tooLarge.exitCode, 2);
-    expect(tooLarge.stderr,
-        contains('local_ci: LOCAL_CI_STEP_IDLE_MINUTES is too large'));
+    expect(
+      tooLarge.stderr,
+      contains('local_ci: LOCAL_CI_STEP_IDLE_MINUTES is too large'),
+    );
   });
 
   test('--min-free-mb must be a non-negative integer', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    final result =
-        await cli(<String>['--repo', repo.path, '--min-free-mb', '-1']);
+    final result = await cli(<String>[
+      '--repo',
+      repo.path,
+      '--min-free-mb',
+      '-1',
+    ]);
     expect(result.exitCode, 2);
-    expect(result.stderr,
-        contains('local_ci: --min-free-mb needs a non-negative integer'));
+    expect(
+      result.stderr,
+      contains('local_ci: --min-free-mb needs a non-negative integer'),
+    );
   });
 
   test('a disk floor the volume cannot meet is exit 4 and named', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    final result =
-        await cli(<String>['--repo', repo.path, '--min-free-mb', '999999999']);
+    final result = await cli(<String>[
+      '--repo',
+      repo.path,
+      '--min-free-mb',
+      '999999999',
+    ]);
     expect(result.exitCode, 4);
     expect(result.stderr, contains('[zuraffa_ci] DISK-FULL:'));
-    expect(result.stderr,
-        contains('floor (--min-free-mb / LOCAL_CI_MIN_FREE_MB)'));
+    expect(
+      result.stderr,
+      contains('floor (--min-free-mb / LOCAL_CI_MIN_FREE_MB)'),
+    );
   });
 
   test('--parallel must be a positive integer', () async {
@@ -205,8 +255,10 @@ void main() {
     addTearDown(() => repo.deleteSync(recursive: true));
     final result = await cli(<String>['--repo', repo.path, '--parallel', '0']);
     expect(result.exitCode, 2);
-    expect(result.stderr,
-        contains('local_ci: --parallel/--jobs needs a positive integer'));
+    expect(
+      result.stderr,
+      contains('local_ci: --parallel/--jobs needs a positive integer'),
+    );
   });
 
   test('--parallel on an uncommitted tree is named', () async {
@@ -216,15 +268,21 @@ void main() {
     final result = await cli(<String>['--repo', repo.path, '--parallel', '2']);
     expect(result.exitCode, 2);
     expect(
-        result.stderr, contains('local_ci: --parallel needs a committed tree'));
+      result.stderr,
+      contains('local_ci: --parallel needs a committed tree'),
+    );
     expect(result.stderr, contains('--merge-with'));
   });
 
   test('--optimal names the memory it budgeted with', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    final result =
-        await cli(<String>['--repo', repo.path, '--optimal', '--dry-run']);
+    final result = await cli(<String>[
+      '--repo',
+      repo.path,
+      '--optimal',
+      '--dry-run',
+    ]);
     expect(result.exitCode, 0);
     final line = (result.stderr as String)
         .split('\n')
@@ -243,14 +301,16 @@ void main() {
   test('--merge-with announces the merged worktree', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    final base = (Process.runSync('git', <String>[
-      '-C',
-      repo.path,
-      'rev-parse',
-      '--abbrev-ref',
-      'HEAD'
-    ]).stdout as String)
-        .trim();
+    final base =
+        (Process.runSync('git', <String>[
+                  '-C',
+                  repo.path,
+                  'rev-parse',
+                  '--abbrev-ref',
+                  'HEAD',
+                ]).stdout
+                as String)
+            .trim();
     void git(List<String> arguments) =>
         Process.runSync('git', <String>['-C', repo.path, ...arguments]);
     git(<String>['checkout', '-qb', 'feature']);
@@ -268,20 +328,24 @@ void main() {
     ]);
     expect(result.exitCode, 0);
     expect(
-        result.stdout, contains('merged feature into a throwaway worktree:'));
+      result.stdout,
+      contains('merged feature into a throwaway worktree:'),
+    );
   });
 
   test('a merge conflict is named', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    final base = (Process.runSync('git', <String>[
-      '-C',
-      repo.path,
-      'rev-parse',
-      '--abbrev-ref',
-      'HEAD'
-    ]).stdout as String)
-        .trim();
+    final base =
+        (Process.runSync('git', <String>[
+                  '-C',
+                  repo.path,
+                  'rev-parse',
+                  '--abbrev-ref',
+                  'HEAD',
+                ]).stdout
+                as String)
+            .trim();
     void git(List<String> arguments) =>
         Process.runSync('git', <String>['-C', repo.path, ...arguments]);
     git(<String>['checkout', '-qb', 'theirs']);
@@ -308,18 +372,28 @@ void main() {
     // An unborn HEAD has no commit to check a worktree out at.
     final repo = gitRepo(commit: false);
     addTearDown(() => repo.deleteSync(recursive: true));
-    final result =
-        await cli(<String>['--repo', repo.path, '--merge-with', 'HEAD']);
+    final result = await cli(<String>[
+      '--repo',
+      repo.path,
+      '--merge-with',
+      'HEAD',
+    ]);
     expect(result.exitCode, 2);
-    expect(result.stderr,
-        contains('local_ci: could not create the merge worktree'));
+    expect(
+      result.stderr,
+      contains('local_ci: could not create the merge worktree'),
+    );
   });
 
   test('--json prints one JSON document on stdout', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    final result =
-        await cli(<String>['--repo', repo.path, '--quiet', '--json']);
+    final result = await cli(<String>[
+      '--repo',
+      repo.path,
+      '--quiet',
+      '--json',
+    ]);
     expect(result.exitCode, 0);
     expect(jsonDecode(result.stdout as String), isA<Map<String, Object?>>());
   });
@@ -333,20 +407,23 @@ void main() {
   });
 
   test('a workflow cycle is a configuration error, named', () async {
-    final repo = gitRepo(workflow: r'''
+    final repo = gitRepo(
+      workflow: r'''
 on: [pull_request]
 jobs:
   call:
     uses: ./.github/workflows/b.yaml
-''');
+''',
+    );
     addTearDown(() => repo.deleteSync(recursive: true));
-    File(p.join(repo.path, '.github', 'workflows', 'b.yaml'))
-        .writeAsStringSync(r'''
+    File(p.join(repo.path, '.github', 'workflows', 'b.yaml')).writeAsStringSync(
+      r'''
 on: [workflow_call]
 jobs:
   back:
     uses: ./.github/workflows/pr.yaml
-''');
+''',
+    );
     final result = await cli(<String>['--repo', repo.path]);
     expect(result.exitCode, 2);
     expect(result.stderr, contains('local_ci: reusable workflow cycle'));
@@ -355,8 +432,9 @@ jobs:
   test('the plan names workflows with no local job', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    File(p.join(repo.path, '.github', 'workflows', 'other.yaml'))
-        .writeAsStringSync('''
+    File(
+      p.join(repo.path, '.github', 'workflows', 'other.yaml'),
+    ).writeAsStringSync('''
 on: [pull_request]
 jobs:
   other:
@@ -364,18 +442,25 @@ jobs:
     steps:
       - run: echo other
 ''');
-    final result =
-        await cli(<String>['--repo', repo.path, '--plan', '--job', 'guard']);
+    final result = await cli(<String>[
+      '--repo',
+      repo.path,
+      '--plan',
+      '--job',
+      'guard',
+    ]);
     expect(result.exitCode, 0);
     expect(result.stdout, contains('workflows with no local job: other.yaml'));
   });
 
-  test('a pull_request workflow set is not replaced by parked workflows',
-      () async {
-    final repo = gitRepo();
-    addTearDown(() => repo.deleteSync(recursive: true));
-    File(p.join(repo.path, '.github', 'workflows', 'parked.yaml'))
-        .writeAsStringSync('''
+  test(
+    'a pull_request workflow set is not replaced by parked workflows',
+    () async {
+      final repo = gitRepo();
+      addTearDown(() => repo.deleteSync(recursive: true));
+      File(
+        p.join(repo.path, '.github', 'workflows', 'parked.yaml'),
+      ).writeAsStringSync('''
 name: parked
 on:
   workflow_dispatch:
@@ -385,11 +470,12 @@ jobs:
     steps:
       - run: echo parked
 ''');
-    final result = await cli(<String>['--repo', repo.path, '--list']);
-    expect(result.exitCode, 0);
-    expect(result.stdout, contains('pr.yaml'));
-    expect(result.stdout, isNot(contains('parked.yaml')));
-  });
+      final result = await cli(<String>['--repo', repo.path, '--list']);
+      expect(result.exitCode, 0);
+      expect(result.stdout, contains('pr.yaml'));
+      expect(result.stdout, isNot(contains('parked.yaml')));
+    },
+  );
 
   test('an empty --base ref is named', () async {
     final repo = gitRepo();
@@ -403,7 +489,9 @@ jobs:
   });
 
   test('--list names each job and flags the mutation sweeps', () async {
-    final repo = gitRepo(workflow: '''
+    final repo = gitRepo(
+      workflow:
+          '''
 on: [pull_request]
 jobs:
   guard:
@@ -414,13 +502,16 @@ jobs:
     runs-on: ${hostRunner()}
     steps:
       - run: echo sweep
-''');
+''',
+    );
     addTearDown(() => repo.deleteSync(recursive: true));
     final result = await cli(<String>['--repo', repo.path, '--list']);
     expect(result.exitCode, 0);
     expect(result.stdout, contains('  guard\n'));
     expect(
-        result.stdout, contains('  mutation_gate_shards (mutation sweep)\n'));
+      result.stdout,
+      contains('  mutation_gate_shards (mutation sweep)\n'),
+    );
   });
 
   test('--dry-run prints the plan it would run', () async {

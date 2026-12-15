@@ -108,11 +108,15 @@ class StepProcess {
     final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final scriptFile = File(p.join(runnerTemp.path, 'step_$stamp.sh'));
-    final guard =
-        interceptDestructiveCacheCommands(script, allowClean: allowClean);
+    final guard = interceptDestructiveCacheCommands(
+      script,
+      allowClean: allowClean,
+    );
     for (final command in guard.skipped) {
-      emit('[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: '
-          '${masker.mask(command)}');
+      emit(
+        '[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: '
+        '${masker.mask(command)}',
+      );
     }
     final effectiveScript = testConcurrency == null
         ? guard.script
@@ -185,9 +189,11 @@ class StepProcess {
         // A SIGINT in that window would leave `group` null and signal only the
         // wrapper, whose `set -m` step sits in its own group and would be
         // orphaned. Wait for the pid file, bounded.
-        for (var attempt = 0;
-            attempt < 10 && !pidFile.existsSync();
-            attempt++) {
+        for (
+          var attempt = 0;
+          attempt < 10 && !pidFile.existsSync();
+          attempt++
+        ) {
           sleep(const Duration(milliseconds: 20));
         }
         if (pidFile.existsSync()) {
@@ -223,8 +229,9 @@ class StepProcess {
           if (verbose) emit('    │ $masked');
         }
 
-        await for (final chunk
-            in stream.transform(const Utf8Decoder(allowMalformed: true))) {
+        await for (final chunk in stream.transform(
+          const Utf8Decoder(allowMalformed: true),
+        )) {
           activity.reset();
           buffer.write(chunk);
           var text = buffer.toString();
@@ -250,18 +257,21 @@ class StepProcess {
       // The watchdog only needs to know the step ended. An error from the
       // pump is kept for the `drained` await below: attaching an error handler
       // here stops it from surfacing as an unhandled async error too.
-      unawaited(drained.then(
-        (_) => finished.complete(),
-        onError: (Object _, StackTrace __) {
-          if (!finished.isCompleted) finished.complete();
-        },
-      ));
+      unawaited(
+        drained.then(
+          (_) => finished.complete(),
+          onError: (Object _, StackTrace _) {
+            if (!finished.isCompleted) finished.complete();
+          },
+        ),
+      );
 
       final idle = idleTimeoutSeconds ?? defaultIdleTimeoutSeconds;
       final hard = timeout ?? defaultStepTimeoutSeconds;
       final killed = Completer<String>();
-      final watchdog =
-          Timer.periodic(const Duration(milliseconds: 100), (timer) {
+      final watchdog = Timer.periodic(const Duration(milliseconds: 100), (
+        timer,
+      ) {
         if (finished.isCompleted) {
           timer.cancel();
           return;
@@ -384,10 +394,12 @@ class StepProcess {
 /// The process group of [processId], or null when `ps` cannot say.
 int? processGroupOf(int processId) {
   try {
-    final result = Process.runSync(
-      'ps',
-      <String>['-o', 'pgid=', '-p', '$processId'],
-    );
+    final result = Process.runSync('ps', <String>[
+      '-o',
+      'pgid=',
+      '-p',
+      '$processId',
+    ]);
     if (result.exitCode != 0) return null;
     return int.tryParse(result.stdout.toString().trim());
   } on ProcessException {
@@ -411,10 +423,10 @@ int? safeSignalTarget(int candidate, int? ownGroup) {
 /// negative pid is a group id and the builtin accepts `--` to end options.
 void _signalGroup(int pgid, String signal) {
   try {
-    Process.runSync(
-      'bash',
-      <String>['-c', 'kill -$signal -- -$pgid 2>/dev/null || true'],
-    );
+    Process.runSync('bash', <String>[
+      '-c',
+      'kill -$signal -- -$pgid 2>/dev/null || true',
+    ]);
   } on ProcessException {
     // No bash: the step's own tree is already gone with the runner.
   }

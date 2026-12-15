@@ -12,6 +12,6 @@ Future<void> main(List<String> arguments) async {
   } finally {
     // A live signal subscription keeps the event loop alive: without this the
     // CLI would never exit after a normal run.
-    cleanup.disposeSignalHandlers();
+    await cleanup.disposeSignalHandlers();
   }
 }

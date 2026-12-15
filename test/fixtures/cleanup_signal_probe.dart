@@ -20,6 +20,6 @@ Future<void> main() async {
   }
 
   stdout.writeln('aborts=$aborts');
-  registry.disposeSignalHandlers();
+  await registry.disposeSignalHandlers();
   exit(0);
 }

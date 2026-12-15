@@ -39,8 +39,8 @@ _Measurement _measure(
         }
       }
     }
-    for (final entry in (owners.entries.toList()
-      ..sort((a, b) => a.key.compareTo(b.key)))) {
+    for (final entry
+        in (owners.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))) {
       effective = effective.withoutLine(entry.key);
       exemptedLines += 1;
       exempted.add('$measuredPath:${entry.key} (${entry.value})');
@@ -74,48 +74,62 @@ int _reportMeasurement({
     report('exempt: $line');
   }
   if (measurement.exemptedLines > 0) {
-    report('coverage: ${measurement.exemptedLines} exempted line(s) left out '
-        'by policy — every one is named above');
+    report(
+      'coverage: ${measurement.exemptedLines} exempted line(s) left out '
+      'by policy — every one is named above',
+    );
   }
   if (measurement.exemptedFiles.isNotEmpty) {
-    report('coverage: ${measurement.exemptedFiles.length} file(s) not '
-        'measured by policy: ${measurement.exemptedFiles.join(', ')}');
+    report(
+      'coverage: ${measurement.exemptedFiles.length} file(s) not '
+      'measured by policy: ${measurement.exemptedFiles.join(', ')}',
+    );
   }
   if (measurement.generated.isNotEmpty) {
-    report('coverage: ${measurement.generated.length} generated file(s) not '
-        'measured (${CoverageCommand.generatedSuffixes.join(', ')})');
+    report(
+      'coverage: ${measurement.generated.length} generated file(s) not '
+      'measured (${CoverageCommand.generatedSuffixes.join(', ')})',
+    );
   }
 
   if (lines == 0) {
-    report('coverage: VACUOUS PASS — 0 executable lines in the measured tree '
-        'after exemptions');
+    report(
+      'coverage: VACUOUS PASS — 0 executable lines in the measured tree '
+      'after exemptions',
+    );
     report('coverage: the $min% gate enforces from the first executable line');
     if (asJson) {
-      emit(_json(
-        package: package,
-        min: min,
-        vacuous: true,
-        files: measurement.files,
-        covered: covered,
-        lines: lines,
-        exemptedLines: measurement.exemptedLines,
-        exemptedFiles: measurement.exemptedFiles,
-        generated: measurement.generated,
-        suiteRed: false,
-      ));
+      emit(
+        _json(
+          package: package,
+          min: min,
+          vacuous: true,
+          files: measurement.files,
+          covered: covered,
+          lines: lines,
+          exemptedLines: measurement.exemptedLines,
+          exemptedFiles: measurement.exemptedFiles,
+          generated: measurement.generated,
+          suiteRed: false,
+        ),
+      );
     }
     return 0;
   }
 
-  report('coverage: $package $covered / $lines executable lines covered '
-      '(${percent.toStringAsFixed(2)}%)');
+  report(
+    'coverage: $package $covered / $lines executable lines covered '
+    '(${percent.toStringAsFixed(2)}%)',
+  );
   final passed = (percent * 100).floor() >= (min * 100).floor();
   final short = measurement.files
       .where((file) => file.lines > 0 && file.uncovered > 0)
       .toList();
   for (final file in short) {
-    report('  ${file.path}: ${file.covered}/${file.lines} covered '
-        '(${file.uncovered} uncovered: ${file.uncoveredLines.join(', ')})');
+    report(
+      '  ${file.path}: ${file.covered}/${file.lines} covered '
+      '(${file.uncovered} uncovered: ${file.uncoveredLines.join(', ')})',
+    );
   }
   if (!passed) {
     report('coverage: FAIL — ${percent.toStringAsFixed(2)}% < required $min%');
@@ -124,18 +138,20 @@ int _reportMeasurement({
   }
 
   if (asJson) {
-    emit(_json(
-      package: package,
-      min: min,
-      vacuous: false,
-      files: measurement.files,
-      covered: covered,
-      lines: lines,
-      exemptedLines: measurement.exemptedLines,
-      exemptedFiles: measurement.exemptedFiles,
-      generated: measurement.generated,
-      suiteRed: false,
-    ));
+    emit(
+      _json(
+        package: package,
+        min: min,
+        vacuous: false,
+        files: measurement.files,
+        covered: covered,
+        lines: lines,
+        exemptedLines: measurement.exemptedLines,
+        exemptedFiles: measurement.exemptedFiles,
+        generated: measurement.generated,
+        suiteRed: false,
+      ),
+    );
   }
   return passed ? 0 : 1;
 }

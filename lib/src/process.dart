@@ -11,5 +11,4 @@ Future<ProcessResult> processRun(
   String executable,
   List<String> arguments,
   String workingDirectory,
-) =>
-    Process.run(executable, arguments, workingDirectory: workingDirectory);
+) => Process.run(executable, arguments, workingDirectory: workingDirectory);

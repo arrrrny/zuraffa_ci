@@ -10,10 +10,12 @@ import 'help_texts.dart';
 /// capture, so each assertion runs the CLI for real. The pin is exact: a
 /// mutant that changes any character of the text (or drops the write) fails.
 Future<String> help(List<String> arguments) async {
-  final result = await Process.run(
-    Platform.resolvedExecutable,
-    <String>['run', 'bin/local_ci.dart', ...arguments, '--help'],
-  );
+  final result = await Process.run(Platform.resolvedExecutable, <String>[
+    'run',
+    'bin/local_ci.dart',
+    ...arguments,
+    '--help',
+  ]);
   expect(result.exitCode, 0, reason: '${result.stderr}');
   return result.stdout as String;
 }

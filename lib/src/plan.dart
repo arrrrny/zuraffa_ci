@@ -62,8 +62,11 @@ class PlannedJob {
 
 /// The ordered plan for one workflow.
 class WorkflowPlan {
-  WorkflowPlan(
-      {required this.workflow, required this.jobs, required this.notes});
+  WorkflowPlan({
+    required this.workflow,
+    required this.jobs,
+    required this.notes,
+  });
 
   final CiWorkflow workflow;
 
@@ -130,7 +133,8 @@ class PlanBuilder {
       }
       if (job.isMutationSweep && !includeMutationSweeps) {
         notes.add(
-            '${job.id}: skipped (mutation sweep — pass --include-mutation to run it)');
+          '${job.id}: skipped (mutation sweep — pass --include-mutation to run it)',
+        );
         continue;
       }
       if (jobFilter.isNotEmpty) {
@@ -152,8 +156,9 @@ class PlanBuilder {
         (need) => workflow.jobs[need]?.isMutationSweep ?? false,
       );
       if (needsSweep && !includeMutationSweeps) {
-        notes
-            .add('${job.id}: skipped (it grades a mutation sweep that is off)');
+        notes.add(
+          '${job.id}: skipped (it grades a mutation sweep that is off)',
+        );
         continue;
       }
       selected[job.id] = job;

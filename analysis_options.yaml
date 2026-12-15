@@ -5,3 +5,15 @@ analyzer:
     strict-casts: true
     strict-inference: true
     strict-raw-types: true
+
+linter:
+  rules:
+    # A future nobody awaits is a failure nobody sees: the runner starts
+    # drains, watchdogs and cleanup work whose errors must not vanish.
+    - unawaited_futures
+    - discarded_futures
+    # Streams and sinks opened by a step must close on every path, including
+    # the timeout path that kills its process group.
+    - cancel_subscriptions
+    - close_sinks
+

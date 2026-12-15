@@ -48,9 +48,9 @@ class GitHubReply {
     Map<String, String> headers = const <String, String>{},
     this.body = '',
   }) : headers = <String, String>{
-          for (final entry in headers.entries)
-            entry.key.toLowerCase(): entry.value,
-        };
+         for (final entry in headers.entries)
+           entry.key.toLowerCase(): entry.value,
+       };
 
   final int statusCode;
 
@@ -126,8 +126,8 @@ class HttpGitHubTransport implements GitHubTransport {
     http.Client? client,
     this.timeout = const Duration(seconds: 60),
     this.base = 'https://api.github.com',
-  })  : client = client ?? http.Client(),
-        _ownsClient = client == null;
+  }) : client = client ?? http.Client(),
+       _ownsClient = client == null;
 
   final http.Client client;
   final bool _ownsClient;
@@ -154,7 +154,8 @@ class HttpGitHubTransport implements GitHubTransport {
     // dying on a stack trace with no summary.
     try {
       final response = await http.Response.fromStream(
-          await client.send(message).timeout(timeout));
+        await client.send(message).timeout(timeout),
+      );
       return GitHubReply(
         statusCode: response.statusCode,
         headers: response.headers,
@@ -191,7 +192,8 @@ class RateFloorReached implements Exception {
   final int floor;
 
   @override
-  String toString() => 'rate floor reached: $remaining request(s) left, floor '
+  String toString() =>
+      'rate floor reached: $remaining request(s) left, floor '
       '$floor${resetAt == null ? '' : ', resets ${resetAt!.toUtc().toIso8601String()}'}';
 }
 
@@ -237,8 +239,8 @@ class GitHubClient {
     this.maxBackoff = const Duration(seconds: 60),
     DateTime Function()? now,
     Future<void> Function(Duration duration)? sleep,
-  })  : _now = now ?? (() => DateTime.now().toUtc()),
-        _sleep = sleep ?? _defaultSleep;
+  }) : _now = now ?? (() => DateTime.now().toUtc()),
+       _sleep = sleep ?? _defaultSleep;
 
   final GitHubTransport transport;
 
@@ -271,7 +273,7 @@ class GitHubClient {
     if (remaining != null && remaining <= rateFloor) {
       throw RateFloorReached(remaining, rate.resetAt, rateFloor);
     }
-    for (var attempt = 1;; attempt += 1) {
+    for (var attempt = 1; ; attempt += 1) {
       requestCount += 1;
       final reply = await transport.send(request);
       _observe(reply);
@@ -302,17 +304,24 @@ class GitHubClient {
     // `/user/repos?affiliation=owner` needs no permission beyond the token's
     // own owner; `/users/{owner}/repos` is the public listing.
     final request = authenticated
-        ? GitHubRequest('GET', '/user/repos',
-            query: const <String, String>{'affiliation': 'owner'})
-        : GitHubRequest('GET', '/users/$owner/repos',
-            query: const <String, String>{'type': 'owner'});
+        ? GitHubRequest(
+            'GET',
+            '/user/repos',
+            query: const <String, String>{'affiliation': 'owner'},
+          )
+        : GitHubRequest(
+            'GET',
+            '/users/$owner/repos',
+            query: const <String, String>{'type': 'owner'},
+          );
     final items = await _pages(request);
     final repos = <String>[];
     for (final item in items) {
       final name = item['name'];
       final ownerField = item['owner'];
-      final login =
-          ownerField is Map<String, Object?> ? ownerField['login'] : null;
+      final login = ownerField is Map<String, Object?>
+          ? ownerField['login']
+          : null;
       if (name is! String || name.isEmpty) continue;
       if (login is String && login != owner) continue;
       repos.add('$owner/$name');
@@ -322,19 +331,13 @@ class GitHubClient {
   }
 
   /// Every run in [repo], newest first, in pages of 100.
-  Future<List<WorkflowRun>> listRuns(
-    String repo, {
-    int maxPages = 500,
-  }) async {
+  Future<List<WorkflowRun>> listRuns(String repo, {int maxPages = 500}) async {
     final items = await _pages(
       GitHubRequest('GET', '/repos/$repo/actions/runs'),
       itemsKey: 'workflow_runs',
       maxPages: maxPages,
     );
-    return <WorkflowRun>[
-      for (final item in items)
-        if (WorkflowRun.parse(item) case final run?) run,
-    ];
+    return <WorkflowRun>[for (final item in items) ?WorkflowRun.parse(item)];
   }
 
   /// Walks a paginated endpoint. [itemsKey] is the array field inside the body;

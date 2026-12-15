@@ -55,9 +55,9 @@ class ManifestCheck {
     http.Client? client,
     void Function(String)? emit,
     this.liveProbeTimeout = const Duration(seconds: 10),
-  })  : client = client ?? http.Client(),
-        _ownsClient = client == null,
-        emit = emit ?? stdout.writeln;
+  }) : client = client ?? http.Client(),
+       _ownsClient = client == null,
+       emit = emit ?? stdout.writeln;
 
   /// The profiles a check may run under.
   static const List<String> profiles = <String>[
@@ -217,8 +217,9 @@ class ManifestCheck {
     final violations = <ManifestViolation>[];
     final packages = _packages(root, violations);
     if (args['live'] as bool) {
-      pubZuzuDevPackages
-          .addAll(await _probeZuzuRegistry(client, liveProbeTimeout, packages));
+      pubZuzuDevPackages.addAll(
+        await _probeZuzuRegistry(client, liveProbeTimeout, packages),
+      );
     }
     violations.addAll(_applyRules(profile, packages, pubZuzuDevPackages));
     if (violations.isEmpty) {
@@ -269,7 +270,8 @@ class ManifestCheck {
     return violations;
   }
 
-  String _usage(ArgParser parser) => '''
+  String _usage(ArgParser parser) =>
+      '''
 Usage: zci manifest-check --profile <${profiles.join('|')}>
 
 Scans every pubspec.yaml and lib/ source under the current directory with pure

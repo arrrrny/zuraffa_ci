@@ -3,30 +3,49 @@ part of '../cli.dart';
 /// Creates a detached worktree at `HEAD` and merges [ref] into it, returning
 /// the directory. A conflict is reported and returns null.
 Future<Directory?> _mergeWorktree(
-    String repoRoot, String ref, Directory runnerTemp) async {
+  String repoRoot,
+  String ref,
+  Directory runnerTemp,
+) async {
   final directory = Directory(p.join(runnerTemp.path, 'merge'));
-  final added = await _git(repoRoot,
-      <String>['worktree', 'add', '--detach', directory.path, 'HEAD']);
+  final added = await _git(repoRoot, <String>[
+    'worktree',
+    'add',
+    '--detach',
+    directory.path,
+    'HEAD',
+  ]);
   if (added.exitCode != 0) {
     stderr.writeln(
-        'local_ci: could not create the merge worktree\n${added.stderr}');
+      'local_ci: could not create the merge worktree\n${added.stderr}',
+    );
     return null;
   }
-  final merged =
-      await _git(directory.path, <String>['merge', '--no-edit', ref]);
+  final merged = await _git(directory.path, <String>[
+    'merge',
+    '--no-edit',
+    ref,
+  ]);
   if (merged.exitCode != 0) {
     stderr.writeln(
-        'local_ci: merging $ref produced conflicts — the PR is not mergeable\n${merged.stdout}${merged.stderr}');
-    await _git(
-        repoRoot, <String>['worktree', 'remove', '--force', directory.path]);
+      'local_ci: merging $ref produced conflicts — the PR is not mergeable\n${merged.stdout}${merged.stderr}',
+    );
+    await _git(repoRoot, <String>[
+      'worktree',
+      'remove',
+      '--force',
+      directory.path,
+    ]);
     return null;
   }
   return directory;
 }
 
 String? _resolveRepoRoot(String candidate) {
-  final result =
-      _gitSync(candidate, const <String>['rev-parse', '--show-toplevel']);
+  final result = _gitSync(candidate, const <String>[
+    'rev-parse',
+    '--show-toplevel',
+  ]);
   if (result == null || result.isEmpty) return null;
   return result;
 }
@@ -39,7 +58,7 @@ String? _branchName(String? ref) {
   for (final prefix in const <String>[
     'origin/',
     'refs/heads/',
-    'refs/remotes/'
+    'refs/remotes/',
   ]) {
     if (ref.startsWith(prefix)) {
       return _branchName(ref.substring(prefix.length));

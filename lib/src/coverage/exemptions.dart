@@ -53,14 +53,14 @@ class ExemptionPolicy {
   ExemptionPolicy({
     List<String>? declarationPatterns,
     List<String> filePatterns = const <String>[],
-  })  : declarationPatterns = <RegExp>[
-          for (final pattern
-              in declarationPatterns ?? defaultDeclarationPatterns)
-            RegExp(pattern),
-        ],
-        filePatterns = <RegExp>[
-          for (final pattern in filePatterns) globToRegExp(pattern),
-        ];
+  }) : declarationPatterns = <RegExp>[
+         for (final pattern
+             in declarationPatterns ?? defaultDeclarationPatterns)
+           RegExp(pattern),
+       ],
+       filePatterns = <RegExp>[
+         for (final pattern in filePatterns) globToRegExp(pattern),
+       ];
 
   /// `$Foo`, `$FooLeaf` … the zorphy emitter's input convention.
   static const List<String> defaultDeclarationPatterns = <String>[r'^\$'];
@@ -83,8 +83,9 @@ class ExemptionPolicy {
     final file = File(path);
     if (!file.existsSync()) {
       throw ExemptionException(
-          'measured source missing on disk: $path — the report is stale; rerun '
-          'the suite');
+        'measured source missing on disk: $path — the report is stale; rerun '
+        'the suite',
+      );
     }
     return rangesIn(file.readAsStringSync());
   }
@@ -118,8 +119,9 @@ class ExemptionPolicy {
       final match = _declarationRe.firstMatch(lines[i]);
       if (match == null) continue;
       final declaration = match.group(1)!;
-      if (!declarationPatterns
-          .any((pattern) => pattern.hasMatch(declaration))) {
+      if (!declarationPatterns.any(
+        (pattern) => pattern.hasMatch(declaration),
+      )) {
         continue;
       }
       final headerStart = lineStarts[i] + match.start;
@@ -130,11 +132,12 @@ class ExemptionPolicy {
       // declaration's body is never bound to this name.
       final openOffset =
           (semiOffset >= 0 && (braceOffset < 0 || semiOffset < braceOffset))
-              ? -1
-              : braceOffset;
+          ? -1
+          : braceOffset;
       if (openOffset < 0) {
         ranges.add(
-            ExemptRange(start: i + 1, end: i + 1, declaration: declaration));
+          ExemptRange(start: i + 1, end: i + 1, declaration: declaration),
+        );
         continue;
       }
       var depth = 0;
@@ -153,14 +156,17 @@ class ExemptionPolicy {
       }
       if (closeOffset < 0) {
         throw ExemptionException(
-            'unbalanced braces in $declaration (line ${i + 1}) — refusing to '
-            'exempt a range the scanner cannot bound');
+          'unbalanced braces in $declaration (line ${i + 1}) — refusing to '
+          'exempt a range the scanner cannot bound',
+        );
       }
-      ranges.add(ExemptRange(
-        start: i + 1,
-        end: lineAt(closeOffset),
-        declaration: declaration,
-      ));
+      ranges.add(
+        ExemptRange(
+          start: i + 1,
+          end: lineAt(closeOffset),
+          declaration: declaration,
+        ),
+      );
     }
     return ranges;
   }
@@ -250,7 +256,8 @@ int _maskString(
   StringBuffer out,
 ) {
   final quote = source.codeUnitAt(quoteOffset);
-  final triple = quoteOffset + 2 < source.length &&
+  final triple =
+      quoteOffset + 2 < source.length &&
       source.codeUnitAt(quoteOffset + 1) == quote &&
       source.codeUnitAt(quoteOffset + 2) == quote;
   out.write(' ' * (quoteOffset - start + (triple ? 3 : 1)));
@@ -347,7 +354,8 @@ int _maskInterpolation(String source, int start, StringBuffer out) {
     i += 1;
   }
   throw ExemptionException(
-      'unterminated \${…} interpolation in a measured source');
+    'unterminated \${…} interpolation in a measured source',
+  );
 }
 
 /// Masks a `//` comment through (not including) its newline.

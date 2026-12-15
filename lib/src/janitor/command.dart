@@ -46,13 +46,13 @@ class JanitorCommand {
     Future<void> Function(Duration duration)? sleep,
     void Function(String line)? report,
     void Function(String document)? emit,
-  })  : _httpClient = httpClient,
-        _transport = transport,
-        _resolveToken = resolveToken,
-        _now = now,
-        _sleep = sleep,
-        _report = report ?? stderr.writeln,
-        _emit = emit ?? stdout.writeln;
+  }) : _httpClient = httpClient,
+       _transport = transport,
+       _resolveToken = resolveToken,
+       _now = now,
+       _sleep = sleep,
+       _report = report ?? stderr.writeln,
+       _emit = emit ?? stdout.writeln;
 
   /// The HTTP client a live transport sends with; tests leave it null.
   final http.Client? _httpClient;
@@ -83,42 +83,70 @@ class JanitorCommand {
 
   Future<int> _run(List<String> arguments) async {
     final parser = ArgParser()
-      ..addOption('owner',
-          help: 'The GitHub user whose repos to clean (defaults to the '
-              'authenticated user).')
-      ..addMultiOption('repos',
-          valueHelp: 'name',
-          help: 'Restrict to these repos of the owner (repeatable, '
-              'comma-separated; a bare name is read as <owner>/<name>).')
-      ..addOption('older-than',
-          defaultsTo: '30',
-          help: 'Delete completed runs created more than this many days ago '
-              '(accepts 30 or 30d).')
-      ..addOption('cap',
-          defaultsTo: '1000',
-          help: 'The most mutations one invocation may perform, cancels first.')
-      ..addOption('concurrency',
-          defaultsTo: '4', help: 'How many mutations may be in flight at once.')
-      ..addOption('rate-floor',
-          defaultsTo: '500',
-          help: 'Stop before the next request once X-RateLimit-Remaining is at '
-              'or below this, and say so in the report.')
-      ..addFlag('dry-run',
-          negatable: false,
-          help: 'Print the exact plan (counts, and one line per run with -v) '
-              'and mutate nothing.')
-      ..addFlag('yes',
-          negatable: false,
-          help: 'Actually cancel and delete. Without it the plan is printed '
-              'and the exit is 2.')
-      ..addFlag('json',
-          negatable: false,
-          help: 'Print the machine-readable report on stdout. The human report '
-              'goes to stderr.')
-      ..addFlag('verbose',
-          abbr: 'v',
-          negatable: false,
-          help: 'Print one line per planned run, the runs kept included.')
+      ..addOption(
+        'owner',
+        help:
+            'The GitHub user whose repos to clean (defaults to the '
+            'authenticated user).',
+      )
+      ..addMultiOption(
+        'repos',
+        valueHelp: 'name',
+        help:
+            'Restrict to these repos of the owner (repeatable, '
+            'comma-separated; a bare name is read as <owner>/<name>).',
+      )
+      ..addOption(
+        'older-than',
+        defaultsTo: '30',
+        help:
+            'Delete completed runs created more than this many days ago '
+            '(accepts 30 or 30d).',
+      )
+      ..addOption(
+        'cap',
+        defaultsTo: '1000',
+        help: 'The most mutations one invocation may perform, cancels first.',
+      )
+      ..addOption(
+        'concurrency',
+        defaultsTo: '4',
+        help: 'How many mutations may be in flight at once.',
+      )
+      ..addOption(
+        'rate-floor',
+        defaultsTo: '500',
+        help:
+            'Stop before the next request once X-RateLimit-Remaining is at '
+            'or below this, and say so in the report.',
+      )
+      ..addFlag(
+        'dry-run',
+        negatable: false,
+        help:
+            'Print the exact plan (counts, and one line per run with -v) '
+            'and mutate nothing.',
+      )
+      ..addFlag(
+        'yes',
+        negatable: false,
+        help:
+            'Actually cancel and delete. Without it the plan is printed '
+            'and the exit is 2.',
+      )
+      ..addFlag(
+        'json',
+        negatable: false,
+        help:
+            'Print the machine-readable report on stdout. The human report '
+            'goes to stderr.',
+      )
+      ..addFlag(
+        'verbose',
+        abbr: 'v',
+        negatable: false,
+        help: 'Print one line per planned run, the runs kept included.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
     final ArgResults args;
@@ -136,7 +164,8 @@ class JanitorCommand {
     final days = _days(args['older-than'] as String);
     if (days == null || days < 0) {
       _report(
-          'janitor: --older-than needs a number of days, such as 30 or 30d');
+        'janitor: --older-than needs a number of days, such as 30 or 30d',
+      );
       return 2;
     }
     final cap = int.tryParse(args['cap'] as String);
@@ -159,14 +188,19 @@ class JanitorCommand {
     if (token == null || token.isEmpty) {
       // Both sources are named: a caller that set one and not the other needs
       // to know which one this looked for.
-      _report('janitor: no GitHub token — set GITHUB_TOKEN, or run '
-          '`gh auth login` so `gh auth token` answers. Neither was available.');
+      _report(
+        'janitor: no GitHub token — set GITHUB_TOKEN, or run '
+        '`gh auth login` so `gh auth token` answers. Neither was available.',
+      );
       return 2;
     }
 
-    final transport = _transport ??
-        (_ownedTransport =
-            HttpGitHubTransport(token: token, client: _httpClient));
+    final transport =
+        _transport ??
+        (_ownedTransport = HttpGitHubTransport(
+          token: token,
+          client: _httpClient,
+        ));
     final client = GitHubClient(
       transport,
       rateFloor: rateFloor,
@@ -193,8 +227,10 @@ class JanitorCommand {
           : null;
       owner = ownerArg ?? login!;
       repos = requested.isEmpty
-          ? await client.listOwnerRepos(owner,
-              authenticated: login != null && login == owner)
+          ? await client.listOwnerRepos(
+              owner,
+              authenticated: login != null && login == owner,
+            )
           : <String>[
               for (final name in requested)
                 name.contains('/') ? name : '$owner/$name',
@@ -248,9 +284,11 @@ class JanitorCommand {
       }
       final outcome = JanitorOutcome(rate: client.rate);
       if (stopped) {
-        _report('janitor: rate floor — ${client.rate} left; nothing was '
-            'cancelled or deleted, because a plan from a partial read would '
-            'cancel the wrong runs');
+        _report(
+          'janitor: rate floor — ${client.rate} left; nothing was '
+          'cancelled or deleted, because a plan from a partial read would '
+          'cancel the wrong runs',
+        );
         outcome.stoppedByRateFloor = true;
       } else {
         _report('janitor: nothing was cancelled or deleted');
@@ -258,11 +296,13 @@ class JanitorCommand {
       // A caller parsing stdout must see a document on every path that exits
       // with --json, or empty output reads as "clean".
       if (args['json'] as bool) {
-        _emit(renderJanitorJson(
-          plan: empty,
-          outcome: outcome,
-          dryRun: args['dry-run'] as bool,
-        ));
+        _emit(
+          renderJanitorJson(
+            plan: empty,
+            outcome: outcome,
+            dryRun: args['dry-run'] as bool,
+          ),
+        );
       }
       return stopped ? 3 : 1;
     }
@@ -294,8 +334,10 @@ class JanitorCommand {
         _report(line);
       }
       if (!dryRun) {
-        _report('janitor: nothing was cancelled or deleted — pass --yes to '
-            'apply this plan');
+        _report(
+          'janitor: nothing was cancelled or deleted — pass --yes to '
+          'apply this plan',
+        );
         return 2;
       }
       if (asJson) {
@@ -337,18 +379,20 @@ class JanitorCommand {
     _report('janitor: rate floor — $error');
     _report('janitor: nothing was cancelled or deleted');
     if (asJson) {
-      _emit(renderJanitorJson(
-        plan: JanitorPlan(
-          repos: const <JanitorRepoPlan>[],
-          cap: cap,
-          capReached: false,
-          dropped: 0,
-          olderThan: olderThan,
-          now: now.toUtc(),
+      _emit(
+        renderJanitorJson(
+          plan: JanitorPlan(
+            repos: const <JanitorRepoPlan>[],
+            cap: cap,
+            capReached: false,
+            dropped: 0,
+            olderThan: olderThan,
+            now: now.toUtc(),
+          ),
+          outcome: JanitorOutcome(rate: client.rate)..stoppedByRateFloor = true,
+          dryRun: false,
         ),
-        outcome: JanitorOutcome(rate: client.rate)..stoppedByRateFloor = true,
-        dryRun: false,
-      ));
+      );
     }
     return 3;
   }

@@ -22,7 +22,8 @@ void _checkSources(
         violations.add(
           ManifestViolation(
             path: relative,
-            message: 'a @Zorphy class must not generate a part .g.dart file '
+            message:
+                'a @Zorphy class must not generate a part .g.dart file '
                 '(use the zorphy generator output, not part)',
           ),
         );
@@ -43,7 +44,8 @@ void _checkSources(
           violations.add(
             ManifestViolation(
               path: relative,
-              message: 'proof.v2 header names zuraffa_core@$claimed but '
+              message:
+                  'proof.v2 header names zuraffa_core@$claimed but '
                   'pubspec.lock does not resolve zuraffa_core',
             ),
           );
@@ -51,7 +53,8 @@ void _checkSources(
           violations.add(
             ManifestViolation(
               path: relative,
-              message: 'proof.v2 header names zuraffa_core@$claimed but '
+              message:
+                  'proof.v2 header names zuraffa_core@$claimed but '
                   'pubspec.lock resolves zuraffa_core $resolved',
             ),
           );

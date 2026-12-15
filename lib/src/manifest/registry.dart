@@ -30,24 +30,26 @@ void _checkRegistryLaw(
       violations.add(
         ManifestViolation(
           path: package.path,
-          message: "registry rule 'dual-host-drift': pub.dev-only package "
+          message:
+              "registry rule 'dual-host-drift': pub.dev-only package "
               "'$name' must not declare publish_to: ${ManifestCheck.pubZuzuDevHost}",
         ),
       );
     } else if (!publishesToZuzu && zuzuHosted.contains(name)) {
       // A pub.dev-only name on the catalogue is the drift itself; asking it
       // to declare publish_to would contradict the rule above.
-      final pubDevOnly = ManifestCheck.isPubDevExclusive(name) &&
+      final pubDevOnly =
+          ManifestCheck.isPubDevExclusive(name) &&
           !ManifestCheck.isDualHostAllowed(name);
       violations.add(
         ManifestViolation(
           path: package.path,
           message: pubDevOnly
               ? "registry rule 'dual-host-drift': pub.dev-only package "
-                  "'$name' must not exist on ${ManifestCheck.pubZuzuDevHost}"
+                    "'$name' must not exist on ${ManifestCheck.pubZuzuDevHost}"
               : "registry rule 'dual-host-drift': package '$name' exists "
-                  'on pub.zuzu.dev but this pubspec does not declare '
-                  'publish_to: ${ManifestCheck.pubZuzuDevHost}',
+                    'on pub.zuzu.dev but this pubspec does not declare '
+                    'publish_to: ${ManifestCheck.pubZuzuDevHost}',
         ),
       );
     }
@@ -66,7 +68,8 @@ void _checkRegistryLaw(
               violations.add(
                 ManifestViolation(
                   path: document.path,
-                  message: "registry rule "
+                  message:
+                      "registry rule "
                       "'zuzu-override-of-pubdev-package': "
                       "dependency_overrides must not target pub.dev-only "
                       "package '$dependency'",
@@ -77,7 +80,8 @@ void _checkRegistryLaw(
               violations.add(
                 ManifestViolation(
                   path: document.path,
-                  message: "registry rule "
+                  message:
+                      "registry rule "
                       "'zuzu-override-of-pubdev-package': pub.dev-only "
                       "package '$dependency' is hosted on ${ManifestCheck.pubZuzuDevHost}",
                 ),
@@ -90,7 +94,8 @@ void _checkRegistryLaw(
             violations.add(
               ManifestViolation(
                 path: document.path,
-                message: "registry rule 'reverse-registry-leakage': pub.dev "
+                message:
+                    "registry rule 'reverse-registry-leakage': pub.dev "
                     "package '$name' depends on '$dependency', which is "
                     'hosted on ${ManifestCheck.pubZuzuDevHost}',
               ),
@@ -117,8 +122,9 @@ Iterable<_ManifestDocument> _documents(
 Set<String>? _registry(String root, String path) {
   final file = File(p.isAbsolute(path) ? path : p.join(root, path));
   final doc = _readYamlValue(file);
-  final entries =
-      doc is YamlMap ? (doc['pub_zuzu_dev'] ?? doc['packages']) : doc;
+  final entries = doc is YamlMap
+      ? (doc['pub_zuzu_dev'] ?? doc['packages'])
+      : doc;
   if (entries is! YamlList) return null;
   final names = <String>{};
   for (final entry in entries) {
