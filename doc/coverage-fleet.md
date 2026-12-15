@@ -32,7 +32,7 @@ none of which an adapter re-implements:
 | `zuraffa_codegen` | **not measured yet — red suite, see the note** | none yet | yes (ready on the branch) | not wired yet | blocked |
 | `zuraffa` | **1,480 / 2,468 = 59.97 %** on macOS, **1,478 / 2,468 = 59.89 %** on `linux_x64` — both measured through the gate, see the note | **58.87** committed; **59.88** raises it in `zuraffa#2451` | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
 | `zuraffa_flutter` | — | — | **none — exempt, by name** | none | exemption below |
-| `zuraffa_ci` | **2,863 / 3,160 = 90.60 %** on `linux_x64` (measured through the gate; see the note) | **90.26** | yes (it runs its own `bin/zci.dart`) | `ci.yml` → `test` job | floor file |
+| `zuraffa_ci` | **3,262 / 3,509 = 92.96 %** on `linux_x64` (measured through the gate; see the note) | **92.96** | yes (it runs its own `bin/zci.dart`) | `ci.yml` → `test` job | floor file |
 
 Every percentage above comes from a `zci coverage --json` run — `covered`,
 `lines` and `percent` as printed, not arithmetic on a test count. A floor is the
@@ -48,19 +48,14 @@ arithmetic, not a measurement (see `zuraffa`'s note).
 
 ### `zuraffa_ci`'s note
 
-The committed floor was measured on macOS (**2,845 / 3,152 = 90.26 %**), but
-this repository's CI enforces it on `ubuntu-latest`, where the PR's own run
-measured **2,843 / 3,152 = 90.20 %** and failed. The two-line spread is
-consistent with the platform fork in `lib/src/tuning.dart` (`sysctl` on macOS,
-`/proc/meminfo` on Linux), and the runner also resolved a different stable SDK.
-The ratchet forbids lowering the floor,
-so the fix was tests, not a smaller number: measured on `linux_x64` with Dart
-3.14.0 (not on `ubuntu-latest` with the runner's stable SDK), the run now
-measures **2,863 / 3,160 = 90.60 %** through the gate, above the committed
-90.26. The denominator moved 3,152 → 3,160 with no `lib/` change in this PR,
-which the added tests alone do not explain on an unchanged SDK. The floor
-stays at 90.26 until an `ubuntu-latest` run confirms the Linux figure, and may
-move up to it in a later PR.
+The 90.26 floor this replaces was measured on macOS, and a Linux PR run measured
+90.20 and failed; the ratchet forbids lowering the floor, so the fix was tests,
+not a smaller number (a later `linux_x64` run measured 90.60). This PR's quality
+refactor re-measured **3,262 / 3,509 = 92.96 %** on `linux_x64` with Dart 3.14.0
+through the gate, and the floor is that measurement's truncation. CI still
+enforces on `ubuntu-latest` with the runner's stable SDK; the platform fork in
+`lib/src/tuning.dart` (`sysctl` on macOS, `/proc/meminfo` on Linux) remains the
+only known source of a two-line spread between the two.
 
 ### `zorphy`'s note
 

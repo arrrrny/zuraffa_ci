@@ -34,7 +34,7 @@ import 'package:test/test.dart';
 ///
 /// Move it up in the same commit that raises `coverage-floor.txt`. It never
 /// decreases — that is the whole ratchet.
-const double recordedFloor = 90.26;
+const double recordedFloor = 92.96;
 
 /// The repositories the fleet record must account for.
 ///

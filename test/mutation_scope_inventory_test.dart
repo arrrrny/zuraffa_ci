@@ -34,7 +34,8 @@ void main() {
       expect(
         uncovered,
         isEmpty,
-        reason: 'these sources are not swept — add them to mutation-scope.xml '
+        reason:
+            'these sources are not swept — add them to mutation-scope.xml '
             'with a clean sweep:\n${uncovered.join('\n')}',
       );
     });
@@ -68,7 +69,8 @@ void main() {
       expect(
         scope.inertExclusions(sources),
         isEmpty,
-        reason: 'a proof that no longer matches its source masks nothing, so '
+        reason:
+            'a proof that no longer matches its source masks nothing, so '
             'the mutant it was proved against is no longer excluded: '
             're-derive or delete it',
       );
@@ -95,8 +97,7 @@ List<String> _dartSources(String relative, {required String root}) =>
         .listSync(recursive: true)
         .whereType<File>()
         .map(
-          (file) =>
-              file.path.replaceAll(r'\', '/').replaceFirst('$root/', ''),
+          (file) => file.path.replaceAll(r'\', '/').replaceFirst('$root/', ''),
         )
         .where((path) => path.endsWith('.dart'))
         .toList()
