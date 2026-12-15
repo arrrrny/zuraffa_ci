@@ -79,6 +79,16 @@ class Harness {
             testDirArg = argv[argv.length - 2];
             final file = File(bootstrap);
             bootstrapText = file.existsSync() ? file.readAsStringSync() : null;
+            if (executable == 'flutter') {
+              // `flutter test --coverage-path` writes lcov itself, in place.
+              final out = argv[argv.indexOf('--coverage-path') + 1];
+              if (writeLcov) {
+                File(out)
+                  ..parent.createSync(recursive: true)
+                  ..writeAsStringSync(lcovText ?? lcov(root));
+              }
+              return ProcessResult(0, suiteExit, suiteOutput, '');
+            }
             // The SDK writes a suite's coverage beside the suite file when that
             // path is absolute (the bootstrap always is), and into the
             // --coverage directory otherwise.
@@ -155,7 +165,7 @@ end_of_record
 ''';
 }
 
-Directory fixturePackage() {
+Directory fixturePackage({bool flutter = false}) {
   final root = Directory.systemTemp.createTempSync('zci_cov_pkg_');
   void write(String relative, String content) {
     final file = File(p.join(root.path, relative));
@@ -168,7 +178,7 @@ name: demo
 version: 1.0.0
 environment:
   sdk: ^3.5.0
-''');
+${flutter ? 'dependencies:\n  flutter:\n    sdk: flutter\n' : ''}''');
   write('lib/demo.dart', 'int answer() => 42;\n');
   write('lib/src/a.dart', 'int a() => 1;\n');
   write('lib/src/b.dart', 'int b() => 2;\n');
@@ -278,6 +288,56 @@ void main() {
           'a_test.dart.vm.json',
         ]),
       );
+    });
+  });
+
+  group('flutter packages', () {
+    test('a Flutter package runs flutter test with a coverage path', () async {
+      root.deleteSync(recursive: true);
+      root = fixturePackage(flutter: true);
+
+      expect(await harness.run(root, <String>['--json', '--min', '0']), 0);
+
+      final call = harness.calls.single;
+      expect(call.first, 'flutter');
+      expect(call[1], 'test');
+      expect(call, contains('--coverage-path'));
+      expect(call, contains('-j'));
+      expect(call, contains('2'), reason: 'the shared-host cap');
+      expect(
+        harness.bootstrapText,
+        contains("import 'package:flutter_test/flutter_test.dart';"),
+      );
+      expect(
+        harness.calls
+            .where((call) => call.contains('coverage:format_coverage')),
+        isEmpty,
+        reason: 'flutter test writes lcov itself',
+      );
+      expect(harness.json['lines'], 6);
+    });
+
+    test('--sdk dart forces the dart runner on a Flutter package', () async {
+      root.deleteSync(recursive: true);
+      root = fixturePackage(flutter: true);
+
+      expect(
+          await harness.run(root, <String>['--sdk', 'dart', '--min', '0']), 0);
+      expect(harness.calls.first.first, 'dart');
+      expect(harness.calls.first, anyElement(startsWith('--coverage=')));
+    });
+
+    test('--sdk flutter forces flutter on a plain package', () async {
+      expect(
+        await harness.run(root, <String>['--sdk', 'flutter', '--min', '0']),
+        0,
+      );
+      expect(harness.calls.single.first, 'flutter');
+    });
+
+    test('an unknown --sdk value is a usage error', () async {
+      expect(await harness.run(root, <String>['--sdk', 'node']), 2);
+      expect(harness.calls, isEmpty);
     });
   });
 

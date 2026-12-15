@@ -52,7 +52,8 @@ stopped the run early.
 
 const String coverageHelp =
     r'''Usage: zci coverage [--min 100] [--lcov <path>] [--lib lib] [--test-dir test]
-                    [--test-concurrency 2] [--exempt-file <glob>]
+                    [--test-concurrency 2] [--sdk auto|dart|flutter]
+                    [--exempt-file <glob>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
@@ -65,6 +66,9 @@ a line-coverage floor.
                      throwaway bootstrap test imports every non-generated lib
                      source in the same run; it lives in a temp directory, never
                      in the checkout, and the tree is byte-identical afterwards
+  flutter            --sdk auto (default) runs `flutter test -j N
+                     --coverage-path` when the package declares Flutter, which
+                     writes lcov directly; --sdk dart forces `dart test`
   exemptions         --exempt-declaration leaves out the body of a declaration
                      whose name matches (default ^\$, the zorphy
                      generator-input archetypes); --exempt-file leaves out a
@@ -80,8 +84,10 @@ suite itself failed — coverage of a red suite cannot be trusted.
                                     (defaults to "lib")
     --test-dir                      The suite to run with the bootstrap appended.
                                     (defaults to "test")
-    --test-concurrency              The `dart test -j` value for the suite (default 2).
+    --test-concurrency              The `dart test -j` / `flutter test -j` value (default 2).
                                     (defaults to "2")
+    --sdk                           Which test runner to use. auto picks flutter when the package declares Flutter (default auto).
+                                    [auto (default), dart, flutter]
     --exempt-file=<glob>            Leave a whole lib path out of the measurement (repeatable, e.g. "src/**/*.g.dart").
     --exempt-declaration=<regex>    Exempt the body of any top-level declaration whose simple name matches (repeatable). Default: ^\$ — the zorphy generator-input archetypes.
     --no-exempt                     Measure every line: no declaration or file exemption.
