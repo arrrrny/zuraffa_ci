@@ -237,8 +237,14 @@ fight.
   recorded as a gap rather than guessed.
 - It runs repo-local composite actions (`uses: ./.github/actions/...`) and
   repo-local reusable workflows (`uses: ./.github/workflows/...`), with
-  `inputs.*` and `github.action_path` bound. Nesting is capped at 5: a cycle or
-  a deeper chain exits `2`. Remote actions and workflows are never fetched.
+  `inputs.*` and `github.action_path` bound. A caller's `strategy.matrix`
+  multiplies the inlined jobs, and its `secrets:` mapping (or
+  `secrets: inherit`) decides what the callee may read: no `secrets:` means
+  none, exactly as on GitHub. Nesting is capped at 5: a cycle or a deeper
+  chain exits `2`. Remote actions and workflows are never fetched.
+- A job-level `concurrency.group` is honoured inside one run: two jobs that
+  expand to the same group never run at once. Workflow-level `concurrency:`
+  is a no-op locally, where there is no competing run to queue against.
 - It runs jobs in dependency order. `--parallel N` (or `--jobs N`) runs up to N
   at once, and `--optimal` derives N from the machine (one job per core, one
   core left free, capped by memory at an assumed 2 GB per job and divided by

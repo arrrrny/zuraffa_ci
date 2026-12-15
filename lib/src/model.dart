@@ -235,6 +235,9 @@ class CiJob {
     this.outputs = const <String, String>{},
     this.container,
     this.services = const <String, String>{},
+    this.concurrencyGroup,
+    this.secrets,
+    this.inheritsSecrets = false,
   });
 
   final String id;
@@ -291,6 +294,19 @@ class CiJob {
   /// `services:` name -> image. Also recorded as a gap, never started.
   final Map<String, String> services;
 
+  /// The job's `concurrency.group`, verbatim (it may hold expressions). Two
+  /// jobs of one run that expand to the same group never run at once.
+  final String? concurrencyGroup;
+
+  /// The secrets a reusable-workflow callee sees, as callee name -> caller
+  /// expression. Null for an ordinary job, which sees the run's own secrets;
+  /// an empty map is a caller that passed none.
+  final Map<String, String>? secrets;
+
+  /// True when the caller wrote `secrets: inherit`, so the callee sees the
+  /// run's whole secret set.
+  final bool inheritsSecrets;
+
   bool get isParameterised => matrix.isNotEmpty || matrixInclude.isNotEmpty;
 
   /// The expanded matrix combinations, following GitHub's order: the
@@ -299,10 +315,10 @@ class CiJob {
   /// An `include` entry is merged into every combination it does not
   /// overwrite; when it fits none of them it becomes a combination of its own.
   List<Map<String, String>> get matrixCombinations => expandMatrix(
-        matrix: matrix,
-        include: matrixInclude,
-        exclude: matrixExclude,
-      );
+    matrix: matrix,
+    include: matrixInclude,
+    exclude: matrixExclude,
+  );
 
   /// True when the job is one of the mutation sweeps, the only jobs that are
   /// measured in hours rather than minutes.

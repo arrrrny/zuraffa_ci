@@ -62,37 +62,38 @@ description: A demo package.
     http.Client? client,
     int exitCode = 0,
     Future<void> Function(Duration)? sleep,
-  }) =>
-      PublishCheck(
-        root: root.path,
-        gitProcess: gitProcess,
-        runProcess: runProcess ??
-            ((executable, arguments, directory) async {
-              final result = await fakeRun(executable, arguments, directory);
-              return exitCode == 0
-                  ? result
-                  : ProcessResult(
-                      result.pid,
-                      exitCode,
-                      '',
-                      'Package validation found the following error',
-                    );
-            }),
-        client: client ?? MockClient((_) async => http.Response('', 404)),
-        emit: lines.add,
-        pollInterval: const Duration(seconds: 5),
-        // A poll loop with no stop is a hang, not a slow test: an hour of
-        // fake time means the deadline check stopped working, so fail the
-        // test instead of looping forever.
-        sleep: sleep ??
-            (duration) async {
-              clock = clock.add(duration);
-              if (clock.difference(DateTime(2026)).inHours >= 1) {
-                throw StateError('the poll never stopped');
-              }
-            },
-        now: () => clock,
-      );
+  }) => PublishCheck(
+    root: root.path,
+    gitProcess: gitProcess,
+    runProcess:
+        runProcess ??
+        ((executable, arguments, directory) async {
+          final result = await fakeRun(executable, arguments, directory);
+          return exitCode == 0
+              ? result
+              : ProcessResult(
+                  result.pid,
+                  exitCode,
+                  '',
+                  'Package validation found the following error',
+                );
+        }),
+    client: client ?? MockClient((_) async => http.Response('', 404)),
+    emit: lines.add,
+    pollInterval: const Duration(seconds: 5),
+    // A poll loop with no stop is a hang, not a slow test: an hour of
+    // fake time means the deadline check stopped working, so fail the
+    // test instead of looping forever.
+    sleep:
+        sleep ??
+        (duration) async {
+          clock = clock.add(duration);
+          if (clock.difference(DateTime(2026)).inHours >= 1) {
+            throw StateError('the poll never stopped');
+          }
+        },
+    now: () => clock,
+  );
 
   String output() => lines.join('\n');
 
@@ -111,7 +112,8 @@ description: A demo package.
       expect(
         sawPubspecInWorktree,
         isTrue,
-        reason: 'the dry run must see a checked-out pubspec, not the '
+        reason:
+            'the dry run must see a checked-out pubspec, not the '
             'caller\'s working tree',
       );
     });
@@ -154,8 +156,9 @@ workspace:
       }
 
       expect(
-        await check(gitProcess: gitFake)
-            .run(<String>['--package', 'demo', '--version', '1.0.0']),
+        await check(
+          gitProcess: gitFake,
+        ).run(<String>['--package', 'demo', '--version', '1.0.0']),
         0,
       );
       expect(
@@ -200,8 +203,9 @@ workspace:
 
     test('a failing dry-run fails the check', () async {
       expect(
-        await check(exitCode: 1)
-            .run(<String>['--package', 'demo', '--version', '1.0.0']),
+        await check(
+          exitCode: 1,
+        ).run(<String>['--package', 'demo', '--version', '1.0.0']),
         1,
       );
       expect(output(), contains('Package validation found'));
@@ -284,8 +288,10 @@ workspace:
       expect(attempts, greaterThanOrEqualTo(2));
       expect(
         output(),
-        contains('publish-check: timed out after 10s waiting for '
-            'demo 1.0.0 on https://pub.dev'),
+        contains(
+          'publish-check: timed out after 10s waiting for '
+          'demo 1.0.0 on https://pub.dev',
+        ),
       );
     });
 
@@ -333,12 +339,15 @@ workspace:
       expect(
         output(),
         contains(
-            'Usage: zci publish-check --package <name[@version]> [--package …] [options]'),
+          'Usage: zci publish-check --package <name[@version]> [--package …] [options]',
+        ),
       );
       expect(
         output(),
-        contains('Runs `dart pub publish --dry-run` in a clean git worktree '
-            'at HEAD'),
+        contains(
+          'Runs `dart pub publish --dry-run` in a clean git worktree '
+          'at HEAD',
+        ),
       );
     });
 
@@ -402,8 +411,7 @@ workspace:
   });
 
   group('check-consumer', () {
-    test(
-        'materializes a throwaway consumer with local dependency_overrides '
+    test('materializes a throwaway consumer with local dependency_overrides '
         'and runs pub get + analyze --fatal-infos', () async {
       String? capturedPubspec;
       String? capturedProbe;
@@ -416,12 +424,14 @@ workspace:
         if (arguments.length >= 2 &&
             arguments[0] == 'pub' &&
             arguments[1] == 'get') {
-          capturedPubspec =
-              File(p.join(directory, 'pubspec.yaml')).readAsStringSync();
+          capturedPubspec = File(
+            p.join(directory, 'pubspec.yaml'),
+          ).readAsStringSync();
         }
         if (arguments.isNotEmpty && arguments[0] == 'analyze') {
-          capturedProbe =
-              File(p.join(directory, 'lib', 'probe.dart')).readAsStringSync();
+          capturedProbe = File(
+            p.join(directory, 'lib', 'probe.dart'),
+          ).readAsStringSync();
         }
         return ProcessResult(calls.length, 0, 'OK', '');
       }
@@ -460,8 +470,10 @@ workspace:
       );
       expect(
         output(),
-        contains('publish-check: consumer zuraffa_core clean against '
-            'demo 1.0.0'),
+        contains(
+          'publish-check: consumer zuraffa_core clean against '
+          'demo 1.0.0',
+        ),
       );
     });
 
@@ -494,8 +506,10 @@ workspace:
       expect(calls, hasLength(2));
       expect(
         output(),
-        contains('publish-check: consumer zuraffa_core pub get failed '
-            '(exit 65)'),
+        contains(
+          'publish-check: consumer zuraffa_core pub get failed '
+          '(exit 65)',
+        ),
       );
     });
 
@@ -526,8 +540,10 @@ workspace:
       expect(calls, hasLength(3));
       expect(
         output(),
-        contains('publish-check: consumer zuraffa_core failed analyze '
-            'against demo 1.0.0 (exit 3)'),
+        contains(
+          'publish-check: consumer zuraffa_core failed analyze '
+          'against demo 1.0.0 (exit 3)',
+        ),
       );
     });
 
@@ -560,62 +576,70 @@ workspace:
       }
     }
 
-    test('--registry polls the named registry and strips a trailing slash',
-        () async {
-      final requested = <Uri>[];
-      final client = MockClient((request) async {
-        requested.add(request.url);
-        if (request.url.path == '/api/packages/demo') {
-          return http.Response(
-            jsonEncode(<String, Object>{
-              'name': 'demo',
-              'versions': <Object>[
-                <String, Object>{'version': '1.0.0'},
-              ],
-            }),
-            200,
-          );
-        }
-        if (request.url.path == '/api/packages/demo/versions/1.0.0') {
-          return http.Response('{}', 200);
-        }
-        return http.Response('not found', 404);
-      });
+    test(
+      '--registry polls the named registry and strips a trailing slash',
+      () async {
+        final requested = <Uri>[];
+        final client = MockClient((request) async {
+          requested.add(request.url);
+          if (request.url.path == '/api/packages/demo') {
+            return http.Response(
+              jsonEncode(<String, Object>{
+                'name': 'demo',
+                'versions': <Object>[
+                  <String, Object>{'version': '1.0.0'},
+                ],
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/api/packages/demo/versions/1.0.0') {
+            return http.Response('{}', 200);
+          }
+          return http.Response('not found', 404);
+        });
 
-      expect(
-        await check(client: client).run(<String>[
-          '--package',
-          'demo',
-          '--version',
-          '1.0.0',
-          '--wait-live',
-          '--registry',
-          'https://pub.zuzu.dev/',
-        ]),
-        0,
-      );
-      expect(requested, isNotEmpty);
-      expect(requested.every((url) => url.host == 'pub.zuzu.dev'), isTrue);
-      expect(output(), contains('live on https://pub.zuzu.dev'));
-    });
+        expect(
+          await check(client: client).run(<String>[
+            '--package',
+            'demo',
+            '--version',
+            '1.0.0',
+            '--wait-live',
+            '--registry',
+            'https://pub.zuzu.dev/',
+          ]),
+          0,
+        );
+        expect(requested, isNotEmpty);
+        expect(requested.every((url) => url.host == 'pub.zuzu.dev'), isTrue);
+        expect(output(), contains('live on https://pub.zuzu.dev'));
+      },
+    );
 
-    test('--enforce-lockfile resolves the clean worktree before the dry run',
-        () async {
-      expect(
-        await check().run(<String>[
-          '--package',
-          'demo',
-          '--version',
-          '1.0.0',
+    test(
+      '--enforce-lockfile resolves the clean worktree before the dry run',
+      () async {
+        expect(
+          await check().run(<String>[
+            '--package',
+            'demo',
+            '--version',
+            '1.0.0',
+            '--enforce-lockfile',
+          ]),
+          0,
+        );
+        expect(calls, hasLength(2));
+        expect(calls.first.sublist(0, 4), <String>[
+          'dart',
+          'pub',
+          'get',
           '--enforce-lockfile',
-        ]),
-        0,
-      );
-      expect(calls, hasLength(2));
-      expect(calls.first.sublist(0, 4),
-          <String>['dart', 'pub', 'get', '--enforce-lockfile']);
-      expect(calls.last.sublist(0, 3), <String>['dart', 'pub', 'publish']);
-    });
+        ]);
+        expect(calls.last.sublist(0, 3), <String>['dart', 'pub', 'publish']);
+      },
+    );
 
     test('a Flutter package resolves with flutter pub get', () async {
       File(p.join(root.path, 'pubspec.yaml')).writeAsStringSync('''
@@ -638,8 +662,12 @@ dependencies:
         ]),
         0,
       );
-      expect(calls.first.sublist(0, 4),
-          <String>['flutter', 'pub', 'get', '--enforce-lockfile']);
+      expect(calls.first.sublist(0, 4), <String>[
+        'flutter',
+        'pub',
+        'get',
+        '--enforce-lockfile',
+      ]);
     });
 
     test('a failed --enforce-lockfile stops before the dry run', () async {
@@ -666,9 +694,10 @@ dependencies:
       expect(output(), contains('--enforce-lockfile failed for demo'));
     });
 
-    test('several packages are verified in workspace topological order',
-        () async {
-      File(p.join(root.path, 'pubspec.yaml')).writeAsStringSync('''
+    test(
+      'several packages are verified in workspace topological order',
+      () async {
+        File(p.join(root.path, 'pubspec.yaml')).writeAsStringSync('''
 name: demo
 version: 1.0.0
 description: A demo package.
@@ -676,33 +705,36 @@ workspace:
   - packages/a
   - packages/b
 ''');
-      for (final entry in <String, String>{
-        'packages/a/pubspec.yaml': 'name: a\nversion: 1.0.0\n',
-        'packages/b/pubspec.yaml':
-            'name: b\nversion: 1.0.0\ndependencies:\n  a: ^1.0.0\n',
-      }.entries) {
-        File(p.join(root.path, entry.key))
-          ..parent.createSync(recursive: true)
-          ..writeAsStringSync(entry.value);
-      }
-      commit('workspace');
+        for (final entry in <String, String>{
+          'packages/a/pubspec.yaml': 'name: a\nversion: 1.0.0\n',
+          'packages/b/pubspec.yaml':
+              'name: b\nversion: 1.0.0\ndependencies:\n  a: ^1.0.0\n',
+        }.entries) {
+          File(p.join(root.path, entry.key))
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync(entry.value);
+        }
+        commit('workspace');
 
-      expect(
-        await check().run(<String>[
-          '--package',
-          'b@1.0.0',
-          '--package',
-          'a@1.0.0',
-        ]),
-        0,
-      );
-      final dryRuns = calls
-          .where((call) =>
-              call.length > 2 && call[1] == 'pub' && call[2] == 'publish')
-          .map((call) => p.basename(call.last.substring(1)))
-          .toList();
-      expect(dryRuns, <String>['a', 'b']);
-    });
+        expect(
+          await check().run(<String>[
+            '--package',
+            'b@1.0.0',
+            '--package',
+            'a@1.0.0',
+          ]),
+          0,
+        );
+        final dryRuns = calls
+            .where(
+              (call) =>
+                  call.length > 2 && call[1] == 'pub' && call[2] == 'publish',
+            )
+            .map((call) => p.basename(call.last.substring(1)))
+            .toList();
+        expect(dryRuns, <String>['a', 'b']);
+      },
+    );
 
     test('a bad registry URL is a usage error', () async {
       expect(
@@ -724,103 +756,129 @@ workspace:
       expect(calls, isEmpty);
     });
 
-    test('resolves the consumer\'s real entrypoints and runs flutter analyze',
-        () async {
-      String? capturedProbe;
-      Future<ProcessResult> recorder(
-        String executable,
-        List<String> arguments,
-        String directory,
-      ) async {
-        calls.add(<String>[executable, ...arguments, '@$directory']);
-        if (arguments.length >= 2 &&
-            arguments[0] == 'pub' &&
-            arguments[1] == 'get') {
-          final packageRoot = Directory(p.join(root.path, 'vendure_root'))
-            ..createSync(recursive: true);
-          Directory(p.join(packageRoot.path, 'lib'))
-              .createSync(recursive: true);
-          for (final file in <String>['vendure.dart', 'widgets.dart']) {
-            File(p.join(packageRoot.path, 'lib', file)).writeAsStringSync('');
-          }
-          File(p.join(packageRoot.path, 'pubspec.yaml')).writeAsStringSync('''
+    test(
+      'resolves the consumer\'s real entrypoints and runs flutter analyze',
+      () async {
+        String? capturedProbe;
+        Future<ProcessResult> recorder(
+          String executable,
+          List<String> arguments,
+          String directory,
+        ) async {
+          calls.add(<String>[executable, ...arguments, '@$directory']);
+          if (arguments.length >= 2 &&
+              arguments[0] == 'pub' &&
+              arguments[1] == 'get') {
+            final packageRoot = Directory(p.join(root.path, 'vendure_root'))
+              ..createSync(recursive: true);
+            Directory(
+              p.join(packageRoot.path, 'lib'),
+            ).createSync(recursive: true);
+            for (final file in <String>['vendure.dart', 'widgets.dart']) {
+              File(p.join(packageRoot.path, 'lib', file)).writeAsStringSync('');
+            }
+            File(p.join(packageRoot.path, 'pubspec.yaml')).writeAsStringSync('''
 name: vendure
 version: 1.0.0
 dependencies:
   flutter:
     sdk: flutter
 ''');
-          Directory(p.join(directory, '.dart_tool'))
-              .createSync(recursive: true);
-          File(p.join(directory, '.dart_tool', 'package_config.json'))
-              .writeAsStringSync(jsonEncode(<String, Object>{
-            'configVersion': 2,
-            'packages': <Object>[
-              <String, Object>{
-                'name': 'vendure',
-                'rootUri': packageRoot.uri.toString(),
-                'packageUri': 'lib/',
-              },
-            ],
-          }));
+            Directory(
+              p.join(directory, '.dart_tool'),
+            ).createSync(recursive: true);
+            File(
+              p.join(directory, '.dart_tool', 'package_config.json'),
+            ).writeAsStringSync(
+              jsonEncode(<String, Object>{
+                'configVersion': 2,
+                'packages': <Object>[
+                  <String, Object>{
+                    'name': 'vendure',
+                    'rootUri': packageRoot.uri.toString(),
+                    'packageUri': 'lib/',
+                  },
+                ],
+              }),
+            );
+          }
+          if (arguments.isNotEmpty && arguments[0] == 'analyze') {
+            capturedProbe = File(
+              p.join(directory, 'lib', 'probe.dart'),
+            ).readAsStringSync();
+          }
+          return ProcessResult(calls.length, 0, 'OK', '');
         }
-        if (arguments.isNotEmpty && arguments[0] == 'analyze') {
-          capturedProbe =
-              File(p.join(directory, 'lib', 'probe.dart')).readAsStringSync();
+
+        expect(
+          await check(runProcess: recorder).run(<String>[
+            '--package',
+            'demo',
+            '--version',
+            '1.0.0',
+            '--check-consumer',
+            'vendure',
+          ]),
+          0,
+        );
+        expect(calls.last.sublist(0, 3), <String>[
+          'flutter',
+          'analyze',
+          '--fatal-infos',
+        ]);
+        expect(
+          capturedProbe,
+          contains("export 'package:vendure/vendure.dart';"),
+        );
+        expect(
+          capturedProbe,
+          contains("export 'package:vendure/widgets.dart';"),
+        );
+      },
+    );
+
+    test(
+      'retries pub get with flutter when the consumer pulls in the SDK',
+      () async {
+        Future<ProcessResult> needsFlutter(
+          String executable,
+          List<String> arguments,
+          String directory,
+        ) async {
+          calls.add(<String>[executable, ...arguments]);
+          if (arguments.length >= 2 &&
+              arguments[0] == 'pub' &&
+              arguments[1] == 'get' &&
+              executable == 'dart') {
+            return ProcessResult(
+              1,
+              1,
+              '',
+              "because it depends on flutter from sdk",
+            );
+          }
+          return ProcessResult(0, 0, '', '');
         }
-        return ProcessResult(calls.length, 0, 'OK', '');
-      }
 
-      expect(
-        await check(runProcess: recorder).run(<String>[
-          '--package',
-          'demo',
-          '--version',
-          '1.0.0',
-          '--check-consumer',
-          'vendure',
-        ]),
-        0,
-      );
-      expect(calls.last.sublist(0, 3),
-          <String>['flutter', 'analyze', '--fatal-infos']);
-      expect(capturedProbe, contains("export 'package:vendure/vendure.dart';"));
-      expect(capturedProbe, contains("export 'package:vendure/widgets.dart';"));
-    });
-
-    test('retries pub get with flutter when the consumer pulls in the SDK',
-        () async {
-      Future<ProcessResult> needsFlutter(
-        String executable,
-        List<String> arguments,
-        String directory,
-      ) async {
-        calls.add(<String>[executable, ...arguments]);
-        if (arguments.length >= 2 &&
-            arguments[0] == 'pub' &&
-            arguments[1] == 'get' &&
-            executable == 'dart') {
-          return ProcessResult(
-              1, 1, '', "because it depends on flutter from sdk");
-        }
-        return ProcessResult(0, 0, '', '');
-      }
-
-      expect(
-        await check(runProcess: needsFlutter).run(<String>[
-          '--package',
-          'demo',
-          '--version',
-          '1.0.0',
-          '--check-consumer',
-          'zuraffa_core',
-        ]),
-        0,
-      );
-      expect(calls[1].sublist(0, 3), <String>['dart', 'pub', 'get']);
-      expect(calls[2].sublist(0, 3), <String>['flutter', 'pub', 'get']);
-      expect(calls.last.sublist(0, 3),
-          <String>['flutter', 'analyze', '--fatal-infos']);
-    });
+        expect(
+          await check(runProcess: needsFlutter).run(<String>[
+            '--package',
+            'demo',
+            '--version',
+            '1.0.0',
+            '--check-consumer',
+            'zuraffa_core',
+          ]),
+          0,
+        );
+        expect(calls[1].sublist(0, 3), <String>['dart', 'pub', 'get']);
+        expect(calls[2].sublist(0, 3), <String>['flutter', 'pub', 'get']);
+        expect(calls.last.sublist(0, 3), <String>[
+          'flutter',
+          'analyze',
+          '--fatal-infos',
+        ]);
+      },
+    );
   });
 }

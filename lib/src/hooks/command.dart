@@ -33,10 +33,10 @@ class HooksCommand {
     ProcessStep? gitProcess,
     void Function(String)? emit,
     void Function(String)? emitError,
-  })  : runProcess = runProcess ?? _run,
-        gitProcess = gitProcess ?? _run,
-        emit = emit ?? stdout.writeln,
-        emitError = emitError ?? stderr.writeln;
+  }) : runProcess = runProcess ?? _run,
+       gitProcess = gitProcess ?? _run,
+       emit = emit ?? stdout.writeln,
+       emitError = emitError ?? stderr.writeln;
 
   /// The repository root the hooks belong to.
   final String root;
@@ -61,12 +61,17 @@ class HooksCommand {
 
   Future<int> run(List<String> arguments) async {
     final parser = ArgParser()
-      ..addFlag('force',
-          negatable: false, help: 'Overwrite a hook that zci does not manage.')
-      ..addOption('profile',
-          defaultsTo: 'kernel',
-          allowed: ManifestCheck.profiles,
-          help: 'manifest-check profile the pre-commit hook runs.')
+      ..addFlag(
+        'force',
+        negatable: false,
+        help: 'Overwrite a hook that zci does not manage.',
+      )
+      ..addOption(
+        'profile',
+        defaultsTo: 'kernel',
+        allowed: ManifestCheck.profiles,
+        help: 'manifest-check profile the pre-commit hook runs.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false);
 
     final ArgResults args;
@@ -83,8 +88,10 @@ class HooksCommand {
 
     final rest = args.rest;
     if (rest.isEmpty) {
-      emitError('hooks: expected install, uninstall, status or run\n\n'
-          '${_usage(parser)}');
+      emitError(
+        'hooks: expected install, uninstall, status or run\n\n'
+        '${_usage(parser)}',
+      );
       return 2;
     }
     switch (rest.first) {
@@ -117,8 +124,11 @@ class HooksCommand {
   /// The directory git reads hooks from, resolving a relative answer against
   /// [root].
   Future<Directory?> _hookDirectory() async {
-    final result = await gitProcess(
-        'git', <String>['rev-parse', '--git-path', 'hooks'], root);
+    final result = await gitProcess('git', <String>[
+      'rev-parse',
+      '--git-path',
+      'hooks',
+    ], root);
     if (result.exitCode != 0) {
       emitError('hooks: $root is not a git checkout\n${result.stderr}');
       return null;
@@ -128,7 +138,8 @@ class HooksCommand {
     return Directory(p.isAbsolute(path) ? path : p.join(root, path));
   }
 
-  String _script(HookDefinition hook) => '''
+  String _script(HookDefinition hook) =>
+      '''
 #!/bin/sh
 $sentinel
 # ${hook.purpose}
@@ -146,8 +157,10 @@ exec zci hooks run ${hook.name} "\$@"
       if (file.existsSync() &&
           !file.readAsStringSync().contains(sentinel) &&
           !force) {
-        emitError('hooks: ${hook.name} already exists and is not zci-managed; '
-            'pass --force to overwrite it');
+        emitError(
+          'hooks: ${hook.name} already exists and is not zci-managed; '
+          'pass --force to overwrite it',
+        );
         return 1;
       }
       file.writeAsStringSync(_script(hook));
@@ -183,8 +196,8 @@ exec zci hooks run ${hook.name} "\$@"
       final state = !file.existsSync()
           ? 'absent'
           : file.readAsStringSync().contains(sentinel)
-              ? 'zci-managed'
-              : 'foreign';
+          ? 'zci-managed'
+          : 'foreign';
       emit('hooks: ${hook.name}: $state');
     }
     return 0;
@@ -192,11 +205,12 @@ exec zci hooks run ${hook.name} "\$@"
 
   /// The staged Dart files, added/modified/renamed only.
   Future<List<String>> stagedDartFiles() async {
-    final result = await gitProcess(
-      'git',
-      <String>['diff', '--cached', '--name-only', '--diff-filter=ACMR'],
-      root,
-    );
+    final result = await gitProcess('git', <String>[
+      'diff',
+      '--cached',
+      '--name-only',
+      '--diff-filter=ACMR',
+    ], root);
     if (result.exitCode != 0) return const <String>[];
     return result.stdout
         .toString()
@@ -215,28 +229,26 @@ exec zci hooks run ${hook.name} "\$@"
       return 0;
     }
 
-    final format = await runProcess(
-      'dart',
-      <String>[
-        'format',
-        '--output=none',
-        '--set-exit-if-changed',
-        ...staged,
-      ],
-      root,
-    );
+    final format = await runProcess('dart', <String>[
+      'format',
+      '--output=none',
+      '--set-exit-if-changed',
+      ...staged,
+    ], root);
     if (format.exitCode != 0) {
       _emitOutput(format);
-      emitError('hooks: dart format rewrote or rejected staged files; '
-          'format them and stage the result');
+      emitError(
+        'hooks: dart format rewrote or rejected staged files; '
+        'format them and stage the result',
+      );
       return 1;
     }
 
-    final analyze = await runProcess(
-      'dart',
-      <String>['analyze', '--fatal-infos', ...staged],
-      root,
-    );
+    final analyze = await runProcess('dart', <String>[
+      'analyze',
+      '--fatal-infos',
+      ...staged,
+    ], root);
     if (analyze.exitCode != 0) {
       _emitOutput(analyze);
       emitError('hooks: dart analyze failed on staged files');
@@ -281,23 +293,27 @@ exec zci hooks run ${hook.name} "\$@"
       // A new branch or a deletion has nothing to compare.
       if (_isZero(localSha) || _isZero(remoteSha)) continue;
 
-      final ancestor = await gitProcess(
-        'git',
-        <String>['merge-base', '--is-ancestor', remoteSha, localSha],
-        root,
-      );
+      final ancestor = await gitProcess('git', <String>[
+        'merge-base',
+        '--is-ancestor',
+        remoteSha,
+        localSha,
+      ], root);
       if (ancestor.exitCode == 0) continue;
       if (ancestor.exitCode != 1) {
-        emitError('hooks: could not compare $remoteSha with $localSha '
-            '(git exit ${ancestor.exitCode}); skipping');
+        emitError(
+          'hooks: could not compare $remoteSha with $localSha '
+          '(git exit ${ancestor.exitCode}); skipping',
+        );
         continue;
       }
 
-      final dropped = await gitProcess(
-        'git',
-        <String>['rev-list', '--merges', remoteSha, '^$localSha'],
-        root,
-      );
+      final dropped = await gitProcess('git', <String>[
+        'rev-list',
+        '--merges',
+        remoteSha,
+        '^$localSha',
+      ], root);
       final merges = dropped.stdout
           .toString()
           .split('\n')
@@ -305,13 +321,17 @@ exec zci hooks run ${hook.name} "\$@"
           .where((line) => line.isNotEmpty)
           .toList();
       if (merges.isEmpty) continue;
-      emitError('hooks: this push would drop merge commit(s) already on '
-          '$remoteRef:');
+      emitError(
+        'hooks: this push would drop merge commit(s) already on '
+        '$remoteRef:',
+      );
       for (final sha in merges) {
         emitError('  $sha');
       }
-      emitError('hooks: re-target or reopen the PRs those merges landed, or '
-          'rebase and re-merge the whole stack; STACK_REBASE_OK=1 bypasses.');
+      emitError(
+        'hooks: re-target or reopen the PRs those merges landed, or '
+        'rebase and re-merge the whole stack; STACK_REBASE_OK=1 bypasses.',
+      );
       failed = true;
     }
     return failed ? 1 : 0;
@@ -338,7 +358,8 @@ exec zci hooks run ${hook.name} "\$@"
     Process.runSync('chmod', <String>['+x', path]);
   }
 
-  String _usage(ArgParser parser) => '''
+  String _usage(ArgParser parser) =>
+      '''
 Usage: zci hooks <install|uninstall|status|run> [options]
 
 Installs the git hooks that run the same gates a merge needs:
@@ -359,6 +380,5 @@ ${parser.usage}''';
     String executable,
     List<String> arguments,
     String workingDirectory,
-  ) =>
-      Process.run(executable, arguments, workingDirectory: workingDirectory);
+  ) => Process.run(executable, arguments, workingDirectory: workingDirectory);
 }

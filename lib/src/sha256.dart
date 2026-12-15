@@ -99,7 +99,8 @@ String sha256Hex(List<int> message) {
   for (var offset = 0; offset < padded.length; offset += 64) {
     for (var i = 0; i < 16; i++) {
       final base = offset + i * 4;
-      schedule[i] = (padded[base] << 24) |
+      schedule[i] =
+          (padded[base] << 24) |
           (padded[base + 1] << 16) |
           (padded[base + 2] << 8) |
           padded[base + 3];

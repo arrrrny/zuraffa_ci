@@ -30,13 +30,13 @@ class PublishCheck {
     Future<void> Function(Duration)? sleep,
     DateTime Function()? now,
     this.pollInterval = const Duration(seconds: 5),
-  })  : client = client ?? http.Client(),
-        _ownsClient = client == null,
-        runProcess = runProcess ?? processRun,
-        gitProcess = gitProcess ?? processRun,
-        emit = emit ?? stdout.writeln,
-        sleep = sleep ?? Future<void>.delayed,
-        now = now ?? DateTime.now;
+  }) : client = client ?? http.Client(),
+       _ownsClient = client == null,
+       runProcess = runProcess ?? processRun,
+       gitProcess = gitProcess ?? processRun,
+       emit = emit ?? stdout.writeln,
+       sleep = sleep ?? Future<void>.delayed,
+       now = now ?? DateTime.now;
 
   /// The repository root the clean worktree is taken from.
   final String root;
@@ -90,7 +90,8 @@ class PublishCheck {
       ..addMultiOption(
         'package',
         valueHelp: 'name[@version]',
-        help: 'Package to verify (repeatable; an entry without @version uses '
+        help:
+            'Package to verify (repeatable; an entry without @version uses '
             '--version). Packages are verified in workspace topological order.',
       )
       ..addOption('version', help: 'Version for entries without @version.')
@@ -102,7 +103,8 @@ class PublishCheck {
       ..addFlag(
         'enforce-lockfile',
         negatable: false,
-        help: 'Run `pub get --enforce-lockfile` in the clean worktree before '
+        help:
+            'Run `pub get --enforce-lockfile` in the clean worktree before '
             'the dry run.',
       )
       ..addFlag(
@@ -118,7 +120,8 @@ class PublishCheck {
       ..addMultiOption(
         'check-consumer',
         valueHelp: 'package',
-        help: 'Materialize a throwaway consumer depending on this published '
+        help:
+            'Materialize a throwaway consumer depending on this published '
             'package with a local dependency_overrides for the candidate, '
             'then run `dart pub get` and `dart analyze --fatal-infos`.',
       )
@@ -176,7 +179,8 @@ class PublishCheck {
     if (registryUri == null ||
         !(registryUri.isScheme('http') || registryUri.isScheme('https'))) {
       stderr.writeln(
-          'publish-check: --registry needs an http(s) URL, not "$registry"');
+        'publish-check: --registry needs an http(s) URL, not "$registry"',
+      );
       return 2;
     }
     final waitSeconds = int.tryParse(args['wait-seconds'] as String? ?? '');
@@ -219,17 +223,16 @@ class PublishCheck {
     List<String> checkConsumers = const <String>[],
     String registry = 'https://pub.dev',
     bool enforceLockfile = false,
-  }) =>
-      checkAll(
-        packages: <({String name, String version})>[
-          (name: package, version: version),
-        ],
-        waitLive: waitLive,
-        waitSeconds: waitSeconds,
-        checkConsumers: checkConsumers,
-        registry: registry,
-        enforceLockfile: enforceLockfile,
-      );
+  }) => checkAll(
+    packages: <({String name, String version})>[
+      (name: package, version: version),
+    ],
+    waitLive: waitLive,
+    waitSeconds: waitSeconds,
+    checkConsumers: checkConsumers,
+    registry: registry,
+    enforceLockfile: enforceLockfile,
+  );
 
   /// Runs the clean-worktree dry run for every candidate, in workspace
   /// topological order (a dependent is verified after what it depends on),
@@ -242,13 +245,10 @@ class PublishCheck {
     String registry = 'https://pub.dev',
     bool enforceLockfile = false,
   }) async {
-    final status = await gitProcess(
-        'git',
-        <String>[
-          'status',
-          '--porcelain',
-        ],
-        root);
+    final status = await gitProcess('git', <String>[
+      'status',
+      '--porcelain',
+    ], root);
     if (status.exitCode != 0) {
       emit('publish-check: $root is not a git checkout');
       return 1;
@@ -269,10 +269,14 @@ class PublishCheck {
     final worktree = p.join(temp.path, 'clean');
     final cleanup = CleanupRegistry.instance;
     void removeTemp() {
-      Process.runSync(
-        'git',
-        <String>['-C', root, 'worktree', 'remove', '--force', worktree],
-      );
+      Process.runSync('git', <String>[
+        '-C',
+        root,
+        'worktree',
+        'remove',
+        '--force',
+        worktree,
+      ]);
       Process.runSync('git', <String>['-C', root, 'worktree', 'prune']);
       try {
         if (temp.existsSync()) temp.deleteSync(recursive: true);
@@ -285,16 +289,13 @@ class PublishCheck {
     // worktree, its metadata and the temp directory.
     cleanup.register(removeTemp);
     try {
-      final added = await gitProcess(
-          'git',
-          <String>[
-            'worktree',
-            'add',
-            '--detach',
-            worktree,
-            'HEAD',
-          ],
-          root);
+      final added = await gitProcess('git', <String>[
+        'worktree',
+        'add',
+        '--detach',
+        worktree,
+        'HEAD',
+      ], root);
       if (added.exitCode != 0) {
         emit(
           'publish-check: could not create a clean worktree at HEAD\n'
@@ -312,10 +313,11 @@ class PublishCheck {
       final rank = <String, int>{
         for (var i = 0; i < ordered.length; i++) ordered[i].name: i,
       };
-      final known = packages
-          .where((candidate) => rank.containsKey(candidate.name))
-          .toList()
-        ..sort((a, b) => rank[a.name]!.compareTo(rank[b.name]!));
+      final known =
+          packages
+              .where((candidate) => rank.containsKey(candidate.name))
+              .toList()
+            ..sort((a, b) => rank[a.name]!.compareTo(rank[b.name]!));
       final queue = <({String name, String version})>[
         ...known,
         ...packages.where((candidate) => !rank.containsKey(candidate.name)),
@@ -336,15 +338,12 @@ class PublishCheck {
       return 0;
     } finally {
       cleanup.unregister(removeTemp);
-      final removed = await gitProcess(
-          'git',
-          <String>[
-            'worktree',
-            'remove',
-            '--force',
-            worktree,
-          ],
-          root);
+      final removed = await gitProcess('git', <String>[
+        'worktree',
+        'remove',
+        '--force',
+        worktree,
+      ], root);
       if (removed.exitCode != 0) {
         // A worktree git could not remove leaves metadata pointing at the
         // directory this finally deletes; prune it so later git worktree
@@ -385,16 +384,20 @@ class PublishCheck {
     }
     final pubspec = File(p.join(packageDirectory, 'pubspec.yaml'));
     if (!pubspec.existsSync()) {
-      emit('publish-check: no pubspec.yaml for ${candidate.name} in the clean '
-          'worktree');
+      emit(
+        'publish-check: no pubspec.yaml for ${candidate.name} in the clean '
+        'worktree',
+      );
       return 1;
     }
     final doc = loadYaml(pubspec.readAsStringSync());
     final declaredName = doc is YamlMap ? doc['name'] : null;
     final declaredVersion = doc is YamlMap ? doc['version'] : null;
     if (declaredName != candidate.name) {
-      emit("publish-check: pubspec names '$declaredName', "
-          "not '${candidate.name}'");
+      emit(
+        "publish-check: pubspec names '$declaredName', "
+        "not '${candidate.name}'",
+      );
       return 1;
     }
     if (declaredVersion != candidate.version) {
@@ -414,28 +417,29 @@ class PublishCheck {
       final lockOutput = '${lock.stdout}${lock.stderr}'.trim();
       if (lockOutput.isNotEmpty) emit(lockOutput);
       if (lock.exitCode != 0) {
-        emit('publish-check: --enforce-lockfile failed for '
-            '${candidate.name} (exit ${lock.exitCode})');
+        emit(
+          'publish-check: --enforce-lockfile failed for '
+          '${candidate.name} (exit ${lock.exitCode})',
+        );
         return 1;
       }
     }
 
-    final dry = await runProcess(
-        'dart',
-        <String>[
-          'pub',
-          'publish',
-          '--dry-run',
-        ],
-        packageDirectory);
+    final dry = await runProcess('dart', <String>[
+      'pub',
+      'publish',
+      '--dry-run',
+    ], packageDirectory);
     final output = '${dry.stdout}${dry.stderr}'.trim();
     if (output.isNotEmpty) emit(output);
     if (dry.exitCode != 0) {
       emit('publish-check: dry-run failed (exit ${dry.exitCode})');
       return 1;
     }
-    emit('publish-check: dry-run clean for ${candidate.name} '
-        '${candidate.version}');
+    emit(
+      'publish-check: dry-run clean for ${candidate.name} '
+      '${candidate.version}',
+    );
 
     final sdkConstraint = _readSdkConstraint(doc);
     for (final consumer in checkConsumers) {
@@ -452,7 +456,11 @@ class PublishCheck {
 
     if (!waitLive) return 0;
     return await _waitUntilLive(
-        candidate.name, candidate.version, waitSeconds, registry);
+      candidate.name,
+      candidate.version,
+      waitSeconds,
+      registry,
+    );
   }
 
   String _readSdkConstraint(Object? doc) {
@@ -492,15 +500,19 @@ dependency_overrides:
 ''');
 
     var runner = 'dart';
-    var pubGet =
-        await runProcess('dart', <String>['pub', 'get'], consumerDir.path);
+    var pubGet = await runProcess('dart', <String>[
+      'pub',
+      'get',
+    ], consumerDir.path);
     var pubGetOut = '${pubGet.stdout}${pubGet.stderr}'.trim();
     if (pubGet.exitCode != 0 && pubGetOut.toLowerCase().contains('flutter')) {
       // The consumer pulls in the Flutter SDK (a Flutter package or plugin);
       // only the Flutter wrapper can resolve that SDK dependency.
       runner = 'flutter';
-      pubGet =
-          await runProcess('flutter', <String>['pub', 'get'], consumerDir.path);
+      pubGet = await runProcess('flutter', <String>[
+        'pub',
+        'get',
+      ], consumerDir.path);
       pubGetOut = '${pubGet.stdout}${pubGet.stderr}'.trim();
     }
     if (pubGetOut.isNotEmpty) emit(pubGetOut);
@@ -518,8 +530,10 @@ dependency_overrides:
       '${shape.entries.map((entry) => "export '$entry';").join('\n')}\n',
     );
 
-    final analyze = await runProcess(
-        runner, <String>['analyze', '--fatal-infos'], consumerDir.path);
+    final analyze = await runProcess(runner, <String>[
+      'analyze',
+      '--fatal-infos',
+    ], consumerDir.path);
     final analyzeOut = '${analyze.stdout}${analyze.stderr}'.trim();
     if (analyzeOut.isNotEmpty) emit(analyzeOut);
     if (analyze.exitCode != 0) {
@@ -550,8 +564,9 @@ dependency_overrides:
     String consumer,
   ) {
     String? packageRoot;
-    final configFile =
-        File(p.join(consumerDir, '.dart_tool', 'package_config.json'));
+    final configFile = File(
+      p.join(consumerDir, '.dart_tool', 'package_config.json'),
+    );
     if (configFile.existsSync()) {
       try {
         final config = jsonDecode(configFile.readAsStringSync());
@@ -668,5 +683,4 @@ dependency is checked before what depends on it. Then optionally polls
 --registry until each version is live and resolvable.
 
 ${parser.usage}''';
-
 }

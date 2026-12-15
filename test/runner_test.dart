@@ -1034,6 +1034,50 @@ runs:
       );
     });
 
+    test('jobs sharing a concurrency group never overlap', () async {
+      // Two jobs of one run in the same group are queued on GitHub: the
+      // second starts only after the first ends. Without that, gate_two's
+      // marker lands while gate_one is still sleeping.
+      final marker = Directory.systemTemp.createTempSync('zuraffa_ci_gate_');
+      addTearDown(() => marker.deleteSync(recursive: true));
+      File(
+        p.join(gitRepo.path, '.github', 'workflows', 'gate.yaml'),
+      ).writeAsStringSync('''
+name: gate fixture
+on: [pull_request]
+env:
+  MARKER: ${marker.path}
+jobs:
+  gate_one:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gate-\${{ github.workflow }}
+    steps:
+      - name: hold the group, then require the other job has not started
+        run: |
+          sleep 0.5
+          test ! -f "\$MARKER/gate-two"
+  gate_two:
+    runs-on: ubuntu-latest
+    concurrency: gate-gate.yaml
+    steps:
+      - name: take the group
+        run: touch "\$MARKER/gate-two"
+''');
+      final gateWorkflow = WorkflowLoader(
+        gitRepo.path,
+      ).loadAll().firstWhere((workflow) => workflow.file == 'gate.yaml');
+
+      final results = await parallelRunner().runPlan(
+        PlanBuilder(
+          includeMutationSweeps: false,
+          hostOs: 'linux',
+        ).buildForWorkflow(gateWorkflow),
+      );
+
+      expect(results.map((result) => result.status), everyElement('PASS'));
+    });
+
     test('a serial run uses the repository itself', () async {
       final results = await parallelRunner(
         parallelism: 1,

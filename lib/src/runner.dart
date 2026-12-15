@@ -233,22 +233,45 @@ class LocalCiRunner {
     // worktrees, which still-running jobs are using.
     final failures = <(Object, StackTrace)>[];
 
-    void start(PlannedJob planned) {
+    // Job-level `concurrency:` groups: a group runs one job at a time within
+    // this run, exactly as GitHub queues a second job of the same group.
+    final runningGroups = <String, int>{};
+
+    void start(PlannedJob planned, String? group) {
+      if (group != null) {
+        runningGroups[group] = (runningGroups[group] ?? 0) + 1;
+      }
       late Future<void> tracked;
-      tracked = _runInWorkspace(
-        planned,
-        worktrees,
-        isolate,
-        needsFailed: planned.job.needs.any(
-          (need) => _needsUnsatisfied(need, results),
-        ),
-      ).then((result) {
-        completed.add(result);
+      void release() {
         running.remove(tracked);
-      }, onError: (Object error, StackTrace stack) {
-        failures.add((error, stack));
-        running.remove(tracked);
-      });
+        if (group != null) {
+          final left = (runningGroups[group] ?? 1) - 1;
+          if (left <= 0) {
+            runningGroups.remove(group);
+          } else {
+            runningGroups[group] = left;
+          }
+        }
+      }
+
+      tracked =
+          _runInWorkspace(
+            planned,
+            worktrees,
+            isolate,
+            needsFailed: planned.job.needs.any(
+              (need) => _needsUnsatisfied(need, results),
+            ),
+          ).then(
+            (result) {
+              completed.add(result);
+              release();
+            },
+            onError: (Object error, StackTrace stack) {
+              failures.add((error, stack));
+              release();
+            },
+          );
       running.add(tracked);
     }
 
@@ -275,8 +298,14 @@ class LocalCiRunner {
             if (planned.job.needs.any((need) => (remaining[need] ?? 0) > 0)) {
               continue;
             }
+            final group = _concurrencyGroup(planned);
+            if (group != null && (runningGroups[group] ?? 0) > 0) {
+              // Another job of this group is in flight; GitHub keeps this one
+              // pending until the group is free.
+              continue;
+            }
             pending.remove(planned);
-            start(planned);
+            start(planned, group);
           }
         }
 
@@ -420,13 +449,15 @@ class LocalCiRunner {
     final state = job_state.JobState();
     state.notes.addAll(extraNotes);
     if (planned.job.container != null) {
-      final note = 'container: ${planned.job.container} is not emulated; '
+      final note =
+          'container: ${planned.job.container} is not emulated; '
           'steps run on the host';
       state.notes.add(note);
       state.gaps.add(note);
     }
     if (planned.job.services.isNotEmpty) {
-      final note = 'services: ${planned.job.services.keys.join(', ')} are not '
+      final note =
+          'services: ${planned.job.services.keys.join(', ')} are not '
           'emulated; steps run on the host';
       state.notes.add(note);
       state.gaps.add(note);
@@ -570,12 +601,66 @@ class LocalCiRunner {
     workflowFile: planned.workflowFile,
     matrix: planned.matrix,
     env: <String, String>{...declaredEnv, ...state.jobEnv},
-    secrets: secrets,
+    secrets: _secretsFor(planned),
     inputs: <String, String>{...planned.inputs, ...inputs},
     actionPath: actionPath,
     needsOutputs: _jobOutputs,
     stepsOutputs: state.stepOutputs,
   );
+
+  /// The secrets [planned] may read: the run's own set for an ordinary job,
+  /// all of it for `secrets: inherit`, and exactly the caller's mapping for a
+  /// reusable-workflow callee (an empty map when the caller passed none).
+  Map<String, String> _secretsFor(PlannedJob planned) {
+    if (planned.job.inheritsSecrets) return secrets;
+    final mapping = planned.job.secrets;
+    if (mapping == null) return secrets;
+    if (mapping.isEmpty) return const <String, String>{};
+    final caller = ExpressionContext(
+      repoRoot: repoRoot,
+      runnerTemp: runnerTemp,
+      baseBranch: baseBranch,
+      headBranch: headBranch,
+      commit: commit,
+      eventName: eventName,
+      eventBefore: eventBefore,
+      workflowFile: planned.workflowFile,
+      matrix: planned.matrix,
+      env: <String, String>{...planned.workflowEnv, ...planned.job.env},
+      secrets: secrets,
+      inputs: planned.inputs,
+      needsOutputs: _jobOutputs,
+    );
+    return <String, String>{
+      for (final entry in mapping.entries)
+        entry.key: _expandOrKeep(entry.value, caller),
+    };
+  }
+
+  /// The expanded `concurrency.group` of [planned], or null when it declares
+  /// none. Two in-flight jobs with the same group would run one at a time.
+  String? _concurrencyGroup(PlannedJob planned) {
+    final raw = planned.job.concurrencyGroup;
+    if (raw == null) return null;
+    return _expandOrKeep(
+      raw,
+      ExpressionContext(
+        repoRoot: repoRoot,
+        runnerTemp: runnerTemp,
+        baseBranch: baseBranch,
+        headBranch: headBranch,
+        commit: commit,
+        eventName: eventName,
+        eventBefore: eventBefore,
+        workflowFile: planned.workflowFile,
+        matrix: planned.matrix,
+        env: <String, String>{...planned.workflowEnv, ...planned.job.env},
+        secrets: _secretsFor(planned),
+        inputs: planned.inputs,
+        needsOutputs: _jobOutputs,
+      ),
+    );
+  }
 
   /// Runs [steps], expanding local composite actions in place. Returns false
   /// when a non-advisory step failed, so the caller stops too.

@@ -11,8 +11,12 @@ import 'glob.dart';
 import 'process.dart';
 
 /// Runs one external command and returns its result.
-typedef ProcessStep = Future<ProcessResult> Function(
-    String executable, List<String> arguments, String workingDirectory);
+typedef ProcessStep =
+    Future<ProcessResult> Function(
+      String executable,
+      List<String> arguments,
+      String workingDirectory,
+    );
 
 /// One package a workspace run may touch.
 class WorkspacePackage {
@@ -74,9 +78,9 @@ class WorkspaceCommand {
     ProcessStep? runProcess,
     void Function(String)? emit,
     void Function(String)? emitError,
-  })  : runProcess = runProcess ?? processRun,
-        emit = emit ?? stdout.writeln,
-        emitError = emitError ?? stderr.writeln;
+  }) : runProcess = runProcess ?? processRun,
+       emit = emit ?? stdout.writeln,
+       emitError = emitError ?? stderr.writeln;
 
   /// The workspace root every package path is resolved against.
   final String root;
@@ -192,11 +196,12 @@ class WorkspaceCommand {
     int byDiscovery(String a, String b) =>
         discoveryIndex[a]!.compareTo(discoveryIndex[b]!);
 
-    final ready = indegree.entries
-        .where((entry) => entry.value == 0)
-        .map((entry) => entry.key)
-        .toList()
-      ..sort(byDiscovery);
+    final ready =
+        indegree.entries
+            .where((entry) => entry.value == 0)
+            .map((entry) => entry.key)
+            .toList()
+          ..sort(byDiscovery);
     final ordered = <WorkspacePackage>[];
     while (ready.isNotEmpty) {
       final name = ready.removeAt(0);
@@ -214,11 +219,14 @@ class WorkspaceCommand {
     }
 
     if (ordered.length != packages.length) {
-      final remaining =
-          packages.where((package) => !ordered.contains(package)).toList();
-      emit('workspace: dependency cycle among '
-          '${remaining.map((package) => package.name).join(', ')}; '
-          'keeping discovery order');
+      final remaining = packages
+          .where((package) => !ordered.contains(package))
+          .toList();
+      emit(
+        'workspace: dependency cycle among '
+        '${remaining.map((package) => package.name).join(', ')}; '
+        'keeping discovery order',
+      );
       ordered.addAll(remaining);
     }
     return ordered;
@@ -227,15 +235,21 @@ class WorkspaceCommand {
   /// Parses and runs `workspace <operation|task> [options]`.
   Future<int> run(List<String> arguments) async {
     final parser = ArgParser()
-      ..addOption('packages',
-          help: 'Only packages whose name or path matches this glob.')
-      ..addOption('test-concurrency',
-          defaultsTo: '2',
-          help: 'Concurrent test files/suites (default 2, the fleet cap).')
-      ..addOption('parallel',
-          abbr: 'j',
-          defaultsTo: '1',
-          help: 'How many independent packages run at once (default 1).')
+      ..addOption(
+        'packages',
+        help: 'Only packages whose name or path matches this glob.',
+      )
+      ..addOption(
+        'test-concurrency',
+        defaultsTo: '2',
+        help: 'Concurrent test files/suites (default 2, the fleet cap).',
+      )
+      ..addOption(
+        'parallel',
+        abbr: 'j',
+        defaultsTo: '1',
+        help: 'How many independent packages run at once (default 1).',
+      )
       ..addFlag('help', abbr: 'h', negatable: false);
 
     final ArgResults args;
@@ -252,8 +266,10 @@ class WorkspaceCommand {
 
     final rest = args.rest;
     if (rest.isEmpty) {
-      emitError('workspace: expected one of ${operations.join(', ')}, '
-          'or a scripts.yaml task\n\n${_usage(parser)}');
+      emitError(
+        'workspace: expected one of ${operations.join(', ')}, '
+        'or a scripts.yaml task\n\n${_usage(parser)}',
+      );
       return 2;
     }
     final operation = rest.first;
@@ -321,18 +337,18 @@ class WorkspaceCommand {
 
     void start(WorkspacePackage package) {
       late Future<void> tracked;
-      tracked = () async {
-        var code = 0;
-        for (final step in _steps(operation)) {
-          code = await _runOperation(package, step, concurrency);
-          if (code != 0) break;
-        }
-        outcomes[package.name] = code;
-      }()
-          .then((_) {
-        finished.add(package.name);
-        running.remove(tracked);
-      });
+      tracked =
+          () async {
+            var code = 0;
+            for (final step in _steps(operation)) {
+              code = await _runOperation(package, step, concurrency);
+              if (code != 0) break;
+            }
+            outcomes[package.name] = code;
+          }().then((_) {
+            finished.add(package.name);
+            running.remove(tracked);
+          });
       running.add(tracked);
     }
 
@@ -374,11 +390,10 @@ class WorkspaceCommand {
   Set<String> _internalDependencies(
     WorkspacePackage package,
     Map<String, WorkspacePackage> byName,
-  ) =>
-      <String>{
-        ...package.dependencies.keys,
-        ...package.devDependencies.keys,
-      }.where(byName.containsKey).where((name) => name != package.name).toSet();
+  ) => <String>{
+    ...package.dependencies.keys,
+    ...package.devDependencies.keys,
+  }.where(byName.containsKey).where((name) => name != package.name).toSet();
 
   /// Delegates a non-builtin operation to the `sip_cli` task of the same path
   /// in the root `scripts.yaml`: `zci workspace pub:get --enforce-lockfile`
@@ -386,8 +401,10 @@ class WorkspaceCommand {
   Future<int> _runScriptTask(String task, List<String> forwarded) async {
     final scripts = File(p.join(root, 'scripts.yaml'));
     if (!scripts.existsSync()) {
-      emitError('workspace: unknown operation $task '
-          '(no scripts.yaml under $root)');
+      emitError(
+        'workspace: unknown operation $task '
+        '(no scripts.yaml under $root)',
+      );
       return 2;
     }
     final document = _readPubspec(scripts.path);
@@ -407,8 +424,10 @@ class WorkspaceCommand {
       }
       return result.exitCode;
     } on ProcessException {
-      emitError('workspace: sip is not installed; '
-          'dart pub global activate sip_cli');
+      emitError(
+        'workspace: sip is not installed; '
+        'dart pub global activate sip_cli',
+      );
       return 2;
     }
   }
@@ -427,7 +446,10 @@ class WorkspaceCommand {
   }
 
   Future<int> _runOperation(
-      WorkspacePackage package, String operation, int concurrency) async {
+    WorkspacePackage package,
+    String operation,
+    int concurrency,
+  ) async {
     final String executable;
     final List<String> arguments;
     switch (operation) {
@@ -462,14 +484,18 @@ class WorkspaceCommand {
         throw StateError('unknown operation $operation');
     }
 
-    emit('workspace: ${package.name} (${package.path}): '
-        '$executable ${arguments.join(' ')}');
+    emit(
+      'workspace: ${package.name} (${package.path}): '
+      '$executable ${arguments.join(' ')}',
+    );
     final result = await runProcess(executable, arguments, package.directory);
     if (result.exitCode != 0) {
       final output = '${result.stdout}${result.stderr}'.trim();
       if (output.isNotEmpty) emit(output);
-      emit('workspace: ${package.name} $operation failed '
-          '(exit ${result.exitCode})');
+      emit(
+        'workspace: ${package.name} $operation failed '
+        '(exit ${result.exitCode})',
+      );
     }
     return result.exitCode;
   }
@@ -560,5 +586,4 @@ ${parser.usage}''';
         if (entry.key is String) entry.key as String: '${entry.value}',
     };
   }
-
 }

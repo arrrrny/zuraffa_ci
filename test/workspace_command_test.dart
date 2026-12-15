@@ -17,7 +17,10 @@ void main() {
   late List<String> errors;
 
   Future<ProcessResult> fakeRun(
-      String executable, List<String> arguments, String directory) async {
+    String executable,
+    List<String> arguments,
+    String directory,
+  ) async {
     calls.add(<String>[
       executable,
       ...arguments,
@@ -27,11 +30,11 @@ void main() {
   }
 
   WorkspaceCommand command({ProcessStep? runProcess}) => WorkspaceCommand(
-        root: root.path,
-        runProcess: runProcess ?? fakeRun,
-        emit: lines.add,
-        emitError: errors.add,
-      );
+    root: root.path,
+    runProcess: runProcess ?? fakeRun,
+    emit: lines.add,
+    emitError: errors.add,
+  );
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('zuraffa_ci_wscmd_');
@@ -79,8 +82,9 @@ dependencies:
   demo_platform_interface: ^1.0.0
 ''');
     // Not a package: no pubspec. Never discovered.
-    Directory(p.join(root.path, 'packages', 'empty'))
-        .createSync(recursive: true);
+    Directory(
+      p.join(root.path, 'packages', 'empty'),
+    ).createSync(recursive: true);
     // Not a conventional federated directory. Never discovered.
     write(root.path, 'unrelated/pubspec.yaml', 'name: unrelated\n');
   }
@@ -93,20 +97,23 @@ dependencies:
       final names = packages.map((package) => package.name).toList();
 
       expect(
-          names,
-          containsAll(<String>[
-            'demo',
-            'core',
-            'ui_kit',
-            'demo_platform_interface',
-            'demo_android',
-          ]));
+        names,
+        containsAll(<String>[
+          'demo',
+          'core',
+          'ui_kit',
+          'demo_platform_interface',
+          'demo_android',
+        ]),
+      );
       expect(names, isNot(contains('unrelated')));
       expect(names, isNot(contains('empty')));
       // The root package is a member too, and is not duplicated.
       expect(names.where((name) => name == 'demo').length, 1);
       expect(
-          packages.firstWhere((package) => package.name == 'demo').path, '.');
+        packages.firstWhere((package) => package.name == 'demo').path,
+        '.',
+      );
     });
 
     test('packages below example, verification and apps are discovered', () {
@@ -115,8 +122,11 @@ dependencies:
       write(root.path, 'example/nested/pubspec.yaml', 'name: demo_nested\n');
       write(root.path, 'verification/pubspec.yaml', 'name: demo_verify\n');
       write(root.path, 'apps/mobile/pubspec.yaml', 'name: demo_mobile\n');
-      write(root.path, 'apps/mobile/build/generated/pubspec.yaml',
-          'name: ignored_build\n');
+      write(
+        root.path,
+        'apps/mobile/build/generated/pubspec.yaml',
+        'name: ignored_build\n',
+      );
       write(root.path, 'apps/.hidden/pubspec.yaml', 'name: ignored_hidden\n');
 
       final names = command().discover().map((package) => package.name);
@@ -202,8 +212,10 @@ dependencies:
       final packages = command().discover();
       final ordered = command().topologicalOrder(packages);
 
-      expect(ordered.map((package) => package.name),
-          containsAll(<String>['demo', 'a', 'b']));
+      expect(
+        ordered.map((package) => package.name),
+        containsAll(<String>['demo', 'a', 'b']),
+      );
       expect(lines.join('\n'), contains('cycle'));
     });
   });
@@ -231,8 +243,10 @@ dev_dependencies:
       expect(await command().run(<String>['test']), 0);
 
       final rendered = calls.map((call) => call.join(' ')).toList();
-      expect(rendered,
-          contains('flutter test --concurrency=2 @packages/onlytest'));
+      expect(
+        rendered,
+        contains('flutter test --concurrency=2 @packages/onlytest'),
+      );
     });
 
     test('--test-concurrency overrides the default', () async {
@@ -243,8 +257,10 @@ dev_dependencies:
         0,
       );
       expect(calls.any((call) => call.contains('--concurrency=4')), isTrue);
-      expect(calls.any((call) => call.contains('-j') && call.contains('4')),
-          isTrue);
+      expect(
+        calls.any((call) => call.contains('-j') && call.contains('4')),
+        isTrue,
+      );
     });
 
     test('a bad concurrency is a usage error', () async {
@@ -264,13 +280,16 @@ dev_dependencies:
 
       expect(await command().run(<String>['format']), 0);
 
-      final formats =
-          calls.where((call) => call[0] == 'dart' && call[1] == 'format');
-      expect(formats.length, 5);
-      expect(
-        formats.first.sublist(0, 4),
-        <String>['dart', 'format', '--output=none', '--set-exit-if-changed'],
+      final formats = calls.where(
+        (call) => call[0] == 'dart' && call[1] == 'format',
       );
+      expect(formats.length, 5);
+      expect(formats.first.sublist(0, 4), <String>[
+        'dart',
+        'format',
+        '--output=none',
+        '--set-exit-if-changed',
+      ]);
     });
 
     test('analyze runs dart analyze --fatal-infos in every package', () async {
@@ -278,11 +297,15 @@ dev_dependencies:
 
       expect(await command().run(<String>['analyze']), 0);
 
-      final analyzes =
-          calls.where((call) => call[0] == 'dart' && call[1] == 'analyze');
+      final analyzes = calls.where(
+        (call) => call[0] == 'dart' && call[1] == 'analyze',
+      );
       expect(analyzes.length, 4);
-      expect(analyzes.first.sublist(0, 3),
-          <String>['dart', 'analyze', '--fatal-infos']);
+      expect(analyzes.first.sublist(0, 3), <String>[
+        'dart',
+        'analyze',
+        '--fatal-infos',
+      ]);
     });
 
     test('a Flutter package is analyzed by flutter analyze', () async {
@@ -292,7 +315,9 @@ dev_dependencies:
 
       final rendered = calls.map((call) => call.join(' ')).toList();
       expect(
-          rendered, contains('flutter analyze --fatal-infos @packages/core'));
+        rendered,
+        contains('flutter analyze --fatal-infos @packages/core'),
+      );
       expect(rendered, contains('dart analyze --fatal-infos @packages/ui'));
     });
 
@@ -327,33 +352,49 @@ dev_dependencies:
       ]);
     });
 
-    test('an operation is announced, and a failure prints its output',
-        () async {
-      seedWorkspace();
-      Future<ProcessResult> failing(
-          String executable, List<String> arguments, String directory) async {
-        calls.add(<String>[executable, ...arguments]);
-        return ProcessResult(0, 1, 'boom', 'err');
-      }
+    test(
+      'an operation is announced, and a failure prints its output',
+      () async {
+        seedWorkspace();
+        Future<ProcessResult> failing(
+          String executable,
+          List<String> arguments,
+          String directory,
+        ) async {
+          calls.add(<String>[executable, ...arguments]);
+          return ProcessResult(0, 1, 'boom', 'err');
+        }
 
-      expect(await command(runProcess: failing).run(<String>['format']), 1);
-      expect(
-        lines.first,
-        matches(RegExp(r'^workspace: \S+ \(.*\): dart format --output=none '
-            r'--set-exit-if-changed \.$')),
-      );
-      expect(lines.join('\n'), contains('boom'));
-      expect(lines.last, contains('format failed (exit 1)'));
-    });
+        expect(await command(runProcess: failing).run(<String>['format']), 1);
+        expect(
+          lines.first,
+          matches(
+            RegExp(
+              r'^workspace: \S+ \(.*\): dart format --output=none '
+              r'--set-exit-if-changed \.$',
+            ),
+          ),
+        );
+        expect(lines.join('\n'), contains('boom'));
+        expect(lines.last, contains('format failed (exit 1)'));
+      },
+    );
 
     test('a failing command fails the run and stops the chain', () async {
       seedWorkspace();
       var seen = 0;
       Future<ProcessResult> failing(
-          String executable, List<String> arguments, String directory) async {
+        String executable,
+        List<String> arguments,
+        String directory,
+      ) async {
         seen += 1;
-        return ProcessResult(seen, arguments.contains('analyze') ? 1 : 0, '',
-            arguments.contains('analyze') ? 'error: boom' : '');
+        return ProcessResult(
+          seen,
+          arguments.contains('analyze') ? 1 : 0,
+          '',
+          arguments.contains('analyze') ? 'error: boom' : '',
+        );
       }
 
       expect(await command(runProcess: failing).run(<String>['all']), 1);
@@ -368,85 +409,108 @@ dev_dependencies:
       expect(calls, isEmpty);
     });
 
-    test('--parallel overlaps independent packages and respects needs',
-        () async {
-      write(root.path, 'pubspec.yaml', 'name: demo\n');
-      write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
-      write(root.path, 'packages/b/pubspec.yaml', 'name: b\n');
-      write(root.path, 'packages/c/pubspec.yaml',
-          'name: c\ndependencies:\n  a: any\n');
-      final timeline = <String>[];
-      Future<ProcessResult> slow(
-          String executable, List<String> arguments, String directory) async {
-        final name = directory == root.path ? 'demo' : p.basename(directory);
-        timeline.add('start $name');
-        await Future<void>.delayed(name == 'a'
-            ? const Duration(milliseconds: 80)
-            : const Duration(milliseconds: 30));
-        timeline.add('end $name');
-        return ProcessResult(0, 0, '', '');
-      }
+    test(
+      '--parallel overlaps independent packages and respects needs',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
+        write(root.path, 'packages/b/pubspec.yaml', 'name: b\n');
+        write(
+          root.path,
+          'packages/c/pubspec.yaml',
+          'name: c\ndependencies:\n  a: any\n',
+        );
+        final timeline = <String>[];
+        Future<ProcessResult> slow(
+          String executable,
+          List<String> arguments,
+          String directory,
+        ) async {
+          final name = directory == root.path ? 'demo' : p.basename(directory);
+          timeline.add('start $name');
+          await Future<void>.delayed(
+            name == 'a'
+                ? const Duration(milliseconds: 80)
+                : const Duration(milliseconds: 30),
+          );
+          timeline.add('end $name');
+          return ProcessResult(0, 0, '', '');
+        }
 
-      expect(
-        await command(runProcess: slow)
-            .run(<String>['format', '--parallel', '2']),
-        0,
-      );
-      // b starts while a still runs; c waits for a, which it depends on.
-      expect(timeline.indexOf('start b'), lessThan(timeline.indexOf('end a')));
-      expect(
-          timeline.indexOf('start c'), greaterThan(timeline.indexOf('end a')));
-      expect(timeline.where((line) => line.startsWith('end ')), hasLength(4));
+        expect(
+          await command(
+            runProcess: slow,
+          ).run(<String>['format', '--parallel', '2']),
+          0,
+        );
+        // b starts while a still runs; c waits for a, which it depends on.
+        expect(
+          timeline.indexOf('start b'),
+          lessThan(timeline.indexOf('end a')),
+        );
+        expect(
+          timeline.indexOf('start c'),
+          greaterThan(timeline.indexOf('end a')),
+        );
+        expect(timeline.where((line) => line.startsWith('end ')), hasLength(4));
 
-      timeline.clear();
-      expect(await command(runProcess: slow).run(<String>['format']), 0);
-      expect(timeline, <String>[
-        'start demo',
-        'end demo',
-        'start a',
-        'end a',
-        'start b',
-        'end b',
-        'start c',
-        'end c',
-      ]);
-    });
+        timeline.clear();
+        expect(await command(runProcess: slow).run(<String>['format']), 0);
+        expect(timeline, <String>[
+          'start demo',
+          'end demo',
+          'start a',
+          'end a',
+          'start b',
+          'end b',
+          'start c',
+          'end c',
+        ]);
+      },
+    );
 
-    test('--parallel reports a failure and waits for the started packages',
-        () async {
-      write(root.path, 'pubspec.yaml', 'name: demo\n');
-      write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
-      write(root.path, 'packages/b/pubspec.yaml', 'name: b\n');
-      final started = <String>[];
-      var completed = 0;
-      Future<ProcessResult> failing(
-          String executable, List<String> arguments, String directory) async {
-        final name = directory == root.path ? 'demo' : p.basename(directory);
-        started.add(name);
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        return ProcessResult(0, completed++ == 0 ? 3 : 0, '', '');
-      }
+    test(
+      '--parallel reports a failure and waits for the started packages',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
+        write(root.path, 'packages/b/pubspec.yaml', 'name: b\n');
+        final started = <String>[];
+        var completed = 0;
+        Future<ProcessResult> failing(
+          String executable,
+          List<String> arguments,
+          String directory,
+        ) async {
+          final name = directory == root.path ? 'demo' : p.basename(directory);
+          started.add(name);
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          return ProcessResult(0, completed++ == 0 ? 3 : 0, '', '');
+        }
 
-      // Serial: the first package fails, nothing else starts.
-      expect(
-        await command(runProcess: failing)
-            .run(<String>['format', '--parallel', '1']),
-        3,
-      );
-      expect(started, <String>['demo']);
+        // Serial: the first package fails, nothing else starts.
+        expect(
+          await command(
+            runProcess: failing,
+          ).run(<String>['format', '--parallel', '1']),
+          3,
+        );
+        expect(started, <String>['demo']);
 
-      // Parallel: both slots have started before the failure is known; the
-      // run still waits for them and returns the failing code.
-      started.clear();
-      completed = 0;
-      expect(
-        await command(runProcess: failing)
-            .run(<String>['format', '--parallel', '2']),
-        3,
-      );
-      expect(started, containsAll(<String>['demo', 'a']));
-      expect(started.toSet(), hasLength(started.length));
-    });
+        // Parallel: both slots have started before the failure is known; the
+        // run still waits for them and returns the failing code.
+        started.clear();
+        completed = 0;
+        expect(
+          await command(
+            runProcess: failing,
+          ).run(<String>['format', '--parallel', '2']),
+          3,
+        );
+        expect(started, containsAll(<String>['demo', 'a']));
+        expect(started.toSet(), hasLength(started.length));
+      },
+    );
 
     test('--parallel needs a positive integer', () async {
       seedWorkspace();
@@ -478,8 +542,11 @@ workspace:
   - 42
   - vendor/core
 ''');
-      write(root.path, 'vendor/core/pubspec.yaml',
-          'name: core\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'vendor/core/pubspec.yaml',
+        'name: core\nversion: 1.0.0\n',
+      );
       expect(
         command().discover().map((package) => package.name),
         contains('core'),
@@ -509,8 +576,11 @@ version: 1.0.0
 workspace:
   - packages/ui
 ''');
-      write(root.path, 'packages/ui/pubspec.yaml',
-          'name: ui_kit\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/ui/pubspec.yaml',
+        'name: ui_kit\nversion: 1.0.0\n',
+      );
       expect(command().discover(packagesGlob: 'packages*ui'), isEmpty);
     });
 
@@ -521,8 +591,11 @@ version: 1.0.0
 workspace:
   - packages/core
 ''');
-      write(root.path, 'packages/core/pubspec.yaml',
-          'name: core\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/core/pubspec.yaml',
+        'name: core\nversion: 1.0.0\n',
+      );
       expect(command().discover(packagesGlob: 'packages?core'), isEmpty);
     });
 
@@ -533,8 +606,11 @@ version: 1.0.0
 workspace:
   - packages/ui
 ''');
-      write(root.path, 'packages/ui/pubspec.yaml',
-          'name: ui_kit\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/ui/pubspec.yaml',
+        'name: ui_kit\nversion: 1.0.0\n',
+      );
       expect(
         command()
             .discover(packagesGlob: 'ui?kit')
@@ -550,8 +626,11 @@ version: 1.0.0
 workspace:
   - packages/ui
 ''');
-      write(root.path, 'packages/ui/pubspec.yaml',
-          'name: ui_kit\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/ui/pubspec.yaml',
+        'name: ui_kit\nversion: 1.0.0\n',
+      );
       // `**` at the start of the pattern: the one position where the branch's
       // index advance is unambiguous.
       expect(
@@ -567,36 +646,39 @@ version: 1.0.0
 workspace:
   - packages/core_extra
 ''');
-      write(root.path, 'packages/core_extra/pubspec.yaml',
-          'name: core_extra\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/core_extra/pubspec.yaml',
+        'name: core_extra\nversion: 1.0.0\n',
+      );
       expect(command().discover(packagesGlob: 'core'), isEmpty);
     });
 
     test('--help prints the usage', () async {
       expect(await command().run(<String>['--help']), 0);
       final text = lines.join('\n');
+      expect(text, contains('Usage: zci workspace <operation> [options]'));
       expect(
         text,
-        contains('Usage: zci workspace <operation> [options]'),
+        contains(
+          "Discovers the workspace's packages - the root pubspec's "
+          'workspace: entries,',
+        ),
       );
       expect(
         text,
-        contains("Discovers the workspace's packages - the root pubspec's "
-            'workspace: entries,'),
+        contains(
+          'the federated packages/*, *_platform_interface, *_android, '
+          '*_ios, *_macos,',
+        ),
       );
+      expect(text, contains('and every package below example/,'));
       expect(
         text,
-        contains('the federated packages/*, *_platform_interface, *_android, '
-            '*_ios, *_macos,'),
-      );
-      expect(
-        text,
-        contains('and every package below example/,'),
-      );
-      expect(
-        text,
-        contains('format      dart format --output=none '
-            '--set-exit-if-changed .'),
+        contains(
+          'format      dart format --output=none '
+          '--set-exit-if-changed .',
+        ),
       );
       expect(text, contains('analyze     flutter analyze --fatal-infos'));
       expect(text, contains('else dart test -j <N>'));
@@ -643,25 +725,31 @@ workspace:
   });
 
   group('scripts.yaml delegation', () {
-    test('a non-builtin operation runs the sip task with forwarded args',
-        () async {
-      write(root.path, 'scripts.yaml', '''
+    test(
+      'a non-builtin operation runs the sip task with forwarded args',
+      () async {
+        write(root.path, 'scripts.yaml', '''
 pub:
   get:
     (command):
       - dart pub get \${{ --enforce-lockfile }}
 ''');
 
-      expect(
-        await command().run(<String>['pub:get', '--', '--enforce-lockfile']),
-        0,
-      );
-      expect(
-        calls.single,
-        <String>['sip', 'run', 'pub', 'get', '--enforce-lockfile', '@.'],
-      );
-      expect(lines.join('\n'), contains('workspace: sip run pub get'));
-    });
+        expect(
+          await command().run(<String>['pub:get', '--', '--enforce-lockfile']),
+          0,
+        );
+        expect(calls.single, <String>[
+          'sip',
+          'run',
+          'pub',
+          'get',
+          '--enforce-lockfile',
+          '@.',
+        ]);
+        expect(lines.join('\n'), contains('workspace: sip run pub get'));
+      },
+    );
 
     test('an unknown task in scripts.yaml is a usage error', () async {
       write(root.path, 'scripts.yaml', 'analyze:\n  (command): dart analyze\n');
@@ -686,7 +774,10 @@ pub:
     test('a missing sip binary points at sip_cli', () async {
       write(root.path, 'scripts.yaml', 'lint: dart analyze\n');
       Future<ProcessResult> noSip(
-          String executable, List<String> arguments, String directory) async {
+        String executable,
+        List<String> arguments,
+        String directory,
+      ) async {
         throw ProcessException(executable, arguments, 'not found');
       }
 
@@ -697,7 +788,10 @@ pub:
     test('a failing sip task reports its output and code', () async {
       write(root.path, 'scripts.yaml', 'lint: dart analyze\n');
       Future<ProcessResult> failing(
-          String executable, List<String> arguments, String directory) async {
+        String executable,
+        List<String> arguments,
+        String directory,
+      ) async {
         return ProcessResult(0, 1, 'bad', 'worse');
       }
 

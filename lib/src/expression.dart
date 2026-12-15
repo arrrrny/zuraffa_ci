@@ -131,8 +131,10 @@ class ExpressionContext {
   }
 
   String _resolve(String expression) {
-    final call = RegExp(r'^([A-Za-z_][A-Za-z0-9_-]*)\((.*)\)$', dotAll: true)
-        .firstMatch(expression);
+    final call = RegExp(
+      r'^([A-Za-z_][A-Za-z0-9_-]*)\((.*)\)$',
+      dotAll: true,
+    ).firstMatch(expression);
     if (call != null) return _callFunction(call.group(1)!, call.group(2)!);
 
     switch (expression) {
@@ -243,9 +245,9 @@ class ExpressionContext {
   /// Expands one function call. The argument list is split at top-level
   /// commas, so a nested call keeps its own arguments together.
   String _callFunction(String name, String rawArguments) {
-    final arguments = _splitArguments(rawArguments)
-        .map((argument) => _resolveArgument(argument))
-        .toList();
+    final arguments = _splitArguments(
+      rawArguments,
+    ).map((argument) => _resolveArgument(argument)).toList();
     switch (name) {
       case 'fromJSON':
         if (arguments.length != 1) break;
@@ -319,8 +321,9 @@ class ExpressionContext {
     final matched = <String>{};
     for (final entity in root.listSync(recursive: true)) {
       if (entity is! File) continue;
-      final relative =
-          p.posix.joinAll(p.split(p.relative(entity.path, from: root.path)));
+      final relative = p.posix.joinAll(
+        p.split(p.relative(entity.path, from: root.path)),
+      );
       if (patterns.any((pattern) => matchesGlob(pattern, relative))) {
         matched.add(relative);
       }

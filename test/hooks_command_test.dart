@@ -22,8 +22,9 @@ void main() {
     ]) {
       Process.runSync('git', <String>['-C', repo.path, ...arguments]);
     }
-    File(p.join(repo.path, 'pubspec.yaml'))
-        .writeAsStringSync('name: demo\nversion: 1.0.0\n');
+    File(
+      p.join(repo.path, 'pubspec.yaml'),
+    ).writeAsStringSync('name: demo\nversion: 1.0.0\n');
     Process.runSync('git', <String>['-C', repo.path, 'add', '-A']);
     Process.runSync('git', <String>['-C', repo.path, 'commit', '-qm', 'base']);
   });
@@ -33,67 +34,83 @@ void main() {
   });
 
   HooksCommand command({ProcessStep? runProcess}) => HooksCommand(
-        root: repo.path,
-        runProcess: runProcess ??
-            (executable, arguments, directory) async {
-              calls.add(<String>[executable, ...arguments]);
-              return ProcessResult(calls.length, 0, '', '');
-            },
-        emit: lines.add,
-        emitError: errors.add,
-      );
+    root: repo.path,
+    runProcess:
+        runProcess ??
+        (executable, arguments, directory) async {
+          calls.add(<String>[executable, ...arguments]);
+          return ProcessResult(calls.length, 0, '', '');
+        },
+    emit: lines.add,
+    emitError: errors.add,
+  );
 
   String hookPath(String name) => p.join(repo.path, '.git', 'hooks', name);
 
-  String head() => Process.runSync(
-        'git',
-        <String>['-C', repo.path, 'rev-parse', 'HEAD'],
-      ).stdout.toString().trim();
+  String head() => Process.runSync('git', <String>[
+    '-C',
+    repo.path,
+    'rev-parse',
+    'HEAD',
+  ]).stdout.toString().trim();
 
-  String branchName() => Process.runSync(
-        'git',
-        <String>['-C', repo.path, 'symbolic-ref', '--short', 'HEAD'],
-      ).stdout.toString().trim();
+  String branchName() => Process.runSync('git', <String>[
+    '-C',
+    repo.path,
+    'symbolic-ref',
+    '--short',
+    'HEAD',
+  ]).stdout.toString().trim();
 
   group('install', () {
-    test('writes managed, executable hooks; status reports; uninstall removes',
-        () async {
-      expect(await command().run(<String>['install']), 0);
+    test(
+      'writes managed, executable hooks; status reports; uninstall removes',
+      () async {
+        expect(await command().run(<String>['install']), 0);
 
-      for (final name in <String>['pre-commit', 'pre-push']) {
-        final file = File(hookPath(name));
-        expect(file.existsSync(), isTrue, reason: name);
-        final contents = file.readAsStringSync();
-        expect(contents, contains(HooksCommand.sentinel));
-        expect(contents, contains('exec zci hooks run $name'));
-        if (!Platform.isWindows) {
-          expect(file.statSync().mode & 0x49, isNot(0),
-              reason: '$name must be executable');
+        for (final name in <String>['pre-commit', 'pre-push']) {
+          final file = File(hookPath(name));
+          expect(file.existsSync(), isTrue, reason: name);
+          final contents = file.readAsStringSync();
+          expect(contents, contains(HooksCommand.sentinel));
+          expect(contents, contains('exec zci hooks run $name'));
+          if (!Platform.isWindows) {
+            expect(
+              file.statSync().mode & 0x49,
+              isNot(0),
+              reason: '$name must be executable',
+            );
+          }
         }
-      }
 
-      lines.clear();
-      expect(await command().run(<String>['status']), 0);
-      expect(lines.join('\n'), contains('pre-commit: zci-managed'));
-      expect(lines.join('\n'), contains('pre-push: zci-managed'));
+        lines.clear();
+        expect(await command().run(<String>['status']), 0);
+        expect(lines.join('\n'), contains('pre-commit: zci-managed'));
+        expect(lines.join('\n'), contains('pre-push: zci-managed'));
 
-      expect(await command().run(<String>['uninstall']), 0);
-      expect(File(hookPath('pre-commit')).existsSync(), isFalse);
-      expect(File(hookPath('pre-push')).existsSync(), isFalse);
-    });
+        expect(await command().run(<String>['uninstall']), 0);
+        expect(File(hookPath('pre-commit')).existsSync(), isFalse);
+        expect(File(hookPath('pre-push')).existsSync(), isFalse);
+      },
+    );
 
     test('a foreign hook is refused unless --force', () async {
-      File(hookPath('pre-commit'))
-          .writeAsStringSync('#!/bin/sh\necho custom\n');
+      File(
+        hookPath('pre-commit'),
+      ).writeAsStringSync('#!/bin/sh\necho custom\n');
 
       expect(await command().run(<String>['install']), 1);
       expect(errors.join('\n'), contains('not zci-managed'));
       expect(
-          File(hookPath('pre-commit')).readAsStringSync(), contains('custom'));
+        File(hookPath('pre-commit')).readAsStringSync(),
+        contains('custom'),
+      );
 
       expect(await command().run(<String>['install', '--force']), 0);
-      expect(File(hookPath('pre-commit')).readAsStringSync(),
-          contains(HooksCommand.sentinel));
+      expect(
+        File(hookPath('pre-commit')).readAsStringSync(),
+        contains(HooksCommand.sentinel),
+      );
     });
 
     test('uninstall keeps a hook it does not manage', () async {
@@ -136,21 +153,32 @@ void main() {
       final lib = Directory(p.join(repo.path, 'lib'))..createSync();
       File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
       File(p.join(lib.path, 'b.dart')).writeAsStringSync('int b() => 2;\n');
-      File(p.join(lib.path, 'untracked.dart'))
-          .writeAsStringSync('int c() => 3;\n');
-      Process.runSync(
-        'git',
-        <String>['-C', repo.path, 'add', 'lib/a.dart', 'lib/b.dart'],
-      );
+      File(
+        p.join(lib.path, 'untracked.dart'),
+      ).writeAsStringSync('int c() => 3;\n');
+      Process.runSync('git', <String>[
+        '-C',
+        repo.path,
+        'add',
+        'lib/a.dart',
+        'lib/b.dart',
+      ]);
 
       expect(await command().run(<String>['run', 'pre-commit']), 0);
 
-      expect(calls.first.sublist(0, 4),
-          <String>['dart', 'format', '--output=none', '--set-exit-if-changed']);
+      expect(calls.first.sublist(0, 4), <String>[
+        'dart',
+        'format',
+        '--output=none',
+        '--set-exit-if-changed',
+      ]);
       expect(calls.first, containsAll(<String>['lib/a.dart', 'lib/b.dart']));
       expect(calls.first, isNot(contains('lib/untracked.dart')));
-      expect(
-          calls[1].sublist(0, 3), <String>['dart', 'analyze', '--fatal-infos']);
+      expect(calls[1].sublist(0, 3), <String>[
+        'dart',
+        'analyze',
+        '--fatal-infos',
+      ]);
       expect(calls[1], containsAll(<String>['lib/a.dart', 'lib/b.dart']));
     });
 
@@ -158,12 +186,17 @@ void main() {
       final lib = Directory(p.join(repo.path, 'lib'))..createSync();
       File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
       Process.runSync('git', <String>['-C', repo.path, 'add', 'lib/a.dart']);
-      final failing =
-          command(runProcess: (executable, arguments, directory) async {
-        calls.add(<String>[executable, ...arguments]);
-        return ProcessResult(
-            0, arguments.first == 'format' ? 1 : 0, '', 'changed');
-      });
+      final failing = command(
+        runProcess: (executable, arguments, directory) async {
+          calls.add(<String>[executable, ...arguments]);
+          return ProcessResult(
+            0,
+            arguments.first == 'format' ? 1 : 0,
+            '',
+            'changed',
+          );
+        },
+      );
 
       expect(await failing.run(<String>['run', 'pre-commit']), 1);
       expect(calls, hasLength(1));
@@ -172,7 +205,8 @@ void main() {
 
     test('a manifest violation fails after format and analyze', () async {
       File(p.join(repo.path, 'pubspec.yaml')).writeAsStringSync(
-          'name: demo\nversion: 1.0.0\ndependency_overrides:\n  foo: any\n');
+        'name: demo\nversion: 1.0.0\ndependency_overrides:\n  foo: any\n',
+      );
       final lib = Directory(p.join(repo.path, 'lib'))..createSync();
       File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
       Process.runSync('git', <String>['-C', repo.path, 'add', '-A']);
@@ -204,8 +238,14 @@ void main() {
         Process.runSync('git', <String>['-C', repo.path, ...arguments]);
       }
       final remote = head();
-      Process.runSync(
-          'git', <String>['-C', repo.path, 'reset', '-q', '--hard', base]);
+      Process.runSync('git', <String>[
+        '-C',
+        repo.path,
+        'reset',
+        '-q',
+        '--hard',
+        base,
+      ]);
       final local = head();
       final refLine = 'refs/heads/$branch $local refs/heads/$branch $remote';
 
@@ -228,17 +268,24 @@ void main() {
       final base = head();
       File(p.join(repo.path, 'next.txt')).writeAsStringSync('next\n');
       Process.runSync('git', <String>['-C', repo.path, 'add', '-A']);
-      Process.runSync(
-          'git', <String>['-C', repo.path, 'commit', '-qm', 'next']);
+      Process.runSync('git', <String>[
+        '-C',
+        repo.path,
+        'commit',
+        '-qm',
+        'next',
+      ]);
       final now = head();
       final zero = '0' * 40;
 
       expect(
-        await command().runPrePush(refs: <String>[
-          'refs/heads/master $now refs/heads/master $base',
-          'refs/heads/new $now refs/heads/new $zero',
-          'refs/heads/gone $zero refs/heads/gone $base',
-        ]),
+        await command().runPrePush(
+          refs: <String>[
+            'refs/heads/master $now refs/heads/master $base',
+            'refs/heads/new $now refs/heads/new $zero',
+            'refs/heads/gone $zero refs/heads/gone $base',
+          ],
+        ),
         0,
       );
     });

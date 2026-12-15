@@ -215,7 +215,8 @@ part 'other.g.dart';
       write(
         root.path,
         'lib/a.dart',
-        "import 'package:get" "_it/get_it.dart';\n",
+        "import 'package:get"
+            "_it/get_it.dart';\n",
       );
       write(
         root.path,

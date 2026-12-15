@@ -328,7 +328,9 @@ class CoverageCommand {
             'coverage package must be resolvable from this package, which it is '
             'when `test` is a dev dependency',
           );
-          for (final line in _tail('${formatted.stdout}\n${formatted.stderr}')) {
+          for (final line in _tail(
+            '${formatted.stdout}\n${formatted.stderr}',
+          )) {
             _report('  $line');
           }
           return 2;

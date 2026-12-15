@@ -274,14 +274,8 @@ void main() {
     expect(context.expand(r"${{ fromJSON('true') }}"), 'true');
     expect(context.expand(r"${{ fromJSON('3.5') }}"), '3.5');
     expect(context.expand(r"${{ fromJSON('null') }}"), 'null');
-    expect(
-      context.expand(r'''${{ fromJSON('["a","b"]') }}'''),
-      '["a","b"]',
-    );
-    expect(
-      context.expand(r'''${{ fromJSON('{"k":1}') }}'''),
-      '{"k":1}',
-    );
+    expect(context.expand(r'''${{ fromJSON('["a","b"]') }}'''), '["a","b"]');
+    expect(context.expand(r'''${{ fromJSON('{"k":1}') }}'''), '{"k":1}');
     expect(context.expand(r"${{ toJSON('true') }}"), 'true');
     expect(context.expand(r"${{ toJSON('plain') }}"), '"plain"');
   });
@@ -320,8 +314,10 @@ void main() {
     expect(hashing.expand(r"${{ hashFiles('**/*.txt') }}"), isNot(digest));
     expect(hashing.expand(r"${{ hashFiles('**/*.md') }}"), '');
     expect(
-      ExpressionContext(repoRoot: p.join(root.path, 'absent'), runnerTemp: temp)
-          .expand(r"${{ hashFiles('**') }}"),
+      ExpressionContext(
+        repoRoot: p.join(root.path, 'absent'),
+        runnerTemp: temp,
+      ).expand(r"${{ hashFiles('**') }}"),
       '',
     );
   });
