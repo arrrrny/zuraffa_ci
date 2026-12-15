@@ -85,11 +85,12 @@ Subcommands (zci <command> --help for each):
   workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
             [--test-concurrency <N>] [--parallel <N>]
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
-  publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
+  publish-check --package <name[@version]> [--package …] [--registry <url>]
+                  [--enforce-lockfile] [--wait-live] [--wait-seconds 180]
   janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
           [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
-  coverage [--min 100] [--lcov <path>] [--exempt-file <glob>]
-           [--exempt-declaration <regex>] [--json]
+  coverage [--min 100] [--lcov <path>] [--sdk auto|dart|flutter]
+           [--exempt-file <glob>] [--exempt-declaration <regex>] [--json]
   hooks <install|uninstall|status|run> [--force] [--profile <profile>]''';
 
 const String _workspaceHelp = r'''Usage: zci workspace <operation> [options]
