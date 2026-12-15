@@ -152,8 +152,7 @@ class PublishCheck {
       final name = at < 0 ? entry : entry.substring(0, at);
       final rawVersion = at < 0 ? defaultVersion : entry.substring(at + 1);
       if (!_packageNamePattern.hasMatch(name)) {
-        stderr.writeln(
-            "publish-check: '$name' is not a valid package name");
+        stderr.writeln("publish-check: '$name' is not a valid package name");
         return 2;
       }
       if (rawVersion == null) {
@@ -634,8 +633,7 @@ dependency_overrides:
       registry.replaceFirst(RegExp(r'/+$'), '');
 
   /// True when [registry] lists [version] AND serves its version document.
-  Future<bool> _isLive(
-      String package, String version, String registry) async {
+  Future<bool> _isLive(String package, String version, String registry) async {
     try {
       final listing = await client.get(
         Uri.parse('$registry/api/packages/$package'),

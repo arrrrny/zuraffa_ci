@@ -22,6 +22,7 @@
     <file>lib/src/coverage/lcov.dart</file>
     <file>lib/src/expression.dart</file>
     <file>lib/src/glob.dart</file>
+    <file>lib/src/hooks/command.dart</file>
     <file>lib/src/janitor/command.dart</file>
     <file>lib/src/janitor/executor.dart</file>
     <file>lib/src/janitor/github.dart</file>

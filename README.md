@@ -42,8 +42,11 @@ behaviour cannot drift per repository. The same entrypoint is installed as
 
 ```bash
 zci workspace all --packages 'packages/*'    # format/analyze/test every package
+zci workspace pub-get --parallel 4           # resolve every package, four at once
+zci workspace pub:get -- --enforce-lockfile   # a scripts.yaml task, via sip_cli
 zci manifest-check --profile ecosystem-dart  # the package manifest contract
 zci publish-check --package zuraffa_ci --version 1.0.0 --wait-live
+zci hooks install                            # pre-commit and pre-push
 ```
 
 Exit codes: `0` pass, `1` a step failed, `2` configuration/usage error, `3`
@@ -188,6 +191,34 @@ itself failed — coverage of a red suite cannot be trusted.
 
 Each repo wraps it in `scripts/check_coverage.sh`, so the adapter is one line and
 the behaviour cannot drift per repository.
+
+`--sdk auto` (the default) picks the runner: a package that declares Flutter runs
+`flutter test -j N --coverage-path`, which writes lcov itself; a pure Dart
+package keeps `dart test --coverage` plus `coverage:format_coverage`.
+`--sdk dart|flutter` forces one.
+
+## `zci hooks`
+
+The git hooks that run the same gates a merge needs, installed into the
+directory git actually uses (`git rev-parse --git-path hooks`, so
+`core.hooksPath` is honoured):
+
+```bash
+zci hooks install          # write pre-commit and pre-push
+zci hooks status           # managed / foreign / absent, per hook
+zci hooks uninstall        # remove only the hooks zci wrote
+```
+
+- `pre-commit` formats and analyzes the staged Dart files, then runs
+  `manifest-check` (`--profile`, default `kernel`).
+- `pre-push` enforces stacked-PR integrity: a push that would drop merge
+  commits already on the remote branch is refused, because the PRs they landed
+  stay MERGED while their content never reaches the branch. `STACK_REBASE_OK=1`
+  bypasses it for an intentional rebase.
+
+Every hook carries a sentinel line; a hook without it is never overwritten
+(`--force` excepted) or removed, so a repo can adopt `hooksman` later without a
+fight.
 
 ## What it does not do
 

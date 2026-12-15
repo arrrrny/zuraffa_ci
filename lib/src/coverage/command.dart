@@ -32,8 +32,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import '../cleanup.dart';
-import '../workspace_command.dart'
-    show ProcessStep, pubspecDeclaresFlutter;
+import '../workspace_command.dart' show ProcessStep, pubspecDeclaresFlutter;
 import 'exemptions.dart';
 import 'lcov.dart';
 
@@ -142,8 +141,8 @@ class CoverageCommand {
       return 2;
     }
     final sdk = args['sdk'] as String;
-    final usesFlutter =
-        sdk == 'flutter' || (sdk == 'auto' && pubspecDeclaresFlutter(_pubspec()));
+    final usesFlutter = sdk == 'flutter' ||
+        (sdk == 'auto' && pubspecDeclaresFlutter(_pubspec()));
 
     final libRelative = args['lib'] as String;
     final libDir = Directory(p.join(root, libRelative));

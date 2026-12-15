@@ -87,7 +87,8 @@ Subcommands (zci <command> --help for each):
   janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
           [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
   coverage [--min 100] [--lcov <path>] [--exempt-file <glob>]
-           [--exempt-declaration <regex>] [--json]''';
+           [--exempt-declaration <regex>] [--json]
+  hooks <install|uninstall|status|run> [--force] [--profile <profile>]''';
 
 const String _workspaceHelp = r'''Usage: zci workspace <operation> [options]
        zci workspace <scripts.yaml task> [-- <forwarded args>]
@@ -164,15 +165,20 @@ package name instead.
 -h, --help        ''';
 
 const String _publishCheckHelp =
-    r'''Usage: zci publish-check --package <name> --version <semver> [options]
+    r'''Usage: zci publish-check --package <name[@version]> [--package …] [options]
 
 Runs `dart pub publish --dry-run` in a clean git worktree at HEAD (a dirty tree
-is refused, so uncommitted or untracked drift cannot slip into a release), then
-optionally polls pub.dev until the version is live and resolvable.
+is refused, so uncommitted or untracked drift cannot slip into a release).
+Several --package entries are verified in workspace topological order, so a
+dependency is checked before what depends on it. Then optionally polls
+--registry until each version is live and resolvable.
 
-    --package                     Package name to verify.
-    --version                     Version that must be publishable/live.
-    --wait-live                   Poll pub.dev until the version is live and resolvable.
+    --package=<name[@version]>    Package to verify (repeatable; an entry without @version uses --version). Packages are verified in workspace topological order.
+    --version                     Version for entries without @version.
+    --registry                    Registry --wait-live polls (https://pub.zuzu.dev included).
+                                  (defaults to "https://pub.dev")
+    --enforce-lockfile            Run `pub get --enforce-lockfile` in the clean worktree before the dry run.
+    --wait-live                   Poll the registry until the version is live and resolvable.
     --wait-seconds                How long --wait-live keeps polling (default 180).
                                   (defaults to "180")
     --check-consumer=<package>    Materialize a throwaway consumer depending on this published package with a local dependency_overrides for the candidate, then run `dart pub get` and `dart analyze --fatal-infos`.

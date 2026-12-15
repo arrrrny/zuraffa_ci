@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import 'cleanup.dart';
 import 'coverage/command.dart';
+import 'hooks/command.dart';
 import 'model.dart';
 import 'janitor/command.dart';
 import 'manifest_check.dart';
@@ -47,6 +48,8 @@ Future<int> runLocalCi(List<String> arguments) async {
         return JanitorCommand().run(arguments.sublist(1));
       case 'coverage':
         return CoverageCommand(root: root).run(arguments.sublist(1));
+      case 'hooks':
+        return HooksCommand(root: root).run(arguments.sublist(1));
     }
   }
 
@@ -541,4 +544,5 @@ Subcommands (zci <command> --help for each):
   janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
           [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
   coverage [--min 100] [--lcov <path>] [--exempt-file <glob>]
-           [--exempt-declaration <regex>] [--json]''';
+           [--exempt-declaration <regex>] [--json]
+  hooks <install|uninstall|status|run> [--force] [--profile <profile>]''';
