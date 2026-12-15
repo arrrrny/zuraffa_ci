@@ -93,13 +93,13 @@ void main() {
       expect(masker.mask('x abcde y'), 'x *** y');
     });
 
-    test('a short line of a multi-line secret is not a needle', () {
+    test('a short line of a multi-line secret is masked too', () {
       final masker = SecretMasker(<String>['ab\nlong-enough-line']);
 
-      expect(masker.needles, isNot(contains('ab')));
+      expect(masker.needles, contains('ab'));
       expect(
-        masker.mask('ab stays, long-enough-line goes'),
-        'ab stays, *** goes',
+        masker.mask('ab goes, long-enough-line goes'),
+        '*** goes, *** goes',
       );
     });
 
@@ -128,6 +128,20 @@ void main() {
           'OTHER_LONG_KEY': 'not-a-secret',
         }),
         isEmpty,
+      );
+    });
+  });
+
+  group('withoutLocalCiSecrets', () {
+    test('drops every secret-carrying variable and keeps the rest', () {
+      expect(
+        withoutLocalCiSecrets(<String, String>{
+          'PATH': '/bin',
+          'LOCAL_CI_SECRET_GH_TOKEN': 'ghp_example',
+          'LOCAL_CI_SECRETS': '{"TOKEN":"value"}',
+          'HOME': '/home/me',
+        }),
+        <String, String>{'PATH': '/bin', 'HOME': '/home/me'},
       );
     });
   });

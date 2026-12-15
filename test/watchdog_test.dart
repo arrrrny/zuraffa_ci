@@ -28,6 +28,11 @@ jobs:
     steps:
       - name: stay silent past the hard ceiling
         run: sleep 60
+  bad_bytes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: emit invalid utf8
+        run: printf '\xff\xfe\n'
 ''';
 
 bool _alive(int pid) =>
@@ -103,6 +108,38 @@ void main() {
     expect(results.single.hung, isFalse, reason: 'bytes kept it alive');
     expect(results.single.status, 'PASS');
   }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('non-UTF-8 output is decoded leniently instead of throwing', () async {
+    final results =
+        await runner(idle: 5, hard: 10).runPlan(planFor('bad_bytes'));
+
+    expect(results.single.status, 'PASS');
+    expect(
+      results.single.steps.single.output.join('\n'),
+      contains('\uFFFD'),
+    );
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  group('process-group safety', () {
+    test('a candidate group equal to the runner own group is refused', () {
+      expect(LocalCiRunner.safeSignalGroup(123, 123), isNull);
+      expect(LocalCiRunner.safeSignalGroup(123, 456), 123);
+      expect(LocalCiRunner.safeSignalGroup(0, 456), isNull);
+      expect(LocalCiRunner.safeSignalGroup(-5, 456), isNull);
+      expect(
+        LocalCiRunner.safeSignalGroup(123, null),
+        isNull,
+        reason: 'an unverifiable group is never signalled',
+      );
+    });
+
+    test('the process group of a pid is read from ps', () {
+      final group = LocalCiRunner.processGroupId(pid);
+
+      expect(group, isNotNull);
+      expect(group, greaterThan(0));
+    });
+  });
 
   test('the hard ceiling still fails the job, as before', () async {
     final results = await runner(idle: 30, hard: 1).runPlan(planFor('silent'));

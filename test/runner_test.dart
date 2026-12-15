@@ -67,6 +67,12 @@ jobs:
           path: shard-reports
       - name: grade the shard's evidence
         run: test -f shard-reports/mutation-shard-0/report-0.xml && echo graded > graded.txt
+  escape:
+    runs-on: ubuntu-latest
+    steps:
+      - name: step outside the workspace
+        working-directory: ..
+        run: echo escaped > ../escaped.txt
   partial:
     runs-on: ubuntu-latest
     steps:
@@ -110,6 +116,15 @@ void main() {
         jobFilter: jobs,
         hostOs: 'linux',
       ).buildForWorkflow(workflow);
+
+  test('a working-directory outside the workspace is a config error', () async {
+    await expectLater(
+      runner().runPlan(planFor(<String>{'escape'})),
+      throwsA(isA<CiConfigError>()),
+    );
+    expect(File(p.join(repo.path, '..', 'escaped.txt')).existsSync(), isFalse,
+        reason: 'the step must never run outside the workspace');
+  });
 
   test('a passing job carries its GITHUB_OUTPUT to the dependent job',
       () async {

@@ -40,6 +40,9 @@ class CompositeAction {
 /// workflow, not a step the runner may quietly skip.
 CompositeAction? loadCompositeAction(String repoRoot, String uses) {
   final directory = p.normalize(p.join(repoRoot, uses.substring(2)));
+  if (!p.isWithin(p.normalize(repoRoot), directory)) {
+    throw CiConfigError('local action escapes the repository: $uses');
+  }
   File? file;
   for (final name in const <String>['action.yml', 'action.yaml']) {
     final candidate = File(p.join(directory, name));

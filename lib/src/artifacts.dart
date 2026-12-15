@@ -12,6 +12,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'model.dart';
+
 /// Holds the artifacts of one local run.
 class LocalArtifactStore {
   LocalArtifactStore(this.root);
@@ -78,6 +80,10 @@ class LocalArtifactStore {
     if (!root.existsSync()) return const <String>[];
     final target =
         p.isAbsolute(destination) ? destination : p.join(repoRoot, destination);
+    if (!_inside(repoRoot, target)) {
+      throw CiConfigError(
+          'artifact destination escapes the repository: $destination');
+    }
 
     if (name != null && name.trim().isNotEmpty) {
       final directory = Directory(p.join(root.path, _sanitise(name.trim())));
@@ -111,6 +117,9 @@ class LocalArtifactStore {
   /// Expands one `path:` entry into the files it names.
   List<String> _expand(String entry, String repoRoot) {
     final absolute = p.isAbsolute(entry) ? entry : p.join(repoRoot, entry);
+    if (!_inside(repoRoot, absolute)) {
+      throw CiConfigError('artifact path escapes the repository: $entry');
+    }
     if (!entry.contains('*') && !entry.contains('?')) {
       final type = FileSystemEntity.typeSync(absolute);
       if (type == FileSystemEntityType.file) return <String>[absolute];
@@ -197,6 +206,14 @@ class LocalArtifactStore {
     }
     buffer.write(r'$');
     return RegExp(buffer.toString());
+  }
+
+  /// True when [candidate] is [root] itself or lives below it.
+  static bool _inside(String root, String candidate) {
+    final normalizedRoot = p.normalize(root);
+    final normalizedCandidate = p.normalize(candidate);
+    return normalizedCandidate == normalizedRoot ||
+        p.isWithin(normalizedRoot, normalizedCandidate);
   }
 
   static String _sanitise(String name) =>

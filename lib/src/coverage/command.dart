@@ -31,6 +31,7 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import '../cleanup.dart';
 import '../workspace_command.dart' show ProcessStep;
 import 'exemptions.dart';
 import 'lcov.dart';
@@ -137,6 +138,10 @@ class CoverageCommand {
 
     final libRelative = args['lib'] as String;
     final libDir = Directory(p.join(root, libRelative));
+    if (!_inside(root, libDir.path)) {
+      _report('coverage: --lib must live inside the package ($root)');
+      return 2;
+    }
     if (!libDir.existsSync()) {
       _report('coverage: no $libRelative/ directory under $root');
       return 2;
@@ -189,6 +194,17 @@ class CoverageCommand {
     }
 
     final workdir = _makeWorkdir();
+    final cleanup = CleanupRegistry.instance;
+    void removeWorkdir() {
+      try {
+        if (workdir.existsSync()) workdir.deleteSync(recursive: true);
+      } on FileSystemException {
+        // A locked temp directory is not worth failing a verdict over.
+      }
+    }
+
+    // A signal skips the finally below; the handler deletes the workdir.
+    cleanup.register(removeWorkdir);
     try {
       final bootstrap = _writeBootstrap(workdir, package, sources);
       final coverageDir = p.join(workdir.path, 'raw');
@@ -285,12 +301,21 @@ class CoverageCommand {
       _report('coverage: FAIL — $error');
       return 1;
     } finally {
+      cleanup.unregister(removeWorkdir);
       try {
         if (workdir.existsSync()) workdir.deleteSync(recursive: true);
       } on FileSystemException {
         // A locked temp directory is not worth failing a verdict over.
       }
     }
+  }
+
+  /// True when [candidate] is [root] itself or lives below it.
+  static bool _inside(String root, String candidate) {
+    final normalizedRoot = p.normalize(root);
+    final normalizedCandidate = p.normalize(candidate);
+    return normalizedCandidate == normalizedRoot ||
+        p.isWithin(normalizedRoot, normalizedCandidate);
   }
 
   /// Writes the throwaway bootstrap into [workdir] and returns its path.

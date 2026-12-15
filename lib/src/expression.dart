@@ -173,7 +173,9 @@ class ExpressionContext {
     final secretMatch = RegExp(r'^secrets\.(.+)$').firstMatch(expression);
     if (secretMatch != null) {
       final name = secretMatch.group(1)!;
-      final value = secrets[name] ?? '';
+      // GitHub resolves secret names case-insensitively; a workflow that
+      // spells `secrets.token` must read the `TOKEN` value.
+      final value = _lookupSecret(secrets, name) ?? '';
       if (value.isEmpty) {
         unsetSecretsRead.add(name);
         if (treatUnsetSecretsAsSet) return '__local_ci_secret_set__';
@@ -183,4 +185,17 @@ class ExpressionContext {
 
     throw UnsupportedExpression(expression);
   }
+}
+
+/// The value of [name] in [secrets], matching GitHub's case-insensitive
+/// secret-name resolution: an exact key wins, then any key that differs only
+/// in case.
+String? _lookupSecret(Map<String, String> secrets, String name) {
+  final exact = secrets[name];
+  if (exact != null) return exact;
+  final lower = name.toLowerCase();
+  for (final entry in secrets.entries) {
+    if (entry.key.toLowerCase() == lower) return entry.value;
+  }
+  return null;
 }

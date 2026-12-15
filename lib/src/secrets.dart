@@ -40,13 +40,29 @@ Map<String, String> resolveSecrets(Map<String, String> environment) {
   return secrets;
 }
 
+/// [environment] without the variables that carry secrets.
+///
+/// A step subprocess inherits the runner's environment, so handing it the
+/// parent environment verbatim would leak every `LOCAL_CI_SECRET_*` and
+/// `LOCAL_CI_SECRETS` value into workflows that never asked for them.
+Map<String, String> withoutLocalCiSecrets(Map<String, String> environment) {
+  return <String, String>{
+    for (final entry in environment.entries)
+      if (!entry.key.startsWith(localCiSecretPrefix) &&
+          entry.key != localCiSecretsVariable)
+        entry.key: entry.value,
+  };
+}
+
 /// Redacts secret values from text before it is printed or stored.
 ///
 /// A secret leaks in more shapes than the one that was written: a command may
 /// echo it raw, a tool may print it base64-encoded, a URL may carry it
 /// percent-encoded, and a multi-line key may be printed one line at a time. All
-/// four are masked. Values shorter than four characters are not masked at all:
-/// hiding every `a` would make the output useless without protecting anything.
+/// four are masked. A single value shorter than four characters is not masked
+/// at all: hiding every `a` would make the output useless without protecting
+/// anything. Every non-empty line of a multi-line value is masked at any
+/// length, because such a line is a fragment of a real key, not ordinary text.
 class SecretMasker {
   SecretMasker(Iterable<String> secrets) : _needles = _build(secrets);
 
@@ -89,14 +105,25 @@ class SecretMasker {
       // The floor is on the secret itself, not on one encoding of it: a
       // 3-char secret has a 4-char base64 shape, and masking that would hide
       // unrelated text while still not protecting the raw value.
-      if (secret.length < 4) continue;
-      // ...and each generated needle holds to the same floor: one short line
-      // of a multi-line key (`MI`, `ab`, `---`) would otherwise mask every
-      // occurrence of that substring. The full value's raw/base64/URL shapes
-      // still cover the meaningful lines.
-      needles.addAll(
-        representations(secret).where((shape) => shape.length >= 4),
-      );
+      if (secret.length >= 4) {
+        // ...and each generated needle holds to the same floor: one short line
+        // of a multi-line key (`MI`, `ab`, `---`) would otherwise mask every
+        // occurrence of that substring. The full value's raw/base64/URL shapes
+        // still cover the meaningful lines.
+        needles.addAll(
+          representations(secret).where((shape) => shape.length >= 4),
+        );
+      }
+      // A multi-line secret is printed one line at a time, and a short line
+      // of it (`MI`, `ab`, a PEM `---BEGIN …---` marker) is still a piece of
+      // the secret. Every non-empty line is masked at any length; the floor
+      // above only protects the single-value case, where a 3-char needle
+      // would hide ordinary text without protecting anything.
+      if (secret.contains('\n')) {
+        for (final line in secret.split(RegExp(r'\r?\n'))) {
+          if (line.trim().isNotEmpty) needles.add(line);
+        }
+      }
     }
     final ordered = needles.toList()
       ..sort((a, b) => b.length.compareTo(a.length));

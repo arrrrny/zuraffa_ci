@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
+import 'cleanup.dart';
 import 'coverage/command.dart';
 import 'model.dart';
 import 'janitor/command.dart';
@@ -167,8 +168,39 @@ Future<int> runLocalCi(List<String> arguments) async {
   }
 
   final runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_');
-  String runRoot = repoRoot;
+  final cleanup = CleanupRegistry.instance;
+  final keepWorktree = args['keep-worktree'] as bool;
   Directory? mergeWorktree;
+  void removeTemp() {
+    if (keepWorktree) return;
+    try {
+      if (runnerTemp.existsSync()) runnerTemp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // A locked temp directory is not worth failing the verdict over.
+    }
+  }
+
+  void removeMergeWorktree() {
+    if (keepWorktree || mergeWorktree == null) return;
+    Process.runSync(
+      'git',
+      <String>[
+        '-C',
+        repoRoot,
+        'worktree',
+        'remove',
+        '--force',
+        mergeWorktree.path
+      ],
+    );
+    Process.runSync('git', <String>['-C', repoRoot, 'worktree', 'prune']);
+  }
+
+  // An abort skips the finally below, so the same undo work is registered
+  // with the signal handler. Newest-first order removes the worktree before
+  // the temp directory that holds it.
+  cleanup.register(removeTemp);
+  String runRoot = repoRoot;
 
   try {
     final mergeWith = args['merge-with'] as String?;
@@ -176,6 +208,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       final merged = await _mergeWorktree(repoRoot, mergeWith, runnerTemp);
       if (merged == null) return 2;
       mergeWorktree = merged;
+      cleanup.register(removeMergeWorktree);
       runRoot = merged.path;
       stdout.writeln(
           'merged $mergeWith into a throwaway worktree: ${merged.path}');
@@ -401,10 +434,14 @@ Future<int> runLocalCi(List<String> arguments) async {
     stderr.writeln('local_ci: $error');
     return 2;
   } finally {
-    final keepWorktree = args['keep-worktree'] as bool;
+    cleanup.unregister(removeMergeWorktree);
+    cleanup.unregister(removeTemp);
     if (mergeWorktree != null && !keepWorktree) {
       await _git(repoRoot,
           <String>['worktree', 'remove', '--force', mergeWorktree.path]);
+      // A removal git refused would otherwise leave `.git/worktrees` metadata
+      // pointing at the directory this finally deletes.
+      await _git(repoRoot, <String>['worktree', 'prune']);
     }
     if (!keepWorktree) {
       try {

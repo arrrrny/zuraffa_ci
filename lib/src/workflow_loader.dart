@@ -81,6 +81,10 @@ class WorkflowLoader {
               'a local job uses: is only supported for .github/workflows: $uses');
         }
         final calleePath = p.normalize(p.join(repoRoot, uses.substring(2)));
+        if (!p.isWithin(p.normalize(repoRoot), calleePath)) {
+          throw CiConfigError(
+              'reusable workflow escapes the repository: $uses');
+        }
         if (!File(calleePath).existsSync()) {
           throw CiConfigError('reusable workflow not found: $uses');
         }

@@ -85,6 +85,13 @@ runs:
     ).runPlan(plan);
   }
 
+  test('a local action path cannot escape the repository', () {
+    expect(
+      () => loadCompositeAction(repo.path, './../outside-action'),
+      throwsA(isA<CiConfigError>()),
+    );
+  });
+
   test('a local composite action runs with inputs and action_path', () async {
     final results = await run();
 

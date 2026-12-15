@@ -22,6 +22,11 @@ jobs:
     steps:
       - name: print the token
         run: echo "the token is ${{ secrets.DEPLOY_TOKEN }}"
+  named:
+    runs-on: ubuntu-latest
+    steps:
+      - name: deploy token-value
+        run: exit 1
 ''';
 
 void main() {
@@ -45,6 +50,7 @@ void main() {
 
   LocalCiRunner runner({
     Map<String, String> secrets = const <String, String>{},
+    void Function(String line)? onEvent,
   }) =>
       LocalCiRunner(
         repoRoot: repo.path,
@@ -52,6 +58,7 @@ void main() {
         baseBranch: 'master',
         verbose: false,
         secrets: secrets,
+        onEvent: onEvent,
       );
 
   WorkflowPlan planFor(String job) => PlanBuilder(
@@ -94,6 +101,18 @@ void main() {
 
     expect(output, contains('***'));
     expect(output, isNot(contains('token-value')));
+  });
+
+  test('a live status line is masked as well as the step output', () async {
+    final events = <String>[];
+    final results = await runner(
+      secrets: <String, String>{'DEPLOY_TOKEN': 'token-value'},
+      onEvent: events.add,
+    ).runPlan(planFor('named'));
+
+    expect(results.single.status, isNot('PASS'));
+    expect(events.join('\n'), isNot(contains('token-value')));
+    expect(events.join('\n'), contains('***'));
   });
 
   test('the JSON report carries no secret either', () async {

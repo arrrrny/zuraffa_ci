@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
+import 'cleanup.dart';
 import 'workspace_command.dart' show ProcessStep, WorkspaceCommand;
 
 /// Verifies a release is publishable, then optionally waits for it to go live.
@@ -192,6 +193,23 @@ class PublishCheck {
 
     final temp = Directory.systemTemp.createTempSync('zuraffa_ci_publish_');
     final worktree = p.join(temp.path, 'clean');
+    final cleanup = CleanupRegistry.instance;
+    void removeTemp() {
+      Process.runSync(
+        'git',
+        <String>['-C', root, 'worktree', 'remove', '--force', worktree],
+      );
+      Process.runSync('git', <String>['-C', root, 'worktree', 'prune']);
+      try {
+        if (temp.existsSync()) temp.deleteSync(recursive: true);
+      } on FileSystemException {
+        // A locked temp directory is not worth failing the verdict over.
+      }
+    }
+
+    // A signal skips the finally below; the handler must still remove the
+    // worktree, its metadata and the temp directory.
+    cleanup.register(removeTemp);
     try {
       final added = await gitProcess(
           'git',
@@ -276,6 +294,7 @@ class PublishCheck {
       if (!waitLive) return 0;
       return await _waitUntilLive(package, version, waitSeconds);
     } finally {
+      cleanup.unregister(removeTemp);
       final removed = await gitProcess(
           'git',
           <String>[

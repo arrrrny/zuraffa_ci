@@ -32,6 +32,17 @@ void main() {
         <String>['run', 'bin/local_ci.dart', '--repo', repo.path, '--quiet'],
       );
 
+  test('a reusable workflow path cannot escape the repository', () {
+    write('w.yaml', '''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/../../outside.yaml
+''');
+
+    expect(() => load(), throwsA(isA<CiConfigError>()));
+  });
+
   test('step indexes count every entry, including unnamed ones', () {
     write('w.yaml', '''
 on: [pull_request]

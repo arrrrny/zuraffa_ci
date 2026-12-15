@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import 'actions.dart';
 import 'artifacts.dart';
+import 'cleanup.dart';
 import 'expression.dart';
 import 'model.dart';
 import 'plan.dart';
@@ -262,6 +263,11 @@ class LocalCiRunner {
     final pending = <PlannedJob>[...plan.jobs];
     final worktrees = JobWorktrees(repoRoot: repoRoot, runnerTemp: runnerTemp);
     final isolate = parallelism > 1;
+    final cleanup = CleanupRegistry.instance;
+    void disposeWorktrees() => worktrees.dispose(keep: keepWorktrees);
+    // A signal skips the finally below; the handler must still remove the
+    // per-job worktrees before the temp directory that holds them goes.
+    cleanup.register(disposeWorktrees);
 
     try {
       while (pending.isNotEmpty) {
@@ -308,6 +314,7 @@ class LocalCiRunner {
         if (waveResults.any((r) => r.blocking) && !keepGoing) break;
       }
     } finally {
+      cleanup.unregister(disposeWorktrees);
       worktrees.dispose(keep: keepWorktrees);
     }
     return results;
@@ -404,7 +411,7 @@ class LocalCiRunner {
         root: root,
         temp: temp,
         worktree: worktree,
-        emit: (line) => _emit('$prefix$line'),
+        emit: (line) => _emit('$prefix${masker.mask(line)}'),
       ),
       needsFailed: needsFailed,
       extraNotes: foreignOs == null
@@ -715,6 +722,10 @@ class LocalCiRunner {
           ? (inheritedWorkingDirectory ?? workspace.root)
           : p.normalize(p.join(
               inheritedWorkingDirectory ?? workspace.root, workingDirectory));
+      if (!_inside(workspace.root, cwd)) {
+        throw CiConfigError(
+            'working-directory escapes the workspace: $workingDirectory');
+      }
 
       final result = await _runStep(
         name: step.name,
@@ -848,6 +859,11 @@ class LocalCiRunner {
         ? callerWorkingDirectory
         : p.normalize(p.join(callerWorkingDirectory ?? workspace.root,
             _expandOrKeep(step.workingDirectory!, callerContext)));
+    if (resolvedWorkingDirectory != null &&
+        !_inside(workspace.root, resolvedWorkingDirectory)) {
+      throw CiConfigError('working-directory escapes the workspace: '
+          '${step.workingDirectory}');
+    }
 
     final ok = await _executeSteps(
       action.steps,
@@ -906,7 +922,8 @@ class LocalCiRunner {
     final guard =
         interceptDestructiveCacheCommands(script, allowClean: allowClean);
     for (final command in guard.skipped) {
-      _emit('[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: $command');
+      _emit('[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: '
+          '${masker.mask(command)}');
     }
     final effectiveScript = testConcurrency == null
         ? guard.script
@@ -924,6 +941,14 @@ class LocalCiRunner {
         ? <String>['--noprofile', '--norc', scriptFile.path]
         : <String>[scriptFile.path];
 
+    // A step inherits the runner's environment, but never the variables that
+    // carry secrets: a workflow reads a secret through `${{ secrets.X }}`,
+    // not by finding LOCAL_CI_SECRET_X in its shell.
+    final processEnvironment = <String, String>{
+      ...withoutLocalCiSecrets(Platform.environment),
+      ...env,
+    };
+
     // Every step runs in its own process group, so a kill reaches the whole
     // tree (a hung `dart test` under bash, the mutant runner under that).
     // `setsid` is the direct way on Linux; elsewhere a tiny bash wrapper
@@ -935,8 +960,8 @@ class LocalCiRunner {
         'setsid',
         <String>[shellExecutable, ...shellArgs],
         workingDirectory: cwd,
-        environment: env,
-        includeParentEnvironment: true,
+        environment: processEnvironment,
+        includeParentEnvironment: false,
         runInShell: false,
       );
     } else {
@@ -955,132 +980,190 @@ class LocalCiRunner {
         'bash',
         <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
         workingDirectory: cwd,
-        environment: env,
-        includeParentEnvironment: true,
+        environment: processEnvironment,
+        includeParentEnvironment: false,
         runInShell: false,
       );
     }
 
-    final stopwatch = Stopwatch()..start();
-    final activity = Stopwatch()..start();
-    final lines = <String>[
-      for (final command in guard.skipped)
-        '[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: $command',
-    ];
-
-    Future<void> pump(Stream<List<int>> stream) async {
-      // Line-buffered so a secret split across two stream chunks is still
-      // masked as one value, and so a partial line is not recorded twice.
-      final buffer = StringBuffer();
-      void record(String line) {
-        final masked = masker.mask(line);
-        lines.add(masked);
-        if (verbose) _emit('    │ $masked');
+    final cleanup = CleanupRegistry.instance;
+    // An abort must take the step's whole tree with it. The group is resolved
+    // at abort time (the wrapper's pid file lands just after the spawn) and is
+    // never signalled when it is the runner's own.
+    void abortStep() {
+      final own = processGroupId(pid);
+      var group = _hasSetsid ? process.pid : null;
+      if (!_hasSetsid && pidFile.existsSync()) {
+        group = int.tryParse(pidFile.readAsStringSync().trim()) ?? group;
       }
-
-      await for (final chunk in stream.transform(utf8.decoder)) {
-        activity.reset();
-        buffer.write(chunk);
-        var text = buffer.toString();
-        var newline = text.indexOf('\n');
-        while (newline != -1) {
-          record(text.substring(0, newline));
-          text = text.substring(newline + 1);
-          newline = text.indexOf('\n');
-        }
-        buffer
-          ..clear()
-          ..write(text);
+      final target = group == null ? null : safeSignalGroup(group, own);
+      if (target != null) {
+        _signalGroup(target, 'TERM');
+        _signalGroup(target, 'KILL');
+      } else {
+        process.kill(ProcessSignal.sigterm);
+        process.kill(ProcessSignal.sigkill);
       }
-      final remainder = buffer.toString();
-      if (remainder.isNotEmpty) record(remainder);
     }
 
-    final drained = Future.wait(<Future<void>>[
-      pump(process.stdout),
-      pump(process.stderr),
-    ]).then((_) => process.exitCode);
-    final finished = Completer<void>();
-    unawaited(drained.then((_) => finished.complete()));
+    cleanup.register(abortStep);
+    try {
+      final stopwatch = Stopwatch()..start();
+      final activity = Stopwatch()..start();
+      final lines = <String>[
+        for (final command in guard.skipped)
+          '[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: ${masker.mask(command)}',
+      ];
 
-    final idle = idleTimeoutSeconds ?? defaultIdleTimeoutSeconds;
-    final hard = timeout ?? defaultStepTimeoutSeconds;
-    final killed = Completer<String>();
-    final watchdog = Timer.periodic(const Duration(milliseconds: 100), (timer) {
-      if (finished.isCompleted) {
-        timer.cancel();
-        return;
-      }
-      final idleExpired =
-          idle > 0 && activity.elapsed >= Duration(seconds: idle);
-      final hardExpired = stopwatch.elapsed >= Duration(seconds: hard);
-      if (idleExpired || hardExpired) {
-        timer.cancel();
-        if (!killed.isCompleted) killed.complete(idleExpired ? 'idle' : 'hard');
-      }
-    });
-
-    // The watchdog is armed before the first await, so it can actually
-    // preempt: awaiting the drained stream first would let a hung step run
-    // forever and then be "checked" against a bound that had already expired.
-    final outcome = await Future.any<Object>(<Future<Object>>[
-      drained,
-      killed.future,
-    ]);
-    watchdog.cancel();
-
-    int exitCode;
-    var timedOut = false;
-    var hung = false;
-    if (outcome is String) {
-      // The wrapper writes the group leader's pid just after the spawn; the
-      // watchdog fires seconds later, but read with a short grace anyway.
-      var pgid = process.pid;
-      if (!_hasSetsid) {
-        for (var attempt = 0; attempt < 100; attempt++) {
-          if (pidFile.existsSync()) break;
-          await Future<void>.delayed(const Duration(milliseconds: 20));
+      Future<void> pump(Stream<List<int>> stream) async {
+        // Line-buffered so a secret split across two stream chunks is still
+        // masked as one value, and so a partial line is not recorded twice.
+        final buffer = StringBuffer();
+        void record(String line) {
+          final masked = masker.mask(line);
+          lines.add(masked);
+          if (verbose) _emit('    │ $masked');
         }
-        if (pidFile.existsSync()) {
-          pgid = int.tryParse(pidFile.readAsStringSync().trim()) ?? pgid;
+
+        await for (final chunk
+            in stream.transform(const Utf8Decoder(allowMalformed: true))) {
+          activity.reset();
+          buffer.write(chunk);
+          var text = buffer.toString();
+          var newline = text.indexOf('\n');
+          while (newline != -1) {
+            record(text.substring(0, newline));
+            text = text.substring(newline + 1);
+            newline = text.indexOf('\n');
+          }
+          buffer
+            ..clear()
+            ..write(text);
         }
+        final remainder = buffer.toString();
+        if (remainder.isNotEmpty) record(remainder);
       }
-      if (outcome == 'idle') {
-        hung = true;
-        lines.add('idle for ${idle}s - killed the process group');
-        _emit('    │ step was idle for ${idle}s - killing its process group');
-      } else {
-        timedOut = true;
-        lines.add('timed out after ${hard}s');
-        _emit('    │ step exceeded ${hard}s - killing its process group');
-      }
-      _signalGroup(pgid, 'TERM');
+
+      final drained = Future.wait(<Future<void>>[
+        pump(process.stdout),
+        pump(process.stderr),
+      ]).then((_) => process.exitCode);
+      final finished = Completer<void>();
+      // The watchdog only needs to know the step ended. An error from the
+      // pump is kept for the `drained` await below: attaching an error handler
+      // here stops it from surfacing as an unhandled async error too.
+      unawaited(drained.then(
+        (_) => finished.complete(),
+        onError: (Object _, StackTrace __) {
+          if (!finished.isCompleted) finished.complete();
+        },
+      ));
+
+      final idle = idleTimeoutSeconds ?? defaultIdleTimeoutSeconds;
+      final hard = timeout ?? defaultStepTimeoutSeconds;
+      final killed = Completer<String>();
+      final watchdog =
+          Timer.periodic(const Duration(milliseconds: 100), (timer) {
+        if (finished.isCompleted) {
+          timer.cancel();
+          return;
+        }
+        final idleExpired =
+            idle > 0 && activity.elapsed >= Duration(seconds: idle);
+        final hardExpired = stopwatch.elapsed >= Duration(seconds: hard);
+        if (idleExpired || hardExpired) {
+          timer.cancel();
+          if (!killed.isCompleted) {
+            killed.complete(idleExpired ? 'idle' : 'hard');
+          }
+        }
+      });
+
+      // The watchdog is armed before the first await, so it can actually
+      // preempt: awaiting the drained stream first would let a hung step run
+      // forever and then be "checked" against a bound that had already expired.
+      final Object outcome;
       try {
-        exitCode = await drained.timeout(const Duration(seconds: 5));
-      } on TimeoutException {
-        // Escalate after the grace period: a process that ignores SIGTERM
-        // must not outlive the step.
-        _signalGroup(pgid, 'KILL');
+        outcome = await Future.any<Object>(<Future<Object>>[
+          drained,
+          killed.future,
+        ]);
+      } finally {
+        // A pump error (a broken pipe, an undecodable chunk) throws out of the
+        // await above; without the finally the 100ms watchdog timer would keep
+        // firing for the rest of the run.
+        watchdog.cancel();
+      }
+
+      int exitCode;
+      var timedOut = false;
+      var hung = false;
+      if (outcome is String) {
+        // The wrapper writes the group leader's pid just after the spawn; the
+        // watchdog fires seconds later, but read with a short grace anyway.
+        var pgid = process.pid;
+        if (!_hasSetsid) {
+          for (var attempt = 0; attempt < 100; attempt++) {
+            if (pidFile.existsSync()) break;
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          if (pidFile.existsSync()) {
+            pgid = int.tryParse(pidFile.readAsStringSync().trim()) ?? pgid;
+          }
+        }
+        if (outcome == 'idle') {
+          hung = true;
+          lines.add('idle for ${idle}s - killed the process group');
+          _emit('    │ step was idle for ${idle}s - killing its process group');
+        } else {
+          timedOut = true;
+          lines.add('timed out after ${hard}s');
+          _emit('    │ step exceeded ${hard}s - killing its process group');
+        }
+        // Never signal a group that is this runner's own: the macOS wrapper
+        // shares zci's process group, so a missing pid file would otherwise
+        // make `kill -KILL -- -$pgid` kill zci and its parent shell.
+        final target = safeSignalGroup(pgid, processGroupId(pid));
+        void signal(String name) {
+          if (target != null) {
+            _signalGroup(target, name);
+          } else if (name == 'KILL') {
+            process.kill(ProcessSignal.sigkill);
+          } else {
+            process.kill(ProcessSignal.sigterm);
+          }
+        }
+
+        signal('TERM');
         try {
           exitCode = await drained.timeout(const Duration(seconds: 5));
         } on TimeoutException {
-          exitCode = 124;
+          // Escalate after the grace period: a process that ignores SIGTERM
+          // must not outlive the step.
+          signal('KILL');
+          try {
+            exitCode = await drained.timeout(const Duration(seconds: 5));
+          } on TimeoutException {
+            exitCode = 124;
+          }
         }
+      } else {
+        exitCode = outcome as int;
       }
-    } else {
-      exitCode = outcome as int;
-    }
-    stopwatch.stop();
+      stopwatch.stop();
 
-    return StepResult(
-      name: name,
-      seconds: stopwatch.elapsedMilliseconds / 1000,
-      exitCode: exitCode,
-      output: lines,
-      timedOut: timedOut,
-      hung: hung,
-      advisory: advisory && exitCode != 0,
-    );
+      return StepResult(
+        name: name,
+        seconds: stopwatch.elapsedMilliseconds / 1000,
+        exitCode: exitCode,
+        output: lines,
+        timedOut: timedOut,
+        hung: hung,
+        advisory: advisory && exitCode != 0,
+      );
+    } finally {
+      cleanup.unregister(abortStep);
+    }
   }
 
   /// True when this host has `setsid`, which puts a step in its own session
@@ -1098,6 +1181,32 @@ class LocalCiRunner {
   }
 
   static bool? _setsidAvailable;
+
+  /// The process group of [processId], or null when `ps` cannot say.
+  static int? processGroupId(int processId) {
+    try {
+      final result = Process.runSync(
+        'ps',
+        <String>['-o', 'pgid=', '-p', '$processId'],
+      );
+      if (result.exitCode != 0) return null;
+      return int.tryParse(result.stdout.toString().trim());
+    } on ProcessException {
+      return null;
+    }
+  }
+
+  /// [candidate] when it is safe to signal as a group, else null.
+  ///
+  /// A group id is only signalled when it is known and is not the runner's
+  /// own: `kill -- -$pgid` on zci's group would kill zci and the shell that
+  /// launched it. An unverifiable group (no `ps`) is refused for the same
+  /// reason - the caller then signals the single child process instead.
+  static int? safeSignalGroup(int candidate, int? ownGroup) {
+    if (candidate <= 0) return null;
+    if (ownGroup == null || candidate == ownGroup) return null;
+    return candidate;
+  }
 
   /// Signals a whole process group. The bash builtin is used because a
   /// negative pid is a group id and the builtin accepts `--` to end options.
@@ -1255,6 +1364,14 @@ class LocalCiRunner {
   }
 
   void _emit(String line) => onEvent?.call(line);
+
+  /// True when [candidate] is [root] itself or lives below it.
+  static bool _inside(String root, String candidate) {
+    final normalizedRoot = p.normalize(root);
+    final normalizedCandidate = p.normalize(candidate);
+    return normalizedCandidate == normalizedRoot ||
+        p.isWithin(normalizedRoot, normalizedCandidate);
+  }
 
   static String _duration(double seconds) {
     if (seconds < 60) return '${seconds.toStringAsFixed(1)}s';
