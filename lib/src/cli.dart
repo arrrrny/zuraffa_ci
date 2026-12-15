@@ -15,6 +15,7 @@ import 'plan.dart';
 import 'publish_check.dart';
 import 'report.dart';
 import 'secrets.dart';
+import 'strings.dart';
 import 'tuning.dart';
 import 'workspace.dart';
 import 'workspace_command.dart';
@@ -234,7 +235,7 @@ Future<int> runLocalCi(List<String> arguments) async {
         .where((workflow) => !workflow.triggers.contains(event))
         .toList();
 
-    final workflowFilter = _splitAll(args['workflow'] as List<String>);
+    final workflowFilter = splitAll(args['workflow'] as List<String>);
     if (workflowFilter.isNotEmpty) {
       workflows = workflows
           .where((workflow) => workflowFilter.contains(workflow.file))
@@ -261,7 +262,7 @@ Future<int> runLocalCi(List<String> arguments) async {
     final mutationOnly = args['mutation'] as bool;
     final plans = PlanBuilder(
       includeMutationSweeps: (args['include-mutation'] as bool) || mutationOnly,
-      jobFilter: _splitAll(args['job'] as List<String>),
+      jobFilter: splitAll(args['job'] as List<String>),
       mutationOnly: mutationOnly,
       runOffPlatform: args['run-off-platform'] as bool,
     ).build(workflows);
@@ -523,13 +524,6 @@ String? _gitSync(String repoRoot, List<String> arguments) {
 
 Future<ProcessResult> _git(String repoRoot, List<String> arguments) =>
     Process.run('git', <String>['-C', repoRoot, ...arguments]);
-
-/// Every value of a repeatable, comma-separated option, flattened.
-Set<String> _splitAll(List<String> values) => <String>{
-      for (final value in values)
-        for (final part in value.split(','))
-          if (part.trim().isNotEmpty) part.trim(),
-    };
 
 /// The subcommands the same entrypoint serves as `zci` / `local_ci`.
 const String _subcommandsHelp = '''

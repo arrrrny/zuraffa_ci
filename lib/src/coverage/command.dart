@@ -32,6 +32,8 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import '../cleanup.dart';
+import '../paths.dart';
+import '../process.dart';
 import '../workspace_command.dart' show ProcessStep;
 import 'exemptions.dart';
 import 'lcov.dart';
@@ -47,7 +49,7 @@ class CoverageCommand {
     Directory Function()? makeWorkdir,
     void Function(String line)? report,
     void Function(String document)? emit,
-  })  : runProcess = runProcess ?? _run,
+  })  : runProcess = runProcess ?? processRun,
         _makeWorkdir = makeWorkdir ??
             (() => Directory.systemTemp.createTempSync('zci_coverage_')),
         _report = report ?? stderr.writeln,
@@ -138,7 +140,7 @@ class CoverageCommand {
 
     final libRelative = args['lib'] as String;
     final libDir = Directory(p.join(root, libRelative));
-    if (!_inside(root, libDir.path)) {
+    if (!inside(root, libDir.path)) {
       _report('coverage: --lib must live inside the package ($root)');
       return 2;
     }
@@ -308,14 +310,6 @@ class CoverageCommand {
         // A locked temp directory is not worth failing a verdict over.
       }
     }
-  }
-
-  /// True when [candidate] is [root] itself or lives below it.
-  static bool _inside(String root, String candidate) {
-    final normalizedRoot = p.normalize(root);
-    final normalizedCandidate = p.normalize(candidate);
-    return normalizedCandidate == normalizedRoot ||
-        p.isWithin(normalizedRoot, normalizedCandidate);
   }
 
   /// Writes the throwaway bootstrap into [workdir] and returns its path.
@@ -648,10 +642,3 @@ class _Measurement {
   int get lines => files.fold<int>(0, (sum, file) => sum + file.lines);
   int get covered => files.fold<int>(0, (sum, file) => sum + file.covered);
 }
-
-Future<ProcessResult> _run(
-  String executable,
-  List<String> arguments,
-  String directory,
-) =>
-    Process.run(executable, arguments, workingDirectory: directory);

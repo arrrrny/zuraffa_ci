@@ -22,6 +22,8 @@ library;
 
 import 'dart:io';
 
+import '../strings.dart';
+
 import 'package:args/args.dart';
 import 'package:http/http.dart' as http;
 
@@ -176,7 +178,7 @@ class JanitorCommand {
 
     // The repo set. It costs no request when the caller names its repos, which
     // is how every adapter runs: one repo, its own.
-    final requested = _splitAll(args['repos'] as List<String>);
+    final requested = splitAll(args['repos'] as List<String>);
     final ownerArg = args['owner'] as String?;
     final String owner;
     final List<String> repos;
@@ -358,13 +360,6 @@ class JanitorCommand {
     if (match == null) return null;
     return int.tryParse(match.group(1)!);
   }
-
-  /// Every value of a repeatable, comma-separated option, flattened.
-  Set<String> _splitAll(List<String> values) => <String>{
-        for (final value in values)
-          for (final part in value.split(','))
-            if (part.trim().isNotEmpty) part.trim(),
-      };
 
   String _usage(ArgParser parser) => '''
 Usage: zci janitor [--owner <login>] [--repos a,b] [--older-than 30]

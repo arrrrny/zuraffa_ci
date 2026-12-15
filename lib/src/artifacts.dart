@@ -12,7 +12,9 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'glob.dart';
 import 'model.dart';
+import 'paths.dart';
 
 /// Holds the artifacts of one local run.
 class LocalArtifactStore {
@@ -80,7 +82,7 @@ class LocalArtifactStore {
     if (!root.existsSync()) return const <String>[];
     final target =
         p.isAbsolute(destination) ? destination : p.join(repoRoot, destination);
-    if (!_inside(repoRoot, target)) {
+    if (!inside(repoRoot, target)) {
       throw CiConfigError(
           'artifact destination escapes the repository: $destination');
     }
@@ -92,7 +94,7 @@ class LocalArtifactStore {
       return <String>[name.trim()];
     }
 
-    final matcher = _globRegExp((pattern ?? '*').trim());
+    final matcher = globToRegExp((pattern ?? '*').trim());
     final restored = <String>[];
     for (final entry in root.listSync().whereType<Directory>()) {
       final artifact = p.basename(entry.path);
@@ -117,7 +119,7 @@ class LocalArtifactStore {
   /// Expands one `path:` entry into the files it names.
   List<String> _expand(String entry, String repoRoot) {
     final absolute = p.isAbsolute(entry) ? entry : p.join(repoRoot, entry);
-    if (!_inside(repoRoot, absolute)) {
+    if (!inside(repoRoot, absolute)) {
       throw CiConfigError('artifact path escapes the repository: $entry');
     }
     if (!entry.contains('*') && !entry.contains('?')) {
@@ -134,7 +136,7 @@ class LocalArtifactStore {
       return const <String>[];
     }
 
-    final pattern = _globRegExp(p.relative(absolute, from: repoRoot));
+    final pattern = globToRegExp(p.relative(absolute, from: repoRoot));
     final found = <String>[];
     for (final entity in _walk(repoRoot)) {
       final relative = p.relative(entity, from: repoRoot);
@@ -183,37 +185,6 @@ class LocalArtifactStore {
       common = common.sublist(0, length);
     }
     return common.isEmpty ? p.separator : common.join(p.separator);
-  }
-
-  /// `*` stays inside one path segment, `**` crosses them — the two forms the
-  /// workflows use.
-  static RegExp _globRegExp(String glob) {
-    final buffer = StringBuffer('^');
-    for (var i = 0; i < glob.length; i++) {
-      final char = glob[i];
-      if (char == '*') {
-        if (i + 1 < glob.length && glob[i + 1] == '*') {
-          buffer.write('.*');
-          i++;
-        } else {
-          buffer.write('[^/]*');
-        }
-      } else if (char == '?') {
-        buffer.write('.');
-      } else {
-        buffer.write(RegExp.escape(char));
-      }
-    }
-    buffer.write(r'$');
-    return RegExp(buffer.toString());
-  }
-
-  /// True when [candidate] is [root] itself or lives below it.
-  static bool _inside(String root, String candidate) {
-    final normalizedRoot = p.normalize(root);
-    final normalizedCandidate = p.normalize(candidate);
-    return normalizedCandidate == normalizedRoot ||
-        p.isWithin(normalizedRoot, normalizedCandidate);
   }
 
   static String _sanitise(String name) =>

@@ -291,33 +291,29 @@ void main() {
 
     test('runs a step whose condition holds', () {
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"steps.emit.outputs.run == 'true'", context),
+        evaluateCondition(r"steps.emit.outputs.run == 'true'", context),
         isTrue,
       );
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"${{ steps.emit.outputs.run == 'true' }}", context),
+        evaluateCondition(r"${{ steps.emit.outputs.run == 'true' }}", context),
         isTrue,
       );
     });
 
     test('skips a step whose condition does not hold', () {
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"steps.swept.outputs.scope != ''", context),
+        evaluateCondition(r"steps.swept.outputs.scope != ''", context),
         isFalse,
       );
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"steps.emit.outputs.run == 'false'", context),
+        evaluateCondition(r"steps.emit.outputs.run == 'false'", context),
         isFalse,
       );
     });
 
     test('honours always() beside a comparison', () {
       expect(
-        LocalCiRunner.evaluateCondition(
+        evaluateCondition(
             r"always() && steps.emit.outputs.run == 'true'", context),
         isTrue,
       );
@@ -327,27 +323,26 @@ void main() {
       // null makes the runner RUN the step and record a gap; returning false
       // would silently drop a step CI executes.
       expect(
-        LocalCiRunner.evaluateCondition('github.ref == main', context),
+        evaluateCondition('github.ref == main', context),
         isNull,
       );
       expect(
-        LocalCiRunner.evaluateCondition(
-            r"steps.absent.outputs.run == 'true'", context),
+        evaluateCondition(r"steps.absent.outputs.run == 'true'", context),
         isNull,
       );
     });
 
     test('a truncated or empty condition is unknown, not a crash', () {
-      expect(LocalCiRunner.evaluateCondition('', context), isNull);
+      expect(evaluateCondition('', context), isNull);
       expect(
-        LocalCiRunner.evaluateCondition('github.event_name ==', context),
+        evaluateCondition('github.event_name ==', context),
         isNull,
       );
     });
 
     test('string equality is case-insensitive, as on GitHub', () {
       expect(
-        LocalCiRunner.evaluateCondition("'ABC' == 'abc'", context),
+        evaluateCondition("'ABC' == 'abc'", context),
         isTrue,
       );
     });

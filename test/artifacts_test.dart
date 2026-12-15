@@ -145,7 +145,12 @@ void main() {
       paths: <String>['mutation-out/**/*.xml'],
       repoRoot: repo.path,
     );
-    expect(deep, hasLength(2), reason: '** must cross x/y');
+    expect(
+      deep,
+      hasLength(3),
+      reason: '**/ spans zero or more directories: it crosses x/y and also '
+          'matches the report at the root',
+    );
 
     final shallow = artifacts.upload(
       name: 'shallow',

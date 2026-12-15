@@ -7,6 +7,9 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import 'glob.dart';
+import 'process.dart';
+
 /// Runs one external command and returns its result.
 typedef ProcessStep = Future<ProcessResult> Function(
     String executable, List<String> arguments, String workingDirectory);
@@ -54,7 +57,7 @@ class WorkspaceCommand {
     ProcessStep? runProcess,
     void Function(String)? emit,
     void Function(String)? emitError,
-  })  : runProcess = runProcess ?? _run,
+  })  : runProcess = runProcess ?? processRun,
         emit = emit ?? stdout.writeln,
         emitError = emitError ?? stderr.writeln;
 
@@ -127,8 +130,8 @@ class WorkspaceCommand {
       final package = _readPackage(directory);
       if (package == null) continue;
       if (packagesGlob != null &&
-          !_matchesGlob(packagesGlob, package.name) &&
-          !_matchesGlob(packagesGlob, package.path)) {
+          !globToRegExp(packagesGlob).hasMatch(package.name) &&
+          !globToRegExp(packagesGlob).hasMatch(package.path)) {
         continue;
       }
       packages.add(package);
@@ -347,30 +350,4 @@ ${parser.usage}''';
         if (entry.key is String) entry.key as String: '${entry.value}',
     };
   }
-
-  /// A tiny glob matcher: `**` crosses directories, `*` and `?` do not.
-  static bool _matchesGlob(String pattern, String value) {
-    final buffer = StringBuffer('^');
-    for (var i = 0; i < pattern.length; i++) {
-      final character = pattern[i];
-      if (character == '*') {
-        if (i + 1 < pattern.length && pattern[i + 1] == '*') {
-          buffer.write('.*');
-          i += 1;
-        } else {
-          buffer.write('[^/]*');
-        }
-      } else if (character == '?') {
-        buffer.write('[^/]');
-      } else {
-        buffer.write(RegExp.escape(character));
-      }
-    }
-    buffer.write(r'$');
-    return RegExp(buffer.toString()).hasMatch(value);
-  }
-
-  static Future<ProcessResult> _run(
-          String executable, List<String> arguments, String workingDirectory) =>
-      Process.run(executable, arguments, workingDirectory: workingDirectory);
 }

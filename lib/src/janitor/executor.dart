@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 
+import '../strings.dart';
 import 'github.dart';
 import 'planner.dart';
 
@@ -111,7 +112,7 @@ Future<JanitorOutcome> executeJanitorPlan(
         audit?.call(action.auditLine);
       } else {
         final failure =
-            JanitorFailure(action, reply.statusCode, _firstLine(reply.body));
+            JanitorFailure(action, reply.statusCode, firstLine(reply.body));
         outcome.failed += 1;
         repo.failed += 1;
         outcome.failures.add(failure);
@@ -137,10 +138,4 @@ Future<JanitorOutcome> executeJanitorPlan(
         actions.length - (outcome.cancelled + outcome.deleted + outcome.failed);
   }
   return outcome;
-}
-
-String _firstLine(String body) {
-  final line = body.trim().split('\n').first.trim();
-  if (line.isEmpty) return 'no body';
-  return line.length > 200 ? '${line.substring(0, 200)}…' : line;
 }

@@ -11,6 +11,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
 import 'cleanup.dart';
+import 'process.dart';
 import 'workspace_command.dart' show ProcessStep, WorkspaceCommand;
 
 /// Verifies a release is publishable, then optionally waits for it to go live.
@@ -26,8 +27,8 @@ class PublishCheck {
     this.pollInterval = const Duration(seconds: 5),
   })  : client = client ?? http.Client(),
         _ownsClient = client == null,
-        runProcess = runProcess ?? _run,
-        gitProcess = gitProcess ?? _run,
+        runProcess = runProcess ?? processRun,
+        gitProcess = gitProcess ?? processRun,
         emit = emit ?? stdout.writeln,
         sleep = sleep ?? Future<void>.delayed,
         now = now ?? DateTime.now;
@@ -456,11 +457,4 @@ is refused, so uncommitted or untracked drift cannot slip into a release), then
 optionally polls pub.dev until the version is live and resolvable.
 
 ${parser.usage}''';
-
-  static Future<ProcessResult> _run(
-    String executable,
-    List<String> arguments,
-    String workingDirectory,
-  ) =>
-      Process.run(executable, arguments, workingDirectory: workingDirectory);
 }

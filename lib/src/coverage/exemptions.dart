@@ -17,6 +17,8 @@ library;
 
 import 'dart:io';
 
+import '../glob.dart';
+
 /// The body of one declaration that a policy exempts.
 class ExemptRange {
   const ExemptRange({
@@ -57,7 +59,7 @@ class ExemptionPolicy {
             RegExp(pattern),
         ],
         filePatterns = <RegExp>[
-          for (final pattern in filePatterns) _glob(pattern),
+          for (final pattern in filePatterns) globToRegExp(pattern),
         ];
 
   /// `$Foo`, `$FooLeaf` … the zorphy emitter's input convention.
@@ -171,35 +173,6 @@ class ExemptionPolicy {
     r'(?:mixin\s+class\s+|mixin\s+|class\s+|enum\s+|extension\s+type\s+|'
     r'extension\s+)([A-Za-z_$][A-Za-z0-9_$]*)',
   );
-
-  /// `src/**/*.g.dart` → an anchored regex over the relative path.
-  static RegExp _glob(String pattern) {
-    final buffer = StringBuffer('^');
-    var i = 0;
-    while (i < pattern.length) {
-      final char = pattern[i];
-      if (char == '*') {
-        if (i + 1 < pattern.length && pattern[i + 1] == '*') {
-          buffer.write('.*');
-          i += 2;
-          if (i < pattern.length && pattern[i] == '/') i += 1;
-          continue;
-        }
-        buffer.write('[^/]*');
-        i += 1;
-        continue;
-      }
-      if (char == '?') {
-        buffer.write('[^/]');
-        i += 1;
-        continue;
-      }
-      buffer.write(RegExp.escape(char));
-      i += 1;
-    }
-    buffer.write(r'$');
-    return RegExp(buffer.toString());
-  }
 }
 
 /// [source] with every character outside code positions (comments and string
