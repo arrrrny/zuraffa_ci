@@ -283,6 +283,11 @@ void main() {
     expect(results.single.steps.single.seconds, greaterThan(0));
   });
 
+  test('the public duration helper delegates to the one formatter', () {
+    expect(LocalCiRunner.formatStepDuration(1.25), '1.3s');
+    expect(LocalCiRunner.formatStepDuration(65), '1m5s');
+  });
+
   test(
     'the plan stops at the first failing job instead of running the rest',
     () async {

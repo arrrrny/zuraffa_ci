@@ -32,7 +32,7 @@ none of which an adapter re-implements:
 | `zuraffa_codegen` | **not measured yet — red suite, see the note** | none yet | yes (ready on the branch) | not wired yet | blocked |
 | `zuraffa` | **1,480 / 2,468 = 59.97 %** on macOS, **1,478 / 2,468 = 59.89 %** on `linux_x64` — both measured through the gate, see the note | **58.87** committed; **59.88** raises it in `zuraffa#2451` | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
 | `zuraffa_flutter` | — | — | **none — exempt, by name** | none | exemption below |
-| `zuraffa_ci` | **3,262 / 3,509 = 92.96 %** on `linux_x64` (measured through the gate; see the note) | **92.96** | yes (it runs its own `bin/zci.dart`) | `ci.yml` → `test` job | floor file |
+| `zuraffa_ci` | **3,274 / 3,507 = 93.36 %** on `linux_x64` (re-measured through the gate after the duration-formatter dedupe; see the note) | **92.96** | yes (it runs its own `bin/zci.dart`) | `ci.yml` → `test` job | floor file |
 
 Every percentage above comes from a `zci coverage --json` run — `covered`,
 `lines` and `percent` as printed, not arithmetic on a test count. A floor is the
@@ -52,7 +52,9 @@ The 90.26 floor this replaces was measured on macOS, and a Linux PR run measured
 90.20 and failed; the ratchet forbids lowering the floor, so the fix was tests,
 not a smaller number (a later `linux_x64` run measured 90.60). This PR's quality
 refactor re-measured **3,262 / 3,509 = 92.96 %** on `linux_x64` with Dart 3.14.0
-through the gate, and the floor is that measurement's truncation. CI still
+through the gate. After deduping the step-duration formatter, the same gate
+reads **3,274 / 3,507 = 93.36 %**, so the committed floor stays at 92.96 and
+keeps a 0.40-point margin instead of sitting on the measurement. CI still
 enforces on `ubuntu-latest` with the runner's stable SDK; the platform fork in
 `lib/src/tuning.dart` (`sysctl` on macOS, `/proc/meminfo` on Linux) remains the
 only known source of a two-line spread between the two.

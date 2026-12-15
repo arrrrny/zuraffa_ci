@@ -13,7 +13,7 @@ import 'expression.dart';
 import 'model.dart';
 import 'paths.dart';
 import 'plan.dart';
-import 'runner/job_state.dart';
+import 'runner/job_state.dart' as job_state;
 import 'runner/step_process.dart';
 import 'secrets.dart';
 import 'workspace.dart';
@@ -384,7 +384,7 @@ class LocalCiRunner {
     List<String> extraNotes = const <String>[],
   }) async {
     final stopwatch = Stopwatch()..start();
-    final state = JobState();
+    final state = job_state.JobState();
     state.notes.addAll(extraNotes);
 
     // `env:` declared on the workflow, then on the job: both are visible to a
@@ -464,7 +464,7 @@ class LocalCiRunner {
   ExpressionContext _context(
     PlannedJob planned,
     JobWorkspace workspace, {
-    required JobState state,
+    required job_state.JobState state,
     required Map<String, String> declaredEnv,
     Map<String, String> inputs = const <String, String>{},
     String? actionPath,
@@ -492,7 +492,7 @@ class LocalCiRunner {
     List<CiStep> steps, {
     required PlannedJob planned,
     required JobWorkspace workspace,
-    required JobState state,
+    required job_state.JobState state,
     required Map<String, String> declaredEnv,
     String? inheritedWorkingDirectory,
     Map<String, String> inputs = const <String, String>{},
@@ -723,7 +723,9 @@ class LocalCiRunner {
       );
       state.steps.add(result);
 
-      final stepOutput = parseKeyValues(outputFile.readAsStringSync());
+      final stepOutput = job_state.parseKeyValues(
+        outputFile.readAsStringSync(),
+      );
       _jobOutputs[planned.job.id] = <String, String>{
         ...?_jobOutputs[planned.job.id],
         ...stepOutput,
@@ -737,7 +739,7 @@ class LocalCiRunner {
       }
       state.jobEnv = <String, String>{
         ...state.jobEnv,
-        ...parseKeyValues(envFile.readAsStringSync()),
+        ...job_state.parseKeyValues(envFile.readAsStringSync()),
       };
       // `$GITHUB_PATH` is how a workflow makes a tool reachable — the shape
       // `dart pub global activate zorphy` followed by `echo "$HOME/.pub-cache/bin"
@@ -753,7 +755,7 @@ class LocalCiRunner {
 
       if (!result.passed) {
         workspace.emit(
-          '  ✗ ${step.name} (exit ${result.exitCode}, ${formatStepDuration(result.seconds)})',
+          '  ✗ ${step.name} (exit ${result.exitCode}, ${job_state.formatStepDuration(result.seconds)})',
         );
         if (result.advisory) {
           state.notes.add('${step.name}: failed with continue-on-error');
@@ -762,7 +764,7 @@ class LocalCiRunner {
         return false;
       }
       workspace.emit(
-        '  ✓ ${step.name} (${formatStepDuration(result.seconds)})',
+        '  ✓ ${step.name} (${job_state.formatStepDuration(result.seconds)})',
       );
     }
     return true;
@@ -773,7 +775,7 @@ class LocalCiRunner {
     CiStep step, {
     required PlannedJob planned,
     required JobWorkspace workspace,
-    required JobState state,
+    required job_state.JobState state,
     required Map<String, String> declaredEnv,
     required ExpressionContext callerContext,
     required Map<String, String> inputs,
@@ -986,10 +988,6 @@ class LocalCiRunner {
 
   void _emit(String line) => onEvent?.call(line);
 
-  static String formatStepDuration(double seconds) {
-    if (seconds < 60) return '${seconds.toStringAsFixed(1)}s';
-    final minutes = seconds ~/ 60;
-    final remainder = seconds - minutes * 60;
-    return '${minutes}m${remainder.toStringAsFixed(0)}s';
-  }
+  static String formatStepDuration(double seconds) =>
+      job_state.formatStepDuration(seconds);
 }
