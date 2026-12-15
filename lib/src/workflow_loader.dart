@@ -252,8 +252,18 @@ class WorkflowLoader {
       steps: steps,
       env: _parseEnv(jobMap['env']),
       outputs: _parseEnv(jobMap['outputs']),
+      container: _parseContainer(jobMap['container']),
+      services: _parseEnv(jobMap['services']),
       timeoutMinutes: timeout is num ? timeout.toInt() : null,
     );
+  }
+
+  /// `container:` is a string image or a map carrying `image:`.
+  static String? _parseContainer(Object? node) {
+    if (node == null) return null;
+    if (node is String) return node;
+    final map = _asMap(node);
+    return map?['image']?.toString();
   }
 
   /// The caller job's matrix combinations, or one empty combination when it
@@ -386,6 +396,8 @@ class WorkflowLoader {
         timeoutMinutes: job.timeoutMinutes,
         inputs: inputs,
         outputs: job.outputs,
+        container: job.container,
+        services: job.services,
       );
 
   /// `outer && inner`, with each side's `${{ }}` wrapper stripped so the

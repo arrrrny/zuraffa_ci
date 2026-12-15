@@ -466,6 +466,18 @@ class LocalCiRunner {
     final stopwatch = Stopwatch()..start();
     final state = _JobState();
     state.notes.addAll(extraNotes);
+    if (planned.job.container != null) {
+      final note = 'container: ${planned.job.container} is not emulated; '
+          'steps run on the host';
+      state.notes.add(note);
+      state.gaps.add(note);
+    }
+    if (planned.job.services.isNotEmpty) {
+      final note = 'services: ${planned.job.services.keys.join(', ')} are not '
+          'emulated; steps run on the host';
+      state.notes.add(note);
+      state.gaps.add(note);
+    }
 
     // `env:` declared on the workflow, then on the job: both are visible to a
     // step's `${{ env.X }}` and exported to its process.

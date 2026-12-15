@@ -588,6 +588,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: real work
         run: touch cached-ok.txt
+  containerized:
+    runs-on: ubuntu-latest
+    container:
+      image: dart:stable
+    services:
+      redis:
+        image: redis:7
+    steps:
+      - name: runs on the host
+        run: touch container-ran.txt
   toolchain:
     runs-on: ubuntu-latest
     steps:
@@ -674,6 +684,19 @@ jobs:
       expect(results.single.status, 'PASS');
       expect(results.single.gaps, isEmpty);
       expect(File(p.join(semanticsRepo.path, 'cached-ok.txt')).existsSync(),
+          isTrue);
+    });
+
+    test('a container job is a named gap, and its steps still run', () async {
+      final results =
+          await semanticsRunner().runPlan(semanticsPlan('containerized'));
+
+      expect(results.single.status, 'PARTIAL');
+      expect(results.single.notes.join('\n'),
+          contains('container: dart:stable is not emulated'));
+      expect(results.single.notes.join('\n'),
+          contains('services: redis are not emulated'));
+      expect(File(p.join(semanticsRepo.path, 'container-ran.txt')).existsSync(),
           isTrue);
     });
 

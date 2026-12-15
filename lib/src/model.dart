@@ -233,6 +233,8 @@ class CiJob {
     this.timeoutMinutes,
     this.inputs = const <String, String>{},
     this.outputs = const <String, String>{},
+    this.container,
+    this.services = const <String, String>{},
   });
 
   final String id;
@@ -279,6 +281,15 @@ class CiJob {
   /// a step's `$GITHUB_OUTPUT` is not a job output unless the job declares it,
   /// exactly as GitHub scopes them.
   final Map<String, String> outputs;
+
+  /// The `container.image` the job asks to run in, if any.
+  ///
+  /// A local run does not emulate containers; the runner records this as a
+  /// gap so a green verdict never claims to have run inside it.
+  final String? container;
+
+  /// `services:` name -> image. Also recorded as a gap, never started.
+  final Map<String, String> services;
 
   bool get isParameterised => matrix.isNotEmpty || matrixInclude.isNotEmpty;
 
