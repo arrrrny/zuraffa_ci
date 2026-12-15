@@ -338,8 +338,9 @@ class WorkspaceCommand {
       if (failure != 0) {
         // Let the packages already started finish before returning, so their
         // output is not cut in half.
-        if (running.isNotEmpty)
+        if (running.isNotEmpty) {
           await Future.wait(List<Future<void>>.of(running));
+        }
         break;
       }
     }
