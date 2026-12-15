@@ -1,0 +1,226 @@
+part of 'command.dart';
+
+/// Keeps the package's own lib records, applies the policy, and totals them.
+_Measurement _measure(
+  String root,
+  File lcov,
+  String libRelative,
+  ExemptionPolicy policy,
+) {
+  final report = LcovReport.parse(lcov.readAsStringSync());
+  final rootPath = _canonical(root);
+  final libPath = '$rootPath/${_slashes(libRelative)}';
+  final files = <FileCoverage>[];
+  final generated = <String>[];
+  final exemptedFiles = <String>[];
+  final exempted = <String>[];
+  var exemptedLines = 0;
+
+  for (final record in report.under(libPath)) {
+    final relative = _slashes(record.path.substring(libPath.length + 1));
+    final measuredPath = '$libRelative/$relative';
+
+    if (_isGenerated(relative)) {
+      generated.add(measuredPath);
+      continue;
+    }
+    if (policy.exemptsFile(relative)) {
+      exemptedFiles.add(measuredPath);
+      continue;
+    }
+
+    var effective = record;
+    final ranges = policy.rangesForFile(record.path);
+    final owners = <int, String>{};
+    for (final range in ranges) {
+      for (final line in record.lines) {
+        if (range.contains(line.number)) {
+          owners[line.number] = range.declaration;
+        }
+      }
+    }
+    for (final entry in (owners.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key)))) {
+      effective = effective.withoutLine(entry.key);
+      exemptedLines += 1;
+      exempted.add('$measuredPath:${entry.key} (${entry.value})');
+    }
+    files.add(FileCoverage(path: measuredPath, record: effective));
+  }
+  files.sort((a, b) => a.path.compareTo(b.path));
+
+  return _Measurement(
+    files: files,
+    generated: generated,
+    exemptedFiles: exemptedFiles,
+    exempted: exempted,
+    exemptedLines: exemptedLines,
+  );
+}
+
+int _reportMeasurement({
+  required void Function(String) report,
+  required void Function(String) emit,
+  required String package,
+  required double min,
+  required _Measurement measurement,
+  required bool asJson,
+}) {
+  final lines = measurement.lines;
+  final covered = measurement.covered;
+  final percent = lines == 0 ? 100.0 : (covered / lines) * 100;
+
+  for (final line in measurement.exempted) {
+    report('exempt: $line');
+  }
+  if (measurement.exemptedLines > 0) {
+    report('coverage: ${measurement.exemptedLines} exempted line(s) left out '
+        'by policy — every one is named above');
+  }
+  if (measurement.exemptedFiles.isNotEmpty) {
+    report('coverage: ${measurement.exemptedFiles.length} file(s) not '
+        'measured by policy: ${measurement.exemptedFiles.join(', ')}');
+  }
+  if (measurement.generated.isNotEmpty) {
+    report('coverage: ${measurement.generated.length} generated file(s) not '
+        'measured (${CoverageCommand.generatedSuffixes.join(', ')})');
+  }
+
+  if (lines == 0) {
+    report('coverage: VACUOUS PASS — 0 executable lines in the measured tree '
+        'after exemptions');
+    report('coverage: the $min% gate enforces from the first executable line');
+    if (asJson) {
+      emit(_json(
+        package: package,
+        min: min,
+        vacuous: true,
+        files: measurement.files,
+        covered: covered,
+        lines: lines,
+        exemptedLines: measurement.exemptedLines,
+        exemptedFiles: measurement.exemptedFiles,
+        generated: measurement.generated,
+        suiteRed: false,
+      ));
+    }
+    return 0;
+  }
+
+  report('coverage: $package $covered / $lines executable lines covered '
+      '(${percent.toStringAsFixed(2)}%)');
+  final passed = (percent * 100).floor() >= (min * 100).floor();
+  final short = measurement.files
+      .where((file) => file.lines > 0 && file.uncovered > 0)
+      .toList();
+  for (final file in short) {
+    report('  ${file.path}: ${file.covered}/${file.lines} covered '
+        '(${file.uncovered} uncovered: ${file.uncoveredLines.join(', ')})');
+  }
+  if (!passed) {
+    report('coverage: FAIL — ${percent.toStringAsFixed(2)}% < required $min%');
+  } else {
+    report('coverage: pass — ${percent.toStringAsFixed(2)}% >= required $min%');
+  }
+
+  if (asJson) {
+    emit(_json(
+      package: package,
+      min: min,
+      vacuous: false,
+      files: measurement.files,
+      covered: covered,
+      lines: lines,
+      exemptedLines: measurement.exemptedLines,
+      exemptedFiles: measurement.exemptedFiles,
+      generated: measurement.generated,
+      suiteRed: false,
+    ));
+  }
+  return passed ? 0 : 1;
+}
+
+String _json({
+  required String package,
+  required double min,
+  required bool vacuous,
+  required List<FileCoverage> files,
+  required int covered,
+  required int lines,
+  required int exemptedLines,
+  required List<String> exemptedFiles,
+  required List<String> generated,
+  required bool suiteRed,
+}) {
+  final percent = lines == 0 ? 100.0 : (covered / lines) * 100;
+  final payload = <String, Object?>{
+    'package': package,
+    'covered': covered,
+    'lines': lines,
+    'percent': double.parse(percent.toStringAsFixed(2)),
+    'min': min,
+    'passed': !suiteRed && (percent * 100).floor() >= (min * 100).floor(),
+    'vacuous': vacuous,
+    'suiteRed': suiteRed,
+    'files': <Map<String, Object?>>[
+      for (final file in files)
+        <String, Object?>{
+          'path': file.path,
+          'covered': file.covered,
+          'lines': file.lines,
+          'percent': double.parse(file.percent.toStringAsFixed(2)),
+          'uncovered': file.uncoveredLines,
+        },
+    ],
+    'exempted': <String, Object?>{
+      'lines': exemptedLines,
+      'files': exemptedFiles,
+    },
+    'generated': generated,
+  };
+  return const JsonEncoder.withIndent('  ').convert(payload);
+}
+
+List<String> _tail(String output, {int count = 20}) {
+  final lines = output
+      .split('\n')
+      .map((line) => line.trimRight())
+      .where((line) => line.isNotEmpty)
+      .toList();
+  return lines.length <= count ? lines : lines.sublist(lines.length - count);
+}
+
+String _slashes(String path) => path.replaceAll(r'\', '/');
+
+/// The path with its symlinks resolved, so a lcov written by the VM
+/// (`/private/tmp/...`) and a package given as `/tmp/...` still agree.
+String _canonical(String path) {
+  final directory = Directory(path);
+  try {
+    if (directory.existsSync()) {
+      return _slashes(directory.resolveSymbolicLinksSync());
+    }
+  } on FileSystemException {
+    // Fall through to the path as given.
+  }
+  return _slashes(directory.absolute.path);
+}
+
+class _Measurement {
+  _Measurement({
+    required this.files,
+    required this.generated,
+    required this.exemptedFiles,
+    required this.exempted,
+    required this.exemptedLines,
+  });
+
+  final List<FileCoverage> files;
+  final List<String> generated;
+  final List<String> exemptedFiles;
+  final List<String> exempted;
+  final int exemptedLines;
+
+  int get lines => files.fold<int>(0, (sum, file) => sum + file.lines);
+  int get covered => files.fold<int>(0, (sum, file) => sum + file.covered);
+}
