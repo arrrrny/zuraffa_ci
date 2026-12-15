@@ -21,6 +21,7 @@
     <file>lib/src/coverage/exemptions.dart</file>
     <file>lib/src/coverage/lcov.dart</file>
     <file>lib/src/expression.dart</file>
+    <file>lib/src/glob.dart</file>
     <file>lib/src/janitor/command.dart</file>
     <file>lib/src/janitor/executor.dart</file>
     <file>lib/src/janitor/github.dart</file>
@@ -35,6 +36,7 @@
     <file>lib/src/runner.dart</file>
     <file>lib/src/script_guard.dart</file>
     <file>lib/src/secrets.dart</file>
+    <file>lib/src/sha256.dart</file>
     <file>lib/src/tuning.dart</file>
     <file>lib/src/workflow_loader.dart</file>
     <file>lib/src/workspace.dart</file>

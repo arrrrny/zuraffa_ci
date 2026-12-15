@@ -6,9 +6,14 @@
 /// report a verdict about a command nobody wrote.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
+import 'glob.dart';
 import 'model.dart';
+import 'sha256.dart';
 
 /// The values a workflow expression may reference during a local run.
 class ExpressionContext {
@@ -25,6 +30,7 @@ class ExpressionContext {
     this.env = const {},
     this.secrets = const {},
     this.inputs = const {},
+    this.vars = const {},
     this.actionPath,
     this.needsOutputs = const {},
     this.stepsOutputs = const {},
@@ -51,6 +57,35 @@ class ExpressionContext {
   /// `inputs.<name>` for a reusable workflow's job or a composite action's
   /// steps.
   final Map<String, String> inputs;
+
+  /// `vars.<name>` configuration variables. GitHub resolves an undefined
+  /// variable to the empty string, so a missing key is `''`, not an error.
+  final Map<String, String> vars;
+
+  /// `github.ref` for the event being simulated.
+  ///
+  /// A pull_request run checks out the merge ref, so it is `refs/pull/…/merge`
+  /// (`local` stands in for the PR number a local run does not have); a push
+  /// run is the pushed branch. Null when nothing names a branch at all.
+  String? get ref {
+    if (eventName == 'pull_request') return 'refs/pull/local/merge';
+    final head = headBranch;
+    if (head != null && head.isNotEmpty && head != 'HEAD') {
+      return 'refs/heads/$head';
+    }
+    final base = baseBranch;
+    if (base != null && base.isNotEmpty) return 'refs/heads/$base';
+    return null;
+  }
+
+  /// `github.ref_name`: the short form of [ref].
+  String? get refName {
+    final full = ref;
+    if (full == null) return null;
+    if (full.startsWith('refs/heads/')) return full.substring(11);
+    if (full.startsWith('refs/pull/')) return full.substring(10);
+    return full;
+  }
 
   /// The directory of the composite action being expanded, for
   /// `${{ github.action_path }}`. Null outside a composite action.
@@ -96,6 +131,10 @@ class ExpressionContext {
   }
 
   String _resolve(String expression) {
+    final call = RegExp(r'^([A-Za-z_][A-Za-z0-9_-]*)\((.*)\)$', dotAll: true)
+        .firstMatch(expression);
+    if (call != null) return _callFunction(call.group(1)!, call.group(2)!);
+
     switch (expression) {
       case 'github.base_ref':
         return baseBranch ?? '';
@@ -103,6 +142,10 @@ class ExpressionContext {
         return headBranch ?? '';
       case 'github.sha':
         return commit ?? '';
+      case 'github.ref':
+        return _required(ref, expression);
+      case 'github.ref_name':
+        return _required(refName, expression);
       case 'github.event_name':
         return eventName ?? '';
       case 'github.event.before':
@@ -170,6 +213,9 @@ class ExpressionContext {
       return inputs[inputMatch.group(1)!] ?? '';
     }
 
+    final varsMatch = RegExp(r'^vars\.(.+)$').firstMatch(expression);
+    if (varsMatch != null) return vars[varsMatch.group(1)!] ?? '';
+
     final secretMatch = RegExp(r'^secrets\.(.+)$').firstMatch(expression);
     if (secretMatch != null) {
       final name = secretMatch.group(1)!;
@@ -184,6 +230,106 @@ class ExpressionContext {
     }
 
     throw UnsupportedExpression(expression);
+  }
+
+  /// A value that must exist: `github.ref` has no meaning without a branch.
+  String _required(String? value, String expression) {
+    if (value == null) throw UnsupportedExpression(expression);
+    return value;
+  }
+
+  /// Expands one function call. The argument list is split at top-level
+  /// commas, so a nested call keeps its own arguments together.
+  String _callFunction(String name, String rawArguments) {
+    final arguments = _splitArguments(rawArguments)
+        .map((argument) => _resolveArgument(argument))
+        .toList();
+    switch (name) {
+      case 'fromJSON':
+        if (arguments.length != 1) break;
+        final decoded = jsonDecode(arguments.single);
+        if (decoded is String) return decoded;
+        if (decoded is num || decoded is bool || decoded == null) {
+          return '$decoded';
+        }
+        return jsonEncode(decoded);
+      case 'toJSON':
+        if (arguments.length != 1) break;
+        // A string-only expander loses the argument's type; re-encoding a
+        // value that already is JSON keeps `toJSON(fromJSON(x))` faithful.
+        final raw = arguments.single;
+        try {
+          return jsonEncode(jsonDecode(raw));
+        } on FormatException {
+          return jsonEncode(raw);
+        }
+      case 'hashFiles':
+        return hashFiles(arguments);
+    }
+    throw UnsupportedExpression('$name($rawArguments)');
+  }
+
+  /// Splits an argument list at commas outside quotes and parentheses.
+  static List<String> _splitArguments(String raw) {
+    final arguments = <String>[];
+    final buffer = StringBuffer();
+    var depth = 0;
+    var quoted = false;
+    for (var i = 0; i < raw.length; i++) {
+      final character = raw[i];
+      if (character == "'") quoted = !quoted;
+      if (!quoted) {
+        if (character == '(') depth += 1;
+        if (character == ')') depth -= 1;
+        if (character == ',' && depth == 0) {
+          arguments.add(buffer.toString());
+          buffer.clear();
+          continue;
+        }
+      }
+      buffer.write(character);
+    }
+    if (buffer.isNotEmpty) arguments.add(buffer.toString());
+    return arguments;
+  }
+
+  /// One argument: a quoted literal (GitHub doubles an inner quote) or a
+  /// nested expression.
+  String _resolveArgument(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.length >= 2 &&
+        trimmed.startsWith("'") &&
+        trimmed.endsWith("'")) {
+      return trimmed.substring(1, trimmed.length - 1).replaceAll("''", "'");
+    }
+    return _resolve(trimmed);
+  }
+
+  /// `hashFiles(patterns…)`: the SHA-256 of every matching file's bytes,
+  /// concatenated in sorted path order. No match is the empty string, exactly
+  /// as GitHub returns.
+  ///
+  /// It is a stable content identity, not a byte-for-byte copy of GitHub's
+  /// digest: the local runner only needs two identical trees to hash alike.
+  String hashFiles(List<String> patterns) {
+    final root = Directory(repoRoot);
+    if (!root.existsSync()) return '';
+    final matched = <String>{};
+    for (final entity in root.listSync(recursive: true)) {
+      if (entity is! File) continue;
+      final relative =
+          p.posix.joinAll(p.split(p.relative(entity.path, from: root.path)));
+      if (patterns.any((pattern) => matchesGlob(pattern, relative))) {
+        matched.add(relative);
+      }
+    }
+    if (matched.isEmpty) return '';
+    final sorted = matched.toList()..sort();
+    final bytes = <int>[];
+    for (final relative in sorted) {
+      bytes.addAll(File(p.join(root.path, relative)).readAsBytesSync());
+    }
+    return sha256Hex(bytes);
   }
 }
 

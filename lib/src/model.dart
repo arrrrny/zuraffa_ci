@@ -32,12 +32,79 @@ String? runsOnOs(List<String> runsOn, {Map<String, String> matrix = const {}}) {
   return null;
 }
 
-String _expandMatrix(String input, Map<String, String> matrix) {
+String _expandMatrix(String input, Map<String, String> matrix) =>
+    expandMatrixValues(input, matrix);
+
+/// Replaces every `${{ matrix.<key> }}` in [input] with its value.
+///
+/// Used where a matrix is expanded before an expression context exists: the
+/// loader expands a reusable-workflow caller's `with:`/`env:` per combination.
+String expandMatrixValues(String input, Map<String, String> matrix) {
   if (!input.contains(r'${{')) return input;
   return input.replaceAllMapped(
     RegExp(r'\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}'),
     (match) => matrix[match.group(1)] ?? match.group(0)!,
   );
+}
+
+/// The combinations GitHub generates for a matrix declaration: the
+/// cartesian product of the dimensions, then `exclude`, then `include`.
+///
+/// An `include` entry is merged into every combination it does not
+/// overwrite; when it fits none of them it becomes a combination of its own.
+List<Map<String, String>> expandMatrix({
+  required Map<String, List<String>> matrix,
+  List<Map<String, String>> include = const <Map<String, String>>[],
+  List<Map<String, String>> exclude = const <Map<String, String>>[],
+}) {
+  // With no dimensions the product is a single empty combination - except
+  // when `include` is present: GitHub's include-only shape yields one job
+  // per include entry, so the base list starts empty and every entry that
+  // fits no base combination becomes its own.
+  var combinations = matrix.isEmpty && include.isNotEmpty
+      ? <Map<String, String>>[]
+      : <Map<String, String>>[<String, String>{}];
+  for (final entry in matrix.entries) {
+    final next = <Map<String, String>>[];
+    for (final combination in combinations) {
+      for (final value in entry.value) {
+        next.add(<String, String>{...combination, entry.key: value});
+      }
+    }
+    combinations = next;
+  }
+
+  if (exclude.isNotEmpty) {
+    combinations = combinations.where((combination) {
+      return !exclude.any(
+        (excluded) => excluded.entries.every(
+          (entry) => combination[entry.key] == entry.value,
+        ),
+      );
+    }).toList();
+  }
+
+  // `include` merges into the base combinations only: a combination an
+  // earlier include created is never a merge target, which is what makes
+  // the include-only shape one job per entry instead of one merged job.
+  final includedExtras = <Map<String, String>>[];
+  for (final included in include) {
+    var merged = false;
+    for (var i = 0; i < combinations.length; i++) {
+      final conflicts = included.entries.any(
+        (entry) =>
+            matrix.containsKey(entry.key) &&
+            combinations[i][entry.key] != entry.value,
+      );
+      if (conflicts) continue;
+      combinations[i] = <String, String>{...combinations[i], ...included};
+      merged = true;
+    }
+    if (!merged) {
+      includedExtras.add(Map<String, String>.of(included));
+    }
+  }
+  return <Map<String, String>>[...combinations, ...includedExtras];
 }
 
 /// One step of a job.
@@ -165,6 +232,7 @@ class CiJob {
     this.env = const <String, String>{},
     this.timeoutMinutes,
     this.inputs = const <String, String>{},
+    this.outputs = const <String, String>{},
   });
 
   final String id;
@@ -205,6 +273,13 @@ class CiJob {
   /// `inputs.<name>` values a reusable workflow caller supplied.
   final Map<String, String> inputs;
 
+  /// The job's `outputs:` map: output name -> the expression producing it.
+  ///
+  /// Only these are visible to a dependent as `needs.<job>.outputs.<name>`;
+  /// a step's `$GITHUB_OUTPUT` is not a job output unless the job declares it,
+  /// exactly as GitHub scopes them.
+  final Map<String, String> outputs;
+
   bool get isParameterised => matrix.isNotEmpty || matrixInclude.isNotEmpty;
 
   /// The expanded matrix combinations, following GitHub's order: the
@@ -212,56 +287,11 @@ class CiJob {
   ///
   /// An `include` entry is merged into every combination it does not
   /// overwrite; when it fits none of them it becomes a combination of its own.
-  List<Map<String, String>> get matrixCombinations {
-    // With no dimensions the product is a single empty combination - except
-    // when `include` is present: GitHub's include-only shape yields one job
-    // per include entry, so the base list starts empty and every entry that
-    // fits no base combination becomes its own.
-    var combinations = matrix.isEmpty && matrixInclude.isNotEmpty
-        ? <Map<String, String>>[]
-        : <Map<String, String>>[<String, String>{}];
-    for (final entry in matrix.entries) {
-      final next = <Map<String, String>>[];
-      for (final combination in combinations) {
-        for (final value in entry.value) {
-          next.add(<String, String>{...combination, entry.key: value});
-        }
-      }
-      combinations = next;
-    }
-
-    if (matrixExclude.isNotEmpty) {
-      combinations = combinations.where((combination) {
-        return !matrixExclude.any(
-          (excluded) => excluded.entries.every(
-            (entry) => combination[entry.key] == entry.value,
-          ),
-        );
-      }).toList();
-    }
-
-    // `include` merges into the base combinations only: a combination an
-    // earlier include created is never a merge target, which is what makes
-    // the include-only shape one job per entry instead of one merged job.
-    final includedExtras = <Map<String, String>>[];
-    for (final included in matrixInclude) {
-      var merged = false;
-      for (var i = 0; i < combinations.length; i++) {
-        final conflicts = included.entries.any(
-          (entry) =>
-              matrix.containsKey(entry.key) &&
-              combinations[i][entry.key] != entry.value,
-        );
-        if (conflicts) continue;
-        combinations[i] = <String, String>{...combinations[i], ...included};
-        merged = true;
-      }
-      if (!merged) {
-        includedExtras.add(Map<String, String>.of(included));
-      }
-    }
-    return <Map<String, String>>[...combinations, ...includedExtras];
-  }
+  List<Map<String, String>> get matrixCombinations => expandMatrix(
+        matrix: matrix,
+        include: matrixInclude,
+        exclude: matrixExclude,
+      );
 
   /// True when the job is one of the mutation sweeps, the only jobs that are
   /// measured in hours rather than minutes.
