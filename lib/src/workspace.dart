@@ -124,6 +124,12 @@ class JobWorktrees {
       }
     }
     _created.clear();
+    // A removal git refused leaves `.git/worktrees` metadata pointing at a
+    // directory that no longer exists; prune it so a later checkout is not
+    // confused by the stale entry.
+    if (!keep) {
+      Process.runSync('git', <String>['-C', repoRoot, 'worktree', 'prune']);
+    }
   }
 
   /// A filesystem-safe key for a job label such as `mutation_gate_shards

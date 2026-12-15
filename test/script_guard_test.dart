@@ -100,6 +100,14 @@ echo 'dart pub cache clean'
         applyTestConcurrency('flutter test --concurrency=4', 2),
         'flutter test --concurrency=4',
       );
+      expect(
+        applyTestConcurrency('flutter test -j 2', 2),
+        'flutter test -j 2',
+      );
+      expect(
+        applyTestConcurrency('flutter test -j2', 2),
+        'flutter test -j2',
+      );
     });
 
     test('a dart test line inside a heredoc is left alone', () {
@@ -185,6 +193,17 @@ jobs:
       test('a quoted command is not a command', () {
         expect(applyTestConcurrency('echo "dart test"', 2), 'echo "dart test"');
         expect(applyTestConcurrency("echo 'dart test'", 2), "echo 'dart test'");
+      });
+
+      test('a quoted literal is not rewritten when real code follows it', () {
+        expect(
+          applyTestConcurrency('echo "dart test" && dart test', 2),
+          'echo "dart test" && dart test -j 2',
+        );
+        expect(
+          applyTestConcurrency("echo 'flutter test' ; flutter test", 2),
+          "echo 'flutter test' ; flutter test --concurrency=2",
+        );
       });
 
       test('an escaped quote does not close a double-quoted string', () {

@@ -185,6 +185,43 @@ void main() {
     );
   });
 
+  test('an upload path outside the repo is refused', () {
+    expect(
+      () => artifacts.upload(
+        name: 'escape',
+        paths: <String>['../outside.txt'],
+        repoRoot: repo.path,
+      ),
+      throwsA(isA<CiConfigError>()),
+    );
+  });
+
+  test('a download destination outside the repo is refused', () {
+    write('shard-out/report-0.xml', '<report/>');
+    artifacts.upload(
+      name: 'mutation-shard-0',
+      paths: <String>['shard-out'],
+      repoRoot: repo.path,
+    );
+
+    expect(
+      () => artifacts.download(
+        repoRoot: repo.path,
+        destination: '../escape',
+        name: 'mutation-shard-0',
+      ),
+      throwsA(isA<CiConfigError>()),
+    );
+    expect(
+      () => artifacts.download(
+        repoRoot: repo.path,
+        destination: p.join(repo.path, '..', 'escape2'),
+        pattern: '*',
+      ),
+      throwsA(isA<CiConfigError>()),
+    );
+  });
+
   test('an artifact name is sanitised to a filesystem-safe directory', () {
     write('mutation-out/a.xml', '<a/>');
     artifacts.upload(

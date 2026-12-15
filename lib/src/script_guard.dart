@@ -51,20 +51,42 @@ String applyTestConcurrency(String script, int concurrency) {
       if (RegExp(r'(^|\s)-j(\d|\s|$)|\s--concurrency[= ]').hasMatch(code)) {
         return line;
       }
-      return line.replaceFirst(
+      return _replaceCodeMatch(
+        line,
+        code,
         RegExp(r'\bdart\s+test\b'),
         'dart test -j $concurrency',
       );
     }
     if (RegExp(r'\bflutter\s+test\b').hasMatch(code)) {
-      if (RegExp(r'\s--concurrency[= ]').hasMatch(code)) return line;
-      return line.replaceFirst(
+      if (RegExp(r'(^|\s)-j(\d|\s|$)|\s--concurrency[= ]').hasMatch(code)) {
+        return line;
+      }
+      return _replaceCodeMatch(
+        line,
+        code,
         RegExp(r'\bflutter\s+test\b'),
         'flutter test --concurrency=$concurrency',
       );
     }
     return line;
   });
+}
+
+/// Replaces the first [pattern] match of [code] in [line].
+///
+/// [_codeOnly] keeps every index of [line], so the match offsets apply to the
+/// original text: a quoted literal before or after the command is never
+/// touched, however the pattern's own spelling differs from the raw line.
+String _replaceCodeMatch(
+  String line,
+  String code,
+  RegExp pattern,
+  String replacement,
+) {
+  final match = pattern.firstMatch(code);
+  if (match == null) return line;
+  return line.replaceRange(match.start, match.end, replacement);
 }
 
 /// Applies [rewrite] to every code line of [script]. Lines inside a heredoc
@@ -159,6 +181,9 @@ List<_Heredoc> _heredocOpeners(String line) {
 
 /// The line with comments removed and quoted text blanked out, so a match
 /// here means "a real command", never a string or a comment.
+///
+/// Every index of [line] survives: a blanked character becomes one space, so a
+/// caller can map a match offset in the result back onto the original line.
 String _codeOnly(String line) {
   final buffer = StringBuffer();
   String? quote;
@@ -167,6 +192,7 @@ String _codeOnly(String line) {
     final char = line[index];
     if (quote == null) {
       if (char == '#' && (index == 0 || line[index - 1].trim().isEmpty)) {
+        buffer.write(' ' * (line.length - index));
         break;
       }
       if (char == "'" || char == '"') {
@@ -176,7 +202,7 @@ String _codeOnly(String line) {
         continue;
       }
       if (char == '\\' && index + 1 < line.length) {
-        buffer.write(line[index + 1]);
+        buffer.write(line.substring(index, index + 2));
         index += 2;
         continue;
       }
@@ -185,10 +211,12 @@ String _codeOnly(String line) {
       continue;
     }
     if (char == '\\' && quote == '"' && index + 1 < line.length) {
+      buffer.write('  ');
       index += 2;
       continue;
     }
     if (char == quote) quote = null;
+    buffer.write(' ');
     index += 1;
   }
   return buffer.toString();

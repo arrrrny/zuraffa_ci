@@ -2,6 +2,7 @@
 library;
 
 export 'src/artifacts.dart' show LocalArtifactStore;
+export 'src/cleanup.dart' show CleanupRegistry;
 export 'src/cli.dart' show runLocalCi;
 export 'src/coverage/command.dart' show CoverageCommand;
 export 'src/coverage/exemptions.dart'

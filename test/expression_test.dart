@@ -217,4 +217,16 @@ void main() {
     expect(withSecret.expand(r'${{ secrets.TOKEN }}'), 'abc');
     expect(withSecret.unsetSecretsRead, isEmpty);
   });
+
+  test('a secret name resolves case-insensitively, like GitHub Actions', () {
+    final withSecret = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      secrets: const <String, String>{'Token': 'abc'},
+    );
+
+    expect(withSecret.expand(r'${{ secrets.token }}'), 'abc');
+    expect(withSecret.expand(r'${{ secrets.TOKEN }}'), 'abc');
+    expect(withSecret.unsetSecretsRead, isEmpty);
+  });
 }

@@ -456,6 +456,21 @@ void main() {
       expect(harness.reportText, contains('lib/'));
     });
 
+    test('a --lib outside the package is refused', () async {
+      final outside = Directory('${root.path}-outside')..createSync();
+      addTearDown(() => outside.deleteSync(recursive: true));
+
+      expect(
+        await harness
+            .run(root, <String>['--lib', '../${p.basename(outside.path)}']),
+        2,
+      );
+      expect(
+        harness.reportText,
+        contains('coverage: --lib must live inside the package'),
+      );
+    });
+
     test('a --test-dir outside the package is refused', () async {
       expect(
         await harness.run(root, <String>['--test-dir', '../elsewhere']),
