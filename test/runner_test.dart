@@ -843,6 +843,17 @@ jobs:
         run: |
           test "\$OWN" = beta
           test "\${{ steps.mark.outputs.marked }}" = beta
+  escaping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: step outside the workspace
+        working-directory: ..
+        run: echo escaped > ../escaped.txt
+  linger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: outlive the sibling that throws
+        run: sleep 0.5
 ''';
 
     setUp(() {
@@ -958,6 +969,19 @@ runs:
       expect(slow.status, 'FAIL');
       expect(slow.steps.single.timedOut, isTrue);
       expect(slow.steps.single.output.join('\n'), contains('timed out'));
+    });
+
+    test('a thrown job waits for its siblings before the worktrees go',
+        () async {
+      await expectLater(
+        parallelRunner().runPlan(parallelPlan(<String>{'escaping', 'linger'})),
+        throwsA(isA<CiConfigError>()),
+      );
+      expect(
+        File(p.join(gitRepo.path, '..', 'escaped.txt')).existsSync(),
+        isFalse,
+        reason: 'the escaping step must never run',
+      );
     });
   });
 }

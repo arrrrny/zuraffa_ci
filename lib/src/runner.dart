@@ -278,6 +278,8 @@ class LocalCiRunner {
     // per-job worktrees before the temp directory that holds them goes.
     cleanup.register(disposeWorktrees);
 
+    final failures = <(Object, StackTrace)>[];
+
     void start(PlannedJob planned) {
       late Future<void> tracked;
       tracked = _runInWorkspace(
@@ -289,10 +291,15 @@ class LocalCiRunner {
       ).then((result) {
         completed.add(result);
         running.remove(tracked);
+      }, onError: (Object error, StackTrace stack) {
+        failures.add((error, stack));
+        running.remove(tracked);
       });
       running.add(tracked);
     }
 
+    // A thrown job is kept until its siblings finish: the finally disposes the
+    // worktrees, which still-running jobs are using.
     var stopping = false;
     try {
       while (pending.isNotEmpty || running.isNotEmpty) {
@@ -329,6 +336,13 @@ class LocalCiRunner {
           results.add(result);
           remaining[result.jobId] = remaining[result.jobId]! - 1;
           if (result.blocking && !keepGoing) stopping = true;
+        }
+        if (failures.isNotEmpty) {
+          if (running.isNotEmpty) {
+            await Future.wait(List<Future<void>>.of(running));
+          }
+          final failure = failures.first;
+          Error.throwWithStackTrace(failure.$1, failure.$2);
         }
         if (stopping && running.isEmpty) break;
       }
