@@ -33,8 +33,12 @@ void main() {
     if (repo.existsSync()) repo.deleteSync(recursive: true);
   });
 
-  HooksCommand command({ProcessStep? runProcess}) => HooksCommand(
+  HooksCommand command({
+    ProcessStep? runProcess,
+    Map<String, String>? environment,
+  }) => HooksCommand(
     root: repo.path,
+    environment: environment,
     runProcess:
         runProcess ??
         (executable, arguments, directory) async {
@@ -182,6 +186,15 @@ void main() {
       expect(calls[1], containsAll(<String>['lib/a.dart', 'lib/b.dart']));
     });
 
+    test('a staged path with unusual characters is passed raw', () async {
+      final lib = Directory(p.join(repo.path, 'lib'))..createSync();
+      File(p.join(lib.path, 'ü.dart')).writeAsStringSync('int a() => 1;\n');
+      Process.runSync('git', <String>['-C', repo.path, 'add', 'lib/ü.dart']);
+
+      expect(await command().run(<String>['run', 'pre-commit']), 0);
+      expect(calls.first, contains('lib/ü.dart'));
+    });
+
     test('a failing format stops before analyze', () async {
       final lib = Directory(p.join(repo.path, 'lib'))..createSync();
       File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
@@ -216,10 +229,33 @@ void main() {
       expect(errors.join('\n'), contains('manifest-check[kernel] failed'));
     });
 
-    test('no staged Dart files is a clean no-op', () async {
+    test('nothing staged is a clean no-op', () async {
       expect(await command().run(<String>['run', 'pre-commit']), 0);
       expect(calls, isEmpty);
-      expect(lines.join('\n'), contains('no staged Dart files'));
+      expect(lines.join('\n'), contains('no staged Dart or pubspec files'));
+    });
+
+    test('a staged file with unstaged edits is refused', () async {
+      final lib = Directory(p.join(repo.path, 'lib'))..createSync();
+      final file = File(p.join(lib.path, 'a.dart'))
+        ..writeAsStringSync('int a() => 1;\n');
+      Process.runSync('git', <String>['-C', repo.path, 'add', 'lib/a.dart']);
+      file.writeAsStringSync('int a() => 2;\n');
+
+      expect(await command().run(<String>['run', 'pre-commit']), 1);
+      expect(calls, isEmpty);
+      expect(errors.join('\n'), contains('unstaged changes'));
+    });
+
+    test('a pubspec-only commit still runs manifest-check', () async {
+      File(p.join(repo.path, 'pubspec.yaml')).writeAsStringSync(
+        'name: demo\nversion: 1.0.0\ndependency_overrides:\n  foo: any\n',
+      );
+      Process.runSync('git', <String>['-C', repo.path, 'add', 'pubspec.yaml']);
+
+      expect(await command().run(<String>['run', 'pre-commit']), 1);
+      expect(calls, isEmpty);
+      expect(errors.join('\n'), contains('manifest-check[kernel] failed'));
     });
   });
 
@@ -262,6 +298,28 @@ void main() {
         0,
       );
       expect(errors, isEmpty);
+    });
+
+    test('STACK_REBASE_OK=1 in the environment bypasses the check', () async {
+      expect(
+        await command(
+          environment: <String, String>{'STACK_REBASE_OK': '1'},
+        ).run(<String>['run', 'pre-push']),
+        0,
+      );
+      expect(lines.join('\n'), contains('bypassed'));
+    });
+
+    test('a run from a terminal refuses to wait on stdin', () async {
+      final terminal = HooksCommand(
+        root: repo.path,
+        stdinIsTerminal: true,
+        emit: lines.add,
+        emitError: errors.add,
+      );
+
+      expect(await terminal.run(<String>['run', 'pre-push']), 2);
+      expect(errors.join('\n'), contains('expects ref lines on stdin'));
     });
 
     test('allows a fast-forward, a new branch and a deletion', () async {

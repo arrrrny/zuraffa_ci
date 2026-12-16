@@ -80,7 +80,7 @@ class Harness {
         final file = File(bootstrap);
         bootstrapText = file.existsSync() ? file.readAsStringSync() : null;
         if (executable == 'flutter') {
-          // `flutter test --coverage-path` writes lcov itself, in place.
+          // `flutter test --coverage --coverage-path` writes lcov itself.
           final out = argv[argv.indexOf('--coverage-path') + 1];
           if (writeLcov) {
             File(out)
@@ -315,6 +315,7 @@ void main() {
       final call = harness.calls.single;
       expect(call.first, 'flutter');
       expect(call[1], 'test');
+      expect(call, contains('--coverage'));
       expect(call, contains('--coverage-path'));
       expect(call, contains('-j'));
       expect(call, contains('2'), reason: 'the shared-host cap');

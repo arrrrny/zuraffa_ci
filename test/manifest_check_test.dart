@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
+// This test is the scanner's own data: it must name what it bans.
+// zci-manifest-check: ignore-file
 void write(String root, String relative, String content) {
   final file = File(p.join(root, relative));
   file.parent.createSync(recursive: true);
@@ -182,12 +184,9 @@ dependencies:
   });
 
   group('zorphy .g.dart ban and v7 symbol guard', () {
-    test('a @Zor'
-        'phy file with a part .g.dart directive fails', () async {
+    test('a @Zorphy file with a part .g.dart directive fails', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
-      const zorphyMarker =
-          '@Zor'
-          'phy';
+      const zorphyMarker = '@Zorphy';
       write(root.path, 'lib/entity.dart', '''
 $zorphyMarker()
 class Entity {}
@@ -199,78 +198,38 @@ part 'entity.g.dart';
       expect(output(), contains('.g.dart'));
     });
 
-    test('a part .g.dart without @Zor'
-        'phy is not the zorphy generated file', () async {
-      write(root.path, 'pubspec.yaml', 'name: demo\n');
-      write(root.path, 'lib/other.dart', '''
+    test(
+      'a part .g.dart without @Zorphy is not the zorphy generated file',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'lib/other.dart', '''
 class Other {}
 part 'other.g.dart';
 ''');
 
-      expect(await check().run(<String>['--profile', 'kernel']), 0);
-    });
+        expect(await check().run(<String>['--profile', 'kernel']), 0);
+      },
+    );
 
     test('banned v7 and DI symbols fail', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
-      write(
-        root.path,
-        'lib/a.dart',
-        "import 'package:get"
-            "_it/get_it.dart';\n",
-      );
-      write(
-        root.path,
-        'lib/b.dart',
-        'final token = Cancel'
-            'Token();\n',
-      );
-      write(
-        root.path,
-        'lib/c.dart',
-        'final params = Query'
-            'Params();\n',
-      );
-      write(
-        root.path,
-        'lib/d.dart',
-        'final ok = Result.'
-            'success(1);\n',
-      );
-      write(
-        root.path,
-        'lib/e.dart',
-        'final bad = Result.'
-            'failure(err);\n',
-      );
-      write(
-        root.path,
-        'lib/f.dart',
-        'final e = Unauthorized'
-            'Failure();\n',
-      );
-      write(
-        root.path,
-        'lib/g.dart',
-        'final locator = GetIt.'
-            'instance;\n',
-      );
+      write(root.path, 'lib/a.dart', "import 'package:get_it/get_it.dart';\n");
+      write(root.path, 'lib/b.dart', 'final token = CancelToken();\n');
+      write(root.path, 'lib/c.dart', 'final params = QueryParams();\n');
+      write(root.path, 'lib/d.dart', 'final ok = Result.success(1);\n');
+      write(root.path, 'lib/e.dart', 'final bad = Result.failure(err);\n');
+      write(root.path, 'lib/f.dart', 'final e = UnauthorizedFailure();\n');
+      write(root.path, 'lib/g.dart', 'final locator = GetIt.instance;\n');
 
       expect(await check().run(<String>['--profile', 'app']), 1);
       for (final name in <String>[
-        'package:get'
-            '_it',
-        'Cancel'
-            'Token',
-        'Query'
-            'Params',
-        'Result.'
-            'success',
-        'Result.'
-            'failure',
-        'Unauthorized'
-            'Failure',
-        'GetIt.'
-            'instance',
+        'package:get_it',
+        'CancelToken',
+        'QueryParams',
+        'Result.success',
+        'Result.failure',
+        'UnauthorizedFailure',
+        'GetIt.instance',
       ]) {
         expect(output(), contains(name), reason: name);
       }
@@ -280,24 +239,9 @@ part 'other.g.dart';
       'substrings of unrelated identifiers are not banned symbols',
       () async {
         write(root.path, 'pubspec.yaml', 'name: demo\n');
-        write(
-          root.path,
-          'lib/a.dart',
-          'final ok = ApiResult.'
-              'success(1);\n',
-        );
-        write(
-          root.path,
-          'lib/b.dart',
-          'final token = MyCancel'
-              'Token();\n',
-        );
-        write(
-          root.path,
-          'lib/c.dart',
-          'final params = SearchQuery'
-              'Params();\n',
-        );
+        write(root.path, 'lib/a.dart', 'final ok = ApiResult.success(1);\n');
+        write(root.path, 'lib/b.dart', 'final token = MyCancelToken();\n');
+        write(root.path, 'lib/c.dart', 'final params = SearchQueryParams();\n');
         write(root.path, 'lib/d.dart', 'final cancel = CancellationToken();\n');
 
         expect(
@@ -310,24 +254,13 @@ part 'other.g.dart';
 
     test('an unreadable source file does not abort the scan', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
-      write(
-        root.path,
-        'lib/a.dart',
-        'final token = Cancel'
-            'Token();\n',
-      );
+      write(root.path, 'lib/a.dart', 'final token = CancelToken();\n');
       File(
         p.join(root.path, 'lib', 'binary.dart'),
       ).writeAsBytesSync(<int>[0xff, 0xfe, 0x00]);
 
       expect(await check().run(<String>['--profile', 'kernel']), 1);
-      expect(
-        output(),
-        contains(
-          'Cancel'
-          'Token',
-        ),
-      );
+      expect(output(), contains('CancelToken'));
     });
 
     test('a clean lib passes', () async {
@@ -1629,18 +1562,8 @@ dependencies:
   group('scan boundaries', () {
     test('dot and build directories are not scanned', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
-      write(
-        root.path,
-        'lib/.hidden/a.dart',
-        'final t = Cancel'
-            'Token();\n',
-      );
-      write(
-        root.path,
-        'lib/build/b.dart',
-        'final t = Cancel'
-            'Token();\n',
-      );
+      write(root.path, 'lib/.hidden/a.dart', 'final t = CancelToken();\n');
+      write(root.path, 'lib/build/b.dart', 'final t = CancelToken();\n');
       write(root.path, 'lib/ok.dart', 'int answer() => 42;\n');
 
       expect(
@@ -1787,22 +1710,24 @@ workspace:
   group('source and lockfile scope', () {
     test('bin/ and test/ sources are scanned too', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
-      write(
-        root.path,
-        'bin/tool.dart',
-        'final t = Cancel'
-            'Token();\n',
-      );
-      write(
-        root.path,
-        'test/a_test.dart',
-        'final t = Query'
-            'Params();\n',
-      );
+      write(root.path, 'bin/tool.dart', 'final t = CancelToken();\n');
+      write(root.path, 'test/a_test.dart', 'final t = QueryParams();\n');
 
       expect(await check().run(<String>['--profile', 'kernel']), 1);
       expect(output(), contains('bin/tool.dart'));
       expect(output(), contains('test/a_test.dart'));
+    });
+
+    test('a file carrying the ignore marker is not scanned', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'test/scanner_data.dart',
+        '${ManifestCheck.ignoreMarker}\n'
+            'final t = CancelToken();\n',
+      );
+
+      expect(await check().run(<String>['--profile', 'kernel']), 0);
     });
 
     test('a nested package is checked against its own pubspec.lock', () async {

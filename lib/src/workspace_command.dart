@@ -289,6 +289,12 @@ class WorkspaceCommand {
     if (!operations.contains(operation)) {
       return _runScriptTask(operation, forwarded);
     }
+    if (forwarded.isNotEmpty) {
+      emitError(
+        'workspace: $operation takes no arguments: ${forwarded.join(' ')}',
+      );
+      return 2;
+    }
 
     final packages = discover(packagesGlob: args['packages'] as String?);
     if (packages.isEmpty) {

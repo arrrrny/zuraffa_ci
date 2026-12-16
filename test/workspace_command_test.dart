@@ -409,6 +409,13 @@ dev_dependencies:
       expect(calls, isEmpty);
     });
 
+    test('a builtin operation rejects forwarded arguments', () async {
+      seedWorkspace();
+      expect(await command().run(<String>['format', 'typo']), 2);
+      expect(calls, isEmpty);
+      expect(errors.join('\n'), contains('takes no arguments'));
+    });
+
     test(
       '--parallel overlaps independent packages and respects needs',
       () async {

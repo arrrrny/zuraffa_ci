@@ -16,6 +16,9 @@ void _checkSources(
     for (final file in _dartFiles(package.directory)) {
       final content = _readSource(file);
       if (content == null) continue;
+      // A marked file is scanner data (its own tests and fixtures), not
+      // subject code: it must be able to name what it bans.
+      if (content.contains(ManifestCheck.ignoreMarker)) continue;
       final relative = p.relative(file.path, from: root);
       // The nearest lock decides: a nested package with its own lock must not
       // be graded against the monorepo root's resolution.

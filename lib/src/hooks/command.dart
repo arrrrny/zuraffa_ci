@@ -33,13 +33,25 @@ class HooksCommand {
     ProcessStep? gitProcess,
     void Function(String)? emit,
     void Function(String)? emitError,
+    Map<String, String>? environment,
+    bool? stdinIsTerminal,
   }) : runProcess = runProcess ?? _run,
        gitProcess = gitProcess ?? _run,
        emit = emit ?? stdout.writeln,
-       emitError = emitError ?? stderr.writeln;
+       emitError = emitError ?? stderr.writeln,
+       environment = environment ?? Platform.environment,
+       stdinIsTerminal = stdinIsTerminal ?? stdin.hasTerminal;
 
   /// The repository root the hooks belong to.
   final String root;
+
+  /// The process environment the hooks read (`STACK_REBASE_OK`); tests inject
+  /// it because [Platform.environment] cannot be changed in-process.
+  final Map<String, String> environment;
+
+  /// Whether stdin is an interactive terminal; a terminal cannot supply the
+  /// ref lines a pre-push hook reads.
+  final bool stdinIsTerminal;
 
   /// How gate commands (dart format, dart analyze) run; tests record them.
   final ProcessStep runProcess;
@@ -110,7 +122,9 @@ class HooksCommand {
           case 'pre-commit':
             return runPreCommit(profile: args['profile'] as String);
           case 'pre-push':
-            return runPrePush();
+            return runPrePush(
+              bypassStackCheck: environment['STACK_REBASE_OK'] == '1',
+            );
         }
         emitError('hooks: unknown hook ${rest[1]}');
         return 2;
@@ -205,54 +219,107 @@ exec zci hooks run ${hook.name} "\$@"
 
   /// The staged Dart files, added/modified/renamed only.
   Future<List<String>> stagedDartFiles() async {
+    final staged = await stagedFiles();
+    return staged.where((file) => file.endsWith('.dart')).toList();
+  }
+
+  /// The staged files, added/modified/renamed only.
+  Future<List<String>> stagedFiles() async {
     final result = await gitProcess('git', <String>[
       'diff',
       '--cached',
       '--name-only',
+      // -z keeps unusual paths raw: without it git quotes and escapes them,
+      // and the quoted name would be fed to dart format / analyze.
+      '-z',
       '--diff-filter=ACMR',
     ], root);
     if (result.exitCode != 0) return const <String>[];
     return result.stdout
         .toString()
-        .split('\n')
-        .map((line) => line.trim())
-        .where((line) => line.endsWith('.dart'))
+        .split('\u0000')
+        .where((line) => line.isNotEmpty)
         .toList();
+  }
+
+  /// Which of [files] also carry unstaged edits.
+  ///
+  /// `dart format` / `dart analyze` read the working tree, so a partially
+  /// staged file would be judged on content the commit does not record.
+  Future<List<String>> unstagedChanges(List<String> files) async {
+    if (files.isEmpty) return const <String>[];
+    final result = await gitProcess('git', <String>[
+      'diff',
+      '--name-only',
+      '-z',
+      '--diff-filter=ACMR',
+      '--',
+      ...files,
+    ], root);
+    if (result.exitCode != 0) return const <String>[];
+    return result.stdout
+        .toString()
+        .split('\u0000')
+        .where((line) => line.isNotEmpty)
+        .toList();
+  }
+
+  /// A pubspec the manifest-check rules apply to.
+  static bool _isManifestFile(String path) {
+    final name = p.basename(path);
+    return name.startsWith('pubspec') &&
+        (name.endsWith('.yaml') || name.endsWith('.lock'));
   }
 
   /// `pre-commit`: format and analyze every staged Dart file, then run
   /// manifest-check over the repository.
+  ///
+  /// A pubspec-only commit still runs manifest-check: dependency and
+  /// override rules are exactly what it guards.
   Future<int> runPreCommit({String profile = 'kernel'}) async {
-    final staged = await stagedDartFiles();
-    if (staged.isEmpty) {
-      emit('hooks: no staged Dart files');
+    final staged = await stagedFiles();
+    final dartFiles = staged.where((file) => file.endsWith('.dart')).toList();
+    if (dartFiles.isEmpty && !staged.any(_isManifestFile)) {
+      emit('hooks: no staged Dart or pubspec files');
       return 0;
     }
 
-    final format = await runProcess('dart', <String>[
-      'format',
-      '--output=none',
-      '--set-exit-if-changed',
-      ...staged,
-    ], root);
-    if (format.exitCode != 0) {
-      _emitOutput(format);
-      emitError(
-        'hooks: dart format rewrote or rejected staged files; '
-        'format them and stage the result',
-      );
-      return 1;
-    }
+    if (dartFiles.isNotEmpty) {
+      final unstaged = await unstagedChanges(dartFiles);
+      if (unstaged.isNotEmpty) {
+        emitError(
+          'hooks: staged Dart files also have unstaged changes; '
+          'stage or stash them so the commit matches what was checked: '
+          '${unstaged.join(', ')}',
+        );
+        return 1;
+      }
 
-    final analyze = await runProcess('dart', <String>[
-      'analyze',
-      '--fatal-infos',
-      ...staged,
-    ], root);
-    if (analyze.exitCode != 0) {
-      _emitOutput(analyze);
-      emitError('hooks: dart analyze failed on staged files');
-      return 1;
+      final format = await runProcess('dart', <String>[
+        'format',
+        '--output=none',
+        '--set-exit-if-changed',
+        ...dartFiles,
+      ], root);
+      if (format.exitCode != 0) {
+        _emitOutput(format);
+        emitError(
+          'hooks: dart format rewrote or rejected staged files; '
+          'format them and stage the result',
+        );
+        return 1;
+      }
+
+      final analyze = await runProcess('dart', <String>[
+        'analyze',
+        '--fatal-infos',
+        ...dartFiles,
+      ], root);
+      if (analyze.exitCode != 0) {
+        _emitOutput(analyze);
+        emitError('hooks: dart analyze failed on staged files');
+        return 1;
+      }
     }
 
     final manifest = ManifestCheck(root: root, emit: emit);
@@ -282,7 +349,15 @@ exec zci hooks run ${hook.name} "\$@"
       emit('hooks: pre-push integrity bypassed (STACK_REBASE_OK=1)');
       return 0;
     }
-    final lines = refs ?? await _stdinLines();
+    final List<String> lines;
+    if (refs != null) {
+      lines = refs;
+    } else if (stdinIsTerminal) {
+      emitError('hooks: pre-push expects ref lines on stdin; run it from git');
+      return 2;
+    } else {
+      lines = await _stdinLines();
+    }
     var failed = false;
     for (final line in lines) {
       final fields = line.trim().split(RegExp(r'\s+'));

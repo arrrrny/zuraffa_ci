@@ -263,11 +263,13 @@ class CoverageCommand {
       final lcovPath =
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
 
-      // `flutter test` writes lcov itself (--coverage-path), so it needs no
+      // `flutter test` collects coverage only with --coverage; --coverage-path
+      // merely names the lcov file it writes. It needs no
       // coverage:format_coverage step; `dart test` records raw VM JSON first.
       final suite = usesFlutter
           ? await runProcess('flutter', <String>[
               'test',
+              '--coverage',
               '-j',
               '$concurrency',
               '--coverage-path',
