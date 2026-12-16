@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-16
+
 ### Changed
 
 - **One helper for each duplicated job**: a single glob-to-RegExp
@@ -38,6 +40,20 @@
   `reverse-registry-leakage` (a pub.dev package must not depend on a
   pub.zuzu.dev package). The catalogue is offline by default via
   `--registry <file>`; `--live` probes pub.zuzu.dev instead.
+- **The federated-plugin profile and its reusable workflow**:
+  `zci manifest-check --profile federated-plugin` gates a federated plugin's
+  workspace, `zci init --profile federated-plugin` scaffolds the caller
+  workflow, the local-gate adapter and the hooksman hooks, and
+  `.github/workflows/reusable-federated-plugin.yml` is the matching
+  `workflow_call` provider.
+- **`zci app-gate`** (the strict v8 app chain), the strict app profile, and
+  the `reusable-zuraffa-app.yml` provider for app callers.
+- **The documented subcommand surface**: `zci workspace`
+  (format/analyze/test/pub-get/pub-upgrade over a workspace), `zci hooks`
+  (install/status/uninstall with pre-commit and stacked-PR pre-push gates),
+  `zci coverage` (package-scoped coverage gate for Dart and Flutter), and
+  `zci publish-check` (multi-registry wait, multi-package lockstep,
+  `--enforce-lockfile`).
 
 ## [1.0.0] - 2026-12-13
 
