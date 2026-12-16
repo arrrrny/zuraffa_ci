@@ -58,6 +58,18 @@ void main() {
       expect(text, contains('local CI total: 2m00s'));
     });
 
+    test('names the engine that produced the verdict', () {
+      final text = renderResults(<JobResult>[result(jobId: 'analyze')]);
+
+      expect(
+        text,
+        contains('local CI: zuraffa_ci $packageVersion'),
+        reason:
+            'a verdict only means what the engine means: 0.3.0 has no '
+            r'$GITHUB_PATH, so its failures are its own (zuraffa_ci#54)',
+      );
+    });
+
     test('marks a failing job FAIL and surfaces its notes', () {
       final text = renderResults(<JobResult>[
         result(
@@ -126,12 +138,15 @@ void main() {
       ]).split('\n');
 
       expect(lines[0], '');
-      expect(lines[1], 'job      verdict  duration');
-      expect(lines[2], '-------  -------  --------');
-      expect(lines[3], 'analyze  PASS     30.0s');
-      expect(lines[4], '');
-      expect(lines[5], 'local CI total: 30.0s');
-      expect(lines[6], '');
+      // The engine sits directly above the table: a verdict is only readable
+      // next to the release that produced it (zuraffa_ci#54).
+      expect(lines[1], 'local CI: zuraffa_ci $packageVersion');
+      expect(lines[2], 'job      verdict  duration');
+      expect(lines[3], '-------  -------  --------');
+      expect(lines[4], 'analyze  PASS     30.0s');
+      expect(lines[5], '');
+      expect(lines[6], 'local CI total: 30.0s');
+      expect(lines[7], '');
     });
 
     test('an empty run says so instead of printing an empty table', () {
@@ -154,6 +169,10 @@ void main() {
       expect(decoded['repo'], '/repo');
       expect(decoded['passed'], isTrue);
       expect(decoded['totalSeconds'], 12.0);
+      expect(decoded['engine'], <String, Object?>{
+        'name': packageName,
+        'version': packageVersion,
+      });
       expect(
         (decoded['jobs'] as List<Object?>).single,
         containsPair('status', 'PASS'),

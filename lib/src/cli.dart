@@ -23,6 +23,7 @@ import 'tuning.dart';
 import 'workspace.dart';
 import 'workspace_command.dart';
 import 'runner.dart';
+import 'version.dart';
 import 'workflow_loader.dart';
 
 part 'cli/git.dart';
@@ -55,6 +56,9 @@ Future<int> runLocalCi(List<String> arguments) async {
         return AppGate(root: root).run(arguments.sublist(1));
       case 'init':
         return ZciInit(root: root).run(arguments.sublist(1));
+      case 'version':
+        stdout.writeln(engineVersionLine);
+        return 0;
     }
   }
 
@@ -71,6 +75,11 @@ Future<int> runLocalCi(List<String> arguments) async {
 
   if (args['help'] as bool) {
     stdout.writeln('${parser.usage}\n$_subcommandsHelp');
+    return 0;
+  }
+
+  if (args['version'] as bool) {
+    stdout.writeln(engineVersionLine);
     return 0;
   }
 
