@@ -88,9 +88,11 @@ const String _flatHelp =
     --min-free-mb         Abort with exit 4 before running jobs when the volume has less than this many MB free (default 256, env LOCAL_CI_MIN_FREE_MB; 0 disables the guard).
     --allow-clean         Run `flutter clean` / `pub cache clean` lines instead of skipping them. Off by default: the cache is the host's.
     --keep-worktree       Leave the throwaway merge and per-job worktrees on disk.
+-v, --version             Print the engine version and exit. Every run names the engine it ran on, because a stale activation fails a caller's gates for reasons the caller cannot see (zuraffa_ci#54).
 -h, --help                Show this help.
 Subcommands (zci <command> --help for each):
   version [--satisfies <constraint>]
+          print the engine version (also --version)
   workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
             [--test-concurrency <N>] [--parallel <N>]
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>

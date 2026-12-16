@@ -90,6 +90,11 @@ Future<int> runLocalCi(List<String> arguments) async {
     return 0;
   }
 
+  if (args['version'] as bool) {
+    stdout.writeln(engineVersion);
+    return 0;
+  }
+
   final repoRoot = _resolveRepoRoot(args['repo'] as String);
   if (repoRoot == null) {
     stderr.writeln('local_ci: not a git repository: ${args['repo']}');

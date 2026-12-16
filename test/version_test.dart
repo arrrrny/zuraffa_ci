@@ -3,8 +3,15 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 import 'package:zuraffa_ci/src/version.dart'
-    show engineFloorError, engineVersion, runVersionCommand;
+    show
+        engineFloorError,
+        engineVersion,
+        engineVersionLine,
+        packageName,
+        packageVersion,
+        runVersionCommand;
 
 /// The engine's self-version, the floor it enforces and the run header.
 ///
@@ -282,5 +289,43 @@ exit 0 satisfied, exit 1 not, exit 2 a bad constraint.
           jsonDecode(result.stdout as String) as Map<String, Object?>;
       expect(decoded['engine'], version);
     });
+  });
+
+  group('the named engine (zuraffa_ci#54)', () {
+    final pubspec =
+        loadYaml(File('pubspec.yaml').readAsStringSync()) as YamlMap;
+
+    test('packageVersion is the pubspec version', () {
+      expect(
+        packageVersion,
+        pubspec['version'],
+        reason:
+            'a bump that forgets lib/src/version.dart would report the '
+            'previous release in every run header',
+      );
+    });
+
+    test('the version line names the package and the version', () {
+      expect(packageName, 'zuraffa_ci');
+      expect(engineVersionLine, 'zuraffa_ci $packageVersion');
+    });
+
+    test(
+      '`zci version` and `--version` print the same line and exit 0',
+      () async {
+        for (final arguments in <List<String>>[
+          <String>['version'],
+          <String>['--version'],
+        ]) {
+          final result = await cli(arguments);
+          expect(result.exitCode, 0, reason: '${result.stderr}');
+          expect(
+            result.stdout,
+            '$packageVersion\n',
+            reason: 'zci ${arguments.join(' ')}',
+          );
+        }
+      },
+    );
   });
 }

@@ -59,6 +59,7 @@ export 'src/report.dart'
         renderScopeNotice;
 export 'src/runner.dart' show JobResult, LocalCiRunner, StepResult;
 export 'src/secrets.dart' show SecretMasker, resolveSecrets;
+export 'src/version.dart' show engineVersionLine, packageName, packageVersion;
 export 'src/tuning.dart'
     show freeDiskMb, optimalParallelism, parseDurationSeconds, totalMemoryBytes;
 export 'src/workspace.dart' show JobWorkspace, JobWorktrees;

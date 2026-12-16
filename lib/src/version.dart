@@ -97,3 +97,15 @@ ${parser.usage}''');
   err('zci $engineVersion does not satisfy $constraint');
   return 1;
 }
+
+/// The name the version line and the JSON payload report.
+const String packageName = 'zuraffa_ci';
+
+/// The published `zuraffa_ci` release this engine is.
+///
+/// An alias of [engineVersion]: the lockstep with `pubspec.yaml` is enforced
+/// once, by `test/version_test.dart`.
+const String packageVersion = engineVersion;
+
+/// `zuraffa_ci <version>`, the shape the long-form version line prints.
+const String engineVersionLine = '$packageName $packageVersion';

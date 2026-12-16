@@ -36,7 +36,10 @@ String renderResults(List<JobResult> results, {SecretMasker? masker}) {
   final width = results
       .map((r) => r.label.length)
       .reduce((a, b) => a > b ? a : b);
+  // A verdict only means what the engine that produced it means: 0.3.0 does
+  // not provide `$GITHUB_PATH`, so its failures are its own (zuraffa_ci#54).
   buffer.writeln('');
+  buffer.writeln('local CI: $engineVersionLine');
   buffer.writeln('${'job'.padRight(width)}  verdict  duration');
   buffer.writeln('${'-' * width}  -------  --------');
   var total = 0.0;
