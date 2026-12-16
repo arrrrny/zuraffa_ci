@@ -1,0 +1,171 @@
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+/// The reusable `workflow_call` providers this repository publishes.
+const List<String> reusableWorkflows = <String>[
+  'reusable-dart.yml',
+  'reusable-flutter.yml',
+  'reusable-federated-plugin.yml',
+  'reusable-zuraffa-app.yml',
+];
+
+void main() {
+  late String root;
+
+  setUpAll(() async => root = await _packageRoot());
+
+  String path(String file) => p.join(root, '.github', 'workflows', file);
+
+  Map<Object?, Object?> document(String file) =>
+      loadYaml(File(path(file)).readAsStringSync()) as Map<Object?, Object?>;
+
+  test('each reusable workflow is workflow_call-only, least privilege', () {
+    final loaded = <String, CiWorkflow>{
+      for (final workflow in WorkflowLoader(root).loadAll())
+        workflow.file: workflow,
+    };
+
+    for (final file in reusableWorkflows) {
+      final workflow = loaded[file];
+      expect(workflow, isNotNull, reason: '$file did not parse');
+      expect(workflow!.triggers, <String>['workflow_call'], reason: file);
+
+      final doc = document(file);
+      expect(doc['permissions'], <String, String>{
+        'contents': 'read',
+      }, reason: '$file needs an explicit minimal permissions block');
+
+      final on = (doc['on'] ?? doc[true]) as Map<Object?, Object?>;
+      final call = on['workflow_call'] as Map<Object?, Object?>;
+      final inputs = call['inputs'] as Map<Object?, Object?>;
+      for (final input in inputs.entries) {
+        final value = input.value as Map<Object?, Object?>;
+        expect(value['type'], isNotNull, reason: '$file: ${input.key}');
+      }
+    }
+  });
+
+  test('every third-party action is pinned to a 40-hex commit sha', () {
+    final pin = RegExp(
+      r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$',
+    );
+
+    for (final file in reusableWorkflows) {
+      // The parsed document, not the raw text: a commented example must not
+      // count as an action this workflow runs.
+      final uses = _uses(document(file)).toList();
+
+      expect(uses, isNotEmpty, reason: '$file must run something');
+      for (final action in uses) {
+        if (action.startsWith('./')) continue;
+        expect(pin.hasMatch(action), isTrue, reason: '$file: $action');
+      }
+    }
+  });
+
+  test('every reusable workflow expands into runnable jobs when called', () {
+    for (final file in reusableWorkflows) {
+      final caller = Directory.systemTemp.createTempSync(
+        'zuraffa_ci_reusable_',
+      );
+      addTearDown(() => caller.deleteSync(recursive: true));
+      final workflows = Directory(p.join(caller.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(
+        p.join(workflows.path, file),
+      ).writeAsStringSync(File(path(file)).readAsStringSync());
+
+      final doc = document(file);
+      final on = (doc['on'] ?? doc[true]) as Map<Object?, Object?>;
+      final call = on['workflow_call'] as Map<Object?, Object?>;
+      final inputs = call['inputs'] as Map<Object?, Object?>;
+      final withLines = <String>[
+        for (final input in inputs.entries)
+          if ((input.value as Map<Object?, Object?>)['default'] != null)
+            '      ${input.key}: '
+                '${_yamlScalar((input.value as Map<Object?, Object?>)['default'])}',
+      ];
+
+      File(p.join(workflows.path, 'caller.yml')).writeAsStringSync('''
+name: caller
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    uses: ./.github/workflows/$file
+    with:
+${withLines.join('\n')}
+''');
+
+      final loaded = WorkflowLoader(caller.path).loadForEvent('pull_request');
+      expect(loaded, hasLength(1), reason: file);
+      final jobs = loaded.single.jobs;
+      expect(jobs, isNotEmpty, reason: '$file expanded into no jobs');
+      expect(
+        jobs.keys,
+        everyElement(startsWith('ci__')),
+        reason: '$file: caller ids are namespaced',
+      );
+      for (final job in jobs.values) {
+        expect(job.steps, isNotEmpty, reason: '$file: ${job.id} has no steps');
+      }
+    }
+  });
+
+  test('the app pr-lane installs the zfa CLI its gate invokes', () {
+    // `zci app-gate` runs `zfa audit`, `zfa tdd verify` and `zfa proof check`;
+    // `dart pub get` never puts a dependency's executables on PATH, so the
+    // lane must activate the CLI before the gate or the first zfa step dies.
+    final doc = document('reusable-zuraffa-app.yml');
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    final lane = jobs['pr-lane'] as Map<Object?, Object?>;
+    final runs = <String>[];
+    for (final step in lane['steps'] as List<Object?>) {
+      final run = (step as Map<Object?, Object?>)['run'];
+      if (run is String) runs.add(run);
+    }
+    final gate = runs.indexWhere((run) => run.contains('app-gate'));
+    expect(gate, isNonNegative, reason: 'the pr-lane runs the app gate');
+    final before = runs.take(gate).join('\n');
+    expect(before, contains('dart pub global activate zuraffa'));
+    expect(before, contains(r'$HOME/.pub-cache/bin'));
+    expect(before, contains('GITHUB_PATH'));
+  });
+}
+
+/// Every `uses:` value in a parsed workflow document, at any depth.
+Iterable<String> _uses(Object? node) sync* {
+  if (node is Map) {
+    for (final entry in node.entries) {
+      if (entry.key == 'uses' && entry.value is String) {
+        yield entry.value as String;
+      }
+      yield* _uses(entry.value);
+    }
+  } else if (node is List) {
+    for (final item in node) {
+      yield* _uses(item);
+    }
+  }
+}
+
+String _yamlScalar(Object? value) {
+  if (value is String) return "'${value.replaceAll("'", "''")}'";
+  return '$value';
+}
+
+/// The package root, resolved from the package URI rather than the process
+/// working directory (which concurrent suites may point elsewhere).
+Future<String> _packageRoot() async {
+  final resolved = await Isolate.resolvePackageUri(
+    Uri.parse('package:zuraffa_ci/zuraffa_ci.dart'),
+  );
+  return Directory(resolved!.toFilePath()).parent.parent.path;
+}

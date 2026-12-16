@@ -11,6 +11,7 @@ import 'package:yaml/yaml.dart';
 
 import 'workspace_command.dart';
 
+part 'manifest/federated.dart';
 part 'manifest/lockstep.dart';
 part 'manifest/pubspec_rules.dart';
 part 'manifest/registry.dart';
@@ -43,12 +44,22 @@ class ManifestViolation {
 ///   committed-`dependency_overrides` ban.
 /// * `ecosystem-dart`, `ecosystem-flutter` - the above plus the banned
 ///   production dependencies (`zuraffa`, `get_it`, `provider`, `flutter_test`).
+/// * `federated-plugin` - the above plus the federated contract: every
+///   `flutter.plugin.platforms` endorsement names a real package and every
+///   platform package is endorsed, the app-facing package, its
+///   `*_platform_interface` and its OS implementations share one version, the
+///   platform interface stays `zuraffa_core`-only (no Flutter widgets), and
+///   both barrels carry an `api.txt` golden and the shared
+///   `ZfaPlatformConformanceSuite`.
 /// * `app` - an application may depend on `zuraffa` itself, and may pin or
 ///   override dependencies while it resolves its own lockfile, so the
 ///   source-level guards and the lockstep/header checks apply, and the
 ///   registry law still runs: app is exempt from the blanket
 ///   `dependency_overrides` ban and the `zorphy_annotation` floor, not from
-///   the single-registry rules.
+///   the single-registry rules. A v8 app is held to its own strict set: the
+///   legacy v7 dependencies (`go_router`, `get_it`, `provider`,
+///   `hive_ce_generator`, `json_serializable`, `zuraffa_inappwebview`) and
+///   private `src/` imports of `zuraffa` / `zuraffa_core` are rejected.
 class ManifestCheck {
   ManifestCheck({
     required this.root,
@@ -64,6 +75,7 @@ class ManifestCheck {
     'kernel',
     'ecosystem-dart',
     'ecosystem-flutter',
+    'federated-plugin',
     'app',
   ];
 
@@ -126,6 +138,23 @@ class ManifestCheck {
   /// headers as data; the marker keeps that data readable instead of splitting
   /// every literal that would otherwise match itself.
   static const String ignoreMarker = '// zci-manifest-check: ignore-file';
+
+  /// Legacy v7 dependencies a v8 app may not carry, in either dependency
+  /// section: the codegen entries are dev dependencies, and a generator that
+  /// emits the v7 shapes is the same regression as importing them.
+  static const Map<String, String> appBannedDependencies = <String, String>{
+    'go_router':
+        'go_router is the v7 router; use the generated Zuraffa navigation',
+    'get_it':
+        'get_it is banned; wire dependencies via compile-time AppCompositionFactory and ZfaModule',
+    'provider': "provider is banned; use zuraffa_core's state",
+    'hive_ce_generator':
+        'hive_ce_generator is banned; zorphy owns the persistence types',
+    'json_serializable':
+        'json_serializable is banned; zorphy owns the JSON codecs',
+    'zuraffa_inappwebview':
+        'zuraffa_inappwebview is banned; use the platform browser port',
+  };
 
   /// Symbols the v7 era exposed and the v8 kernel replaced.
   ///
@@ -265,8 +294,17 @@ class ManifestCheck {
     Set<String> pubZuzuDevPackages,
   ) {
     final violations = <ManifestViolation>[];
-    if (profile == 'ecosystem-dart' || profile == 'ecosystem-flutter') {
+    if (profile == 'ecosystem-dart' ||
+        profile == 'ecosystem-flutter' ||
+        profile == 'federated-plugin') {
       _checkBannedDependencies(packages, violations);
+    }
+    if (profile == 'app') {
+      _checkAppLegacyDependencies(packages, violations);
+      _checkPrivateSrcImports(root, packages, violations);
+    }
+    if (profile == 'federated-plugin') {
+      _checkFederatedPlugin(root, packages, violations);
     }
     if (profile != 'app') {
       _checkPinnedDependencies(root, packages, violations);
@@ -288,7 +326,11 @@ YAML + text matching (no package:analyzer).
                      zorphy_annotation >=3.8.0, no dependency_overrides
   ecosystem-dart     kernel + banned production dependencies
   ecosystem-flutter  kernel + banned production dependencies
-  app                lockstep, v7 symbols, proof.v2 skew
+  federated-plugin   ecosystem-dart + endorsements, family lockstep, a
+                     zuraffa_core-only platform interface, api.txt goldens
+                     and the ZfaPlatformConformanceSuite
+  app                lockstep, v7 symbols, proof.v2 skew, legacy v7
+                     dependencies and private zuraffa*/src imports
 
 Every profile except app rejects a zorphy_annotation constraint that permits
 versions below 3.8.0 (a stale emergency pin) and any committed non-empty

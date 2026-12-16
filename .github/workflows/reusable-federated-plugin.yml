@@ -1,0 +1,60 @@
+name: reusable-federated-plugin
+
+# The federated-plugin gate: the manifest contract (endorsements, family
+# lockstep, kernel-only platform interface, api goldens, conformance suite)
+# and the workspace operations across every package.
+#
+#   jobs:
+#     federated:
+#       uses: arrrrny/zuraffa_ci/.github/workflows/reusable-federated-plugin.yml@<sha>
+#
+# The caller's repository declares zuraffa_ci in its dev_dependencies.
+
+on:
+  workflow_call:
+    inputs:
+      test-concurrency:
+        description: The `dart test -j` cap (the shared-host fleet cap is 2).
+        type: number
+        default: 2
+      working-directory:
+        description: The workspace root, for a monorepo caller.
+        type: string
+        default: .
+
+permissions:
+  contents: read
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: dart analyze --fatal-infos
+      - run: dart format --set-exit-if-changed .
+      - run: dart run zuraffa_ci:zci manifest-check --profile federated-plugin
+
+  workspace:
+    needs: manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: >-
+          dart run zuraffa_ci:zci workspace all
+          --test-concurrency ${{ inputs.test-concurrency }}

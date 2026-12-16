@@ -182,5 +182,10 @@ Subcommands (zci <command> --help for each):
   janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
           [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
   coverage [--min 100] [--lcov <path>] [--sdk auto|dart|flutter]
-           [--exempt-file <glob>] [--exempt-declaration <regex>] [--json]
-  hooks <install|uninstall|status|run> [--force] [--profile <profile>]''';
+           [--runner auto|dart|flutter]
+           [--exempt-file <glob>] [--exempt-declaration <regex>]
+           [--exempt-marker <text>] [--json]
+  hooks <install|uninstall|status|run> [--force] [--profile <profile>]
+  app-gate [--skip <step>]... [--coverage-min 100] [--matrix]
+  init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
+       [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]''';

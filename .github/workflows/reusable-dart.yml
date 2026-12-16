@@ -1,0 +1,65 @@
+name: reusable-dart
+
+# The pure-Dart package gate, callable from every Zuraffa repository:
+#
+#   jobs:
+#     dart:
+#       uses: arrrrny/zuraffa_ci/.github/workflows/reusable-dart.yml@<sha>
+#       with:
+#         manifest-profile: kernel
+#
+# The caller's repository declares zuraffa_ci in its dev_dependencies, so
+# `dart run zuraffa_ci:zci` resolves from its own package config.
+
+on:
+  workflow_call:
+    inputs:
+      manifest-profile:
+        description: The manifest profile (kernel or ecosystem-dart).
+        type: string
+        default: kernel
+      test-concurrency:
+        description: The `dart test -j` cap (the shared-host fleet cap is 2).
+        type: number
+        default: 2
+      working-directory:
+        description: The package root, for a monorepo caller.
+        type: string
+        default: .
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: dart analyze --fatal-infos
+      - run: dart format --set-exit-if-changed .
+      - run: >-
+          dart run zuraffa_ci:zci manifest-check
+          --profile ${{ inputs.manifest-profile }}
+
+  test:
+    needs: analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: dart test -j ${{ inputs.test-concurrency }}

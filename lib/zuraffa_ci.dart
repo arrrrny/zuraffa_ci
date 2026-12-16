@@ -1,6 +1,7 @@
 /// Reproduce a repository's GitHub Actions pull-request CI locally.
 library;
 
+export 'src/app_gate.dart' show AppGate, AppGateStep;
 export 'src/artifacts.dart' show LocalArtifactStore;
 export 'src/cleanup.dart' show CleanupRegistry;
 export 'src/cli.dart' show runLocalCi;
@@ -9,6 +10,7 @@ export 'src/coverage/exemptions.dart'
     show ExemptRange, ExemptionException, ExemptionPolicy, maskNonCode;
 export 'src/coverage/lcov.dart'
     show FileCoverage, LcovFormatException, LcovLine, LcovRecord, LcovReport;
+export 'src/init.dart' show ZciInit;
 export 'src/janitor/command.dart' show JanitorCommand;
 export 'src/janitor/executor.dart'
     show

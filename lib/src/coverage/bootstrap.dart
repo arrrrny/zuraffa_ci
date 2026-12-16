@@ -83,6 +83,34 @@ bool _isGenerated(String relative) => CoverageCommand.generatedSuffixes.any(
   (String suffix) => relative.endsWith(suffix),
 );
 
+/// Whether [root]'s pubspec declares Flutter, which decides the test runner.
+///
+/// The same rule [WorkspacePackage.usesFlutter] applies: a package that only
+/// declares `flutter_test` still runs under `flutter test`, because its tests
+/// import `package:flutter_test`, which `dart test` cannot resolve.
+bool _usesFlutter(String root) {
+  final pubspec = File(p.join(root, 'pubspec.yaml'));
+  if (!pubspec.existsSync()) return false;
+  final Object? yaml;
+  try {
+    yaml = loadYaml(pubspec.readAsStringSync());
+  } on YamlException {
+    return false;
+  } on FileSystemException {
+    return false;
+  }
+  if (yaml is! Map) return false;
+  for (final section in <String>['dependencies', 'dev_dependencies']) {
+    final dependencies = yaml[section];
+    if (dependencies is! Map) continue;
+    if (dependencies.containsKey('flutter') ||
+        dependencies.containsKey('flutter_test')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 String? _packageName(String root) {
   final name = _pubspec(root)?['name'];
   if (name is! String || name.trim().isEmpty) return null;

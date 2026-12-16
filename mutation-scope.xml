@@ -15,6 +15,7 @@
   
   <files>
     <file>lib/src/actions.dart</file>
+    <file>lib/src/app_gate.dart</file>
     <file>lib/src/artifacts.dart</file>
     <file>lib/src/cleanup.dart</file>
     <file>lib/src/cli.dart</file>
@@ -29,12 +30,14 @@
     <file>lib/src/expression.dart</file>
     <file>lib/src/glob.dart</file>
     <file>lib/src/hooks/command.dart</file>
+    <file>lib/src/init.dart</file>
     <file>lib/src/janitor/command.dart</file>
     <file>lib/src/janitor/executor.dart</file>
     <file>lib/src/janitor/github.dart</file>
     <file>lib/src/janitor/planner.dart</file>
     <file>lib/src/janitor/report.dart</file>
     <file>lib/src/janitor/runs.dart</file>
+    <file>lib/src/manifest/federated.dart</file>
     <file>lib/src/manifest/lockstep.dart</file>
     <file>lib/src/manifest/pubspec_rules.dart</file>
     <file>lib/src/manifest/registry.dart</file>

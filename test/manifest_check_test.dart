@@ -92,7 +92,7 @@ dev_dependencies:
       expect(await check().run(<String>['--profile', 'ecosystem-flutter']), 0);
     });
 
-    test('kernel and app do not apply the ecosystem dependency bans', () async {
+    test('kernel does not apply the dependency bans', () async {
       write(root.path, 'pubspec.yaml', '''
 name: demo
 dependencies:
@@ -101,7 +101,24 @@ dependencies:
 ''');
 
       expect(await check().run(<String>['--profile', 'kernel']), 0);
+    });
+
+    test('app allows zuraffa but applies its own legacy bans', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zuraffa: ^1.0.0
+''');
       expect(await check().run(<String>['--profile', 'app']), 0);
+
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zuraffa: ^1.0.0
+  get_it: ^7.0.0
+''');
+      expect(await check().run(<String>['--profile', 'app']), 1);
+      expect(output(), contains('get_it'));
     });
 
     test(
@@ -1729,7 +1746,6 @@ workspace:
 
       expect(await check().run(<String>['--profile', 'kernel']), 0);
     });
-
     test('a nested package is checked against its own pubspec.lock', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
       write(
@@ -1752,6 +1768,351 @@ workspace:
 
       expect(await check().run(<String>['--profile', 'kernel']), 1);
       expect(output(), contains('resolves zuraffa_core 2.0.0'));
+    });
+  });
+
+  group('federated-plugin profile', () {
+    void cleanTree() {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+flutter:
+  plugin:
+    platforms:
+      android:
+        default_package: demo_android
+      ios:
+        default_package: demo_ios
+''');
+      write(root.path, 'lib/demo.dart', 'library;\n');
+      write(root.path, 'api.txt', 'class Demo;\n');
+      write(root.path, 'packages/demo_platform_interface/pubspec.yaml', '''
+name: demo_platform_interface
+version: 1.0.0
+dependencies:
+  zuraffa_core: ^1.0.0
+''');
+      write(
+        root.path,
+        'packages/demo_platform_interface/lib/demo_platform_interface.dart',
+        'library;\n',
+      );
+      write(
+        root.path,
+        'packages/demo_platform_interface/api.txt',
+        'class DemoPlatformInterface;\n',
+      );
+      write(
+        root.path,
+        'packages/demo_platform_interface/test/conformance_test.dart',
+        'void main() { ZfaPlatformConformanceSuite(); }\n',
+      );
+      write(
+        root.path,
+        'packages/demo_android/pubspec.yaml',
+        'name: demo_android\nversion: 1.0.0\n',
+      );
+      write(
+        root.path,
+        'packages/demo_ios/pubspec.yaml',
+        'name: demo_ios\nversion: 1.0.0\n',
+      );
+    }
+
+    Future<int> runProfile([String profile = 'federated-plugin']) =>
+        check().run(<String>['--profile', profile]);
+
+    test('a clean federated family passes', () async {
+      cleanTree();
+
+      expect(await runProfile(), 0, reason: output());
+    });
+
+    test('a tree with nothing federated passes vacuously', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
+
+      expect(await runProfile(), 0, reason: output());
+    });
+
+    test('a platform package without an app-facing package fails', () async {
+      write(
+        root.path,
+        'packages/demo_android/pubspec.yaml',
+        'name: demo_android\nversion: 1.0.0\n',
+      );
+
+      expect(await runProfile(), 1);
+      expect(output(), contains('no package declares'));
+      expect(output(), contains('flutter.plugin.platforms'));
+    });
+
+    test('an endorsement naming a missing package fails', () async {
+      cleanTree();
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+flutter:
+  plugin:
+    platforms:
+      android:
+        default_package: demo_android
+      ios:
+        default_package: demo_ghost
+''');
+
+      expect(await runProfile(), 1);
+      expect(output(), contains("endorses 'demo_ghost'"));
+      expect(output(), contains('no package of that name'));
+    });
+
+    test('an unendorsed implementation package fails', () async {
+      cleanTree();
+      write(
+        root.path,
+        'packages/demo_web/pubspec.yaml',
+        'name: demo_web\nversion: 1.0.0\n',
+      );
+
+      expect(await runProfile(), 1);
+      expect(output(), contains("'demo_web' is not endorsed"));
+    });
+
+    test('version drift across the family fails', () async {
+      cleanTree();
+      write(
+        root.path,
+        'packages/demo_android/pubspec.yaml',
+        'name: demo_android\nversion: 1.2.0\n',
+      );
+
+      expect(await runProfile(), 1);
+      expect(output(), contains("'demo_android' is at version '1.2.0'"));
+      expect(output(), contains("out of lockstep with 'demo' at '1.0.0'"));
+    });
+
+    test(
+      'a platform interface depending on more than zuraffa_core fails',
+      () async {
+        cleanTree();
+        write(root.path, 'packages/demo_platform_interface/pubspec.yaml', '''
+name: demo_platform_interface
+version: 1.0.0
+dependencies:
+  zuraffa_core: ^1.0.0
+  webview_flutter: ^4.0.0
+''');
+
+        expect(await runProfile(), 1);
+        expect(output(), contains('must depend on zuraffa_core only'));
+        expect(output(), contains("found 'webview_flutter'"));
+      },
+    );
+
+    test('a platform interface importing Flutter widgets fails', () async {
+      cleanTree();
+      write(
+        root.path,
+        'packages/demo_platform_interface/lib/src/view.dart',
+        "import 'package:flutter/widgets.dart';\n",
+      );
+
+      expect(await runProfile(), 1);
+      expect(output(), contains('imports Flutter widgets'));
+      expect(output(), contains('package:flutter/widgets.dart'));
+    });
+
+    test('a platform interface without an api.txt golden fails', () async {
+      cleanTree();
+      File(
+        p.join(root.path, 'packages/demo_platform_interface/api.txt'),
+      ).deleteSync();
+
+      expect(await runProfile(), 1);
+      expect(output(), contains('has no api.txt golden'));
+    });
+
+    test('an app-facing package without a barrel fails', () async {
+      cleanTree();
+      File(p.join(root.path, 'lib/demo.dart')).deleteSync();
+
+      expect(await runProfile(), 1);
+      expect(output(), contains('has no lib/demo.dart barrel'));
+    });
+
+    test('a platform interface without the conformance suite fails', () async {
+      cleanTree();
+      File(
+        p.join(
+          root.path,
+          'packages/demo_platform_interface/test/conformance_test.dart',
+        ),
+      ).deleteSync();
+
+      expect(await runProfile(), 1);
+      expect(
+        output(),
+        contains('no test referencing ZfaPlatformConformanceSuite'),
+      );
+      expect(output(), contains('zuraffa_core#362'));
+    });
+
+    test('the conformance suite may live in the app-facing package', () async {
+      cleanTree();
+      File(
+        p.join(
+          root.path,
+          'packages/demo_platform_interface/test/conformance_test.dart',
+        ),
+      ).deleteSync();
+      write(
+        root.path,
+        'test/conformance_test.dart',
+        'void main() { ZfaPlatformConformanceSuite(); }\n',
+      );
+
+      expect(await runProfile(), 0, reason: output());
+    });
+
+    test('a banned production dependency fails like ecosystem-dart', () async {
+      cleanTree();
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+dependencies:
+  get_it: ^7.0.0
+flutter:
+  plugin:
+    platforms:
+      android:
+        default_package: demo_android
+      ios:
+        default_package: demo_ios
+''');
+
+      expect(await runProfile(), 1);
+      expect(output(), contains("'get_it'"));
+      expect(output(), contains('get_it is banned'));
+    });
+
+    test('a nameless app-facing pubspec reports, never crashes', () async {
+      cleanTree();
+      write(root.path, 'pubspec.yaml', '''
+version: 1.0.0
+flutter:
+  plugin:
+    platforms:
+      android:
+        default_package: demo_android
+      ios:
+        default_package: demo_ios
+''');
+
+      expect(await runProfile(), 1);
+      expect(output(), contains('barrel'));
+    });
+
+    test('other profiles do not run the federated rules', () async {
+      write(
+        root.path,
+        'packages/demo_platform_interface/pubspec.yaml',
+        'name: demo_platform_interface\nversion: 1.0.0\n',
+      );
+
+      expect(await runProfile('kernel'), 0, reason: output());
+    });
+  });
+
+  group('app profile tightening', () {
+    test('every legacy v7 dependency is rejected in production', () async {
+      final banned = ManifestCheck.appBannedDependencies.keys
+          .map((name) => '  $name: any')
+          .join('\n');
+      write(root.path, 'pubspec.yaml', 'name: demo\ndependencies:\n$banned\n');
+
+      expect(await check().run(<String>['--profile', 'app']), 1);
+      for (final name in ManifestCheck.appBannedDependencies.keys) {
+        expect(output(), contains("'$name'"), reason: name);
+      }
+    });
+
+    test(
+      'the codegen dependencies are rejected in dev_dependencies too',
+      () async {
+        write(root.path, 'pubspec.yaml', '''
+name: demo
+dev_dependencies:
+  hive_ce_generator: ^1.0.0
+  json_serializable: ^6.0.0
+''');
+
+        expect(await check().run(<String>['--profile', 'app']), 1);
+        expect(
+          output(),
+          contains("app dev_dependencies must not contain 'hive_ce_generator'"),
+        );
+        expect(
+          output(),
+          contains("app dev_dependencies must not contain 'json_serializable'"),
+        );
+      },
+    );
+
+    test('zuraffa itself stays allowed for an app', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  zuraffa: ^8.0.0
+''');
+
+      expect(await check().run(<String>['--profile', 'app']), 0);
+    });
+
+    test('a private zuraffa src/ import fails', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/src/home.dart',
+        "import 'package:zuraffa/src/router/router.dart';\n",
+      );
+
+      expect(await check().run(<String>['--profile', 'app']), 1);
+      expect(output(), contains('private src/ import'));
+      expect(output(), contains('package:zuraffa/src/'));
+    });
+
+    test('a private zuraffa_core src/ export fails', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/src/home.dart',
+        "export 'package:zuraffa_core/src/runtime/context.dart';\n",
+      );
+
+      expect(await check().run(<String>['--profile', 'app']), 1);
+      expect(output(), contains('package:zuraffa_core/src/'));
+    });
+
+    test('the private src/ rule is app-only', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/src/home.dart',
+        "import 'package:zuraffa/src/router/router.dart';\n",
+      );
+
+      expect(await check().run(<String>['--profile', 'kernel']), 0);
+    });
+
+    test('the public barrel is the sanctioned import', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/src/home.dart',
+        "import 'package:zuraffa/zuraffa.dart';\n"
+            "import 'package:zuraffa_core/zuraffa_core.dart';\n",
+      );
+
+      expect(await check().run(<String>['--profile', 'app']), 0);
     });
   });
 }
