@@ -4,9 +4,9 @@ lib/src/actions.dart 25
 lib/src/app_gate.dart 0
 lib/src/artifacts.dart 34
 lib/src/cleanup.dart 10
-lib/src/cli.dart 112
+lib/src/cli.dart 114
 lib/src/cli/git.dart 35
-lib/src/cli/options.dart 60
+lib/src/cli/options.dart 69
 lib/src/cli/settings.dart 87
 lib/src/coverage/bootstrap.dart 22
 lib/src/coverage/command.dart 122
@@ -44,6 +44,7 @@ lib/src/secrets.dart 24
 lib/src/sha256.dart 48
 lib/src/strings.dart 1
 lib/src/tuning.dart 45
+lib/src/version.dart 0
 lib/src/workflow_loader.dart 136
 lib/src/workspace.dart 32
 lib/src/workspace_command.dart 179
