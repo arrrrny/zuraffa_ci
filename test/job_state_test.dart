@@ -26,7 +26,7 @@ void main() {
     });
 
     test('a heredoc key may use any identifier character', () {
-      for (final key in <String>['B1', 'b1', 'aB', 'ab', 'a1', 'A_9']) {
+      for (final key in <String>['B1', 'b1', 'aB', 'ab', 'a1', 'A_9', '_x']) {
         expect(parseKeyValues('$key<<EOF\nv\nEOF\n'), <String, String>{
           key: 'v',
         }, reason: 'key $key');
