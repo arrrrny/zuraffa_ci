@@ -292,11 +292,17 @@ jobs:
 
     expect(result.exitCode, 2);
     expect(result.stderr, contains('reusable workflow cycle:'));
+    // The CLI resolves the repository with `git rev-parse --show-toplevel`,
+    // which returns the real path, so the expectation resolves it too.
+    final workflows = p.join(
+      Directory(repo.path).resolveSymbolicLinksSync(),
+      '.github/workflows',
+    );
     expect(
       result.stderr,
       contains(
-        'a.yml -> ${p.join(repo.path, '.github/workflows/b.yml')} -> '
-        '${p.join(repo.path, '.github/workflows/a.yml')}',
+        'a.yml -> ${p.join(workflows, 'b.yml')} -> '
+        '${p.join(workflows, 'a.yml')}',
       ),
     );
   });
@@ -374,7 +380,8 @@ jobs:
       ).loadForEvent('pull_request').single;
       final plan = PlanBuilder(
         includeMutationSweeps: false,
-        hostOs: 'linux',
+        // The fixture targets the host OS (`hostRunner()`), so the plan must
+        // too: a hardcoded 'linux' grades the job off-platform on macOS.
       ).buildForWorkflow(workflow);
       final runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_sec_');
       addTearDown(() => runnerTemp.deleteSync(recursive: true));

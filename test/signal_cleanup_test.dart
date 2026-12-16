@@ -31,13 +31,18 @@ void main() {
     final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
       ..createSync(recursive: true);
     final pidFile = p.join(repo.path, 'step.pid');
+    final hostRunner = Platform.isMacOS
+        ? 'macos-latest'
+        : Platform.isWindows
+        ? 'windows-latest'
+        : 'ubuntu-latest';
     File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
 name: signal
 on:
   pull_request:
 jobs:
   slow:
-    runs-on: ubuntu-latest
+    runs-on: $hostRunner
     steps:
       - name: hold the step open
         run: |
