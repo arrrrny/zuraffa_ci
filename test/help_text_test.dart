@@ -44,6 +44,14 @@ void main() {
   test('coverage --help is pinned', () async {
     expect(await help(<String>['coverage']), '$coverageHelp\n');
   });
+
+  test('app-gate --help is pinned', () async {
+    expect(await help(<String>['app-gate']), '$appGateHelp\n');
+  });
+
+  test('init --help is pinned', () async {
+    expect(await help(<String>['init']), '$initHelp\n');
+  });
 }
 
 const String _flatHelp =
@@ -88,7 +96,10 @@ Subcommands (zci <command> --help for each):
   janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
           [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
   coverage [--min 100] [--lcov <path>] [--exempt-file <glob>]
-           [--exempt-declaration <regex>] [--json]''';
+           [--exempt-declaration <regex>] [--json]
+  app-gate [--skip <step>]... [--coverage-min 100] [--matrix]
+  init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
+       [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]''';
 
 const String _workspaceHelp =
     r'''Usage: zci workspace <format|analyze|test|all> [options]
@@ -110,7 +121,7 @@ dependencies, and runs one operation in each:
 -h, --help                ''';
 
 const String _manifestCheckHelp =
-    r'''Usage: zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
+    r'''Usage: zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
 
 Scans every pubspec.yaml and lib/ source under the current directory with pure
 YAML + text matching (no package:analyzer).
@@ -119,7 +130,11 @@ YAML + text matching (no package:analyzer).
                      zorphy_annotation >=3.8.0, no dependency_overrides
   ecosystem-dart     kernel + banned production dependencies
   ecosystem-flutter  kernel + banned production dependencies
-  app                lockstep, v7 symbols, proof.v2 skew
+  federated-plugin   ecosystem-dart + endorsements, family lockstep, a
+                     zuraffa_core-only platform interface, api.txt goldens
+                     and the ZfaPlatformConformanceSuite
+  app                lockstep, v7 symbols, proof.v2 skew, legacy v7
+                     dependencies and private zuraffa*/src imports
 
 Every profile except app rejects a zorphy_annotation constraint that permits
 versions below 3.8.0 (a stale emergency pin) and any committed non-empty
@@ -149,7 +164,7 @@ package names, or a map with that list under pub_zuzu_dev: or packages:).
 package name instead.
 
     --profile     Rule set to apply.
-                  [kernel, ecosystem-dart, ecosystem-flutter, app]
+                  [kernel, ecosystem-dart, ecosystem-flutter, federated-plugin, app]
     --registry    Offline pub.zuzu.dev package-name snapshot (YAML list).
     --live        Probe pub.zuzu.dev for every scanned package name.
 -h, --help        ''';

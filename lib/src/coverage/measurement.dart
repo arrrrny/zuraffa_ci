@@ -28,6 +28,11 @@ _Measurement _measure(
       exemptedFiles.add(measuredPath);
       continue;
     }
+    if (policy.markers.isNotEmpty &&
+        policy.exemptsContent(_readMeasured(record.path))) {
+      exemptedFiles.add(measuredPath);
+      continue;
+    }
 
     var effective = record;
     final ranges = policy.rangesForFile(record.path);
@@ -56,6 +61,18 @@ _Measurement _measure(
     exempted: exempted,
     exemptedLines: exemptedLines,
   );
+}
+
+/// The measured source at [path], read for a content-based exemption.
+///
+/// Fail closed: the lcov names a file the tree does not have, so report and
+/// tree disagree and the gate must not guess.
+String _readMeasured(String path) {
+  try {
+    return File(path).readAsStringSync();
+  } on FileSystemException {
+    throw ExemptionException('measured source missing on disk: $path');
+  }
 }
 
 int _reportMeasurement({

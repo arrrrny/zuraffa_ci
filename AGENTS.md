@@ -65,11 +65,28 @@ entrypoints (both call `runLocalCi`), installed as `local_ci` and `zci`:
 
 ```
 zci workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
-zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
+zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
 zci publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
 zci janitor [--dry-run] [--yes] [--repos <glob>] [--older-than <days>] [--cap <n>]
-zci coverage [--min <percent>] [--lcov <path>] [--exempt-file <glob>] [--json]
+zci coverage [--min <percent>] [--lcov <path>] [--runner auto|dart|flutter]
+             [--exempt-file <glob>] [--exempt-marker <text>] [--json]
+zci app-gate [--skip <step>]... [--coverage-min <percent>] [--matrix]
+zci init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
+         [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]
 ```
+
+`app-gate` is the strict v8 app chain (format, analyze, the app manifest profile,
+`zfa audit`, `zfa tdd verify`, the ZFA020 X-Ray guard, Flutter-aware coverage,
+the headless X-Ray E2E, optional `zfa test --matrix`, the changed-only mutation
+sweep). `init` scaffolds the caller workflow, the local-gate adapter and the
+hooksman hooks for a profile; its caller is pinned to `--ref` (or
+`ZCI_WORKFLOW_REF`) and refused without one.
+
+The reusable `workflow_call` providers are `.github/workflows/reusable-dart.yml`,
+`reusable-flutter.yml`, `reusable-federated-plugin.yml` and
+`reusable-zuraffa-app.yml`; `test/reusable_workflows_test.dart` pins their
+`workflow_call`-only trigger, least-privilege permissions, SHA-pinned actions
+and the caller expansion.
 
 With no subcommand it gates the current repository's `pull_request` workflows
 (`--event push` for the push workflow, `--job`/`--workflow` to slice,
