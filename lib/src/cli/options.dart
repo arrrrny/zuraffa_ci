@@ -167,6 +167,15 @@ ArgParser _buildParser() {
       negatable: false,
       help: 'Leave the throwaway merge and per-job worktrees on disk.',
     )
+    ..addFlag(
+      'version',
+      abbr: 'v',
+      negatable: false,
+      help:
+          'Print the engine version and exit. Every run names the engine it '
+          'ran on, because a stale activation fails a caller\'s gates for '
+          'reasons the caller cannot see (zuraffa_ci#54).',
+    )
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
   return parser;
 }
@@ -174,6 +183,7 @@ ArgParser _buildParser() {
 /// The subcommands the same entrypoint serves as `zci` / `local_ci`.
 const String _subcommandsHelp = '''
 Subcommands (zci <command> --help for each):
+  version   print the engine version (also --version)
   workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
             [--test-concurrency <N>] [--parallel <N>]
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>

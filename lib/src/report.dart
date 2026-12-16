@@ -7,6 +7,7 @@ import 'model.dart';
 import 'plan.dart';
 import 'runner.dart';
 import 'secrets.dart';
+import 'version.dart';
 
 /// Renders the plan (used by `--dry-run` and `--list`).
 String renderPlan(List<WorkflowPlan> plans) {
@@ -35,7 +36,10 @@ String renderResults(List<JobResult> results, {SecretMasker? masker}) {
   final width = results
       .map((r) => r.label.length)
       .reduce((a, b) => a > b ? a : b);
+  // A verdict only means what the engine that produced it means: 0.3.0 does
+  // not provide `$GITHUB_PATH`, so its failures are its own (zuraffa_ci#54).
   buffer.writeln('');
+  buffer.writeln('local CI: $engineVersionLine');
   buffer.writeln('${'job'.padRight(width)}  verdict  duration');
   buffer.writeln('${'-' * width}  -------  --------');
   var total = 0.0;
@@ -70,6 +74,9 @@ String renderJson({
       results.isNotEmpty && results.every((result) => result.offPlatform);
   final payload = <String, Object?>{
     'repo': repoRoot,
+    // The engine is part of the evidence: two runs of the same tree on two
+    // engine versions are not the same experiment (zuraffa_ci#54).
+    'engine': <String, Object?>{'name': packageName, 'version': packageVersion},
     'totalSeconds': total,
     'passed': !allOffPlatform && results.every((result) => !result.blocking),
     'jobs': results

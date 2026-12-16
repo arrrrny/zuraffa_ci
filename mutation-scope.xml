@@ -58,6 +58,7 @@
     <file>lib/src/sha256.dart</file>
     <file>lib/src/strings.dart</file>
     <file>lib/src/tuning.dart</file>
+    <file>lib/src/version.dart</file>
     <file>lib/src/workflow_loader.dart</file>
     <file>lib/src/workspace.dart</file>
     <file>lib/src/workspace_command.dart</file>
