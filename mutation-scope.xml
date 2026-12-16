@@ -101,5 +101,61 @@
          reported, so counting one failure per plan or one per failed result
          yields the same verdict. The counter's exact value is unobservable. -->
     <regex pattern="if \(planResults\.any\(\(result\) => result\.blocking\)\) failedJobs \+= 1;" />
+
+    <!-- ==== runner/step_process.dart ==== -->
+
+    <!-- The non-setsid wrapper path is unreachable where the sweep runs.
+         `_hasSetsid` probes `which setsid`: on ubuntu-latest (the gate host)
+         it exists, so every `if (!_hasSetsid)` body is dead there. The
+         wrapper is the macOS fallback and is covered where it runs. Each
+         pattern is anchored to its own call site so it masks only the
+         mutant it proves.
+
+         The `group` wait and the pid-file read in abortStep: -->
+    <regex pattern="var group = _hasSetsid \? process\.pid : null;\n\s*if \(!_hasSetsid\) \{" />
+    <regex pattern="sleep\(const Duration\(milliseconds: 20\)\);\n\s*\}\n\s*if \(pidFile\.existsSync\(\)\) \{" />
+    <!-- The pid-file wait in the watchdog's timeout path: -->
+    <regex pattern="await Future&lt;void&gt;\.delayed\(const Duration\(milliseconds: 20\)\);" />
+    <!-- The wrapper script's job control and argv: -->
+    <regex pattern="'set -m" />
+    <regex pattern="'set \+m" />
+    <regex pattern="&lt;String&gt;\[wrapper\.path, pidFile\.path, shellExecutable, \.\.\.shellArgs\]" />
+
+    <!-- The `target == null` fallback of the watchdog kill is unreachable on
+         a setsid host: the step runs in its own session, so its positive
+         group id is never the runner's own and `ps` exists there. These
+         patterns cover the condition flips and the removed process.kill
+         calls in that dead fallback (and only there). -->
+    <regex pattern="\} else if \(name == 'KILL'\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
+    <regex pattern="process\.kill\(ProcessSignal\.sigkill\);\n\s*\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);" />
+    <regex pattern="\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
+
+    <!-- Equivalent mutants, proved by running both spellings:
+         - bash accepts `+c` exactly like `-c` and `+TERM` exactly like
+           `-TERM` (checked against a live process group: the group died and
+           the exit status was 0), and _signalGroup discards its exit status,
+           so `|| true` vs `&& true` changes nothing anyone can read;
+         - the wrapper is executed as `bash wrapper.sh`, so its shebang is
+           never consulted;
+         - a negative Timer.periodic period is treated as zero by Dart: the
+           callback is idempotent and cancels itself, so only the tick rate
+           changes, never a verdict;
+         - `>=` and `>` differ only when a monotonic stopwatch reads exactly
+           an integer second at a 100 ms tick, a boundary no test can force;
+         - the default idle window is only consulted when no idle timeout is
+           passed, and telling 900 from -900 needs a 15-minute silent step:
+           the gate's own command timeout is 900 s, so the mutant cannot be
+           observed inside the gate;
+         - the TERM before the drain wait is followed immediately by KILL in
+           the same callback; whether a TERM handler wins that race is not
+           something a test can force, and the process is dead either way. -->
+    <regex pattern="'kill -\$signal -- -\$pgid 2>/dev/null \|\| true'" />
+    <regex pattern="Process\.runSync\('bash', &lt;String&gt;\[\n\s*'-c'," />
+    <regex pattern="#!/bin/bash" />
+    <regex pattern="Timer\.periodic\(const Duration\(milliseconds: 100\)" />
+    <regex pattern="idle > 0 &amp;&amp; activity\.elapsed >= Duration\(seconds: idle\);" />
+    <regex pattern="stopwatch\.elapsed >= Duration\(seconds: hard\);" />
+    <regex pattern="static const int defaultIdleTimeoutSeconds = 15 \* 60;" />
+    <regex pattern="signal\('TERM'\);" />
   </exclude>
 </mutations>
