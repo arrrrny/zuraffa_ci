@@ -124,6 +124,52 @@ void main() {
     );
   });
 
+  test('a download with no name and no pattern restores every artifact', () {
+    write('shard-out/report-0.xml', '<report/>');
+    artifacts.upload(
+      name: 'mutation-shard-0',
+      paths: <String>['shard-out'],
+      repoRoot: repo.path,
+    );
+
+    expect(
+      artifacts.download(repoRoot: repo.path, destination: 'all'),
+      <String>['mutation-shard-0'],
+      reason: 'an absent pattern is `*`, not an empty match',
+    );
+  });
+
+  test('a wildcard upload skips the tooling directories', () {
+    write('tree/keep.txt', 'x');
+    write('tree/.pub-cache/pkg/cached.txt', 'x');
+    write('tree/.dart_tool/tool.txt', 'x');
+
+    expect(
+      artifacts.upload(
+        name: 'tree',
+        paths: <String>['tree/**/*.txt'],
+        repoRoot: repo.path,
+      ),
+      <String>['tree/keep.txt'],
+      reason: 'the pub cache is never a source tree',
+    );
+  });
+
+  test('a directory entry with a separator still expands its files', () {
+    write('tree/nested/a.txt', 'x');
+    write('tree/nested/b.txt', 'y');
+
+    expect(
+      artifacts.upload(
+        name: 'nested',
+        paths: <String>['tree/nested'],
+        repoRoot: repo.path,
+      ),
+      hasLength(2),
+      reason: 'a literal path is expanded as a tree even when it has a `/`',
+    );
+  });
+
   test('uploading a path that does not exist stages nothing', () {
     expect(
       artifacts.upload(
