@@ -92,6 +92,31 @@ void main() {
       }
     });
 
+    test('a kept run still in flight records why it was kept', () {
+      final runs = <String, List<WorkflowRun>>{
+        'arrrrny/demo': <WorkflowRun>[
+          WorkflowRun(
+            id: 1,
+            workflowId: 10,
+            name: 'CI',
+            headBranch: 'main',
+            status: 'pending',
+            conclusion: null,
+            createdAt: now.subtract(const Duration(days: 40)),
+          ),
+        ],
+      };
+      final planned = planJanitor(
+        runsByRepo: runs,
+        now: now,
+        olderThan: const Duration(days: 30),
+      );
+      expect(planned.repos.single.kept, <String>[
+        'keep arrrrny/demo#1 (main: pending, not completed)',
+      ]);
+      expect(planned.repos.single.deletes, isEmpty);
+    });
+
     test('keeps the newest run of every branch, however old it is', () {
       // 470 is old-branch's head verdict and 580 is the tag group's: both are
       // past the cutoff and both stay, because the head verdict must be
@@ -185,6 +210,13 @@ void main() {
         verbose: false,
       );
       expect(lines.join('\n'), contains('cap 2 reached: 5 more mutation(s)'));
+    });
+
+    test('the dropped count includes cancels the cap held back', () {
+      // cap 1 takes one cancel and no delete: 1 cancel + 5 deletes dropped.
+      final capped = plan(cap: 1);
+      expect(refs(capped.cancels), hasLength(1));
+      expect(capped.dropped, 6);
     });
   });
 

@@ -373,6 +373,30 @@ void main() {
   });
 
   group('the measurement', () {
+    test(
+      'a root reached through a symlink still matches its lcov paths',
+      () async {
+        // format_coverage writes resolved absolute paths; a package reached
+        // through a symlink must still be measured, never silently empty.
+        final linkDir = Directory.systemTemp.createTempSync('zci_link_');
+        final link = Link(p.join(linkDir.path, 'pkg'))..createSync(root.path);
+        addTearDown(() {
+          if (link.existsSync()) link.deleteSync();
+          linkDir.deleteSync(recursive: true);
+        });
+
+        expect(
+          await harness.run(Directory(link.path), <String>[
+            '--json',
+            '--min',
+            '0',
+          ]),
+          0,
+        );
+        expect(harness.measuredPaths, contains('lib/src/a.dart'));
+      },
+    );
+
     test('counts only the package\'s own lib/, not pub-cache or tests', () async {
       // The lcov carries ~200 pub-cache records and the suite itself; measuring
       // them would make the floor meaningless.
@@ -668,6 +692,11 @@ void main() {
     test('the raw coverage directory hangs off the workdir', () async {
       await harness.run(root, <String>['--min', '0']);
       expect(harness.coverageArg, endsWith('/raw'));
+    });
+
+    test('the workdir leaves the abort cleanup when the run ends', () async {
+      await harness.run(root, <String>['--min', '0']);
+      expect(CleanupRegistry.instance.hasCallbacks, isFalse);
     });
 
     test('a formatter that wrote no report is a usage error', () async {

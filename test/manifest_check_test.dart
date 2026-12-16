@@ -708,6 +708,30 @@ publish_to: $zuzu
       );
     });
 
+    test('a pub.dev-only name on the catalogue is named as such', () async {
+      write(root.path, 'pubspec.yaml', 'name: zorphy_annotation\n');
+      write(
+        root.path,
+        'registry.yaml',
+        'pub_zuzu_dev:\n  - zorphy_annotation\n',
+      );
+
+      expect(
+        await runRegistry(
+          'kernel',
+          registry: p.join(root.path, 'registry.yaml'),
+        ),
+        1,
+      );
+      expect(
+        output(),
+        contains(
+          "registry rule 'dual-host-drift': pub.dev-only package "
+          "'zorphy_annotation' must not exist on $zuzu",
+        ),
+      );
+    });
+
     test('a pub.dev-only package may publish to pub.dev', () async {
       write(root.path, 'pubspec.yaml', '''
 name: zuraffa_core

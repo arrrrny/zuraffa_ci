@@ -24,6 +24,14 @@ void main() {
     test('ignores a line with no key before the equals sign', () {
       expect(parseKeyValues('=no key\nA=1\n'), <String, String>{'A': '1'});
     });
+
+    test('a heredoc key may use any identifier character', () {
+      for (final key in <String>['B1', 'b1', 'aB', 'ab', 'a1', 'A_9']) {
+        expect(parseKeyValues('$key<<EOF\nv\nEOF\n'), <String, String>{
+          key: 'v',
+        }, reason: 'key $key');
+      }
+    });
   });
 
   group('formatStepDuration', () {
