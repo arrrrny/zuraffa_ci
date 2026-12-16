@@ -276,9 +276,8 @@ class StepProcess {
           timer.cancel();
           return;
         }
-        final idleExpired =
-            idle > 0 && activity.elapsed >= Duration(seconds: idle);
-        final hardExpired = stopwatch.elapsed >= Duration(seconds: hard);
+        final idleExpired = idleWindowExpired(activity.elapsed, idle);
+        final hardExpired = hardCeilingExpired(stopwatch.elapsed, hard);
         if (idleExpired || hardExpired) {
           timer.cancel();
           if (!killed.isCompleted) {
@@ -390,6 +389,21 @@ class StepProcess {
 
   static bool? _setsidAvailable;
 }
+
+/// True when the idle window is enabled and [elapsed] has reached it.
+///
+/// The boundary is inclusive: exactly [seconds] of silence is already idle,
+/// and `0` disables the window. Split out of the watchdog so both edges are
+/// pinned without racing a real stopwatch.
+bool idleWindowExpired(Duration elapsed, int seconds) =>
+    seconds > 0 && elapsed >= Duration(seconds: seconds);
+
+/// True when [elapsed] has reached the hard ceiling.
+///
+/// The boundary is inclusive, like [idleWindowExpired]: exactly [seconds] is
+/// already past the ceiling.
+bool hardCeilingExpired(Duration elapsed, int seconds) =>
+    elapsed >= Duration(seconds: seconds);
 
 /// The process group of [processId], or null when `ps` cannot say.
 int? processGroupOf(int processId) {

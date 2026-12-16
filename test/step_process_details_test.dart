@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/runner/step_process.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
 /// The details of a step's process life that the end-to-end runner tests
@@ -223,24 +224,29 @@ void main() {
       isTrue,
       reason: 'the step shell must be the session leader the setsid spawn made',
     );
-  });
+  }, testOn: 'linux');
 
-  test('a step that outlives its kill escalation settles at 124', () async {
-    final result = await runJob('detached', idle: 30, hard: 1);
-    final detached = File(p.join(repo.path, 'detached.pid'));
-    addTearDown(() {
-      if (!detached.existsSync()) return;
-      Process.runSync('bash', <String>[
-        '-c',
-        'kill -KILL -- -${detached.readAsStringSync().trim()} 2>/dev/null || '
-            'kill -KILL ${detached.readAsStringSync().trim()} 2>/dev/null || '
-            'true',
-      ]);
-    });
+  test(
+    'a step that outlives its kill escalation settles at 124',
+    () async {
+      final result = await runJob('detached', idle: 30, hard: 1);
+      final detached = File(p.join(repo.path, 'detached.pid'));
+      addTearDown(() {
+        if (!detached.existsSync()) return;
+        Process.runSync('bash', <String>[
+          '-c',
+          'kill -KILL -- -${detached.readAsStringSync().trim()} 2>/dev/null || '
+              'kill -KILL ${detached.readAsStringSync().trim()} 2>/dev/null || '
+              'true',
+        ]);
+      });
 
-    expect(result.steps.single.timedOut, isTrue);
-    expect(result.steps.single.exitCode, 124);
-  }, timeout: const Timeout(Duration(seconds: 90)));
+      expect(result.steps.single.timedOut, isTrue);
+      expect(result.steps.single.exitCode, 124);
+    },
+    testOn: 'linux',
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   test('a finished step leaves nothing in the cleanup registry', () async {
     await runJob('output');
@@ -340,4 +346,19 @@ jobs:
       reason: 'a TERM-ignoring step must still be SIGKILLed by the abort path',
     );
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  group('the watchdog windows', () {
+    test('the idle window is disabled at zero and inclusive at its bound', () {
+      expect(idleWindowExpired(const Duration(seconds: 5), 0), isFalse);
+      expect(idleWindowExpired(const Duration(milliseconds: 999), 1), isFalse);
+      expect(idleWindowExpired(const Duration(seconds: 1), 1), isTrue);
+      expect(idleWindowExpired(const Duration(seconds: 2), 1), isTrue);
+    });
+
+    test('the hard ceiling is inclusive at its bound', () {
+      expect(hardCeilingExpired(const Duration(milliseconds: 999), 1), isFalse);
+      expect(hardCeilingExpired(const Duration(seconds: 1), 1), isTrue);
+      expect(hardCeilingExpired(const Duration(seconds: 2), 1), isTrue);
+    });
+  });
 }

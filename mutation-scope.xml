@@ -121,11 +121,11 @@
     <regex pattern="'set \+m" />
     <regex pattern="&lt;String&gt;\[wrapper\.path, pidFile\.path, shellExecutable, \.\.\.shellArgs\]" />
 
-    <!-- The `target == null` fallback of the watchdog kill is unreachable on
-         a setsid host: the step runs in its own session, so its positive
-         group id is never the runner's own and `ps` exists there. These
-         patterns cover the condition flips and the removed process.kill
-         calls in that dead fallback (and only there). -->
+    <!-- The `target == null` fallbacks are unreachable on a setsid host: the
+         step runs in its own session, so its positive group id is never the
+         runner's own and `ps` exists there. The first two patterns cover the
+         watchdog's fallback; the third covers the abort path's else
+         (step_process.dart:207-209), which is dead for the same reason. -->
     <regex pattern="\} else if \(name == 'KILL'\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
     <regex pattern="process\.kill\(ProcessSignal\.sigkill\);\n\s*\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);" />
     <regex pattern="\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
@@ -140,22 +140,14 @@
          - a negative Timer.periodic period is treated as zero by Dart: the
            callback is idempotent and cancels itself, so only the tick rate
            changes, never a verdict;
-         - `>=` and `>` differ only when a monotonic stopwatch reads exactly
-           an integer second at a 100 ms tick, a boundary no test can force;
          - the default idle window is only consulted when no idle timeout is
            passed, and telling 900 from -900 needs a 15-minute silent step:
            the gate's own command timeout is 900 s, so the mutant cannot be
-           observed inside the gate;
-         - the TERM before the drain wait is followed immediately by KILL in
-           the same callback; whether a TERM handler wins that race is not
-           something a test can force, and the process is dead either way. -->
+           observed inside the gate. -->
     <regex pattern="'kill -\$signal -- -\$pgid 2>/dev/null \|\| true'" />
     <regex pattern="Process\.runSync\('bash', &lt;String&gt;\[\n\s*'-c'," />
     <regex pattern="#!/bin/bash" />
     <regex pattern="Timer\.periodic\(const Duration\(milliseconds: 100\)" />
-    <regex pattern="idle > 0 &amp;&amp; activity\.elapsed >= Duration\(seconds: idle\);" />
-    <regex pattern="stopwatch\.elapsed >= Duration\(seconds: hard\);" />
     <regex pattern="static const int defaultIdleTimeoutSeconds = 15 \* 60;" />
-    <regex pattern="signal\('TERM'\);" />
   </exclude>
 </mutations>
