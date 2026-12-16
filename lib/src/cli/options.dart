@@ -183,7 +183,8 @@ ArgParser _buildParser() {
 /// The subcommands the same entrypoint serves as `zci` / `local_ci`.
 const String _subcommandsHelp = '''
 Subcommands (zci <command> --help for each):
-  version   print the engine version (also --version)
+  version [--satisfies <constraint>]
+          print the engine version (also --version)
   workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
             [--test-concurrency <N>] [--parallel <N>]
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>

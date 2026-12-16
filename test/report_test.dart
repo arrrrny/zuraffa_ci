@@ -169,10 +169,7 @@ void main() {
       expect(decoded['repo'], '/repo');
       expect(decoded['passed'], isTrue);
       expect(decoded['totalSeconds'], 12.0);
-      expect(decoded['engine'], <String, Object?>{
-        'name': packageName,
-        'version': packageVersion,
-      });
+      expect(decoded['engine'], packageVersion);
       expect(
         (decoded['jobs'] as List<Object?>).single,
         containsPair('status', 'PASS'),

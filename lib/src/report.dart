@@ -74,9 +74,9 @@ String renderJson({
       results.isNotEmpty && results.every((result) => result.offPlatform);
   final payload = <String, Object?>{
     'repo': repoRoot,
-    // The engine is part of the evidence: two runs of the same tree on two
-    // engine versions are not the same experiment (zuraffa_ci#54).
-    'engine': <String, Object?>{'name': packageName, 'version': packageVersion},
+    // The engine that produced the verdicts: a stale one is the root cause of
+    // gates that fail in ways no step explains.
+    'engine': engineVersion,
     'totalSeconds': total,
     'passed': !allOffPlatform && results.every((result) => !result.blocking),
     'jobs': results

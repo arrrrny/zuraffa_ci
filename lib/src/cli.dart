@@ -20,10 +20,10 @@ import 'report.dart';
 import 'secrets.dart';
 import 'strings.dart';
 import 'tuning.dart';
+import 'version.dart';
 import 'workspace.dart';
 import 'workspace_command.dart';
 import 'runner.dart';
-import 'version.dart';
 import 'workflow_loader.dart';
 
 part 'cli/git.dart';
@@ -32,6 +32,21 @@ part 'cli/settings.dart';
 
 /// Runs the local CI and returns the process exit code.
 Future<int> runLocalCi(List<String> arguments) async {
+  // `version` answers before the floor: it is how a caller asks whether a
+  // floor is met, and even a too-old engine must be able to say what it is.
+  if (arguments.isNotEmpty && arguments.first == 'version') {
+    return runVersionCommand(arguments.sublist(1));
+  }
+  // --help is not a run: an unmet floor must never make the remedy unreadable.
+  final wantsHelp = arguments.contains('--help') || arguments.contains('-h');
+  if (!wantsHelp) {
+    final floorError = engineFloorError(Platform.environment);
+    if (floorError != null) {
+      stderr.writeln(floorError);
+      return 2;
+    }
+  }
+
   if (arguments.isNotEmpty) {
     final root = Directory.current.path;
     switch (arguments.first) {
@@ -56,9 +71,6 @@ Future<int> runLocalCi(List<String> arguments) async {
         return AppGate(root: root).run(arguments.sublist(1));
       case 'init':
         return ZciInit(root: root).run(arguments.sublist(1));
-      case 'version':
-        stdout.writeln(engineVersionLine);
-        return 0;
     }
   }
 
@@ -79,7 +91,7 @@ Future<int> runLocalCi(List<String> arguments) async {
   }
 
   if (args['version'] as bool) {
-    stdout.writeln(engineVersionLine);
+    stdout.writeln(engineVersion);
     return 0;
   }
 
@@ -267,6 +279,9 @@ Future<int> runLocalCi(List<String> arguments) async {
       onEvent: quiet ? null : stdout.writeln,
     )..keepWorktrees = args['keep-worktree'] as bool;
 
+    // The run header names the engine that produced every verdict below,
+    // the way the total ends the run. --json carries it as a field instead.
+    if (!(args['json'] as bool)) stdout.writeln(engineHeader);
     final results = <JobResult>[];
     var failedJobs = 0;
     for (final plan in plans) {

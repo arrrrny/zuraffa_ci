@@ -146,6 +146,8 @@ Scaffolds the smallest gated repository, per profile:
                                federated-plugin      -> reusable-federated-plugin.yml
                                app                   -> reusable-zuraffa-app.yml
   scripts/local_ci.sh        the local gate adapter
+  scripts/zci_engine.sh      the activation contract a global-engine adapter
+                             sources (ZURAFFA_CI_VERSION pin, default ^1.0.0)
   scripts/install_hooks.sh   registers the hooks (hooksman, or .git/hooks)
   hooks/pre_commit.sh        staged format + analyze + manifest-check
   hooks/pre_push.sh          stacked-PR integrity, then the local gate

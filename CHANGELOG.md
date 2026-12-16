@@ -1,5 +1,20 @@
 ## [Unreleased]
 
+### Added
+
+- **The engine knows its own version, and enforces a floor**: `zci version`
+  prints it (`--satisfies <constraint>` answers a pin with exit `0`/`1` for a
+  script), every run opens with `zci <version>`, the `--json` report carries
+  it as `engine`, and `ZCI_MIN_VERSION` makes a too-old engine refuse to run
+  (exit 2) with the activation remedy instead of failing an unrelated gate.
+- **`scripts/zci_engine.sh`, the activation contract adapters share**:
+  source it, call `zci_engine_guard`, then run the engine. It activates
+  `ZURAFFA_CI_VERSION` (default `^1.0.0`) whenever the activated engine does
+  not satisfy the pin -- not only when nothing is installed -- and fails with
+  the remedy instead of running a stranger. Satisfaction is decided by the
+  engine itself (`zci version --satisfies`); an engine too old to answer is
+  judged by the pin's floor. `zci init` scaffolds it.
+
 ## [1.1.0] - 2026-12-16
 
 ### Changed

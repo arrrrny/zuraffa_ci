@@ -91,7 +91,8 @@ const String _flatHelp =
 -v, --version             Print the engine version and exit. Every run names the engine it ran on, because a stale activation fails a caller's gates for reasons the caller cannot see (zuraffa_ci#54).
 -h, --help                Show this help.
 Subcommands (zci <command> --help for each):
-  version   print the engine version (also --version)
+  version [--satisfies <constraint>]
+          print the engine version (also --version)
   workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
             [--test-concurrency <N>] [--parallel <N>]
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>

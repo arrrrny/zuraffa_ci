@@ -44,7 +44,7 @@ lib/src/secrets.dart 24
 lib/src/sha256.dart 48
 lib/src/strings.dart 1
 lib/src/tuning.dart 45
-lib/src/version.dart 0
+lib/src/version.dart 18
 lib/src/workflow_loader.dart 136
 lib/src/workspace.dart 32
 lib/src/workspace_command.dart 179
