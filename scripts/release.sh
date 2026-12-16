@@ -83,13 +83,21 @@ git fetch --quiet origin "$DEFAULT" || die "cannot fetch origin/$DEFAULT"
   || die "HEAD is not origin/$DEFAULT - push or pull first: the release commit must be the pushed tip"
 
 [ -n "$PKG" ] && [ -n "$VER" ] || die "cannot read name/version from pubspec.yaml"
-grep -Eq "^## \[?$VER\]?" CHANGELOG.md \
+grep -Eq "^## \[?${VER//./\\.}\]?([[:space:]]|$)" CHANGELOG.md \
   || die "CHANGELOG.md has no '$VER' section - the version is not release-ready"
 
 # --- 1. what already exists (the resume state, forklift#1936) ------------
 version_listed() {
-  local body
-  body="$(curl -fsS "$REGISTRY/api/packages/$PKG")" || return 2
+  local body status
+  body="$(curl -sS --max-time 20 -w '\n%{http_code}' "$REGISTRY/api/packages/$PKG")" \
+    || return 2
+  status="${body##*$'\n'}"
+  body="${body%$'\n'*}"
+  case "$status" in
+    200) ;;
+    404) echo no; return 0 ;; # never published: a normal first release
+    *) return 2 ;;
+  esac
   if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$body" | python3 -c '
 import json, sys
@@ -120,6 +128,13 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$LISTED" = yes ] && [ "$TAGGED" = yes ] \
   && [ "$RELEASED" = yes ]; then
   say "nothing to ship: $VER is published, $TAG is tagged and released"
   exit 0
+fi
+if [ "$TAGGED" = yes ]; then
+  TAG_SHA="$(git ls-remote --tags origin "refs/tags/$TAG^{}" | cut -f1)"
+  [ -n "$TAG_SHA" ] \
+    || TAG_SHA="$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)"
+  [ "$TAG_SHA" = "$(git rev-parse HEAD)" ] \
+    || die "$TAG points at ${TAG_SHA:-?}, HEAD is $(git rev-parse --short HEAD) - push a new version instead"
 fi
 RESUME=0
 if [ "$LISTED" = yes ]; then
