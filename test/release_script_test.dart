@@ -1,0 +1,295 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+/// Runs `scripts/release.sh` for real and returns its process result.
+///
+/// The script is the publish contract the fleet PUBLISH task invokes verbatim,
+/// so the assertions read what it actually printed, not an in-process copy.
+Future<ProcessResult> release(
+  List<String> arguments, {
+  Map<String, String>? environment,
+}) => Process.run(
+  'bash',
+  <String>['scripts/release.sh', ...arguments],
+  workingDirectory: Directory.current.path,
+  environment: environment,
+);
+
+/// The version `pubspec.yaml` declares.
+String pubspecVersion() {
+  final pubspec = File('pubspec.yaml').readAsStringSync();
+  return RegExp(
+    r'^version:\s*(\S+)\s*$',
+    multiLine: true,
+  ).firstMatch(pubspec)!.group(1)!;
+}
+
+/// A throwaway package root carrying this package's real version sources, so
+/// the script resolves the same CURRENT_VERSION the checkout declares.
+Directory packageRoot() {
+  final root = Directory.systemTemp.createTempSync('zuraffa_ci_release_');
+  File('pubspec.yaml').copySync(p.join(root.path, 'pubspec.yaml'));
+  Directory(p.join(root.path, 'lib', 'src')).createSync(recursive: true);
+  File(
+    p.join('lib', 'src', 'version.dart'),
+  ).copySync(p.join(root.path, 'lib', 'src', 'version.dart'));
+  return root;
+}
+
+void git(Directory repo, List<String> arguments) {
+  final result = Process.runSync('git', <String>[
+    '-C',
+    repo.path,
+    ...arguments,
+  ]);
+  if (result.exitCode != 0) {
+    throw StateError('git ${arguments.join(' ')}: ${result.stderr}');
+  }
+}
+
+/// Commits everything in [repo] so the release preflight sees a clean tree.
+void commitAll(Directory repo) {
+  git(repo, <String>['init', '-q']);
+  git(repo, <String>['config', 'user.email', 'agent@example.com']);
+  git(repo, <String>['config', 'user.name', 'agent']);
+  git(repo, <String>['add', '-A']);
+  git(repo, <String>['commit', '-qm', 'base']);
+}
+
+/// A `dart` stub on PATH that records every invocation into [log] instead of
+/// resolving packages, running tests or publishing.
+Directory stubDart(Directory root, File log) {
+  final bin = Directory(p.join(root.path, 'bin'))..createSync();
+  final dart = File(p.join(bin.path, 'dart'));
+  dart.writeAsStringSync(
+    '#!/usr/bin/env bash\n'
+    'printf \'%s\\n\' "\$*" >> "${log.path}"\n'
+    'exit 0\n',
+  );
+  Process.runSync('chmod', <String>['+x', dart.path]);
+  return bin;
+}
+
+/// The gate adapter the script calls relative to `--root`.
+void stubLocalCi(Directory root) {
+  Directory(p.join(root.path, 'scripts')).createSync();
+  File(
+    p.join(root.path, 'scripts', 'local_ci.sh'),
+  ).writeAsStringSync('#!/usr/bin/env bash\nexit 0\n');
+}
+
+/// The host environment with [bin] first on PATH.
+Map<String, String> pathWith(Directory bin) => <String, String>{
+  'PATH': '${bin.path}:${Platform.environment['PATH']}',
+};
+
+void main() {
+  final version = pubspecVersion();
+
+  group('scripts/release.sh', () {
+    test('--help prints the usage and exits 0', () async {
+      final result = await release(<String>['--help']);
+      expect(result.exitCode, 0);
+      expect(result.stdout, contains('usage: release.sh'));
+      expect(result.stdout, contains('development | staging | production'));
+    });
+
+    test('a missing environment is a usage error (exit 2)', () async {
+      final result = await release(<String>[]);
+      expect(result.exitCode, 2);
+      expect(result.stderr, contains('missing <environment>'));
+    });
+
+    test('an unknown environment is a usage error (exit 2)', () async {
+      final result = await release(<String>['staging-ish']);
+      expect(result.exitCode, 2);
+      expect(result.stderr, contains('unknown environment'));
+    });
+
+    test('staging --dry-run prints the plan and changes nothing', () async {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      final version = File('lib/src/version.dart').readAsStringSync();
+      final result = await release(<String>['staging', '--dry-run']);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      final out = '${result.stdout}';
+      expect(out, contains('dart pub get --enforce-lockfile'));
+      expect(out, contains('scripts/local_ci.sh --job analyze --job test'));
+      expect(out, contains('dart pub publish --dry-run'));
+      expect(out, isNot(contains('dart pub publish --force')));
+      // A dry run is a plan: no file is rewritten.
+      expect(File('pubspec.yaml').readAsStringSync(), pubspec);
+      expect(File('lib/src/version.dart').readAsStringSync(), version);
+    });
+
+    test('staging --dry-run never invokes the gate', () async {
+      final root = Directory.systemTemp.createTempSync('zuraffa_ci_stub_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final log = File(p.join(root.path, 'dart.log'));
+      final bin = stubDart(root, log);
+      final result = await release(<String>[
+        'staging',
+        '--dry-run',
+      ], environment: pathWith(bin));
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      // Executing the gate would have reached the stub; a plan must not.
+      expect(
+        log.existsSync(),
+        isFalse,
+        reason: 'the gate ran during a dry run',
+      );
+      expect(result.stdout, isNot(contains(r'$ dart pub get')));
+    });
+
+    test(
+      'production --dry-run plans the live publish, tag and verify',
+      () async {
+        final result = await release(<String>['production', '--dry-run']);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        final out = '${result.stdout}';
+        expect(out, contains('dart pub publish --force'));
+        expect(out, contains('tag -a v'));
+        expect(out, contains('push origin v'));
+        expect(out, contains('publish-check'));
+        expect(out, contains('wait for zuraffa_ci'));
+      },
+    );
+
+    test('--version in dry-run announces the bump without rewriting', () async {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      final version = File('lib/src/version.dart').readAsStringSync();
+      final result = await release(<String>[
+        'staging',
+        '--dry-run',
+        '--version',
+        '9.9.9',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout, contains('version bump'));
+      expect(File('pubspec.yaml').readAsStringSync(), pubspec);
+      expect(File('lib/src/version.dart').readAsStringSync(), version);
+    });
+
+    test('--version accepts semver build metadata', () async {
+      final result = await release(<String>[
+        'staging',
+        '--dry-run',
+        '--version',
+        '1.1.0+1',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout, contains('version bump'));
+      expect(result.stderr, isNot(contains('invalid --version')));
+    });
+
+    test('a malformed --version is a usage error (exit 2)', () async {
+      final result = await release(<String>[
+        'staging',
+        '--dry-run',
+        '--version',
+        'not a version',
+      ]);
+      expect(result.exitCode, 2);
+      expect(result.stderr, contains('invalid --version'));
+    });
+
+    test('--version rewrites pubspec.yaml and version.dart for real', () async {
+      final root = packageRoot();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final log = File(p.join(root.path, 'dart.log'));
+      final bin = stubDart(root, log);
+      stubLocalCi(root);
+      final result = await release(<String>[
+        'staging',
+        '--version',
+        '2.3.4',
+        '--root',
+        root.path,
+      ], environment: pathWith(bin));
+      expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+      expect(
+        File(p.join(root.path, 'pubspec.yaml')).readAsStringSync(),
+        contains('version: 2.3.4'),
+      );
+      expect(
+        File(
+          p.join(root.path, 'lib', 'src', 'version.dart'),
+        ).readAsStringSync(),
+        contains("engineVersion = '2.3.4'"),
+      );
+      expect(log.readAsLinesSync(), contains('pub get --enforce-lockfile'));
+    });
+
+    test('production refuses a dirty working tree (exit 1)', () async {
+      final root = packageRoot();
+      addTearDown(() => root.deleteSync(recursive: true));
+      commitAll(root);
+      File(p.join(root.path, 'untracked.txt')).writeAsStringSync('dirty\n');
+      final result = await release(<String>['production', '--root', root.path]);
+      expect(result.exitCode, 1);
+      expect(result.stderr, contains('working tree is not clean'));
+    });
+
+    test(
+      'production refuses a tag that already exists locally (exit 1)',
+      () async {
+        final root = packageRoot();
+        addTearDown(() => root.deleteSync(recursive: true));
+        commitAll(root);
+        git(root, <String>['tag', 'v$version']);
+        final result = await release(<String>[
+          'production',
+          '--root',
+          root.path,
+        ]);
+        expect(result.exitCode, 1);
+        expect(result.stderr, contains('already exists locally'));
+      },
+    );
+
+    test(
+      'production refuses a tag that already exists on origin (exit 1)',
+      () async {
+        final root = packageRoot();
+        final origin = Directory.systemTemp.createTempSync(
+          'zuraffa_ci_origin_',
+        );
+        addTearDown(() {
+          root.deleteSync(recursive: true);
+          origin.deleteSync(recursive: true);
+        });
+        commitAll(root);
+        Process.runSync('git', <String>['init', '--bare', '-q', origin.path]);
+        git(root, <String>['remote', 'add', 'origin', origin.path]);
+        git(root, <String>['tag', 'v$version']);
+        git(root, <String>['push', '-q', 'origin', 'v$version']);
+        // Only the remote has it: the local check must pass and the ls-remote
+        // check must be the one that refuses.
+        git(root, <String>['tag', '-d', 'v$version']);
+        final result = await release(<String>[
+          'production',
+          '--root',
+          root.path,
+        ]);
+        expect(result.exitCode, 1);
+        expect(result.stderr, contains('already exists on origin'));
+      },
+    );
+
+    test('production refuses when ls-remote cannot reach origin', () async {
+      final root = packageRoot();
+      addTearDown(() => root.deleteSync(recursive: true));
+      commitAll(root);
+      git(root, <String>[
+        'remote',
+        'add',
+        'origin',
+        p.join(root.path, 'missing-origin.git'),
+      ]);
+      final result = await release(<String>['production', '--root', root.path]);
+      expect(result.exitCode, 1);
+      expect(result.stderr, contains('cannot reach origin'));
+    });
+  });
+}
