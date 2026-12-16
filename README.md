@@ -28,6 +28,7 @@ dart run zuraffa_ci:local_ci --step-timeout 45m    # hard ceiling per step
 dart run zuraffa_ci:local_ci --min-free-mb 256     # abort below this free space
 dart run zuraffa_ci:local_ci --allow-clean  # let `flutter clean` actually run
 dart run zuraffa_ci:local_ci --timeout 1800  # kill any step past 30 minutes
+dart run zuraffa_ci:local_ci --version   # print the engine version
 ```
 
 Secrets reach a local run through the environment: `LOCAL_CI_SECRET_<NAME>`

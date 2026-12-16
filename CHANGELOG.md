@@ -30,6 +30,8 @@
 
 ### Added
 
+- **`zci version` / `--version`** prints the engine version, and every text
+  and JSON report names the engine that produced the verdict.
 - **`zci manifest-check` enforces the strict single-registry law** (issue
   #25): `dual-host-drift` (a package on pub.zuzu.dev must declare
   `publish_to: https://pub.zuzu.dev`, and pub.dev-only packages must never
