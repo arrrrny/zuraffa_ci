@@ -37,7 +37,6 @@ void main() {
       ..writeAsStringSync('''
 set -eu
 . "${p.absolute('scripts/zci_engine.sh')}"
-${pin.isEmpty ? '' : 'ZURAFFA_CI_VERSION=$pin'}
 zci_engine_guard
 ''');
     return Process.run(
@@ -46,6 +45,9 @@ zci_engine_guard
       environment: <String, String>{
         'PATH': '${fakeBin.path}:${Platform.environment['PATH']}',
         'FAKE_DIR': sandbox.path,
+        // Through the environment, so a pin carrying shell metacharacters
+        // (`<2.0.0`) reaches the contract as one word.
+        if (pin.isNotEmpty) 'ZURAFFA_CI_VERSION': pin,
       },
     );
   }
@@ -101,6 +103,19 @@ zci_engine_guard
 
     expect(result.exitCode, 0, reason: '${result.stderr}');
     expect(calls(), contains('pub global activate zuraffa_ci ^1.0.0'));
+  });
+
+  test('a pin with no lower bound is never silently satisfied', () async {
+    // `<2.0.0` has no lower bound to read: awk would coerce it to 0.0.0 and
+    // every probe-less engine would pass. An unreadable floor is unsatisfied.
+    given('activated', '0.3.0');
+    given('activate_to', '1.1.0');
+    given('activate_answer', 'yes');
+
+    final result = await guard(pin: '<2.0.0');
+
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(calls(), contains('pub global activate zuraffa_ci <2.0.0'));
   });
 
   test('an engine at the pin floor that cannot answer keeps running', () async {

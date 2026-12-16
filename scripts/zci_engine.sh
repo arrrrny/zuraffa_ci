@@ -33,10 +33,16 @@ zci_engine_activated() {
 }
 
 # The lower bound of a constraint: ^1.2.3 / >=1.2.3 / ~>1.2.3 / 1.2.3 -> 1.2.3.
+# Fails when the pin has no lower bound to read (an upper bound, or a typo):
+# awk would coerce that text to 0.0.0, which every engine satisfies.
 zci_engine_floor() {
-  printf '%s' "$1" |
+  _zci_floor="$(printf '%s' "$1" |
     sed -e 's/^[[:space:]]*//' -e 's/^[~^]//' -e 's/^>=//' -e 's/^>//' \
-      -e 's/^=[[:space:]]*//' -e 's/[[:space:]].*$//'
+      -e 's/^=[[:space:]]*//' -e 's/[[:space:]].*$//')"
+  case "$_zci_floor" in
+    [0-9]*) printf '%s' "$_zci_floor" ;;
+    *) return 1 ;;
+  esac
 }
 
 # version_ge A B: A is at least B on the release core; a pre-release sorts
@@ -70,7 +76,8 @@ zci_engine_satisfies() {
   # The engine predates the question: judge by the pin's floor.
   _zci_activated="$(zci_engine_activated)"
   [ -n "$_zci_activated" ] || return 1
-  zci_engine_version_ge "$_zci_activated" "$(zci_engine_floor "$_zci_pin")"
+  _zci_floor="$(zci_engine_floor "$_zci_pin")" || return 1
+  zci_engine_version_ge "$_zci_activated" "$_zci_floor"
 }
 
 # guard: ensure a satisfying engine, activating the pin when needed.
