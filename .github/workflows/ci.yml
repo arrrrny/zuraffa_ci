@@ -64,16 +64,17 @@ jobs:
       - run: dart pub get
       - run: bash scripts/local_ci.sh --job analyze --job test
 
-  # 100% mutation gate, in eight mass-weighted shards. Each shard uploads its
-  # report; the aggregate job grades the union against the scope manifest.
+  # 100% mutation gate, in sixteen mass-weighted shards. Each shard uploads
+  # its report; the aggregate job grades the union against the scope manifest.
   #
   # The budget is the sweep's, not a guess: the gate runs the whole test suite
   # once per mutant (no coverage is loaded on purpose). mutation-weights.txt
-  # sums to 2405 mutants, so a balanced shard of eight carries ~300; at the
-  # measured ~35 s/mutant (the faster, coverage-loaded rate) that is ~175 min,
-  # and a 60-minute cap could only ever produce a timed-out red. 350 keeps
-  # headroom for the slower no-coverage path and stays under the 6-hour job
-  # ceiling.
+  # sums to 3299 mutants, so a balanced shard of sixteen carries ~206 and the
+  # heaviest (expression.dart, 273, which no partition can split) is the floor.
+  # Eight shards carried ~412 and did not fit: in the 2026-12-15 master run
+  # (49548722716) two ~412-mutant shards were killed at the 350-minute cap,
+  # i.e. >= 51 s/mutant. Sixteen puts the heaviest shard at ~3.9 h and the rest
+  # at ~3 h at that measured rate. 350 stays under the 6-hour job ceiling.
   mutation:
     runs-on: ubuntu-latest
     needs: test
@@ -81,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
@@ -91,7 +92,7 @@ jobs:
       - run: >-
           dart run zuraffa_mutation_gate:zmutation_gate
           --run mutation-scope.xml
-          --shard ${{ matrix.shard }}/8
+          --shard ${{ matrix.shard }}/16
           --weights mutation-weights.txt
           --out mutation-out/shard-${{ matrix.shard }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -116,4 +117,4 @@ jobs:
       - run: >-
           dart run zuraffa_mutation_gate:zmutation_gate
           --aggregate-shards mutation-out
-          --shards 8
+          --shards 16
