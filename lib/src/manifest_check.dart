@@ -132,6 +132,13 @@ class ManifestCheck {
     'flutter_test': 'flutter_test belongs in dev_dependencies, not production',
   };
 
+  /// A source file carrying this marker is skipped by the source scan.
+  ///
+  /// The scanner's own tests and fixtures must hold banned symbols and proof
+  /// headers as data; the marker keeps that data readable instead of splitting
+  /// every literal that would otherwise match itself.
+  static const String ignoreMarker = '// zci-manifest-check: ignore-file';
+
   /// Legacy v7 dependencies a v8 app may not carry, in either dependency
   /// section: the codegen entries are dev dependencies, and a generator that
   /// emits the v7 shapes is the same regression as importing them.

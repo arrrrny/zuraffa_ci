@@ -11,13 +11,18 @@ void _checkSources(
     r'source:zuraffa'
     r'_core@([^\s|]+)',
   );
-  final resolved = _resolvedZuraffaCore(root);
   for (final package in packages) {
     // One walk and one read per file feeds both source scanners.
     for (final file in _dartFiles(package.directory)) {
       final content = _readSource(file);
       if (content == null) continue;
+      // A marked file is scanner data (its own tests and fixtures), not
+      // subject code: it must be able to name what it bans.
+      if (content.contains(ManifestCheck.ignoreMarker)) continue;
       final relative = p.relative(file.path, from: root);
+      // The nearest lock decides: a nested package with its own lock must not
+      // be graded against the monorepo root's resolution.
+      final resolved = _resolvedZuraffaCore(root, file.parent.path);
       if (content.contains('@Zorphy') && partDirective.hasMatch(content)) {
         violations.add(
           ManifestViolation(
@@ -64,6 +69,34 @@ void _checkSources(
   }
 }
 
+/// zuraffa_core's resolved version for [directory]: the nearest
+/// `pubspec.lock` at or above it, up to [root].
+///
+/// One read per lock file, keyed by its path: a package tree may hold many
+/// nested packages sharing the workspace root's lock.
+final Map<String, String?> _lockVersions = <String, String?>{};
+
+String? _resolvedZuraffaCore(String root, String directory) {
+  var current = p.normalize(directory);
+  final rootPath = p.normalize(root);
+  while (true) {
+    final lock = File(p.join(current, 'pubspec.lock'));
+    if (lock.existsSync()) {
+      return _lockVersions.putIfAbsent(
+        lock.path,
+        () => _zuraffaCoreVersion(lock),
+      );
+    }
+    if (current == rootPath) return null;
+    final parent = p.dirname(current);
+    if (parent == current ||
+        (!p.isWithin(rootPath, parent) && parent != rootPath)) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
 /// The v8 app contract: a private `src/` import is a dependency on an
 /// implementation detail that no version constraint protects.
 ///
@@ -97,9 +130,8 @@ void _checkPrivateSrcImports(
   }
 }
 
-String? _resolvedZuraffaCore(String root) {
-  final lock = File(p.join(root, 'pubspec.lock'));
-  if (!lock.existsSync()) return null;
+/// zuraffa_core's resolved version in [lock], or null when it does not carry it.
+String? _zuraffaCoreVersion(File lock) {
   final doc = _readYaml(lock);
   final packages = doc?['packages'];
   if (packages is! YamlMap) return null;

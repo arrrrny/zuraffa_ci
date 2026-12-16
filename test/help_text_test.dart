@@ -90,34 +90,49 @@ const String _flatHelp =
     --keep-worktree       Leave the throwaway merge and per-job worktrees on disk.
 -h, --help                Show this help.
 Subcommands (zci <command> --help for each):
-  workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
+  workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
+            [--test-concurrency <N>] [--parallel <N>]
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
-  publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
+  publish-check --package <name[@version]> [--package …] [--registry <url>]
+                  [--enforce-lockfile] [--wait-live] [--wait-seconds 180]
   janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
           [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
-  coverage [--min 100] [--lcov <path>] [--exempt-file <glob>]
-           [--exempt-declaration <regex>] [--json]
+  coverage [--min 100] [--lcov <path>] [--sdk auto|dart|flutter]
+           [--runner auto|dart|flutter]
+           [--exempt-file <glob>] [--exempt-declaration <regex>]
+           [--exempt-marker <text>] [--json]
+  hooks <install|uninstall|status|run> [--force] [--profile <profile>]
   app-gate [--skip <step>]... [--coverage-min 100] [--matrix]
   init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
        [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]''';
 
-const String _workspaceHelp =
-    r'''Usage: zci workspace <format|analyze|test|all> [options]
+const String _workspaceHelp = r'''Usage: zci workspace <operation> [options]
+       zci workspace <scripts.yaml task> [-- <forwarded args>]
 
-Discovers the workspace's packages - the root pubspec's workspace: entries and
+Discovers the workspace's packages - the root pubspec's workspace: entries,
 the federated packages/*, *_platform_interface, *_android, *_ios, *_macos,
-*_windows, *_linux and *_web directories - orders them by internal
-dependencies, and runs one operation in each:
+*_windows, *_linux and *_web directories, and every package below example/,
+verification/ and apps/ - orders them by internal dependencies, and runs one
+operation in each:
 
-  format   dart format --output=none --set-exit-if-changed .
-  analyze  dart analyze --fatal-infos
-  test     flutter test --concurrency=<N> when the package declares Flutter,
-           else dart test -j <N>
-  all      format, then analyze, then test, per package
+  format      dart format --output=none --set-exit-if-changed .
+  analyze     flutter analyze --fatal-infos when the package declares Flutter,
+              else dart analyze --fatal-infos
+  test        flutter test --concurrency=<N> when the package declares
+              Flutter, else dart test -j <N>
+  all         format, then analyze, then test, per package
+  pub-get     dart pub get (flutter pub get for a Flutter package)
+  pub-upgrade dart pub upgrade (flutter pub upgrade for a Flutter package)
+
+Any other operation is a task path in the root scripts.yaml, delegated to
+sip_cli: `zci workspace pub:get -- --enforce-lockfile` runs
+`sip run pub get --enforce-lockfile` (arguments after `--` are forwarded).
 
     --packages            Only packages whose name or path matches this glob.
     --test-concurrency    Concurrent test files/suites (default 2, the fleet cap).
                           (defaults to "2")
+-j, --parallel            How many independent packages run at once (default 1).
+                          (defaults to "1")
 -h, --help                ''';
 
 const String _manifestCheckHelp =
@@ -170,15 +185,20 @@ package name instead.
 -h, --help        ''';
 
 const String _publishCheckHelp =
-    r'''Usage: zci publish-check --package <name> --version <semver> [options]
+    r'''Usage: zci publish-check --package <name[@version]> [--package …] [options]
 
 Runs `dart pub publish --dry-run` in a clean git worktree at HEAD (a dirty tree
-is refused, so uncommitted or untracked drift cannot slip into a release), then
-optionally polls pub.dev until the version is live and resolvable.
+is refused, so uncommitted or untracked drift cannot slip into a release).
+Several --package entries are verified in workspace topological order, so a
+dependency is checked before what depends on it. Then optionally polls
+--registry until each version is live and resolvable.
 
-    --package                     Package name to verify.
-    --version                     Version that must be publishable/live.
-    --wait-live                   Poll pub.dev until the version is live and resolvable.
+    --package=<name[@version]>    Package to verify (repeatable; an entry without @version uses --version). Packages are verified in workspace topological order.
+    --version                     Version for entries without @version.
+    --registry                    Registry --wait-live polls (https://pub.zuzu.dev included).
+                                  (defaults to "https://pub.dev")
+    --enforce-lockfile            Run `pub get --enforce-lockfile` in the clean worktree before the dry run.
+    --wait-live                   Poll the registry until the version is live and resolvable.
     --wait-seconds                How long --wait-live keeps polling (default 180).
                                   (defaults to "180")
     --check-consumer=<package>    Materialize a throwaway consumer depending on this published package with a local dependency_overrides for the candidate, then run `dart pub get` and `dart analyze --fatal-infos`.

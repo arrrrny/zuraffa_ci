@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
@@ -228,5 +229,96 @@ void main() {
     expect(withSecret.expand(r'${{ secrets.token }}'), 'abc');
     expect(withSecret.expand(r'${{ secrets.TOKEN }}'), 'abc');
     expect(withSecret.unsetSecretsRead, isEmpty);
+  });
+
+  test('github.ref and github.ref_name follow the simulated event', () {
+    expect(
+      context.expand(r'ref=${{ github.ref }}'),
+      'ref=refs/pull/local/merge',
+    );
+    expect(context.expand(r'name=${{ github.ref_name }}'), 'name=local/merge');
+
+    final push = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      eventName: 'push',
+      headBranch: 'feat/x',
+    );
+    expect(push.expand(r'${{ github.ref }}'), 'refs/heads/feat/x');
+    expect(push.expand(r'${{ github.ref_name }}'), 'feat/x');
+
+    // A run that names no branch has no ref: unsupported, never `refs/heads/`.
+    final nameless = ExpressionContext(repoRoot: '/repo', runnerTemp: temp);
+    expect(
+      () => nameless.expand(r'${{ github.ref }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+    expect(
+      () => nameless.expand(r'${{ github.ref_name }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+  });
+
+  test('vars resolve, and an undefined one is the empty string', () {
+    final withVars = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      vars: const <String, String>{'FLAVOR': 'prod'},
+    );
+
+    expect(withVars.expand(r'${{ vars.FLAVOR }}'), 'prod');
+    expect(withVars.expand(r'${{ vars.MISSING }}'), '');
+  });
+
+  test('fromJSON decodes and toJSON re-encodes', () {
+    expect(context.expand(r"${{ fromJSON('true') }}"), 'true');
+    expect(context.expand(r"${{ fromJSON('3.5') }}"), '3.5');
+    expect(context.expand(r"${{ fromJSON('null') }}"), 'null');
+    expect(context.expand(r'''${{ fromJSON('["a","b"]') }}'''), '["a","b"]');
+    expect(context.expand(r'''${{ fromJSON('{"k":1}') }}'''), '{"k":1}');
+    expect(context.expand(r"${{ toJSON('true') }}"), 'true');
+    expect(context.expand(r"${{ toJSON('plain') }}"), '"plain"');
+  });
+
+  test('a malformed fromJSON argument is unsupported, not a crash', () {
+    expect(
+      () => context.expand(r"${{ fromJSON('not json') }}"),
+      throwsA(isA<FormatException>()),
+    );
+    expect(
+      () => context.expand(r"${{ fromJSON('a', 'b') }}"),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+    expect(
+      () => context.expand(r"${{ noSuchFunction('a') }}"),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+  });
+
+  test('hashFiles hashes matching files, and no match is empty', () {
+    final root = Directory.systemTemp.createTempSync('zci_hash_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File(p.join(root.path, 'a.txt')).writeAsStringSync('a');
+    Directory(p.join(root.path, 'sub')).createSync();
+    File(p.join(root.path, 'sub', 'b.txt')).writeAsStringSync('b');
+    final hashing = ExpressionContext(repoRoot: root.path, runnerTemp: temp);
+
+    final digest = hashing.expand(r"${{ hashFiles('**/*.txt') }}");
+    expect(digest, hasLength(64));
+    expect(
+      hashing.expand(r"${{ hashFiles('**/*.txt') }}"),
+      digest,
+      reason: 'the same tree must hash the same',
+    );
+    File(p.join(root.path, 'a.txt')).writeAsStringSync('changed');
+    expect(hashing.expand(r"${{ hashFiles('**/*.txt') }}"), isNot(digest));
+    expect(hashing.expand(r"${{ hashFiles('**/*.md') }}"), '');
+    expect(
+      ExpressionContext(
+        repoRoot: p.join(root.path, 'absent'),
+        runnerTemp: temp,
+      ).expand(r"${{ hashFiles('**') }}"),
+      '',
+    );
   });
 }

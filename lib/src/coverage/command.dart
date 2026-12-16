@@ -108,7 +108,15 @@ class CoverageCommand {
       ..addOption(
         'test-concurrency',
         defaultsTo: '2',
-        help: 'The `dart test -j` value for the suite (default 2).',
+        help: 'The `dart test -j` / `flutter test -j` value (default 2).',
+      )
+      ..addOption(
+        'sdk',
+        allowed: <String>['auto', 'dart', 'flutter'],
+        defaultsTo: 'auto',
+        help:
+            'Which test runner to use. auto picks flutter when the package '
+            'declares Flutter (default auto).',
       )
       ..addOption(
         'runner',
@@ -185,6 +193,14 @@ class CoverageCommand {
       );
       return 2;
     }
+    final sdk = args['sdk'] as String;
+    final runner = args['runner'] as String;
+    // --sdk and --runner are two spellings of the same choice (each landed
+    // independently); an explicit value from either wins over auto-detection,
+    // --sdk first when both are explicit.
+    final bool? sdkForced = sdk == 'auto' ? null : sdk == 'flutter';
+    final bool? runnerForced = runner == 'auto' ? null : runner == 'flutter';
+    final usesFlutter = sdkForced ?? runnerForced ?? _usesFlutter(root);
 
     final libRelative = args['lib'] as String;
     final libDir = Directory(p.join(root, libRelative));
@@ -217,10 +233,6 @@ class CoverageCommand {
       );
       return 2;
     }
-
-    final runner = args['runner'] as String;
-    final runsFlutter =
-        runner == 'flutter' || (runner == 'auto' && _usesFlutter(root));
 
     final sources = _sources(root, libDir);
     final asJson = args['json'] as bool;
@@ -269,17 +281,30 @@ class CoverageCommand {
     // A signal skips the finally below; the handler deletes the workdir.
     cleanup.register(removeWorkdir);
     try {
-      final bootstrap = _writeBootstrap(root, workdir, package, sources);
+      final bootstrap = _writeBootstrap(
+        root,
+        workdir,
+        package,
+        sources,
+        usesFlutter: usesFlutter,
+      );
       final coverageDir = p.join(workdir.path, 'raw');
       final lcovPath =
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
 
-      final suite = runsFlutter
+      // `flutter test` collects coverage only with --coverage; --coverage-path
+      // merely names the lcov file it writes. It needs no
+      // coverage:format_coverage step; `dart test` records raw VM JSON first.
+      final suite = usesFlutter
           ? await runProcess('flutter', <String>[
               'test',
               '--coverage',
               '--concurrency',
               '$concurrency',
+              '-j',
+              '$concurrency',
+              '--coverage-path',
+              lcovPath,
               _slashes(relativeTest),
               bootstrap,
             ], root)
@@ -320,22 +345,23 @@ class CoverageCommand {
         return 3;
       }
 
-      if (runsFlutter) {
-        // `flutter test --coverage` has no output directory: it writes
-        // coverage/lcov.info into the checkout. Move it into the workdir; the
-        // finally removes the directory this run created, so the tree stays
-        // as it was.
+      if (usesFlutter) {
+        // `flutter test --coverage` writes lcov into the checkout (or to the
+        // --coverage-path when the SDK honours it). Move it into the workdir;
+        // the finally removes the directory this run created, so the tree
+        // stays as it was.
         final produced = File(p.join(checkoutCoverage.path, 'lcov.info'));
-        if (!produced.existsSync()) {
+        if (produced.existsSync()) {
+          produced.copySync(lcovPath);
+          if (coverageExisted) {
+            _report(
+              'coverage: left the pre-existing ${checkoutCoverage.path} in '
+              'place (flutter test overwrote its lcov.info)',
+            );
+          }
+        } else if (!File(lcovPath).existsSync()) {
           _report('coverage: flutter test wrote no coverage/lcov.info');
           return 2;
-        }
-        produced.copySync(lcovPath);
-        if (coverageExisted) {
-          _report(
-            'coverage: left the pre-existing ${checkoutCoverage.path} in '
-            'place (flutter test overwrote its lcov.info)',
-          );
         }
       } else {
         _foldBootstrapCoverage(workdir, coverageDir);
@@ -394,7 +420,7 @@ class CoverageCommand {
       _report('coverage: FAIL — $error');
       return 1;
     } finally {
-      if (runsFlutter && !coverageExisted) {
+      if (usesFlutter && !coverageExisted) {
         try {
           if (checkoutCoverage.existsSync()) {
             checkoutCoverage.deleteSync(recursive: true);
@@ -414,8 +440,9 @@ class CoverageCommand {
 
   String _usage(ArgParser parser) => '''
 Usage: zci coverage [--min 100] [--lcov <path>] [--lib lib] [--test-dir test]
-                    [--test-concurrency 2] [--runner auto|dart|flutter]
-                    [--exempt-file <glob>] [--exempt-marker <text>]
+                    [--test-concurrency 2] [--sdk auto|dart|flutter]
+                    [--runner auto|dart|flutter] [--exempt-file <glob>]
+                    [--exempt-marker <text>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
@@ -428,6 +455,9 @@ a line-coverage floor.
                      throwaway bootstrap test imports every non-generated lib
                      source in the same run; it lives in a temp directory, never
                      in the checkout, and the tree is byte-identical afterwards
+  sdk                --sdk auto (default) runs `flutter test` when the package
+                     declares Flutter, else `dart test`; --sdk dart|flutter
+                     forces one
   runner             --runner auto (default) runs `flutter test` when the
                      package declares Flutter, else `dart test`; --runner
                      dart|flutter forces one

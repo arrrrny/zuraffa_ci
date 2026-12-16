@@ -52,8 +52,9 @@ stopped the run early.
 
 const String coverageHelp =
     r'''Usage: zci coverage [--min 100] [--lcov <path>] [--lib lib] [--test-dir test]
-                    [--test-concurrency 2] [--runner auto|dart|flutter]
-                    [--exempt-file <glob>] [--exempt-marker <text>]
+                    [--test-concurrency 2] [--sdk auto|dart|flutter]
+                    [--runner auto|dart|flutter] [--exempt-file <glob>]
+                    [--exempt-marker <text>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
@@ -66,6 +67,9 @@ a line-coverage floor.
                      throwaway bootstrap test imports every non-generated lib
                      source in the same run; it lives in a temp directory, never
                      in the checkout, and the tree is byte-identical afterwards
+  sdk                --sdk auto (default) runs `flutter test` when the package
+                     declares Flutter, else `dart test`; --sdk dart|flutter
+                     forces one
   runner             --runner auto (default) runs `flutter test` when the
                      package declares Flutter, else `dart test`; --runner
                      dart|flutter forces one
@@ -86,8 +90,10 @@ suite itself failed — coverage of a red suite cannot be trusted.
                                     (defaults to "lib")
     --test-dir                      The suite to run with the bootstrap appended.
                                     (defaults to "test")
-    --test-concurrency              The `dart test -j` value for the suite (default 2).
+    --test-concurrency              The `dart test -j` / `flutter test -j` value (default 2).
                                     (defaults to "2")
+    --sdk                           Which test runner to use. auto picks flutter when the package declares Flutter (default auto).
+                                    [auto (default), dart, flutter]
     --runner                        The suite runner. auto (default) picks flutter when the package declares it, else dart; dart / flutter force one.
                                     [auto (default), dart, flutter]
     --exempt-file=<glob>            Leave a whole lib path out of the measurement (repeatable, e.g. "src/**/*.g.dart").

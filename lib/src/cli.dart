@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'app_gate.dart';
 import 'cleanup.dart';
 import 'coverage/command.dart';
+import 'hooks/command.dart';
 import 'init.dart';
 import 'model.dart';
 import 'janitor/command.dart';
@@ -48,6 +49,8 @@ Future<int> runLocalCi(List<String> arguments) async {
         return JanitorCommand().run(arguments.sublist(1));
       case 'coverage':
         return CoverageCommand(root: root).run(arguments.sublist(1));
+      case 'hooks':
+        return HooksCommand(root: root).run(arguments.sublist(1));
       case 'app-gate':
         return AppGate(root: root).run(arguments.sublist(1));
       case 'init':

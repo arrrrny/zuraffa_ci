@@ -16,8 +16,11 @@ env:
 jobs:
   producer:
     runs-on: ubuntu-latest
+    outputs:
+      verdict: \${{ steps.write.outputs.verdict }}
     steps:
       - name: write an output
+        id: write
         run: echo "verdict=ok" >> "\$GITHUB_OUTPUT"
   consumer:
     needs: producer
@@ -83,6 +86,55 @@ jobs:
         run: echo "\${{ github.event.pull_request.number }}"
       - name: still runs
         run: touch after.txt
+  undeclared_producer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: write an output the job never declares
+        id: write
+        run: echo "hidden=leak" >> "\$GITHUB_OUTPUT"
+  undeclared_consumer:
+    needs: undeclared_producer
+    runs-on: ubuntu-latest
+    steps:
+      - name: read an undeclared output
+        run: echo "got=\${{ needs.undeclared_producer.outputs.hidden }}" > undeclared.txt
+  warmup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo warmup
+  matrix_producer:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [one, two]
+    outputs:
+      shard: \${{ steps.write.outputs.shard }}
+    steps:
+      - name: write the shard
+        id: write
+        run: |
+          if [ "\${{ matrix.shard }}" = two ]; then sleep 1; fi
+          echo "shard=\${{ matrix.shard }}" >> "\$GITHUB_OUTPUT"
+  matrix_consumer:
+    needs: matrix_producer
+    runs-on: ubuntu-latest
+    steps:
+      - name: read the merged matrix output
+        run: test "\${{ needs.matrix_producer.outputs.shard }}" = two
+  slow:
+    runs-on: ubuntu-latest
+    steps:
+      - name: outlive a fast sibling
+        run: sleep 2
+  fast:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo fast > fast.txt
+  fast_dependent:
+    needs: fast
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo dependent > fast-dependent.txt
 ''';
 
 void main() {
@@ -117,6 +169,20 @@ void main() {
     hostOs: 'linux',
   ).buildForWorkflow(workflow);
 
+  /// A parallel run isolates every job in a git worktree, so the fixture repo
+  /// must be a committed checkout for those tests.
+  void initGit() {
+    for (final command in <List<String>>[
+      <String>['init', '-q'],
+      <String>['config', 'user.email', 't@x'],
+      <String>['config', 'user.name', 't'],
+      <String>['add', '-A'],
+      <String>['commit', '-qm', 'fixture'],
+    ]) {
+      Process.runSync('git', <String>['-C', repo.path, ...command]);
+    }
+  }
+
   test('a working-directory outside the workspace is a config error', () async {
     await expectLater(
       runner().runPlan(planFor(<String>{'escape'})),
@@ -126,6 +192,76 @@ void main() {
       File(p.join(repo.path, '..', 'escaped.txt')).existsSync(),
       isFalse,
       reason: 'the step must never run outside the workspace',
+    );
+  });
+
+  test(
+    'a step output is not a job output unless the job declares it',
+    () async {
+      final results = await runner().runPlan(
+        planFor(<String>{'undeclared_producer', 'undeclared_consumer'}),
+      );
+
+      final consumer = results.firstWhere(
+        (result) => result.jobId == 'undeclared_consumer',
+      );
+      expect(consumer.status, 'PARTIAL');
+      expect(consumer.notes.join('\n'), contains('unsupported expression'));
+      expect(
+        File(p.join(repo.path, 'undeclared.txt')).existsSync(),
+        isFalse,
+        reason: 'the leak would have let the consumer write the file',
+      );
+    },
+  );
+
+  test('a matrix job is settled only after every combination ran', () async {
+    // warmup takes one parallel slot beside the first matrix cell, so the
+    // second cell and the dependent are both ready in the next round: a runner
+    // that settles the job id after the first cell lets the dependent start
+    // while the second cell still runs, and it reads the first cell's output.
+    initGit();
+    final results =
+        await LocalCiRunner(
+          repoRoot: repo.path,
+          runnerTemp: runnerTemp,
+          verbose: false,
+          parallelism: 2,
+        ).runPlan(
+          planFor(<String>{'warmup', 'matrix_producer', 'matrix_consumer'}),
+        );
+
+    expect(
+      results.where((result) => result.jobId == 'matrix_producer'),
+      hasLength(2),
+    );
+    final consumer = results.firstWhere(
+      (result) => result.jobId == 'matrix_consumer',
+    );
+    expect(
+      consumer.status,
+      'PASS',
+      reason:
+          'the dependent must read the last combination, after all ran: '
+          '${consumer.steps.map((step) => step.output.join(" ")).join(" | ")}',
+    );
+  });
+
+  test('a fast branch starts while a slow sibling still runs', () async {
+    initGit();
+    final results = await LocalCiRunner(
+      repoRoot: repo.path,
+      runnerTemp: runnerTemp,
+      verbose: false,
+      parallelism: 2,
+    ).runPlan(planFor(<String>{'slow', 'fast', 'fast_dependent'}));
+
+    final order = results.map((result) => result.jobId).toList();
+    expect(order, containsAll(<String>['slow', 'fast', 'fast_dependent']));
+    expect(
+      order.indexOf('fast_dependent'),
+      lessThan(order.indexOf('slow')),
+      reason: 'the dependent of the fast job must not wait for the slow wave',
     );
   });
 
@@ -367,6 +503,20 @@ void main() {
     test('string equality is case-insensitive, as on GitHub', () {
       expect(evaluateCondition("'ABC' == 'abc'", context), isTrue);
     });
+
+    test('fromJSON, toJSON and hashFiles are callable in an if:', () {
+      expect(evaluateCondition(r"fromJSON('true') == true", context), isTrue);
+      expect(evaluateCondition(r'''toJSON('x') == '"x"' ''', context), isTrue);
+      expect(
+        evaluateCondition(r"hashFiles('**/nothing-here') == ''", context),
+        isTrue,
+      );
+      // A malformed argument is unknown, not a guessed verdict.
+      expect(
+        evaluateCondition(r"fromJSON('not json') == true", context),
+        isNull,
+      );
+    });
   });
 
   group('workflow semantics', () {
@@ -393,6 +543,8 @@ jobs:
         run: touch dependent-ran.txt
   failing:
     runs-on: ubuntu-latest
+    outputs:
+      verdict: \${{ steps.emit.outputs.verdict }}
     steps:
       - name: emit an output then fail
         id: emit
@@ -455,6 +607,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: real work
         run: touch cached-ok.txt
+  containerized:
+    runs-on: ubuntu-latest
+    container:
+      image: dart:stable
+    services:
+      redis:
+        image: redis:7
+    steps:
+      - name: runs on the host
+        run: touch container-ran.txt
   toolchain:
     runs-on: ubuntu-latest
     steps:
@@ -557,6 +719,26 @@ jobs:
       expect(results.single.gaps, isEmpty);
       expect(
         File(p.join(semanticsRepo.path, 'cached-ok.txt')).existsSync(),
+        isTrue,
+      );
+    });
+
+    test('a container job is a named gap, and its steps still run', () async {
+      final results = await semanticsRunner().runPlan(
+        semanticsPlan('containerized'),
+      );
+
+      expect(results.single.status, 'PARTIAL');
+      expect(
+        results.single.notes.join('\n'),
+        contains('container: dart:stable is not emulated'),
+      );
+      expect(
+        results.single.notes.join('\n'),
+        contains('services: redis are not emulated'),
+      );
+      expect(
+        File(p.join(semanticsRepo.path, 'container-ran.txt')).existsSync(),
         isTrue,
       );
     });
@@ -749,6 +931,17 @@ jobs:
         run: |
           test "\$OWN" = beta
           test "\${{ steps.mark.outputs.marked }}" = beta
+  escaping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: step outside the workspace
+        working-directory: ..
+        run: echo escaped > ../escaped.txt
+  linger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: outlive the sibling that throws
+        run: sleep 0.5
 ''';
 
     setUp(() {
@@ -841,6 +1034,50 @@ runs:
       );
     });
 
+    test('jobs sharing a concurrency group never overlap', () async {
+      // Two jobs of one run in the same group are queued on GitHub: the
+      // second starts only after the first ends. Without that, gate_two's
+      // marker lands while gate_one is still sleeping.
+      final marker = Directory.systemTemp.createTempSync('zuraffa_ci_gate_');
+      addTearDown(() => marker.deleteSync(recursive: true));
+      File(
+        p.join(gitRepo.path, '.github', 'workflows', 'gate.yaml'),
+      ).writeAsStringSync('''
+name: gate fixture
+on: [pull_request]
+env:
+  MARKER: ${marker.path}
+jobs:
+  gate_one:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gate-\${{ github.workflow }}
+    steps:
+      - name: hold the group, then require the other job has not started
+        run: |
+          sleep 0.5
+          test ! -f "\$MARKER/gate-two"
+  gate_two:
+    runs-on: ubuntu-latest
+    concurrency: gate-gate.yaml
+    steps:
+      - name: take the group
+        run: touch "\$MARKER/gate-two"
+''');
+      final gateWorkflow = WorkflowLoader(
+        gitRepo.path,
+      ).loadAll().firstWhere((workflow) => workflow.file == 'gate.yaml');
+
+      final results = await parallelRunner().runPlan(
+        PlanBuilder(
+          includeMutationSweeps: false,
+          hostOs: 'linux',
+        ).buildForWorkflow(gateWorkflow),
+      );
+
+      expect(results.map((result) => result.status), everyElement('PASS'));
+    });
+
     test('a serial run uses the repository itself', () async {
       final results = await parallelRunner(
         parallelism: 1,
@@ -893,5 +1130,22 @@ runs:
       expect(slow.steps.single.timedOut, isTrue);
       expect(slow.steps.single.output.join('\n'), contains('timed out'));
     });
+
+    test(
+      'a thrown job waits for its siblings before the worktrees go',
+      () async {
+        await expectLater(
+          parallelRunner().runPlan(
+            parallelPlan(<String>{'escaping', 'linger'}),
+          ),
+          throwsA(isA<CiConfigError>()),
+        );
+        expect(
+          File(p.join(gitRepo.path, '..', 'escaped.txt')).existsSync(),
+          isFalse,
+          reason: 'the escaping step must never run',
+        );
+      },
+    );
   });
 }

@@ -49,4 +49,13 @@ void main() {
       expect(globToRegExp('').hasMatch('a'), isFalse);
     });
   });
+
+  group('matchesGlob', () {
+    test('is globToRegExp applied to the value', () {
+      expect(matchesGlob('packages/*', 'packages/ui'), isTrue);
+      expect(matchesGlob('packages/*', 'packages/ui/kit'), isFalse);
+      expect(matchesGlob('**/pubspec.lock', 'pubspec.lock'), isTrue);
+      expect(matchesGlob('core', 'core_extra'), isFalse);
+    });
+  });
 }

@@ -210,8 +210,17 @@ class LocalCiRunner {
   /// already puts the independent slices together.
   Future<List<JobResult>> runPlan(WorkflowPlan plan) async {
     final results = <JobResult>[];
-    final settled = <String>{};
+    // How many planned entries (matrix combinations included) of each job id
+    // are still unsettled. A job is settled - and its `needs` consumers may
+    // start - only when every combination has finished, exactly as GitHub
+    // waits for the whole matrix, not its first cell.
+    final remaining = <String, int>{};
+    for (final planned in plan.jobs) {
+      remaining[planned.job.id] = (remaining[planned.job.id] ?? 0) + 1;
+    }
     final pending = <PlannedJob>[...plan.jobs];
+    final completed = <JobResult>[];
+    final running = <Future<void>>{};
     final worktrees = JobWorktrees(repoRoot: repoRoot, runnerTemp: runnerTemp);
     final isolate = parallelism > 1;
     final cleanup = CleanupRegistry.instance;
@@ -220,51 +229,104 @@ class LocalCiRunner {
     // per-job worktrees before the temp directory that holds them goes.
     cleanup.register(disposeWorktrees);
 
-    try {
-      while (pending.isNotEmpty) {
-        final wave = <PlannedJob>[];
-        for (final planned in pending) {
-          if (wave.length >= parallelism) break;
-          final needsFailed = planned.job.needs.any(
-            (need) => _needsUnsatisfied(need, results),
-          );
-          if (needsFailed && !_runsDespiteFailedNeeds(planned)) {
-            _emit('  ${planned.label}: SKIP (a `needs` job failed)');
-            _skipped.add(planned.job.id);
-            settled.add(planned.job.id);
-            continue;
-          }
-          final blocked = planned.job.needs.any(
-            (need) =>
-                !settled.contains(need) &&
-                pending.any((other) => other.job.id == need),
-          );
-          if (blocked) continue;
-          wave.add(planned);
-        }
-        pending.removeWhere(
-          (planned) =>
-              wave.contains(planned) || settled.contains(planned.job.id),
-        );
-        if (wave.isEmpty) break;
+    // A thrown job is kept until its siblings finish: the finally disposes the
+    // worktrees, which still-running jobs are using.
+    final failures = <(Object, StackTrace)>[];
 
-        final waveResults = await Future.wait(
-          wave.map(
-            (planned) => _runInWorkspace(
-              planned,
-              worktrees,
-              isolate,
-              needsFailed: planned.job.needs.any(
-                (need) => _needsUnsatisfied(need, results),
-              ),
-            ),
-          ),
-        );
-        for (final result in waveResults) {
-          results.add(result);
-          settled.add(result.jobId);
+    // Job-level `concurrency:` groups: a group runs one job at a time within
+    // this run, exactly as GitHub queues a second job of the same group.
+    final runningGroups = <String, int>{};
+
+    void start(PlannedJob planned, String? group) {
+      if (group != null) {
+        runningGroups[group] = (runningGroups[group] ?? 0) + 1;
+      }
+      late Future<void> tracked;
+      void release() {
+        running.remove(tracked);
+        if (group != null) {
+          final left = (runningGroups[group] ?? 1) - 1;
+          if (left <= 0) {
+            runningGroups.remove(group);
+          } else {
+            runningGroups[group] = left;
+          }
         }
-        if (waveResults.any((r) => r.blocking) && !keepGoing) break;
+      }
+
+      tracked =
+          _runInWorkspace(
+            planned,
+            worktrees,
+            isolate,
+            needsFailed: planned.job.needs.any(
+              (need) => _needsUnsatisfied(need, results),
+            ),
+          ).then(
+            (result) {
+              completed.add(result);
+              release();
+            },
+            onError: (Object error, StackTrace stack) {
+              failures.add((error, stack));
+              release();
+            },
+          );
+      running.add(tracked);
+    }
+
+    var stopping = false;
+    try {
+      while (pending.isNotEmpty || running.isNotEmpty) {
+        // A free slot is filled by the next ready job, not by the next wave:
+        // a fast branch never waits for a slow sibling it does not need.
+        if (!stopping) {
+          for (final planned in List<PlannedJob>.of(pending)) {
+            if (running.length >= parallelism) break;
+            final needsFailed = planned.job.needs.any(
+              (need) => _needsUnsatisfied(need, results),
+            );
+            if (needsFailed && !_runsDespiteFailedNeeds(planned)) {
+              _emit('  ${planned.label}: SKIP (a `needs` job failed)');
+              _skipped.add(planned.job.id);
+              pending.remove(planned);
+              remaining[planned.job.id] = remaining[planned.job.id]! - 1;
+              continue;
+            }
+            // `remaining` counts pending and running combinations alike, so a
+            // need that was filtered out of this run (0) does not block.
+            if (planned.job.needs.any((need) => (remaining[need] ?? 0) > 0)) {
+              continue;
+            }
+            final group = _concurrencyGroup(planned);
+            if (group != null && (runningGroups[group] ?? 0) > 0) {
+              // Another job of this group is in flight; GitHub keeps this one
+              // pending until the group is free.
+              continue;
+            }
+            pending.remove(planned);
+            start(planned, group);
+          }
+        }
+
+        if (completed.isEmpty) {
+          if (running.isEmpty) break;
+          await Future.any(running);
+        }
+        while (completed.isNotEmpty) {
+          final result = completed.removeAt(0);
+          results.add(result);
+          remaining[result.jobId] = remaining[result.jobId]! - 1;
+          if (result.blocking && !keepGoing) stopping = true;
+        }
+        if (failures.isNotEmpty) {
+          if (running.isNotEmpty) {
+            await Future.wait(List<Future<void>>.of(running));
+          }
+          final failure = failures.first;
+          Error.throwWithStackTrace(failure.$1, failure.$2);
+        }
+        if (stopping && running.isEmpty) break;
       }
     } finally {
       cleanup.unregister(disposeWorktrees);
@@ -386,6 +448,20 @@ class LocalCiRunner {
     final stopwatch = Stopwatch()..start();
     final state = job_state.JobState();
     state.notes.addAll(extraNotes);
+    if (planned.job.container != null) {
+      final note =
+          'container: ${planned.job.container} is not emulated; '
+          'steps run on the host';
+      state.notes.add(note);
+      state.gaps.add(note);
+    }
+    if (planned.job.services.isNotEmpty) {
+      final note =
+          'services: ${planned.job.services.keys.join(', ')} are not '
+          'emulated; steps run on the host';
+      state.notes.add(note);
+      state.gaps.add(note);
+    }
 
     // `env:` declared on the workflow, then on the job: both are visible to a
     // step's `${{ env.X }}` and exported to its process.
@@ -443,6 +519,13 @@ class LocalCiRunner {
       declaredEnv: declaredEnv,
     );
 
+    _recordJobOutputs(
+      planned,
+      workspace,
+      state: state,
+      declaredEnv: declaredEnv,
+    );
+
     stopwatch.stop();
     return JobResult(
       workflowFile: planned.workflowFile,
@@ -454,6 +537,45 @@ class LocalCiRunner {
       continueOnError: jobAdvisory,
       seconds: stopwatch.elapsedMilliseconds / 1000,
     );
+  }
+
+  /// Resolves the job's declared `outputs:` and records them for its
+  /// dependents.
+  ///
+  /// Only declared outputs travel: a step's `$GITHUB_OUTPUT` is a step
+  /// output, and a job that never names it exposes nothing - the leak that
+  /// made every step output look like a job output.
+  void _recordJobOutputs(
+    PlannedJob planned,
+    JobWorkspace workspace, {
+    required job_state.JobState state,
+    required Map<String, String> declaredEnv,
+  }) {
+    if (planned.job.outputs.isEmpty) return;
+    final context = _context(
+      planned,
+      workspace,
+      state: state,
+      declaredEnv: declaredEnv,
+    );
+    final resolved = <String, String>{};
+    for (final entry in planned.job.outputs.entries) {
+      try {
+        resolved[entry.key] = context.expand(entry.value);
+      } on UnsupportedExpression catch (error) {
+        final note =
+            '${planned.label}: job output ${entry.key} not resolved ($error)';
+        state.notes.add(note);
+        state.gaps.add(note);
+      }
+    }
+    if (resolved.isEmpty) return;
+    // Matrix combinations share one job id; GitHub merges their outputs, a
+    // later combination winning a duplicate name.
+    _jobOutputs[planned.job.id] = <String, String>{
+      ...?_jobOutputs[planned.job.id],
+      ...resolved,
+    };
   }
 
   /// The maximum composite-action / reusable-workflow nesting depth.
@@ -479,12 +601,66 @@ class LocalCiRunner {
     workflowFile: planned.workflowFile,
     matrix: planned.matrix,
     env: <String, String>{...declaredEnv, ...state.jobEnv},
-    secrets: secrets,
+    secrets: _secretsFor(planned),
     inputs: <String, String>{...planned.inputs, ...inputs},
     actionPath: actionPath,
     needsOutputs: _jobOutputs,
     stepsOutputs: state.stepOutputs,
   );
+
+  /// The secrets [planned] may read: the run's own set for an ordinary job,
+  /// all of it for `secrets: inherit`, and exactly the caller's mapping for a
+  /// reusable-workflow callee (an empty map when the caller passed none).
+  Map<String, String> _secretsFor(PlannedJob planned) {
+    if (planned.job.inheritsSecrets) return secrets;
+    final mapping = planned.job.secrets;
+    if (mapping == null) return secrets;
+    if (mapping.isEmpty) return const <String, String>{};
+    final caller = ExpressionContext(
+      repoRoot: repoRoot,
+      runnerTemp: runnerTemp,
+      baseBranch: baseBranch,
+      headBranch: headBranch,
+      commit: commit,
+      eventName: eventName,
+      eventBefore: eventBefore,
+      workflowFile: planned.workflowFile,
+      matrix: planned.matrix,
+      env: <String, String>{...planned.workflowEnv, ...planned.job.env},
+      secrets: secrets,
+      inputs: planned.inputs,
+      needsOutputs: _jobOutputs,
+    );
+    return <String, String>{
+      for (final entry in mapping.entries)
+        entry.key: _expandOrKeep(entry.value, caller),
+    };
+  }
+
+  /// The expanded `concurrency.group` of [planned], or null when it declares
+  /// none. Two in-flight jobs with the same group would run one at a time.
+  String? _concurrencyGroup(PlannedJob planned) {
+    final raw = planned.job.concurrencyGroup;
+    if (raw == null) return null;
+    return _expandOrKeep(
+      raw,
+      ExpressionContext(
+        repoRoot: repoRoot,
+        runnerTemp: runnerTemp,
+        baseBranch: baseBranch,
+        headBranch: headBranch,
+        commit: commit,
+        eventName: eventName,
+        eventBefore: eventBefore,
+        workflowFile: planned.workflowFile,
+        matrix: planned.matrix,
+        env: <String, String>{...planned.workflowEnv, ...planned.job.env},
+        secrets: _secretsFor(planned),
+        inputs: planned.inputs,
+        needsOutputs: _jobOutputs,
+      ),
+    );
+  }
 
   /// Runs [steps], expanding local composite actions in place. Returns false
   /// when a non-advisory step failed, so the caller stops too.
@@ -726,10 +902,6 @@ class LocalCiRunner {
       final stepOutput = job_state.parseKeyValues(
         outputFile.readAsStringSync(),
       );
-      _jobOutputs[planned.job.id] = <String, String>{
-        ...?_jobOutputs[planned.job.id],
-        ...stepOutput,
-      };
       final stepId = step.id;
       if (stepId != null) {
         state.stepOutputs[stepId] = <String, String>{
@@ -872,10 +1044,6 @@ class LocalCiRunner {
           ...resolved,
         };
       }
-      _jobOutputs[planned.job.id] = <String, String>{
-        ...?_jobOutputs[planned.job.id],
-        ...resolved,
-      };
     }
 
     return ok || advisory;

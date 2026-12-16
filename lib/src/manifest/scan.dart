@@ -51,10 +51,14 @@ List<_ManifestPackage> _packages(
 }
 
 Iterable<File> _dartFiles(String directory) sync* {
-  final lib = Directory(p.join(directory, 'lib'));
-  if (!lib.existsSync()) return;
-  for (final file in _walk(lib)) {
-    if (file.path.endsWith('.dart')) yield file;
+  // bin/ and test/ are hand-written sources too: a banned symbol or a proof
+  // header there is the same violation as one in lib/.
+  for (final tree in const <String>['lib', 'bin', 'test']) {
+    final sourceTree = Directory(p.join(directory, tree));
+    if (!sourceTree.existsSync()) continue;
+    for (final file in _walk(sourceTree)) {
+      if (file.path.endsWith('.dart')) yield file;
+    }
   }
 }
 

@@ -64,12 +64,16 @@ directories, and report a per-job verdict with timings.
 entrypoints (both call `runLocalCi`), installed as `local_ci` and `zci`:
 
 ```
-zci workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
+zci workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
+              [--test-concurrency <N>] [--parallel <N>]
 zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
-zci publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
+zci publish-check --package <name[@version]> [--package …] [--registry <url>]
+                  [--enforce-lockfile] [--wait-live] [--wait-seconds 180]
 zci janitor [--dry-run] [--yes] [--repos <glob>] [--older-than <days>] [--cap <n>]
-zci coverage [--min <percent>] [--lcov <path>] [--runner auto|dart|flutter]
-             [--exempt-file <glob>] [--exempt-marker <text>] [--json]
+zci coverage [--min <percent>] [--lcov <path>] [--sdk auto|dart|flutter]
+             [--runner auto|dart|flutter] [--exempt-file <glob>]
+             [--exempt-marker <text>] [--json]
+zci hooks <install|uninstall|status|run> [--force] [--profile <profile>]
 zci app-gate [--skip <step>]... [--coverage-min <percent>] [--matrix]
 zci init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
          [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]

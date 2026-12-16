@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
+// This test is the scanner's own data: it must name what it bans.
+// zci-manifest-check: ignore-file
 void write(String root, String relative, String content) {
   final file = File(p.join(root, relative));
   file.parent.createSync(recursive: true);
@@ -201,8 +203,9 @@ dependencies:
   group('zorphy .g.dart ban and v7 symbol guard', () {
     test('a @Zorphy file with a part .g.dart directive fails', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
+      const zorphyMarker = '@Zorphy';
       write(root.path, 'lib/entity.dart', '''
-@Zorphy()
+$zorphyMarker()
 class Entity {}
 part 'entity.g.dart';
 ''');
@@ -301,7 +304,8 @@ packages:
       write(
         root.path,
         'lib/gen.dart',
-        '// proof.v2 | abc123 | source:zuraffa_core@1.2.2\n',
+        '// proof.v2 | abc123 | source:zuraffa'
+            '_core@1.2.2\n',
       );
 
       expect(await check().run(<String>['--profile', 'kernel']), 1);
@@ -319,7 +323,8 @@ packages:
       write(
         root.path,
         'lib/gen.dart',
-        '// proof.v2 | abc123 | source:zuraffa_core@1.2.3\n',
+        '// proof.v2 | abc123 | source:zuraffa'
+            '_core@1.2.3\n',
       );
 
       expect(await check().run(<String>['--profile', 'kernel']), 0);
@@ -331,7 +336,8 @@ packages:
       write(
         root.path,
         'lib/gen.dart',
-        '// proof.v2 | abc123 | source:zuraffa_core@1.2.3\n',
+        '// proof.v2 | abc123 | source:zuraffa'
+            '_core@1.2.3\n',
       );
 
       expect(await check().run(<String>['--profile', 'kernel']), 1);
@@ -1630,7 +1636,8 @@ packages:
       write(
         root.path,
         'lib/gen.dart',
-        '// proof.v2 | abc123 | source:zuraffa_core@not-a-version\n',
+        '// proof.v2 | abc123 | source:zuraffa'
+            '_core@not-a-version\n',
       );
 
       expect(
@@ -1714,6 +1721,53 @@ workspace:
         0,
         reason: output(),
       );
+    });
+  });
+
+  group('source and lockfile scope', () {
+    test('bin/ and test/ sources are scanned too', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'bin/tool.dart', 'final t = CancelToken();\n');
+      write(root.path, 'test/a_test.dart', 'final t = QueryParams();\n');
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('bin/tool.dart'));
+      expect(output(), contains('test/a_test.dart'));
+    });
+
+    test('a file carrying the ignore marker is not scanned', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'test/scanner_data.dart',
+        '${ManifestCheck.ignoreMarker}\n'
+            'final t = CancelToken();\n',
+      );
+
+      expect(await check().run(<String>['--profile', 'kernel']), 0);
+    });
+    test('a nested package is checked against its own pubspec.lock', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'pubspec.lock',
+        'packages:\n  zuraffa_core:\n    version: "1.2.3"\n',
+      );
+      write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
+      write(
+        root.path,
+        'packages/a/pubspec.lock',
+        'packages:\n  zuraffa_core:\n    version: "2.0.0"\n',
+      );
+      write(
+        root.path,
+        'packages/a/lib/gen.dart',
+        '// proof.v2 | abc123 | source:zuraffa'
+            '_core@1.2.3\n',
+      );
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('resolves zuraffa_core 2.0.0'));
     });
   });
 

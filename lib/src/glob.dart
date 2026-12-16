@@ -43,3 +43,7 @@ RegExp globToRegExp(String pattern) {
   buffer.write(r'$');
   return RegExp(buffer.toString());
 }
+
+/// Whether [value] matches [pattern]: [globToRegExp] applied to it.
+bool matchesGlob(String pattern, String value) =>
+    globToRegExp(pattern).hasMatch(value);

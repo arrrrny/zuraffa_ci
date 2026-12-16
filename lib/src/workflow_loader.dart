@@ -6,8 +6,9 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
-import 'model.dart';
 import 'strings.dart';
+
+import 'model.dart';
 
 /// Loads the workflows under [repoRoot]/.github/workflows that a pull request
 /// triggers.
@@ -118,36 +119,68 @@ class WorkflowLoader {
         final callerAdvisory = _parseContinueOnError(
           jobMap['continue-on-error'],
         );
-        if (_asMap(jobMap['strategy'])?['matrix'] != null) {
-          // Expanding the caller matrix would multiply every inlined job and
-          // re-expand the caller's `with:` per combination; that is a larger
-          // feature. Name the gap instead of silently running one combination.
-          stderr.writeln(
-            '[zuraffa_ci] GAP-REUSABLE-CALLER-STRATEGY: ${file.path} job '
-            '$jobId declares strategy.matrix on a uses: job; its matrix is '
-            'not expanded',
-          );
-        }
+        // `secrets: inherit` passes the caller's whole set; a map passes
+        // exactly the named ones; no `secrets:` passes none, as on GitHub.
+        final callerSecretsNode = jobMap['secrets'];
+        final inheritsSecrets = callerSecretsNode?.toString() == 'inherit';
+        final callerSecrets = inheritsSecrets || callerSecretsNode == null
+            ? const <String, String>{}
+            : _parseEnv(callerSecretsNode);
+        final callerCombinations = _callerMatrixCombinations(
+          jobMap,
+          file,
+          jobId,
+        );
         final ids = <String>[];
-        for (final calleeJob in callee.jobs.entries) {
-          final inlinedId = '${jobId}__${calleeJob.key}';
-          ids.add(inlinedId);
-          jobs[inlinedId] = _inlinedJob(
-            calleeJob.value,
-            id: inlinedId,
-            needs: <String>[
-              ...callerNeeds,
-              ...calleeJob.value.needs.map((need) => '${jobId}__$need'),
-            ],
-            ifCondition: _andConditions(callerIf, calleeJob.value.ifCondition),
-            continueOnError: _orConditions(
-              callerAdvisory,
-              calleeJob.value.continueOnError,
-            ),
-            inputs: callerInputs,
-            workflowEnv: callee.env,
-            callerEnv: callerEnv,
-          );
+        for (final combination in callerCombinations) {
+          // A caller matrix multiplies the inlined jobs: each combination is
+          // its own copy, with `with:` / `env:` / `if:` expanded against it and
+          // a suffix keeping the ids apart.
+          final suffix = combination.isEmpty
+              ? ''
+              : '__${_combinationSlug(combination)}';
+          final expandedInputs = <String, String>{
+            for (final entry in callerInputs.entries)
+              entry.key: expandMatrixValues(entry.value, combination),
+          };
+          final expandedEnv = <String, String>{
+            for (final entry in callerEnv.entries)
+              entry.key: expandMatrixValues(entry.value, combination),
+          };
+          final expandedIf = callerIf == null
+              ? null
+              : expandMatrixValues(callerIf, combination);
+          final expandedSecrets = <String, String>{
+            for (final entry in callerSecrets.entries)
+              entry.key: expandMatrixValues(entry.value, combination),
+          };
+          for (final calleeJob in callee.jobs.entries) {
+            final inlinedId = '$jobId${suffix}__${calleeJob.key}';
+            ids.add(inlinedId);
+            jobs[inlinedId] = _inlinedJob(
+              calleeJob.value,
+              id: inlinedId,
+              needs: <String>[
+                ...callerNeeds,
+                ...calleeJob.value.needs.map(
+                  (need) => '$jobId${suffix}__$need',
+                ),
+              ],
+              ifCondition: _andConditions(
+                expandedIf,
+                calleeJob.value.ifCondition,
+              ),
+              continueOnError: _orConditions(
+                callerAdvisory,
+                calleeJob.value.continueOnError,
+              ),
+              inputs: expandedInputs,
+              workflowEnv: callee.env,
+              callerEnv: expandedEnv,
+              callerSecrets: expandedSecrets,
+              inheritsSecrets: inheritsSecrets,
+            );
+          }
         }
         expansions[jobId] = ids;
         continue;
@@ -239,9 +272,96 @@ class WorkflowLoader {
       continueOnError: _parseContinueOnError(jobMap['continue-on-error']),
       steps: steps,
       env: _parseEnv(jobMap['env']),
+      outputs: _parseEnv(jobMap['outputs']),
+      container: _parseContainer(jobMap['container']),
+      services: _parseEnv(jobMap['services']),
+      concurrencyGroup: _parseConcurrencyGroup(jobMap['concurrency']),
       timeoutMinutes: timeout is num ? timeout.toInt() : null,
     );
   }
+
+  /// `concurrency:` is a bare group name or a map carrying `group:`.
+  static String? _parseConcurrencyGroup(Object? node) {
+    if (node == null) return null;
+    if (node is String) return node;
+    final map = _asMap(node);
+    return map?['group']?.toString();
+  }
+
+  /// `container:` is a string image or a map carrying `image:`.
+  static String? _parseContainer(Object? node) {
+    if (node == null) return null;
+    if (node is String) return node;
+    final map = _asMap(node);
+    return map?['image']?.toString();
+  }
+
+  /// The caller job's matrix combinations, or one empty combination when it
+  /// declares none.
+  ///
+  /// A value that is itself an expression cannot be known before the run, so
+  /// that call keeps GitHub's include-less shape (one combination) and says so
+  /// rather than silently running a wrong slice.
+  static List<Map<String, String>> _callerMatrixCombinations(
+    Map<Object?, Object?> jobMap,
+    File file,
+    String jobId,
+  ) {
+    final matrixNode = _asMap(_asMap(jobMap['strategy'])?['matrix']);
+    if (matrixNode == null) {
+      return const <Map<String, String>>[<String, String>{}];
+    }
+    final dimensions = <String, List<String>>{};
+    final include = <Map<String, String>>[];
+    final exclude = <Map<String, String>>[];
+    for (final entry in matrixNode.entries) {
+      final key = entry.key.toString();
+      if (key == 'include') {
+        include.addAll(_parseMatrixEntries(entry.value));
+        continue;
+      }
+      if (key == 'exclude') {
+        exclude.addAll(_parseMatrixEntries(entry.value));
+        continue;
+      }
+      final values = _asList(entry.value);
+      if (values == null) {
+        stderr.writeln(
+          '[zuraffa_ci] GAP-REUSABLE-CALLER-STRATEGY: ${file.path} job '
+          '$jobId: matrix.$key is not a list; running one combination',
+        );
+        return const <Map<String, String>>[<String, String>{}];
+      }
+      dimensions[key] = values.map((value) => value.toString()).toList();
+    }
+    final combinations = expandMatrix(
+      matrix: dimensions,
+      include: include,
+      exclude: exclude,
+    );
+    for (final combination in combinations) {
+      for (final value in combination.values) {
+        if (value.contains(r'${{')) {
+          stderr.writeln(
+            '[zuraffa_ci] GAP-REUSABLE-CALLER-STRATEGY: ${file.path} job '
+            '$jobId: an expression matrix value is not expanded before the '
+            'run; running one combination',
+          );
+          return const <Map<String, String>>[<String, String>{}];
+        }
+      }
+    }
+    return combinations;
+  }
+
+  /// A matrix combination as an id-safe slug: `sdk-3.5_os-linux`.
+  static String _combinationSlug(Map<String, String> combination) => combination
+      .entries
+      .map(
+        (entry) =>
+            '${entry.key}-${entry.value.replaceAll(RegExp(r'[^A-Za-z0-9_.]'), '_')}',
+      )
+      .join('-');
 
   /// Parses a `steps:` list. Shared by workflows and composite actions, so a
   /// composite step is exactly a workflow step.
@@ -294,6 +414,8 @@ class WorkflowLoader {
     required Map<String, String> inputs,
     required Map<String, String> workflowEnv,
     Map<String, String> callerEnv = const <String, String>{},
+    Map<String, String> callerSecrets = const <String, String>{},
+    bool inheritsSecrets = false,
     String? ifCondition,
     String? continueOnError,
   }) => CiJob(
@@ -312,6 +434,14 @@ class WorkflowLoader {
     env: <String, String>{...workflowEnv, ...callerEnv, ...job.env},
     timeoutMinutes: job.timeoutMinutes,
     inputs: inputs,
+    outputs: job.outputs,
+    container: job.container,
+    services: job.services,
+    concurrencyGroup: job.concurrencyGroup,
+    // A nested caller keeps its own mapping; otherwise the outer caller's
+    // scope is the one the callee sees.
+    secrets: job.secrets ?? callerSecrets,
+    inheritsSecrets: job.inheritsSecrets || inheritsSecrets,
   );
 
   /// `outer && inner`, with each side's `${{ }}` wrapper stripped so the

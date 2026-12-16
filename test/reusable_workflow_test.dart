@@ -366,4 +366,92 @@ jobs:
 
     expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
   });
+
+  group('caller secrets', () {
+    Future<void> runWithSecrets(Map<String, String> secrets) async {
+      final workflow = WorkflowLoader(
+        repo.path,
+      ).loadForEvent('pull_request').single;
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
+      final runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_sec_');
+      addTearDown(() => runnerTemp.deleteSync(recursive: true));
+      await LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: runnerTemp,
+        verbose: false,
+        secrets: secrets,
+      ).runPlan(plan);
+    }
+
+    void seedCallee(String secretExpression) {
+      write('.github/workflows/callee.yml', '''
+on: [workflow_call]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: printf '%s' '$secretExpression' > callee-token.txt
+''');
+    }
+
+    test('a caller mapping passes exactly the named secrets', () async {
+      write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    secrets:
+      CALLEE_TOKEN: ${{ secrets.TOKEN }}
+''');
+      seedCallee(r'${{ secrets.CALLEE_TOKEN }}');
+
+      await runWithSecrets(<String, String>{'TOKEN': 's3cret'});
+
+      expect(
+        File(p.join(repo.path, 'callee-token.txt')).readAsStringSync(),
+        's3cret',
+      );
+    });
+
+    test('a caller that passes no secrets leaves the callee none', () async {
+      write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+''');
+      seedCallee(r'${{ secrets.TOKEN }}');
+
+      await runWithSecrets(<String, String>{'TOKEN': 's3cret'});
+
+      expect(
+        File(p.join(repo.path, 'callee-token.txt')).readAsStringSync(),
+        isEmpty,
+      );
+    });
+
+    test('secrets: inherit passes the whole run set', () async {
+      write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    secrets: inherit
+''');
+      seedCallee(r'${{ secrets.TOKEN }}');
+
+      await runWithSecrets(<String, String>{'TOKEN': 's3cret'});
+
+      expect(
+        File(p.join(repo.path, 'callee-token.txt')).readAsStringSync(),
+        's3cret',
+      );
+    });
+  });
 }

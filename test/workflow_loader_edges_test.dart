@@ -245,8 +245,10 @@ jobs:
     );
   });
 
-  test('a reusable caller matrix is named as a gap', () async {
-    write('caller.yaml', '''
+  test(
+    'a reusable caller matrix expands one inlined set per combination',
+    () async {
+      write('caller.yaml', '''
 on: [pull_request]
 jobs:
   call:
@@ -254,8 +256,10 @@ jobs:
     strategy:
       matrix:
         sdk: [3.5, 3.6]
+    with:
+      who: \${{ matrix.sdk }}
 ''');
-    write('callee.yml', '''
+      write('callee.yml', '''
 on: [workflow_call]
 jobs:
   inner:
@@ -264,7 +268,16 @@ jobs:
       - run: echo hi
 ''');
 
-    final result = await runCli();
-    expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
-  });
+      final workflow = load('caller.yaml');
+      expect(
+        workflow.jobs.keys,
+        containsAll(<String>['call__sdk-3.5__inner', 'call__sdk-3.6__inner']),
+      );
+      expect(workflow.jobs['call__sdk-3.5__inner']!.inputs['who'], '3.5');
+      expect(workflow.jobs['call__sdk-3.6__inner']!.inputs['who'], '3.6');
+
+      final result = await runCli();
+      expect(result.stderr, isNot(contains('GAP-REUSABLE-CALLER-STRATEGY')));
+    },
+  );
 }

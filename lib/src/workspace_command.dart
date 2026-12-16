@@ -54,6 +54,23 @@ class WorkspacePackage {
       devDependencies.containsKey('flutter_test');
 }
 
+/// Whether a parsed pubspec declares Flutter: the `flutter` SDK package, or
+/// `flutter_test` in dev_dependencies.
+///
+/// Accepts any parsed YAML map (a `YamlMap` or a plain `Map`).
+bool pubspecDeclaresFlutter(Object? doc) {
+  if (doc is! Map) return false;
+  for (final section in const <String>['dependencies', 'dev_dependencies']) {
+    final dependencies = doc[section];
+    if (dependencies is Map &&
+        (dependencies.containsKey('flutter') ||
+            dependencies.containsKey('flutter_test'))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Discovers the workspace's packages and runs one operation over them.
 class WorkspaceCommand {
   WorkspaceCommand({
@@ -82,6 +99,8 @@ class WorkspaceCommand {
     'analyze',
     'test',
     'all',
+    'pub-get',
+    'pub-upgrade',
   ];
 
   /// The federated plugin directories a workspace may be laid out with.
@@ -129,13 +148,20 @@ class WorkspaceCommand {
       }
     }
 
+    // Nested example/verification/app trees: a monorepo keeps runnable
+    // packages below them (`example/`, `verification/`, `apps/`), sometimes
+    // more than one level down.
+    for (final nested in const <String>['example', 'verification', 'apps']) {
+      _addPackagesBelow(p.join(root, nested), directories);
+    }
+
     final packages = <WorkspacePackage>[];
     for (final directory in directories) {
       final package = _readPackage(directory);
       if (package == null) continue;
       if (packagesGlob != null &&
-          !globToRegExp(packagesGlob).hasMatch(package.name) &&
-          !globToRegExp(packagesGlob).hasMatch(package.path)) {
+          !matchesGlob(packagesGlob, package.name) &&
+          !matchesGlob(packagesGlob, package.path)) {
         continue;
       }
       packages.add(package);
@@ -206,7 +232,7 @@ class WorkspaceCommand {
     return ordered;
   }
 
-  /// Parses and runs `workspace <format|analyze|test|all> [options]`.
+  /// Parses and runs `workspace <operation|task> [options]`.
   Future<int> run(List<String> arguments) async {
     final parser = ArgParser()
       ..addOption(
@@ -217,6 +243,12 @@ class WorkspaceCommand {
         'test-concurrency',
         defaultsTo: '2',
         help: 'Concurrent test files/suites (default 2, the fleet cap).',
+      )
+      ..addOption(
+        'parallel',
+        abbr: 'j',
+        defaultsTo: '1',
+        help: 'How many independent packages run at once (default 1).',
       )
       ..addFlag('help', abbr: 'h', negatable: false);
 
@@ -233,18 +265,34 @@ class WorkspaceCommand {
     }
 
     final rest = args.rest;
-    if (rest.length != 1 || !operations.contains(rest.single)) {
+    if (rest.isEmpty) {
       emitError(
-        'workspace: expected one of ${operations.join(', ')}\n\n'
-        '${_usage(parser)}',
+        'workspace: expected one of ${operations.join(', ')}, '
+        'or a scripts.yaml task\n\n${_usage(parser)}',
       );
       return 2;
     }
-    final operation = rest.single;
+    final operation = rest.first;
+    final forwarded = rest.sublist(1);
 
     final concurrency = int.tryParse(args['test-concurrency'] as String? ?? '');
     if (concurrency == null || concurrency < 1) {
       emitError('workspace: --test-concurrency needs a positive integer');
+      return 2;
+    }
+    final parallelism = int.tryParse(args['parallel'] as String? ?? '');
+    if (parallelism == null || parallelism < 1) {
+      emitError('workspace: --parallel needs a positive integer');
+      return 2;
+    }
+
+    if (!operations.contains(operation)) {
+      return _runScriptTask(operation, forwarded);
+    }
+    if (forwarded.isNotEmpty) {
+      emitError(
+        'workspace: $operation takes no arguments: ${forwarded.join(' ')}',
+      );
       return 2;
     }
 
@@ -254,16 +302,153 @@ class WorkspaceCommand {
       return 2;
     }
 
-    for (final package in topologicalOrder(packages)) {
-      final steps = operation == 'all'
-          ? const <String>['format', 'analyze', 'test']
-          : <String>[operation];
-      for (final step in steps) {
-        final code = await _runOperation(package, step, concurrency);
-        if (code != 0) return code;
+    return _runPackages(
+      topologicalOrder(packages),
+      operation,
+      concurrency: concurrency,
+      parallelism: parallelism,
+    );
+  }
+
+  /// Runs [operation] over [ordered] packages, in dependency order and at
+  /// most [parallelism] packages at once.
+  Future<int> _runPackages(
+    List<WorkspacePackage> ordered,
+    String operation, {
+    required int concurrency,
+    required int parallelism,
+  }) async {
+    if (parallelism == 1) {
+      for (final package in ordered) {
+        for (final step in _steps(operation)) {
+          final code = await _runOperation(package, step, concurrency);
+          if (code != 0) return code;
+        }
+      }
+      return 0;
+    }
+
+    final byName = <String, WorkspacePackage>{
+      for (final package in ordered) package.name: package,
+    };
+    final done = <String>{};
+    final pending = <WorkspacePackage>[...ordered];
+    final finished = <String>[];
+    final outcomes = <String, int>{};
+    final running = <Future<void>>{};
+    var failure = 0;
+
+    bool ready(WorkspacePackage package) =>
+        _internalDependencies(package, byName).every(done.contains);
+
+    void start(WorkspacePackage package) {
+      late Future<void> tracked;
+      tracked =
+          () async {
+            var code = 0;
+            for (final step in _steps(operation)) {
+              code = await _runOperation(package, step, concurrency);
+              if (code != 0) break;
+            }
+            outcomes[package.name] = code;
+          }().then((_) {
+            finished.add(package.name);
+            running.remove(tracked);
+          });
+      running.add(tracked);
+    }
+
+    while (pending.isNotEmpty || running.isNotEmpty) {
+      for (final package in List<WorkspacePackage>.of(pending)) {
+        if (running.length >= parallelism) break;
+        if (!ready(package)) continue;
+        pending.remove(package);
+        start(package);
+      }
+      if (finished.isEmpty) {
+        if (running.isEmpty) break;
+        await Future.any(running);
+      }
+      while (finished.isNotEmpty) {
+        final name = finished.removeAt(0);
+        done.add(name);
+        final code = outcomes[name] ?? 0;
+        if (code != 0 && failure == 0) failure = code;
+      }
+      if (failure != 0) {
+        // Let the packages already started finish before returning, so their
+        // output is not cut in half.
+        if (running.isNotEmpty) {
+          await Future.wait(List<Future<void>>.of(running));
+        }
+        break;
       }
     }
-    return 0;
+    return failure;
+  }
+
+  /// The operation's step list: `all` is format, analyze, test.
+  List<String> _steps(String operation) => operation == 'all'
+      ? const <String>['format', 'analyze', 'test']
+      : <String>[operation];
+
+  /// The internal dependencies of [package] that this run knows about.
+  Set<String> _internalDependencies(
+    WorkspacePackage package,
+    Map<String, WorkspacePackage> byName,
+  ) => <String>{
+    ...package.dependencies.keys,
+    ...package.devDependencies.keys,
+  }.where(byName.containsKey).where((name) => name != package.name).toSet();
+
+  /// Delegates a non-builtin operation to the `sip_cli` task of the same path
+  /// in the root `scripts.yaml`: `zci workspace pub:get --enforce-lockfile`
+  /// runs `sip run pub get --enforce-lockfile`.
+  Future<int> _runScriptTask(String task, List<String> forwarded) async {
+    final scripts = File(p.join(root, 'scripts.yaml'));
+    if (!scripts.existsSync()) {
+      emitError(
+        'workspace: unknown operation $task '
+        '(no scripts.yaml under $root)',
+      );
+      return 2;
+    }
+    final document = _readPubspec(scripts.path);
+    final segments = task.split(':');
+    if (document == null || !_isScriptTask(document, segments)) {
+      emitError('workspace: no runnable task "$task" in scripts.yaml');
+      return 2;
+    }
+    final arguments = <String>['run', ...segments, ...forwarded];
+    emit('workspace: sip ${arguments.join(' ')}');
+    try {
+      final result = await runProcess('sip', arguments, root);
+      if (result.exitCode != 0) {
+        final output = '${result.stdout}${result.stderr}'.trim();
+        if (output.isNotEmpty) emit(output);
+        emit('workspace: sip $task failed (exit ${result.exitCode})');
+      }
+      return result.exitCode;
+    } on ProcessException {
+      emitError(
+        'workspace: sip is not installed; '
+        'dart pub global activate sip_cli',
+      );
+      return 2;
+    }
+  }
+
+  /// Whether [segments] names a runnable node in the parsed scripts.yaml: a
+  /// leaf command (string or list) or a map carrying `(command):`.
+  static bool _isScriptTask(Object? node, List<String> segments) {
+    var current = node;
+    for (final segment in segments) {
+      if (current is! Map) return false;
+      current = current[segment];
+      if (current == null) return false;
+    }
+    if (current is String || current is List) return true;
+    return current is Map && current.containsKey('(command)');
   }
 
   Future<int> _runOperation(
@@ -283,7 +468,9 @@ class WorkspaceCommand {
           '.',
         ];
       case 'analyze':
-        executable = 'dart';
+        // A Flutter package's imports resolve through the Flutter SDK, which
+        // `dart analyze` does not know about; `flutter analyze` does.
+        executable = package.usesFlutter ? 'flutter' : 'dart';
         arguments = <String>['analyze', '--fatal-infos'];
       case 'test':
         if (package.usesFlutter) {
@@ -293,6 +480,12 @@ class WorkspaceCommand {
           executable = 'dart';
           arguments = <String>['test', '-j', '$concurrency'];
         }
+      case 'pub-get':
+        executable = package.usesFlutter ? 'flutter' : 'dart';
+        arguments = <String>['pub', 'get'];
+      case 'pub-upgrade':
+        executable = package.usesFlutter ? 'flutter' : 'dart';
+        arguments = <String>['pub', 'upgrade'];
       default:
         throw StateError('unknown operation $operation');
     }
@@ -314,20 +507,48 @@ class WorkspaceCommand {
   }
 
   String _usage(ArgParser parser) => '''
-Usage: zci workspace <format|analyze|test|all> [options]
+Usage: zci workspace <operation> [options]
+       zci workspace <scripts.yaml task> [-- <forwarded args>]
 
-Discovers the workspace's packages - the root pubspec's workspace: entries and
+Discovers the workspace's packages - the root pubspec's workspace: entries,
 the federated packages/*, *_platform_interface, *_android, *_ios, *_macos,
-*_windows, *_linux and *_web directories - orders them by internal
-dependencies, and runs one operation in each:
+*_windows, *_linux and *_web directories, and every package below example/,
+verification/ and apps/ - orders them by internal dependencies, and runs one
+operation in each:
 
-  format   dart format --output=none --set-exit-if-changed .
-  analyze  dart analyze --fatal-infos
-  test     flutter test --concurrency=<N> when the package declares Flutter,
-           else dart test -j <N>
-  all      format, then analyze, then test, per package
+  format      dart format --output=none --set-exit-if-changed .
+  analyze     flutter analyze --fatal-infos when the package declares Flutter,
+              else dart analyze --fatal-infos
+  test        flutter test --concurrency=<N> when the package declares
+              Flutter, else dart test -j <N>
+  all         format, then analyze, then test, per package
+  pub-get     dart pub get (flutter pub get for a Flutter package)
+  pub-upgrade dart pub upgrade (flutter pub upgrade for a Flutter package)
+
+Any other operation is a task path in the root scripts.yaml, delegated to
+sip_cli: `zci workspace pub:get -- --enforce-lockfile` runs
+`sip run pub get --enforce-lockfile` (arguments after `--` are forwarded).
 
 ${parser.usage}''';
+
+  /// Adds every package at or below [directory], skipping hidden, generated
+  /// and vendored trees.
+  void _addPackagesBelow(String directory, Set<String> directories) {
+    final dir = Directory(directory);
+    if (!dir.existsSync()) return;
+    if (File(p.join(dir.path, 'pubspec.yaml')).existsSync()) {
+      directories.add(p.normalize(p.absolute(dir.path)));
+    }
+    for (final entity in dir.listSync()) {
+      if (entity is! Directory) continue;
+      final name = p.basename(entity.path);
+      if (name.startsWith('.') ||
+          const <String>{'build', 'node_modules'}.contains(name)) {
+        continue;
+      }
+      _addPackagesBelow(entity.path, directories);
+    }
+  }
 
   void _addIfPackage(String candidate, Set<String> directories) {
     final directory = p.normalize(p.absolute(p.join(root, candidate)));

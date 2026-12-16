@@ -174,13 +174,18 @@ ArgParser _buildParser() {
 /// The subcommands the same entrypoint serves as `zci` / `local_ci`.
 const String _subcommandsHelp = '''
 Subcommands (zci <command> --help for each):
-  workspace <format|analyze|test|all> [--packages <glob>] [--test-concurrency <N>]
+  workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
+            [--test-concurrency <N>] [--parallel <N>]
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
-  publish-check --package <name> --version <semver> [--wait-live] [--wait-seconds 180]
+  publish-check --package <name[@version]> [--package …] [--registry <url>]
+                  [--enforce-lockfile] [--wait-live] [--wait-seconds 180]
   janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
           [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
-  coverage [--min 100] [--lcov <path>] [--exempt-file <glob>]
-           [--exempt-declaration <regex>] [--json]
+  coverage [--min 100] [--lcov <path>] [--sdk auto|dart|flutter]
+           [--runner auto|dart|flutter]
+           [--exempt-file <glob>] [--exempt-declaration <regex>]
+           [--exempt-marker <text>] [--json]
+  hooks <install|uninstall|status|run> [--force] [--profile <profile>]
   app-gate [--skip <step>]... [--coverage-min 100] [--matrix]
   init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
        [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]''';
