@@ -9,6 +9,7 @@ _Measurement _measure(
 ) {
   final report = LcovReport.parse(lcov.readAsStringSync());
   final rootPath = _canonical(root);
+  final givenRoot = _slashes(Directory(root).absolute.path);
   final libPath = '$rootPath/${_slashes(libRelative)}';
   final files = <FileCoverage>[];
   final generated = <String>[];
@@ -16,8 +17,19 @@ _Measurement _measure(
   final exempted = <String>[];
   var exemptedLines = 0;
 
-  for (final record in report.under(libPath)) {
-    final relative = _slashes(record.path.substring(libPath.length + 1));
+  // The lcov may spell the tree through the path as given while the
+  // filesystem resolves it (`/var` -> `/private/var` on macOS): reconcile the
+  // two spellings before matching, or a real record is silently dropped.
+  String reconcile(String path) {
+    final slashed = _slashes(path);
+    if (!slashed.startsWith('$givenRoot/')) return slashed;
+    return '$rootPath/${slashed.substring(givenRoot.length + 1)}';
+  }
+
+  for (final record in report.records) {
+    final recordPath = reconcile(record.path);
+    if (!recordPath.startsWith('$libPath/')) continue;
+    final relative = recordPath.substring(libPath.length + 1);
     final measuredPath = '$libRelative/$relative';
 
     if (_isGenerated(relative)) {
