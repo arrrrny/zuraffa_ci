@@ -152,6 +152,29 @@ void main() {
     );
   });
 
+  test('a missing executable is a failed step, not a crash', () async {
+    final missing = AppGate(
+      root: root.path,
+      emit: lines.add,
+      emitError: errors.add,
+      runProcess: (executable, arguments, directory) async {
+        throw ProcessException(
+          executable,
+          arguments,
+          'No such file or directory',
+          2,
+        );
+      },
+      runManifest: (arguments) async => 0,
+      runCoverage: (arguments) async => 0,
+    );
+
+    expect(await missing.run(<String>[]), 1);
+
+    expect(reported(), contains('app-gate: could not run dart'));
+    expect(reported(), contains('app-gate: format failed (exit 127)'));
+  });
+
   test('an unknown --skip value is a usage error', () async {
     expect(await gate().run(<String>['--skip', 'nope']), 2);
     expect(errors.join('\n'), contains('unknown step'));

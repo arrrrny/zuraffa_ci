@@ -118,6 +118,26 @@ ${withLines.join('\n')}
       }
     }
   });
+
+  test('the app pr-lane installs the zfa CLI its gate invokes', () {
+    // `zci app-gate` runs `zfa audit`, `zfa tdd verify` and `zfa proof check`;
+    // `dart pub get` never puts a dependency's executables on PATH, so the
+    // lane must activate the CLI before the gate or the first zfa step dies.
+    final doc = document('reusable-zuraffa-app.yml');
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    final lane = jobs['pr-lane'] as Map<Object?, Object?>;
+    final runs = <String>[];
+    for (final step in lane['steps'] as List<Object?>) {
+      final run = (step as Map<Object?, Object?>)['run'];
+      if (run is String) runs.add(run);
+    }
+    final gate = runs.indexWhere((run) => run.contains('app-gate'));
+    expect(gate, isNonNegative, reason: 'the pr-lane runs the app gate');
+    final before = runs.take(gate).join('\n');
+    expect(before, contains('dart pub global activate zuraffa'));
+    expect(before, contains(r'$HOME/.pub-cache/bin'));
+    expect(before, contains('GITHUB_PATH'));
+  });
 }
 
 /// Every `uses:` value in a parsed workflow document, at any depth.

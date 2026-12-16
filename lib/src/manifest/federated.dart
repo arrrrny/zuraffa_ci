@@ -224,7 +224,7 @@ void _checkFederatedPlugin(
     // 5. A barrel without its api.txt golden has no reviewed public surface,
     // and a golden without the barrel proves nothing.
     for (final member in <_ManifestPackage>[app, ...interfaces]) {
-      final name = member.name!;
+      final name = member.name ?? _packageNameOf(member);
       final barrel = File(p.join(member.directory, 'lib', '$name.dart'));
       if (!barrel.existsSync()) {
         violations.add(

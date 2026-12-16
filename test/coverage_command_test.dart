@@ -884,7 +884,8 @@ dev_dependencies:
       expect(harness.reportText, contains('wrote no coverage/lcov.info'));
     });
 
-    test('a red flutter suite is exit 3, never a coverage verdict', () async {
+    test('a red flutter suite is exit 3 and leaves no coverage dir', () async {
+      final before = snapshot(root);
       harness = Harness(suiteExit: 1);
 
       expect(
@@ -892,6 +893,12 @@ dev_dependencies:
         3,
       );
       expect(harness.reportText, contains('cannot be trusted'));
+      expect(
+        Directory(p.join(root.path, 'coverage')).existsSync(),
+        isFalse,
+        reason: 'flutter test wrote coverage/ before the suite went red',
+      );
+      expect(snapshot(root), before);
     });
   });
 

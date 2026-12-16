@@ -287,7 +287,9 @@ class ManifestCheck {
     Set<String> pubZuzuDevPackages,
   ) {
     final violations = <ManifestViolation>[];
-    if (profile == 'ecosystem-dart' || profile == 'ecosystem-flutter') {
+    if (profile == 'ecosystem-dart' ||
+        profile == 'ecosystem-flutter' ||
+        profile == 'federated-plugin') {
       _checkBannedDependencies(packages, violations);
     }
     if (profile == 'app') {

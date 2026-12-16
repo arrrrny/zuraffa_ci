@@ -39,6 +39,10 @@ jobs:
         with:
           sdk: stable
       - run: dart pub get
+      # `zci app-gate` invokes the `zfa` CLI (audit, tdd verify, proof check);
+      # `dart pub get` never puts a dependency's executables on PATH.
+      - run: dart pub global activate zuraffa
+      - run: echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
       # The Flutter-only gates (coverage, the X-Ray E2E, the mutation sweep)
       # belong to the macOS lane or the merge gate.
       - run: >-

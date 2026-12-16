@@ -1919,6 +1919,44 @@ dependencies:
       expect(await runProfile(), 0, reason: output());
     });
 
+    test('a banned production dependency fails like ecosystem-dart', () async {
+      cleanTree();
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+dependencies:
+  get_it: ^7.0.0
+flutter:
+  plugin:
+    platforms:
+      android:
+        default_package: demo_android
+      ios:
+        default_package: demo_ios
+''');
+
+      expect(await runProfile(), 1);
+      expect(output(), contains("'get_it'"));
+      expect(output(), contains('get_it is banned'));
+    });
+
+    test('a nameless app-facing pubspec reports, never crashes', () async {
+      cleanTree();
+      write(root.path, 'pubspec.yaml', '''
+version: 1.0.0
+flutter:
+  plugin:
+    platforms:
+      android:
+        default_package: demo_android
+      ios:
+        default_package: demo_ios
+''');
+
+      expect(await runProfile(), 1);
+      expect(output(), contains('barrel'));
+    });
+
     test('other profiles do not run the federated rules', () async {
       write(
         root.path,

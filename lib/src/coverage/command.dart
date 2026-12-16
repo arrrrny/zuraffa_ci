@@ -254,6 +254,10 @@ class CoverageCommand {
 
     final workdir = _makeWorkdir();
     final cleanup = CleanupRegistry.instance;
+    // `flutter test --coverage` writes coverage/ into the checkout - even when
+    // the suite goes red - so every exit path must restore the tree.
+    final checkoutCoverage = Directory(p.join(root, 'coverage'));
+    final coverageExisted = checkoutCoverage.existsSync();
     void removeWorkdir() {
       try {
         if (workdir.existsSync()) workdir.deleteSync(recursive: true);
@@ -269,8 +273,6 @@ class CoverageCommand {
       final coverageDir = p.join(workdir.path, 'raw');
       final lcovPath =
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
-      final checkoutCoverage = Directory(p.join(root, 'coverage'));
-      final coverageExisted = checkoutCoverage.existsSync();
 
       final suite = runsFlutter
           ? await runProcess('flutter', <String>[
@@ -320,17 +322,16 @@ class CoverageCommand {
 
       if (runsFlutter) {
         // `flutter test --coverage` has no output directory: it writes
-        // coverage/lcov.info into the checkout. Move it into the workdir and
-        // remove the directory this run created, so the tree stays as it was.
+        // coverage/lcov.info into the checkout. Move it into the workdir; the
+        // finally removes the directory this run created, so the tree stays
+        // as it was.
         final produced = File(p.join(checkoutCoverage.path, 'lcov.info'));
         if (!produced.existsSync()) {
           _report('coverage: flutter test wrote no coverage/lcov.info');
           return 2;
         }
         produced.copySync(lcovPath);
-        if (!coverageExisted) {
-          checkoutCoverage.deleteSync(recursive: true);
-        } else {
+        if (coverageExisted) {
           _report(
             'coverage: left the pre-existing ${checkoutCoverage.path} in '
             'place (flutter test overwrote its lcov.info)',
@@ -393,6 +394,15 @@ class CoverageCommand {
       _report('coverage: FAIL — $error');
       return 1;
     } finally {
+      if (runsFlutter && !coverageExisted) {
+        try {
+          if (checkoutCoverage.existsSync()) {
+            checkoutCoverage.deleteSync(recursive: true);
+          }
+        } on FileSystemException {
+          // A locked coverage directory is not worth failing a verdict over.
+        }
+      }
       cleanup.unregister(removeWorkdir);
       try {
         if (workdir.existsSync()) workdir.deleteSync(recursive: true);

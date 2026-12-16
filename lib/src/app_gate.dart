@@ -110,7 +110,13 @@ class AppGate {
 
   /// Runs a command in [root], quoting its output when it fails.
   Future<int> _process(String executable, List<String> arguments) async {
-    final result = await runProcess(executable, arguments, root);
+    final ProcessResult result;
+    try {
+      result = await runProcess(executable, arguments, root);
+    } on ProcessException catch (error) {
+      emitError('app-gate: could not run $executable: ${error.message}');
+      return 127;
+    }
     if (result.exitCode != 0) {
       final output = '${result.stdout}${result.stderr}'.trim();
       if (output.isNotEmpty) emit(output);
