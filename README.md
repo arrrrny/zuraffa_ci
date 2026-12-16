@@ -50,7 +50,17 @@ zci publish-check --package zuraffa_ci --version 1.0.0 --wait-live
 zci hooks install                            # pre-commit and pre-push
 zci app-gate                                # the strict v8 app gate, one command
 zci init --profile app --ref <sha>           # scaffold a gated repository
+zci version --satisfies '^1.0.0'             # does this engine meet the pin? (0/1)
 ```
+
+The engine names itself. `zci version` prints its version, every run opens
+with `zci <version>` (the `--json` report carries it as `engine`), and
+`ZCI_MIN_VERSION=<version>` makes the engine refuse to run (exit `2`) when it
+is older than the workflow requires, naming the activation remedy. An adapter
+that runs a globally activated engine sources `scripts/zci_engine.sh` (which
+`zci init` scaffolds) and calls `zci_engine_guard` first: it activates
+`ZURAFFA_CI_VERSION` (default `^1.0.0`) when the activated engine does not
+satisfy the pin, and fails with the remedy instead of running a stranger.
 
 Exit codes: `0` pass, `1` a step failed, `2` configuration/usage error, `3`
 inconclusive (every matching job was off-platform), `4` a step was killed by

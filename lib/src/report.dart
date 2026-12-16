@@ -7,6 +7,7 @@ import 'model.dart';
 import 'plan.dart';
 import 'runner.dart';
 import 'secrets.dart';
+import 'version.dart';
 
 /// Renders the plan (used by `--dry-run` and `--list`).
 String renderPlan(List<WorkflowPlan> plans) {
@@ -70,6 +71,9 @@ String renderJson({
       results.isNotEmpty && results.every((result) => result.offPlatform);
   final payload = <String, Object?>{
     'repo': repoRoot,
+    // The engine that produced the verdicts: a stale one is the root cause of
+    // gates that fail in ways no step explains.
+    'engine': engineVersion,
     'totalSeconds': total,
     'passed': !allOffPlatform && results.every((result) => !result.blocking),
     'jobs': results

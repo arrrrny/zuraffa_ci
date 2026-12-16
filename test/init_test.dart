@@ -76,6 +76,11 @@ void main() {
         expect(read('hooks/pre_push.sh'), golden('pre_push.sh'));
         expect(read('scripts/local_ci.sh'), golden('local_ci.sh'));
         expect(read('scripts/install_hooks.sh'), golden('install_hooks.sh'));
+        expect(
+          read('scripts/zci_engine.sh'),
+          File('scripts/zci_engine.sh').readAsStringSync(),
+          reason: 'the scaffolded contract is the canonical one, not a fork',
+        );
       }
     },
   );
@@ -99,6 +104,7 @@ void main() {
     for (final path in <String>[
       '.github/workflows/ci.yml',
       'scripts/local_ci.sh',
+      'scripts/zci_engine.sh',
       'scripts/install_hooks.sh',
       'hooks/pre_commit.sh',
       'hooks/pre_push.sh',

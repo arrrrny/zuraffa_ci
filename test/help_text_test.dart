@@ -90,6 +90,7 @@ const String _flatHelp =
     --keep-worktree       Leave the throwaway merge and per-job worktrees on disk.
 -h, --help                Show this help.
 Subcommands (zci <command> --help for each):
+  version [--satisfies <constraint>]
   workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
             [--test-concurrency <N>] [--parallel <N>]
   manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>

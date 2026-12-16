@@ -64,6 +64,7 @@ directories, and report a per-job verdict with timings.
 entrypoints (both call `runLocalCi`), installed as `local_ci` and `zci`:
 
 ```
+zci version [--satisfies <constraint>]        # exit 0 satisfied, 1 not, 2 usage
 zci workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
               [--test-concurrency <N>] [--parallel <N>]
 zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
@@ -105,3 +106,10 @@ repository's own workflows, so the tool is dogfooded on every change. CI is
 ```sh
 ./scripts/local_ci.sh
 ```
+
+The engine names itself (`zci version`, the `zci <version>` run header, the
+`engine` JSON field) and `ZCI_MIN_VERSION` makes it refuse to run when it is
+older than the workflow requires. An adapter that runs a globally activated
+engine sources `scripts/zci_engine.sh` and calls `zci_engine_guard` first:
+it activates `ZURAFFA_CI_VERSION` (default `^1.0.0`) when the activated
+engine does not satisfy the pin.
