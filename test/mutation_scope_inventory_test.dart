@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 import 'package:zuraffa_mutation_gate/zuraffa_mutation_gate.dart';
 
 /// Every hand-written source under `lib/src/` is swept, and every exclusion is
@@ -87,6 +88,48 @@ void main() {
         table.add(trimmed.split(RegExp(r'\s+')).first);
       }
       expect(table, scoped.toSet());
+    });
+
+    test('the shard matrix matches the sweep and the aggregate', () {
+      // The sweep is hours long: a matrix that disagrees with `--shard n/N`
+      // or with the aggregate's `--shards N` is only discovered after every
+      // shard has run, as a red aggregate over a complete sweep.
+      final workflow =
+          loadYaml(File('$root/.github/workflows/ci.yml').readAsStringSync())
+              as Map<Object?, Object?>;
+      final jobs = workflow['jobs'] as Map<Object?, Object?>;
+
+      final mutation = jobs['mutation'] as Map<Object?, Object?>;
+      final matrix =
+          (mutation['strategy'] as Map<Object?, Object?>)['matrix']
+              as Map<Object?, Object?>;
+      final shards = (matrix['shard'] as List<Object?>).cast<num>().toList();
+      expect(
+        shards,
+        List<num>.generate(shards.length, (index) => index),
+        reason:
+            'the matrix must be exactly 0..n-1: a gap leaves a slice '
+            'unswept, a duplicate sweeps one twice and drops another',
+      );
+
+      String runOf(Map<Object?, Object?> job, String needle) =>
+          (job['steps'] as List<Object?>)
+              .cast<Map<Object?, Object?>>()
+              .map((step) => '${step['run'] ?? ''}')
+              .firstWhere((run) => run.contains(needle));
+
+      final sweep = runOf(mutation, '--run mutation-scope.xml');
+      final swept = RegExp(
+        r'--shard \$\{\{ matrix\.shard \}\}/(\d+)',
+      ).firstMatch(sweep);
+      expect(swept, isNotNull, reason: 'the sweep must shard by the matrix');
+      expect(int.parse(swept!.group(1)!), shards.length);
+
+      final graded = RegExp(r'--shards (\d+)').firstMatch(
+        runOf(jobs['mutation-gate'] as Map<Object?, Object?>, '--aggregate'),
+      );
+      expect(graded, isNotNull, reason: 'the aggregate must declare a count');
+      expect(int.parse(graded!.group(1)!), shards.length);
     });
   });
 }
