@@ -41,6 +41,16 @@
 # Exit codes: 0 success; 1 a gate/publish failure; 2 a usage error.
 set -euo pipefail
 
+# Temp files rewritten in place by the version bump are removed on exit, even
+# when a later step fails and leaves one behind.
+TMP_FILES=()
+cleanup_tmp() {
+  if [ "${#TMP_FILES[@]}" -gt 0 ]; then
+    rm -f "${TMP_FILES[@]}"
+  fi
+}
+trap cleanup_tmp EXIT
+
 usage() {
   cat <<'EOF'
 usage: release.sh <environment> [--dry-run] [--version <v>] [--root <dir>]
@@ -115,8 +125,9 @@ CURRENT_VERSION="$(pkg_field "$PUBSPEC" version)"
 
 # A --version value is sed-substituted into pubspec.yaml and version.dart, so a
 # malformed value (spaces, quotes, empty) would corrupt both. Fail fast on
-# anything that is not a dotted numeric [semver] version (e.g. 1.1.0-dev.3).
-if [ -n "$VERSION" ] && ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$'; then
+# anything that is not [semver] (e.g. 1.1.0-dev.3, 1.1.0+1). `+` is not special
+# in a sed replacement, so build metadata is safe to substitute.
+if [ -n "$VERSION" ] && ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
   echo "error: invalid --version '$VERSION' - expected a semver like 1.1.0" >&2
   exit 2
 fi
@@ -126,27 +137,30 @@ RELEASE_VERSION="${VERSION:-$CURRENT_VERSION}"
 # run <cmd...> - execute, or in dry-run just print the command.
 run() {
   if [ "$DRY_RUN" = true ]; then
-    echo "  [dry-run] $*"
+    printf '  [dry-run]'; printf ' %q' "$@"; printf '\n'
   else
-    echo "  \$ $*"
+    printf '  $'; printf ' %q' "$@"; printf '\n'
     "$@"
   fi
 }
 
 # wait_for_registry <version> - poll the registry until it lists the version.
 wait_for_registry() {
-  local version="$1" waited=0 step=10 limit="${RELEASE_WAIT_SECONDS:-120}"
+  local version="$1" waited=0 step=10 limit="${RELEASE_WAIT_SECONDS:-120}" body=""
   echo "verify: waiting for zuraffa_ci $version on $REGISTRY (up to ${limit}s)"
   while [ "$waited" -lt "$limit" ]; do
-    if curl -fsS --max-time 15 "$REGISTRY/api/packages/zuraffa_ci" 2>/dev/null \
-        | grep -q "\"version\":\"$version\""; then
+    # Capture the body first: `curl | grep -q` under pipefail reports a match
+    # as a failure (SIGPIPE -> 141) once the JSON exceeds the pipe buffer.
+    # grep -F keeps the version's dots from acting as regex wildcards.
+    body="$(curl -fsS --max-time 15 "$REGISTRY/api/packages/zuraffa_ci" 2>/dev/null)" || body=""
+    if printf '%s' "$body" | grep -qF "\"version\":\"$version\""; then
       echo "verify: zuraffa_ci $version is live on $REGISTRY"
       return 0
     fi
     sleep "$step"
     waited=$((waited + step))
   done
-  echo "error: zuraffa_ci $version did not appear on $REGISTRY within ${limit}s - the publish may still be propagating; check https://pub.dev/packages/zuraffa_ci" >&2
+  echo "error: zuraffa_ci $version did not appear on $REGISTRY within ${limit}s - the publish may still be propagating; check $REGISTRY/packages/zuraffa_ci" >&2
   return 1
 }
 
@@ -171,10 +185,10 @@ if [ "$RELEASE_VERSION" != "$CURRENT_VERSION" ]; then
     echo "  [dry-run] rewrite engineVersion in $VERSION_DART"
   else
     # Rewrite only the top-level version: line, leaving the rest byte-identical.
-    tmp="$(mktemp)"
+    tmp="$(mktemp)"; TMP_FILES+=("$tmp")
     sed "s/^version:[[:space:]]*.*/version: $RELEASE_VERSION/" "$PUBSPEC" > "$tmp"
     mv "$tmp" "$PUBSPEC"
-    tmp="$(mktemp)"
+    tmp="$(mktemp)"; TMP_FILES+=("$tmp")
     sed "s/^const String engineVersion = .*/const String engineVersion = '$RELEASE_VERSION';/" \
       "$VERSION_DART" > "$tmp"
     mv "$tmp" "$VERSION_DART"
@@ -205,7 +219,12 @@ if [ "$ENVIRONMENT" = production ]; then
       echo "error: tag v$RELEASE_VERSION already exists locally" >&2
       exit 1
     fi
-    if [ -n "$(git -C "$ROOT" ls-remote --tags origin "refs/tags/v$RELEASE_VERSION")" ]; then
+    # A command substitution's status is discarded inside an `if`, so a failed
+    # ls-remote would read as "tag absent" and the release would push a tag
+    # that may already exist. Guard the call before trusting its output.
+    remote_tag="$(git -C "$ROOT" ls-remote --tags origin "refs/tags/v$RELEASE_VERSION")" \
+      || { echo "error: cannot reach origin to check v$RELEASE_VERSION" >&2; exit 1; }
+    if [ -n "$remote_tag" ]; then
       echo "error: tag v$RELEASE_VERSION already exists on origin" >&2
       exit 1
     fi
@@ -240,8 +259,9 @@ if [ "$ENVIRONMENT" = production ]; then
   else
     # --force skips the interactive "looks good?" confirmation. Keep it for
     # unattended automation (no TTY, e.g. the fleet PUBLISH task) but preserve
-    # the safety prompt for a human running production by hand.
-    if [ -t 1 ]; then
+    # the safety prompt for a human running production by hand. `dart pub
+    # publish` reads the answer from stdin, so stdin is what decides.
+    if [ -t 0 ]; then
       ( cd "$ROOT" && run dart pub publish )
     else
       ( cd "$ROOT" && run dart pub publish --force )
