@@ -2,6 +2,11 @@
 
 ### Added
 
+- **`release.sh --skip`**: the publish entrypoint can bypass the check steps
+  (the release gate and the production `publish-check`) and still publish and
+  tag. It is explicit only, prints every skipped check at its step and again
+  in the summary, and never skips the production preflight (clean tree, unused
+  tag) — a red gate never implies it (issue #81).
 - **`zci api-golden check|write`**: grades a committed `api.txt` golden by
   the API contract it records, not the resolved graph it embeds. `check`
   regenerates the golden into a temp file and compares it after

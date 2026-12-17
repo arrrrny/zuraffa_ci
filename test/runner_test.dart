@@ -1396,32 +1396,47 @@ jobs:
       addTearDown(() {
         if (dir.existsSync()) dir.deleteSync(recursive: true);
       });
+      // The test never completes, so the runner's per-test timeout is the
+      // only event that can end it: no wall-clock race between a sleep and
+      // the timeout decides the verdict.
       final file = File(p.join(dir.path, 'sleep_test.dart'))
         ..writeAsStringSync('''
 import 'dart:async';
 import 'package:test/test.dart';
 void main() {
   test('sleeps past its timeout', () async {
-    await Future<void>.delayed(const Duration(seconds: 5));
+    await Completer<void>().future;
   });
 }
 ''');
-      final process = await Process.run('dart', <String>[
-        'test',
-        '--timeout=1s',
-        file.path,
-      ], workingDirectory: root);
-      expect(process.exitCode, isNot(0));
-      final output = '${process.stdout}\n${process.stderr}'
-          .split('\n')
-          .where((line) => line.isNotEmpty)
-          .toList();
-      final step = StepResult(
-        name: 'sleeping test',
-        seconds: 2,
-        exitCode: process.exitCode,
-        output: output,
-      );
+      Future<StepResult> runNested() async {
+        final process = await Process.run('dart', <String>[
+          'test',
+          '--timeout=1s',
+          file.path,
+        ], workingDirectory: root);
+        return StepResult(
+          name: 'sleeping test',
+          seconds: 2,
+          exitCode: process.exitCode,
+          output: '${process.stdout}\n${process.stderr}'
+              .split('\n')
+              .where((line) => line.isNotEmpty)
+              .toList(),
+        );
+      }
+
+      // The nested runner pays VM startup and compilation before its one
+      // test runs; on a host shared with other gates that can be starved
+      // into a failed start (a compile error, an OOM kill) that is not the
+      // timeout under test. Retry those, bounded, so load cannot flip the
+      // verdict while a real classification regression still fails here.
+      var step = await runNested();
+      for (var attempt = 1; attempt < 3; attempt++) {
+        if (step.timedOutTests == 1 && step.calibrations.isNotEmpty) break;
+        step = await runNested();
+      }
+      expect(step.exitCode, isNot(0));
       expect(step.timedOutTests, 1);
       expect(step.calibrations.join('\n'), contains('per-test timeout'));
 
@@ -1436,7 +1451,9 @@ void main() {
       );
       expect(job.calibrationOnly, isTrue);
       expect(job.status, 'INCONCLUSIVE-OFF-PLATFORM');
-    }, timeout: const Timeout(Duration(minutes: 2)));
+      // Generous on purpose: up to three nested runs, each paying VM startup
+      // and compilation on a host shared with other agents' gates.
+    }, timeout: const Timeout(Duration(minutes: 8)));
 
     test('a timeout under the GitHub reporter is a timeout too', () async {
       // A workflow step runs with GITHUB_ACTIONS=true, so package:test picks

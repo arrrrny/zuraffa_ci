@@ -12,9 +12,16 @@
 
 ## Scripts
 
-- **Publish**: `./scripts/release.sh <environment> [--version <v>] [--dry-run]`
+- **Publish**: `./scripts/release.sh <environment> [--version <v>] [--dry-run] [--skip]`
   — runs the release gate (the pull-request CI steps through the repo's own
   `scripts/local_ci.sh`), then publishes to pub.dev.
+- **Skip the checks (explicit only)**: `./scripts/release.sh <environment> --skip`
+  — bypasses the check steps (the release gate and the production
+  `publish-check`) and still publishes and tags. Every skipped check is
+  printed where it would have run and repeated in the summary. The production
+  preflight (clean tree, unused tag) is never skipped, and a red gate never
+  implies `--skip`: pass it only when a check is red for a reason unrelated to
+  the release.
 - **Preview a release**: `./scripts/release.sh staging --dry-run` — prints
   every step the release would take and changes nothing (no file rewritten, no
   tag, no publish, no network).
