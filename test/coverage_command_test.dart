@@ -2061,12 +2061,45 @@ dev_dependencies:
         (line) =>
             line.startsWith('[coverage] suite:') && line.contains('passed'),
       );
-      final verdict = lines.indexWhere((line) => line.contains('coverage: pass'));
+      final verdict = lines.indexWhere(
+        (line) => line.contains('coverage: pass'),
+      );
       expect(progress, isNonNegative);
       expect(
         verdict,
         greaterThan(progress),
         reason: 'the suite progress must be reported before the verdict',
+      );
+    });
+
+    test('the summary names the verdict and phases', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      final summary = harness.report.lastWhere(
+        (line) => line.startsWith('[coverage] summary:'),
+      );
+      expect(summary, contains('pass (exit 0)'));
+      expect(summary, contains('suite'));
+
+      final quiet = Harness();
+      final quietCode = await quiet.run(root, <String>[
+        '--min',
+        '50',
+        '--progress',
+        'none',
+      ]);
+      expect(quietCode, 0);
+      expect(
+        quiet.report.where((line) => line.startsWith('[coverage]')),
+        isEmpty,
       );
     });
   });
