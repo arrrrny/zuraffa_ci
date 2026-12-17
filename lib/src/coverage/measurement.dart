@@ -262,6 +262,23 @@ List<String> _tail(String output, {int count = 20}) {
   return lines.length <= count ? lines : lines.sublist(lines.length - count);
 }
 
+/// [_tail], minus the lines [diagnostics] already named.
+///
+/// The named block and the tail are two windows over the same output: on a
+/// short output they overlap, and an unfiltered tail would print the same line
+/// twice.
+List<String> _unnamedTail(String output, List<String> diagnostics) {
+  final tail = _tail(output);
+  return tail.where((line) => !diagnostics.contains(line.trim())).toList();
+}
+
+/// How many lines an uncaught-exception block may gather before it ends.
+///
+/// The block normally ends at the first `#N` stack frame, but a message
+/// printed without a trace (or a trace truncated mid-way) would otherwise
+/// classify every following line as a diagnostic and swallow the output.
+const int _maxExceptionLines = 20;
+
 final RegExp _colorEscape = RegExp(r'\x1B\[[0-9;]*m');
 final RegExp _failedSuffix = RegExp(r' \(failed.*\)$');
 final RegExp _stackFrame = RegExp(r'^#\d+');
@@ -294,6 +311,7 @@ List<String> _diagnostics(String output) {
   var inFailedGroup = false;
   var inFailingTests = false;
   var inException = false;
+  var exceptionLines = 0;
   for (final line in lines) {
     final trimmed = line.trim();
     if (trimmed.startsWith('::group::')) {
@@ -326,16 +344,19 @@ List<String> _diagnostics(String output) {
     }
     if (trimmed.startsWith('Unhandled exception:')) {
       inException = true;
+      exceptionLines = 1;
       add(trimmed);
       continue;
     }
     if (inException) {
-      if (_stackFrame.hasMatch(trimmed)) {
+      if (_stackFrame.hasMatch(trimmed) ||
+          exceptionLines >= _maxExceptionLines) {
         inException = false;
       } else {
         add(trimmed);
+        exceptionLines++;
+        continue;
       }
-      continue;
     }
     final expanded = _expandedFailure.firstMatch(trimmed);
     if (expanded != null) {

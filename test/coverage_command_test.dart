@@ -740,6 +740,33 @@ void main() {
       );
     });
 
+    test('does not repeat a line the named block already printed', () async {
+      // On a short output the last-20 window overlaps the named block: the
+      // same line would print once as a diagnostic and once as its tail.
+      final output = <String>[
+        '::group::Failed tests',
+        '  test/a_test.dart: the repeated name',
+        '',
+        '  test/b_test.dart: the other name',
+        '::endgroup::',
+        for (var i = 1; i <= 5; i++) '00:0$i +$i: running test/file_$i.dart',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>[]), 3);
+      expect(
+        harness.report.where(
+          (line) => line.trim() == 'test/a_test.dart: the repeated name',
+        ),
+        hasLength(1),
+        reason: 'the named block and the tail are the same line, printed once',
+      );
+      expect(
+        harness.reportText,
+        contains('00:05 +5: running test/file_5.dart'),
+        reason: 'a line only the tail has is still printed',
+      );
+    });
+
     test('names the failing tests after Failing tests:', () async {
       // The expanded reporter closes with a `Failing tests:` list; the list
       // ends at the next blank line.
@@ -799,6 +826,25 @@ void main() {
         expect(harness.report, contains('  FormatException: the crash reason'));
       },
     );
+
+    test('an exception block with no stack frame stops at its cap', () async {
+      // A truncated trace (or one printed without frames) would otherwise
+      // classify every following line as part of the exception.
+      final output = <String>[
+        'Unhandled exception:',
+        'FormatException: the crash reason',
+        for (var i = 0; i < 30; i++) '  detail line $i',
+        for (var i = 1; i <= 25; i++) '00:0$i +$i: running test/file_$i.dart',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>[]), 3);
+      expect(harness.report, contains('  detail line 17'));
+      expect(
+        harness.report,
+        isNot(contains('  detail line 18')),
+        reason: 'the block is capped: it cannot swallow the rest of the output',
+      );
+    });
   });
 
   group('a formatter failure', () {
@@ -843,6 +889,33 @@ void main() {
         contains(
           'FormatException: the formatter could not read the raw report',
         ),
+      );
+    });
+
+    test('does not repeat a line its diagnostics already printed', () async {
+      // A short formatter output puts the exception block inside the tail:
+      // the reason would print twice.
+      harness = Harness(
+        formatExit: 1,
+        formatOutput: <String>[
+          'Unhandled exception:',
+          'FormatException: the repeated reason',
+          for (var i = 10; i < 15; i++)
+            '#$i      frame$i (package:coverage/src/lcov.dart:$i:1)',
+        ].join('\n'),
+      );
+      expect(await harness.run(root, <String>['--min', '0']), 2);
+      expect(
+        harness.report.where(
+          (line) => line.trim() == 'FormatException: the repeated reason',
+        ),
+        hasLength(1),
+        reason: 'the diagnostics and the tail overlap on a short output',
+      );
+      expect(
+        harness.reportText,
+        contains('frame12'),
+        reason: 'the stack frames stay in the tail',
       );
     });
   });
