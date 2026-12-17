@@ -1132,26 +1132,30 @@ dev_dependencies:
     test('grades against the host entry, not another OS entry', () async {
       // The fixture measures 5/6 = 83.33% with the default exemptions.
       floorFile('linux 80.0\ndarwin 99.0\n');
+      // A floor file is per-OS and graded against the host's entry, so the
+      // host is an input: pin it or this test grades the real machine.
+      final host = Harness(hostOs: 'linux');
 
       expect(
-        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        await host.run(root, <String>['--floor-file', 'coverage-floor.txt']),
         0,
       );
       expect(
-        harness.reportText,
+        host.reportText,
         contains('coverage: pass — 83.33% >= required 80.0%'),
       );
     });
 
     test('a host entry above the measurement fails', () async {
       floorFile('linux 99.0\ndarwin 10.0\n');
+      final host = Harness(hostOs: 'linux');
 
       expect(
-        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        await host.run(root, <String>['--floor-file', 'coverage-floor.txt']),
         1,
       );
       expect(
-        harness.reportText,
+        host.reportText,
         contains('coverage: FAIL — 83.33% < required 99.0%'),
       );
     });
@@ -1185,21 +1189,21 @@ dev_dependencies:
       'a host with no entry warns and grades against the calibrated entry',
       () async {
         floorFile('darwin 99.0\n');
+        // On darwin there WOULD be an entry, and on Windows the fallback
+        // warning names the highest entry: pin the host this fixture assumes.
+        final host = Harness(hostOs: 'linux');
 
         expect(
-          await harness.run(root, <String>[
-            '--floor-file',
-            'coverage-floor.txt',
-          ]),
+          await host.run(root, <String>['--floor-file', 'coverage-floor.txt']),
           1,
         );
-        expect(harness.reportText, contains('no entry for linux'));
+        expect(host.reportText, contains('no entry for linux'));
         expect(
-          harness.reportText,
+          host.reportText,
           contains('grading against'),
           reason: 'the warning must name the floor it used, not just complain',
         );
-        expect(harness.reportText, contains('(darwin)'));
+        expect(host.reportText, contains('(darwin)'));
       },
     );
 
@@ -1251,6 +1255,71 @@ dev_dependencies:
       );
       expect(harness.reportText, contains('twice'));
     });
+
+    test('a line with more than two fields is a usage error', () async {
+      // Inline comments are not part of the format: a parse that quietly took
+      // the first field would read `80.0` here and hide the stray text.
+      floorFile('linux 80.0 stale\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('<os> <percent>'));
+    });
+
+    test('a default floor declared twice is a usage error', () async {
+      floorFile('92.0\n93.0\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('declared twice'));
+    });
+
+    test('a floor file with no entry is a usage error', () async {
+      floorFile('# only a comment\n\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('no floor declared'));
+    });
+
+    test('a NaN floor is a usage error', () async {
+      // NaN passes `< 0` and `> 100` as false and later crashes the percentage
+      // formatting; it must be refused as a usage error instead.
+      floorFile('linux NaN\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('not a percentage'));
+    });
+
+    test(
+      'a host with no entry and no default grades against the highest',
+      () async {
+        floorFile('darwin 60.0\nwindows 10.0\n');
+        final unknown = Harness(hostOs: 'freebsd');
+
+        expect(
+          await unknown.run(root, <String>[
+            '--floor-file',
+            'coverage-floor.txt',
+          ]),
+          0,
+          reason: '83.33% clears the highest declared floor, 60.0',
+        );
+        expect(
+          unknown.reportText,
+          contains('highest declared floor 60.0 (darwin)'),
+        );
+      },
+    );
 
     test('a missing floor file is a usage error', () async {
       expect(await harness.run(root, <String>['--floor-file', 'nope.txt']), 2);

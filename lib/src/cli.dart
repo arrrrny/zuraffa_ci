@@ -307,7 +307,13 @@ Future<int> runLocalCi(List<String> arguments) async {
     if (results.any((result) => result.blocking && !result.calibrationOnly)) {
       return 1;
     }
-    if (results.any((result) => result.calibrationOnly)) return 3;
+    // A continue-on-error job is advisory: its real failure exits 0, so its
+    // calibration-only failure must not turn that run into exit 3 either.
+    if (results.any(
+      (result) => result.calibrationOnly && !result.continueOnError,
+    )) {
+      return 3;
+    }
     if (results.isNotEmpty && results.every((result) => result.offPlatform)) {
       return 3;
     }

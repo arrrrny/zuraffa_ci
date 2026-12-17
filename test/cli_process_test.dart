@@ -175,6 +175,64 @@ void main() {
     }
   });
 
+  test('--test-timeout must be a positive duration', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    for (final value in <String>['0', 'abc']) {
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--test-timeout',
+        value,
+      ]);
+      expect(result.exitCode, 2, reason: 'value $value');
+      expect(
+        result.stderr,
+        contains('local_ci: --test-timeout needs a positive duration'),
+      );
+    }
+  });
+
+  test('the test-timeout env rewrites a bare dart test', () async {
+    if (Platform.isWindows) return;
+    final repo = gitRepo(
+      workflow:
+          '''
+on: [pull_request]
+jobs:
+  guard:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: dart test
+''',
+    );
+    addTearDown(() => repo.deleteSync(recursive: true));
+    // A fake `dart` first on PATH records the arguments the step received:
+    // the rewrite is only observable from the process it spawned.
+    final fakeBin = Directory(p.join(repo.path, 'fakebin'))..createSync();
+    final recorded = File(p.join(repo.path, 'dart-args.txt'));
+    final shim = File(p.join(fakeBin.path, 'dart'))
+      ..writeAsStringSync(
+        '#!/bin/sh\nprintf "%s\\n" "\$@" > "${recorded.path}"\n',
+      );
+    Process.runSync('chmod', <String>['+x', shim.path]);
+
+    final result = await cli(
+      <String>['--repo', repo.path, '--quiet'],
+      environment: <String, String>{
+        ...Platform.environment,
+        'PATH': '${fakeBin.path}:${Platform.environment['PATH']}',
+        'LOCAL_CI_TEST_TIMEOUT': '90s',
+      },
+    );
+
+    expect(result.exitCode, 0, reason: '${result.stderr}${result.stdout}');
+    expect(
+      recorded.readAsLinesSync(),
+      containsAllInOrder(<String>['test', '--timeout', '90s']),
+    );
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
   test('a negative idle minutes env is a usage error', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));

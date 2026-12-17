@@ -344,7 +344,7 @@ jobs:
         ? 'windows-latest'
         : 'ubuntu-latest';
 
-    Directory project(String runsOn, String step) {
+    Directory project(String runsOn, String step, {String jobExtra = ''}) {
       final repo = Directory.systemTemp.createTempSync('zuraffa_ci_cli_cal_');
       addTearDown(() => repo.deleteSync(recursive: true));
       Process.runSync('git', <String>['-C', repo.path, 'init']);
@@ -357,7 +357,7 @@ on:
 jobs:
   verify:
     runs-on: $runsOn
-    steps:
+$jobExtra    steps:
       - run: |
 $step
 ''');
@@ -399,6 +399,26 @@ $step
           '--run-off-platform',
         ]),
         3,
+      );
+    });
+
+    test('an advisory job calibration failure off-platform exits 0', () async {
+      final repo = project(
+        foreignRunner(),
+        '          echo "coverage: zci-off-platform-inconclusive: 55.22% < 61.0% floor; calibrated for linux, host darwin"\n'
+        '          exit 1',
+        jobExtra: '    continue-on-error: true\n',
+      );
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--quiet',
+          '--run-off-platform',
+        ]),
+        0,
+        reason: 'an advisory job is never run-defining, calibrated or not',
       );
     });
 

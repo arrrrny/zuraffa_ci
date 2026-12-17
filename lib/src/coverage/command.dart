@@ -550,11 +550,13 @@ ${parser.usage}''';
 
 /// A floor table read from `coverage-floor.txt`.
 ///
-/// The format is one entry per line:
+/// The format is one entry per line; comments take a whole line:
 ///
 ///     # calibrated on the Linux CI runner
-///     61.0            # the calibrated default (the legacy one-number file)
-///     linux 61.0      # a per-OS override
+///     # a one-number file is the calibrated default for every host
+///     61.0
+///     # a per-OS override
+///     linux 61.0
 ///     darwin 55.2
 ///
 /// A host grades against its own entry; with none it is warned and graded
@@ -581,7 +583,9 @@ class _CoverageFloor {
         );
       }
       final value = double.tryParse(fields.last);
-      if (value == null || value < 0 || value > 100) {
+      // NaN is neither < 0 nor > 100, and it crashes the percentage
+      // formatting later: refuse it (and any infinity) as a usage error here.
+      if (value == null || !value.isFinite || value < 0 || value > 100) {
         throw _FloorFormatException(
           '$where: "${fields.last}" is not a percentage between 0 and 100',
         );
