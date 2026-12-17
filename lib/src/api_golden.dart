@@ -130,30 +130,14 @@ class ApiGoldenCommand {
   }
 
   Future<int> _check(List<String> arguments) async {
+    // The hand-written usage below is the one help surface: `parser.usage`
+    // is never printed, so flag help strings here would be dead text.
     final parser = ArgParser()
-      ..addOption(
-        'package-path',
-        defaultsTo: '.',
-        help: 'The package whose api.txt is graded.',
-      )
-      ..addFlag(
-        'normalize',
-        defaultsTo: true,
-        help: 'Compare the normalized API contract (the default).',
-      )
-      ..addFlag(
-        'strict',
-        negatable: false,
-        help: 'Compare the raw golden, resolved versions included.',
-      )
-      ..addFlag(
-        'allow-non-public-types',
-        negatable: false,
-        help:
-            'Forward api_summary\'s flag: allow non-public or unexported '
-            'primary-barrel types.',
-      )
-      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
+      ..addOption('package-path', defaultsTo: '.')
+      ..addFlag('normalize', defaultsTo: true)
+      ..addFlag('strict', negatable: false)
+      ..addFlag('allow-non-public-types', negatable: false)
+      ..addFlag('help', abbr: 'h', negatable: false);
 
     final ArgResults args;
     try {
@@ -252,12 +236,8 @@ class ApiGoldenCommand {
 
   Future<int> _write(List<String> arguments) async {
     final parser = ArgParser()
-      ..addOption(
-        'package-path',
-        defaultsTo: '.',
-        help: 'The package whose api.txt is regenerated.',
-      )
-      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
+      ..addOption('package-path', defaultsTo: '.')
+      ..addFlag('help', abbr: 'h', negatable: false);
 
     final ArgResults args;
     try {

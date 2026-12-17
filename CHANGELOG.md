@@ -2,6 +2,14 @@
 
 ### Added
 
+- **`zci api-golden check|write`**: grades a committed `api.txt` golden by
+  the API contract it records, not the resolved graph it embeds. `check`
+  regenerates the golden into a temp file and compares it after
+  normalization (`environment:`/`dependencies:` dropped, ` (^<version>)`
+  annotations placeholder-rewritten), so a family version bump is invisible
+  while a renamed, added, removed or retyped declaration still fails with
+  the isolated lines; `--strict` (or `--no-normalize`) pins the resolved
+  graph too, and `write` regenerates the committed golden.
 - **The engine knows its own version, and enforces a floor**: `zci version`
   prints it (`--satisfies <constraint>` answers a pin with exit `0`/`1` for a
   script), every run opens with `zci <version>`, the `--json` report carries
