@@ -73,8 +73,12 @@ class _TestFailureScan {
   final int timeouts;
 }
 
-/// A `package:test` failure header: `00:01 +0 -1: test/x_test.dart: name [E]`.
-bool _isFailureHeader(String line) => RegExp(r'\[E\]\s*$').hasMatch(line);
+/// A `package:test` failure header: the compact reporter's
+/// `00:01 +0 -1: test/x_test.dart: name [E]`, or the GitHub reporter's
+/// `::group::❌ test/x_test.dart: name (failed)` group title. zci runs steps
+/// with `GITHUB_ACTIONS=true`, so a step's `dart test` prints the latter.
+bool _isFailureHeader(String line) =>
+    RegExp(r'\[E\]\s*$').hasMatch(line) || line.startsWith('::group::❌ ');
 
 /// The exception `package:test` prints for a test that outlived its timeout.
 bool _isTimeoutLine(String line) =>
