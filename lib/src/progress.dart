@@ -61,6 +61,7 @@ class ProgressReporter {
     required Duration Function() clock,
     required void Function(ProgressEvent) emit,
     this.minInterval = const Duration(seconds: 5),
+    this.previousRun,
   }) : _clock = clock,
        _emit = emit;
 
@@ -70,6 +71,10 @@ class ProgressReporter {
 
   /// The least time between two progress lines.
   final Duration minInterval;
+
+  /// How long the same operation took last time, when it is known: the ETA
+  /// fallback for phases without a denominator.
+  final Duration? previousRun;
 
   String _phase = 'prepare';
   String? _unit;
@@ -123,11 +128,18 @@ class ProgressReporter {
   Duration? _eta(Duration now) {
     final total = _total;
     final completed = _completed;
-    if (total == null || completed <= 0) return null;
-    final perUnit = now.inMicroseconds / completed;
-    final remaining = total - completed;
-    if (remaining <= 0) return Duration.zero;
-    return Duration(microseconds: (remaining * perUnit).round());
+    if (total != null && completed > 0) {
+      final perUnit = now.inMicroseconds / completed;
+      final remaining = total - completed;
+      if (remaining <= 0) return Duration.zero;
+      return Duration(microseconds: (remaining * perUnit).round());
+    }
+    final previous = previousRun;
+    if (previous != null) {
+      final left = previous - now;
+      return left.isNegative ? Duration.zero : left;
+    }
+    return null;
   }
 
   void start() {

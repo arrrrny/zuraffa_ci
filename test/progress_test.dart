@@ -157,5 +157,24 @@ void main() {
       expect(events.last.total, 10);
       expect(events.last.eta, const Duration(seconds: 30));
     });
+
+    test('ETA falls back to the previous run when no total exists', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+        previousRun: const Duration(minutes: 2),
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests');
+      clock.advance(const Duration(seconds: 30));
+      reporter.update(3);
+
+      expect(events.last.eta, const Duration(seconds: 90));
+    });
   });
 }
