@@ -2021,5 +2021,25 @@ dev_dependencies:
         isEmpty,
       );
     });
+
+    test('a red suite ends with a terminal event and exit 3', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        suiteExit: 1,
+        suiteOutput: '00:02 +0 -1: test/a_test.dart: fails [E]\n',
+        clock: () => elapsed += const Duration(minutes: 1),
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 3);
+      final summary = harness.report
+          .where((line) => line.startsWith('[coverage] summary:'))
+          .toList();
+      expect(summary, isNotEmpty);
+      expect(summary.last, contains('exit 3'));
+    });
   });
 }
