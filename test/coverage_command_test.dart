@@ -920,6 +920,25 @@ void main() {
         reason: 'the block is capped, so the next line is parsed again',
       );
     });
+
+    test('an exception block with no stack frame stops at its cap', () async {
+      // A truncated trace (or one printed without frames) would otherwise
+      // classify every following line as part of the exception.
+      final output = <String>[
+        'Unhandled exception:',
+        'FormatException: the crash reason',
+        for (var i = 0; i < 30; i++) '  detail line $i',
+        for (var i = 1; i <= 25; i++) '00:0$i +$i: running test/file_$i.dart',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>[]), 3);
+      expect(harness.report, contains('  detail line 18'));
+      expect(
+        harness.report,
+        isNot(contains('  detail line 19')),
+        reason: 'the block is capped: it cannot swallow the rest of the output',
+      );
+    });
   });
 
   group('a formatter failure', () {

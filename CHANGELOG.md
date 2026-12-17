@@ -30,6 +30,12 @@
 
 ### Fixed
 
+- **A per-test timeout is calibration under the GitHub reporter too**: a
+  workflow step runs with `GITHUB_ACTIONS=true`, so `package:test` prints its
+  failures as `::group::❌ … (failed)` blocks instead of `[E]` progress lines;
+  the calibration scan now reads both shapes and ends a block at
+  `::endgroup::`, so a timeout-only off-platform run settles
+  `INCONCLUSIVE-OFF-PLATFORM` instead of `FAIL` (issue #72).
 - **`manifest-check` scans only committed `pubspec_overrides.yaml`**: a
   machine-local overrides file that git does not track (untracked or
   git-ignored) no longer reports `remove committed dependency_overrides` or
