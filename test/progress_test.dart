@@ -300,4 +300,29 @@ void main() {
       expect(reporter.end(exitCode: 3, outcome: 'fail'), 3);
     });
   });
+
+  group('heartbeat', () {
+    test('a heartbeat prints after the interval with no new information', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: const Duration(seconds: 5),
+        heartbeatInterval: const Duration(seconds: 30),
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(seconds: 5));
+      reporter.tick();
+      expect(events, hasLength(2), reason: 'nothing to say inside the window');
+
+      clock.advance(const Duration(seconds: 26));
+      reporter.tick();
+      expect(events.last.phase, 'suite');
+      expect(events.last.detail, 'heartbeat: no output for 31s');
+    });
+  });
 }

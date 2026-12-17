@@ -116,6 +116,7 @@ class ProgressReporter {
     required Duration Function() clock,
     required void Function(ProgressEvent) emit,
     this.minInterval = const Duration(seconds: 5),
+    this.heartbeatInterval = const Duration(seconds: 30),
     this.previousRun,
   }) : _clock = clock,
        _emit = emit;
@@ -126,6 +127,9 @@ class ProgressReporter {
 
   /// The least time between two progress lines.
   final Duration minInterval;
+
+  /// How long the operation may say nothing before a heartbeat proves it runs.
+  final Duration heartbeatInterval;
 
   /// How long the same operation took last time, when it is known: the ETA
   /// fallback for phases without a denominator.
@@ -185,6 +189,26 @@ class ProgressReporter {
     } catch (_) {
       // Progress is best-effort: a closed pipe or a full disk is not a verdict.
     }
+  }
+
+  /// Proves the operation is alive when it has said nothing for a while.
+  void tick() {
+    final now = _clock();
+    final silence = now - _lastEmit;
+    if (silence < heartbeatInterval) return;
+    _lastEmit = now;
+    _safeEmit(
+      ProgressEvent(
+        kind: ProgressKind.progress,
+        operation: operation,
+        phase: _phase,
+        completed: _completed,
+        total: _total,
+        unit: _unit,
+        elapsed: now,
+        detail: 'heartbeat: no output for ${silence.inSeconds}s',
+      ),
+    );
   }
 
   /// Closes the operation: emits the terminal event and answers [exitCode].
