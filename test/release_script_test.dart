@@ -299,10 +299,26 @@ void main() {
       expect(result.stderr, contains('cannot reach origin'));
     });
 
+    test('production --skip never skips the preflight (dirty tree)', () async {
+      final root = packageRoot();
+      addTearDown(() => root.deleteSync(recursive: true));
+      commitAll(root);
+      File(p.join(root.path, 'untracked.txt')).writeAsStringSync('dirty\n');
+      final result = await release(<String>[
+        'production',
+        '--skip',
+        '--root',
+        root.path,
+      ]);
+      expect(result.exitCode, 1);
+      expect(result.stderr, contains('working tree is not clean'));
+    });
+
     test('--help documents --skip', () async {
       final result = await release(<String>['--help']);
       expect(result.exitCode, 0);
       expect(result.stdout, contains('--skip'));
+      expect(result.stdout, contains('publish and tag'));
     });
 
     test('without --skip a red release gate fails the release', () async {

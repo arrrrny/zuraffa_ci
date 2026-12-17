@@ -69,8 +69,8 @@ usage: release.sh <environment> [--dry-run] [--version <v>] [--root <dir>] [--sk
   --root <dir>    directory holding this package's pubspec.yaml
                   (default: the parent of this script's directory)
   --skip          bypass the check steps (the release gate and the production
-                  publish-check) and still publish; every skipped check is
-                  printed and repeated in the summary
+                  publish-check) and still publish and tag; every skipped
+                  check is printed and repeated in the summary
 EOF
 }
 
