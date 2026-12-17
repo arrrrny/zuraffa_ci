@@ -52,7 +52,7 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 | U20 | A malformed runner line is ignored and the gate continues                                      | FR-017, US3-3  | example | DONE |      |
 | U21 | `--progress none` produces the same report and exit code as before the feature                  | FR-010, US1-5  | example | DONE |      |
 | U22 | `--progress json --json` keeps the result document alone on stdout while progress goes to stderr | FR-009, US2-1  | example | DONE |      |
-| U23 | The run ends with a terminal event and a summary naming the verdict and phase durations         | FR-015, US1-4  | example | PENDING |      |
+| U23 | The run ends with a terminal event and a summary naming the verdict and phase durations         | FR-015, US1-4  | example | DONE |      |
 | U24 | The suite invocation carries `--fail-fast` by default and not with `--no-fail-fast`             | FR-012, US3-1  | example | DONE |      |
 | U25 | A red suite still ends with a terminal progress event and exit code 3                           | FR-012, US3-1  | example | PENDING |      |
 | U26 | `--reuse-coverage` reuses and labels a matching measurement, and re-runs on any changed input    | FR-016, US3-2  | example | PENDING |      |
