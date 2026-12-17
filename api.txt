@@ -124,11 +124,14 @@ package:zuraffa_ci/zuraffa_ci.dart:
     unregister (method: void Function(void Function()))
   CoverageCommand (class extends Object):
     generatedSuffixes (static const getter: List<String> = ['.g.dart', '.zorphy.dart'])
-    new (constructor: CoverageCommand Function({void Function(String)? emit, String? hostOs, Directory Function()? makeWorkdir, String? offPlatformOs, void Function(String)? report, required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess}))
+    new (constructor: CoverageCommand Function({Duration Function()? clock, void Function(String)? emit, String? hostOs, Directory Function()? makeWorkdir, String? offPlatformOs, void Function(String)? report, required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess, Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine})? streamProcess}))
+    clock (getter: Duration Function()?)
     hostOs (getter: String)
     offPlatformOs (getter: String?)
     root (getter: String)
     runProcess (getter: Future<ProcessResult> Function(String, List<String>, String))
+    streamProcess (getter: Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine}))
+    streamProcess= (setter: Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine}))
     run (method: Future<int> Function(List<String>))
   ExemptRange (class extends Object):
     new (const constructor: ExemptRange Function({required String declaration, required int end, required int start}))
@@ -588,6 +591,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     runProcess (getter: Future<ProcessResult> Function(String, List<String>, String))
     run (method: Future<int> Function(List<String>))
   ProcessStep (type alias for Future<ProcessResult> Function(String, List<String>, String))
+  StreamingProcessStep (type alias for Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine}))
 dart:async:
   Future (referenced)
 dart:core:

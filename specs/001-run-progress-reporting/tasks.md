@@ -63,14 +63,14 @@ report sink; progress must appear before the suite result is consumed, and `--pr
 must reproduce the old output.
 
 - [ ] T017 [US1] [A1] Acceptance test: a coverage run streams suite progress (counts, elapsed, rate, ETA or unknown) before the child exits in `test/coverage_progress_test.dart`
-- [ ] T018 [US1] [U17] Test: a coverage run emits start plus prepare/suite/format/measure phase events in `test/coverage_progress_test.dart`
+- [x] T018 [US1] [U17] Test: a coverage run emits start plus prepare/suite/format/measure phase events in `test/coverage_progress_test.dart`
 - [ ] T019 [US1] [U21] Test: `--progress none` produces the same report and exit code as before the feature in `test/coverage_progress_test.dart`
 - [ ] T020 [US1] [U22] Test: `--progress json --json` keeps the result document alone on stdout in `test/coverage_progress_test.dart`
 - [ ] T021 [US1] [U17] [U21] [U22] Implement the reporter wiring, `--progress` / `--progress-file` flags and phase events in `lib/src/coverage/command.dart`
-- [ ] T022 [US1] [U18] Test: compact reporter lines update passed/failed/skipped and the current file in `test/coverage_progress_test.dart`
-- [ ] T023 [US1] [U18] Implement compact reporter line parsing in `lib/src/coverage/command.dart`
-- [ ] T024 [US1] [U19] Test: ETA uses the test-file denominator once a file completed, and is unknown before in `test/coverage_progress_test.dart`
-- [ ] T025 [US1] [U19] Implement test-file counting and completed-file tracking in `lib/src/coverage/command.dart`
+- [x] T022 [US1] [U18] Test: compact reporter lines update passed/failed/skipped and the current file in `test/coverage_progress_test.dart`
+- [x] T023 [US1] [U18] Implement compact reporter line parsing in `lib/src/coverage/command.dart`
+- [x] T024 [US1] [U19] Test: ETA uses the test-file denominator once a file completed, and is unknown before in `test/coverage_progress_test.dart`
+- [x] T025 [US1] [U19] Implement test-file counting and completed-file tracking in `lib/src/coverage/command.dart`
 - [ ] T026 [US1] [U5] Test: a silent suite produces a heartbeat naming the silence in `test/coverage_progress_test.dart`
 - [ ] T027 [US1] [U5] Implement heartbeat driving during suite silence in `lib/src/coverage/command.dart`
 - [ ] T028 [US1] [U23] Test: the run ends with a terminal event and a summary naming the verdict and phase durations in `test/coverage_progress_test.dart`
@@ -113,14 +113,14 @@ unchanged rerun with reuse requested reports the reused measurement; a malformed
 line is ignored.
 
 - [ ] T040 [US3] [A4] Acceptance test: the red-suite early stop keeps exit 3 and reuse labels an unchanged measurement in `test/coverage_progress_test.dart`
-- [ ] T041 [US3] [U24] Test: the suite invocation carries `--fail-fast` by default and not with `--no-fail-fast` in `test/coverage_progress_test.dart`
+- [x] T041 [US3] [U24] Test: the suite invocation carries `--fail-fast` by default and not with `--no-fail-fast` in `test/coverage_progress_test.dart`
 - [ ] T042 [US3] [U25] Test: a red suite still ends with a terminal event and exit 3 in `test/coverage_progress_test.dart`
 - [ ] T043 [US3] [U24] [U25] Implement `--fail-fast` (default) / `--no-fail-fast` and the red-suite terminal event in `lib/src/coverage/command.dart`
 - [ ] T044 [US3] [U26] Test: `--reuse-coverage` reuses and labels a matching measurement, and re-runs on any changed input in `test/coverage_reuse_test.dart`
 - [ ] T045 [US3] [U26] Implement the opt-in reuse cache keyed by `sha256` of manifests, `lib/**` and `test/**` in `lib/src/coverage/command.dart`
-- [ ] T046 [US3] [U20] Test: a malformed runner line is ignored and the gate continues in `test/coverage_progress_test.dart`
+- [x] T046 [US3] [U20] Test: a malformed runner line is ignored and the gate continues in `test/coverage_progress_test.dart`
 - [ ] T047 [US3] [U12] Test: a run shorter than the display threshold prints only its summary in `test/progress_test.dart`
-- [ ] T048 [US3] [U20] [U12] Implement tolerant parsing and short-run suppression in `lib/src/coverage/command.dart` and `lib/src/progress.dart`
+- [x] T048 [US3] [U20] [U12] Implement tolerant parsing and short-run suppression in `lib/src/coverage/command.dart` and `lib/src/progress.dart`
 
 **Checkpoint**: all three stories are independently green.
 

@@ -196,10 +196,7 @@ void main() {
 
       expect(events.last.eta, isNull);
       expect(etaLabel(events.last.eta), 'ETA unknown');
-      expect(
-        etaLabel(const Duration(minutes: 1, seconds: 32)),
-        'ETA 1m32s',
-      );
+      expect(etaLabel(const Duration(minutes: 1, seconds: 32)), 'ETA 1m32s');
     });
 
     test('the plain renderer prints the documented grammar', () {
@@ -246,42 +243,45 @@ void main() {
   });
 
   group('SnapshotSink', () {
-    test('the snapshot sink always leaves one complete latest-event document', () {
-      final dir = Directory.systemTemp.createTempSync('zci_progress_');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final path = p.join(dir.path, 'status.json');
-      final sink = SnapshotSink(path);
+    test(
+      'the snapshot sink always leaves one complete latest-event document',
+      () {
+        final dir = Directory.systemTemp.createTempSync('zci_progress_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = p.join(dir.path, 'status.json');
+        final sink = SnapshotSink(path);
 
-      sink.add(
-        ProgressEvent(
-          kind: ProgressKind.start,
-          operation: 'coverage',
-          phase: 'prepare',
-          elapsed: Duration.zero,
-        ),
-      );
-      expect(File(path).existsSync(), isTrue);
-      final first =
-          jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
-      expect(first['event'], 'start');
+        sink.add(
+          ProgressEvent(
+            kind: ProgressKind.start,
+            operation: 'coverage',
+            phase: 'prepare',
+            elapsed: Duration.zero,
+          ),
+        );
+        expect(File(path).existsSync(), isTrue);
+        final first =
+            jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+        expect(first['event'], 'start');
 
-      sink.add(
-        ProgressEvent(
-          kind: ProgressKind.progress,
-          operation: 'coverage',
-          phase: 'suite',
-          completed: 2,
-          total: 5,
-          unit: 'tests',
-          elapsed: const Duration(seconds: 3),
-        ),
-      );
-      final second =
-          jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
-      expect(second['event'], 'progress');
-      expect(second['completed'], 2);
-      expect(File('$path.tmp').existsSync(), isFalse);
-    });
+        sink.add(
+          ProgressEvent(
+            kind: ProgressKind.progress,
+            operation: 'coverage',
+            phase: 'suite',
+            completed: 2,
+            total: 5,
+            unit: 'tests',
+            elapsed: const Duration(seconds: 3),
+          ),
+        );
+        final second =
+            jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+        expect(second['event'], 'progress');
+        expect(second['completed'], 2);
+        expect(File('$path.tmp').existsSync(), isFalse);
+      },
+    );
   });
 
   group('sink isolation', () {
@@ -327,22 +327,25 @@ void main() {
   });
 
   group('ProgressHistory', () {
-    test('a corrupt file is ignored and a completed run records its duration', () {
-      final dir = Directory.systemTemp.createTempSync('zci_history_');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final path = p.join(dir.path, 'progress-history.json');
-      File(path).writeAsStringSync('{not json');
+    test(
+      'a corrupt file is ignored and a completed run records its duration',
+      () {
+        final dir = Directory.systemTemp.createTempSync('zci_history_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = p.join(dir.path, 'progress-history.json');
+        File(path).writeAsStringSync('{not json');
 
-      final history = ProgressHistory(path);
-      expect(history.durationFor('coverage'), isNull);
+        final history = ProgressHistory(path);
+        expect(history.durationFor('coverage'), isNull);
 
-      history.record('coverage', const Duration(minutes: 2));
+        history.record('coverage', const Duration(minutes: 2));
 
-      expect(
-        ProgressHistory(path).durationFor('coverage'),
-        const Duration(minutes: 2),
-      );
-    });
+        expect(
+          ProgressHistory(path).durationFor('coverage'),
+          const Duration(minutes: 2),
+        );
+      },
+    );
   });
 
   group('short runs', () {

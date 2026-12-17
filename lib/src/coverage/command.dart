@@ -462,30 +462,40 @@ class CoverageCommand {
       }
 
       final suite = usesFlutter
-          ? await streamProcess('flutter', <String>[
-              'test',
-              if (failFast) '--fail-fast',
-              '--coverage',
-              if (testTimeout != null) ...<String>['--timeout', testTimeout],
-              '--concurrency',
-              '$concurrency',
-              '-j',
-              '$concurrency',
-              '--coverage-path',
-              lcovPath,
-              _slashes(relativeTest),
-              bootstrap,
-            ], root, onLine: progress == null ? null : onSuiteLine)
-          : await streamProcess('dart', <String>[
-              'test',
-              if (failFast) '--fail-fast',
-              if (testTimeout != null) ...<String>['--timeout', testTimeout],
-              '--coverage=$coverageDir',
-              '-j',
-              '$concurrency',
-              _slashes(relativeTest),
-              bootstrap,
-            ], root, onLine: progress == null ? null : onSuiteLine);
+          ? await streamProcess(
+              'flutter',
+              <String>[
+                'test',
+                if (failFast) '--fail-fast',
+                '--coverage',
+                if (testTimeout != null) ...<String>['--timeout', testTimeout],
+                '--concurrency',
+                '$concurrency',
+                '-j',
+                '$concurrency',
+                '--coverage-path',
+                lcovPath,
+                _slashes(relativeTest),
+                bootstrap,
+              ],
+              root,
+              onLine: progress == null ? null : onSuiteLine,
+            )
+          : await streamProcess(
+              'dart',
+              <String>[
+                'test',
+                if (failFast) '--fail-fast',
+                if (testTimeout != null) ...<String>['--timeout', testTimeout],
+                '--coverage=$coverageDir',
+                '-j',
+                '$concurrency',
+                _slashes(relativeTest),
+                bootstrap,
+              ],
+              root,
+              onLine: progress == null ? null : onSuiteLine,
+            );
       if (suite.exitCode != 0) {
         // Coverage of a red suite is not a verdict: some lines did not run
         // because the suite stopped, not because they are untested.
@@ -593,15 +603,15 @@ class CoverageCommand {
       final measurement = _measure(root, file, libRelative, policy);
       return finish(
         _reportMeasurement(
-        report: _report,
-        emit: _emit,
-        package: package,
-        min: min,
-        measurement: measurement,
-        asJson: asJson,
-        hostOs: hostOs,
-        offPlatformOs: offPlatformOs,
-        floorSource: floorChoice?.source,
+          report: _report,
+          emit: _emit,
+          package: package,
+          min: min,
+          measurement: measurement,
+          asJson: asJson,
+          hostOs: hostOs,
+          offPlatformOs: offPlatformOs,
+          floorSource: floorChoice?.source,
         ),
       );
     } on LcovFormatException catch (error) {

@@ -23,30 +23,36 @@ void main() {
       },
     );
 
-    test('a partial line is held until its newline, and flushed at the end', () async {
-      final lines = <String>[];
-      await processRun(
-        'bash',
-        <String>['-c', "printf 'a'; printf 'b\\n'; printf 'tail'"],
-        Directory.current.path,
-        onLine: lines.add,
-      );
+    test(
+      'a partial line is held until its newline, and flushed at the end',
+      () async {
+        final lines = <String>[];
+        await processRun(
+          'bash',
+          <String>['-c', "printf 'a'; printf 'b\\n'; printf 'tail'"],
+          Directory.current.path,
+          onLine: lines.add,
+        );
 
-      expect(lines, <String>['ab', 'tail']);
-    });
+        expect(lines, <String>['ab', 'tail']);
+      },
+    );
 
-    test('stderr lines are forwarded too, and the exit code is preserved', () async {
-      final lines = <String>[];
-      final result = await processRun(
-        'bash',
-        <String>['-c', 'echo out; echo err >&2; exit 7'],
-        Directory.current.path,
-        onLine: lines.add,
-      );
+    test(
+      'stderr lines are forwarded too, and the exit code is preserved',
+      () async {
+        final lines = <String>[];
+        final result = await processRun(
+          'bash',
+          <String>['-c', 'echo out; echo err >&2; exit 7'],
+          Directory.current.path,
+          onLine: lines.add,
+        );
 
-      expect(lines, containsAll(<String>['out', 'err']));
-      expect(result.exitCode, 7);
-      expect(result.stderr, contains('err'));
-    });
+        expect(lines, containsAll(<String>['out', 'err']));
+        expect(result.exitCode, 7);
+        expect(result.stderr, contains('err'));
+      },
+    );
   });
 }

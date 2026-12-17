@@ -147,3 +147,71 @@ existed and failed before the implementation.
 - green: no implementation change; the pump already forwarded stderr and preserved exit 7.
 - refactor: none needed
 - commit: `82175d5`
+
+## Cycle 14: U17 coverage phase events
+
+- test: `test/coverage_command_test.dart::progress a coverage run emits start and one event per phase` (new)
+- red: `dart test test/coverage_command_test.dart -n "a coverage run emits start and one event per phase"`
+  -> `Expected: true Actual: <false>` (no progress line was reported)
+- green: `CoverageCommand` builds a `ProgressReporter` from `--progress` / `--progress-file`,
+  emits start plus prepare/suite/format/measure, and every verdict path ends through
+  `finish(code)`. The suite call goes through the streaming `streamProcess`.
+- refactor: the test harness injects `clock` and `suiteLines`; a `runProcess` adapter keeps
+  every existing double intercepting. The pinned coverage usage golden gained the two new
+  option lines. A first attempt persisted run history under the package root and broke the
+  byte-identical-tree tests: the gate writes nothing into the checkout, so history was
+  dropped from the command (the class remains for embedders).
+- suite: `dart test test/coverage_command_test.dart` -> green except the pre-existing
+  30 s `--help` timeout that was red at baseline.
+- commit: `cdb0bb9`
+
+## Cycle 15: U18 runner counters
+
+- test: `test/coverage_command_test.dart::progress compact reporter lines update the counts and the current file` (new)
+- red: `dart test test/coverage_command_test.dart -n "compact reporter lines update the counts and the current file"`
+  -> `Expected: true Actual: <false>` (the only suite line was `[coverage] suite: 2m00s elapsed, ETA unknown`)
+- green: `_parseTestLine` reads `+passed -failed ~skipped: tail` and the file from the tail;
+  `update` carries `3 passed, 1 failed, 2 skipped: test/a_test.dart` as detail.
+  `dart test test/coverage_command_test.dart -n "compact reporter lines update the counts and the current file"` -> 1 passed
+- refactor: none needed
+- commit: `13f1bd2`
+
+## Cycle 16: U19 the test-file denominator
+
+- test: `test/coverage_command_test.dart::progress ETA uses the test-file denominator once a file completed` (new)
+- red: `dart test test/coverage_command_test.dart -n "ETA uses the test-file denominator once a file completed"`
+  -> `Expected: contains '0/2 test files' Actual: '[coverage] suite: 0 unit - 3m00s elapsed, 0.0 unit/s, ETA unknown - 1 passed, 0 failed, 0 skipped: test/a_test.dart'`
+- green: the suite phase carries `unit: 'test files'` and `total = test files + the bootstrap`;
+  updates carry the total and `completed = distinct files seen - the running one`.
+  `dart test test/coverage_command_test.dart -n "progress"` -> 4 passed
+- refactor: dropped a duplicate bare `phase('suite')` line left from U17
+- commit: `4832068`
+
+## Cycle 17: U20 tolerant runner lines
+
+- test: `test/coverage_command_test.dart::progress a malformed runner line is ignored and the gate continues` (new)
+- first run: PASSED -> deliberate-mutant check.
+  Mutant (`return null` replaced by `throw FormatException(line)`): the run failed (no pass
+  summary; the chain-stack-traces hint was printed); code restored and the test passes.
+- green: no implementation change; `_parseTestLine` already ignores non-matching lines.
+- refactor: none needed
+- commit: `685d83f`
+
+## Cycle 18: U24 fail-fast by default
+
+- test: `test/coverage_command_test.dart::progress the suite carries --fail-fast by default` (new)
+- red: `dart test test/coverage_command_test.dart -n "the suite carries --fail-fast by default"`
+  -> `Expected: contains '--fail-fast' Actual: ['dart', 'test', ...]`
+- green: a negatable `--fail-fast` flag (default true) adds `--fail-fast` to both the dart
+  and flutter suite invocations (`flutter test` supports it); `--no-fail-fast` omits it.
+- refactor: none needed
+- commit: `2d74755`
+
+## Notes and deviations
+
+- The inner loop ran the touched test files per cycle, never the whole suite: the full
+  suite is 26 minutes and already red at baseline (the profile records the policy).
+- The final reconciliation flipped the completed rows of the test list to `DONE`; the
+  exact test name of every cycle is recorded above, not in the list's `test` column.
+- Formatting, `dart analyze --fatal-infos` and the public-API golden were re-run at the
+  end of the session: clean, with `api.txt` regenerated for the new public surface.
