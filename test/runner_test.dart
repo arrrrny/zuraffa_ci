@@ -682,6 +682,32 @@ jobs:
           echo "TimeoutException after 0:01:30.000000: Test timed out after 1 minutes, 30 seconds."
           echo "::endgroup::"
           exit 1
+  github_reporter_post_completion:
+    runs-on: macos-14
+    steps:
+      - name: a post-completion error beside a timeout group
+        run: |
+          echo "::group::❌ test/x_test.dart: slow (failed)"
+          echo "TimeoutException after 0:01:30.000000: Test timed out after 1 minutes, 30 seconds."
+          echo "::endgroup::"
+          echo "::group::❌ test/x_test.dart: teardown (failed after test completion)"
+          echo "Expected: <1>"
+          echo "  Actual: <2>"
+          echo "::endgroup::"
+          exit 1
+  github_reporter_flaky_group:
+    runs-on: macos-14
+    steps:
+      - name: a non-failure group replays a timeout after an assertion group
+        run: |
+          echo "::group::❌ test/x_test.dart: asserts (failed)"
+          echo "Expected: <1>"
+          echo "  Actual: <2>"
+          echo "::endgroup::"
+          echo "::group::⚠️ test/x_test.dart: slow (passed on attempt 1 of 2)"
+          echo "TimeoutException after 0:00:30.000000: Test timed out after 30 seconds."
+          echo "::endgroup::"
+          exit 1
   off_env:
     runs-on: macos-14
     steps:
@@ -943,6 +969,32 @@ jobs:
         );
       },
     );
+
+    test('a GitHub-reporter post-completion error beside a timeout stays '
+        'FAIL', () async {
+      // The reporter titles this group `(failed after test completion)`, not
+      // `(failed)`: a matcher anchored on the suffix misses it and the job
+      // reads calibration-only although it had a real non-timeout failure.
+      final result = (await semanticsRunner().runPlan(
+        semanticsPlan('github_reporter_post_completion', runOffPlatform: true),
+      )).single;
+
+      expect(result.status, 'FAIL');
+      expect(result.calibrationOnly, isFalse);
+    });
+
+    test('a non-failure GitHub group ends the block before it', () async {
+      // The flaky-retry group `⚠️ … (passed on attempt 1 of 2)` replays the
+      // failed attempt's TimeoutException. Without the ::endgroup:: terminator
+      // the preceding assertion group swallows it and the job reads
+      // INCONCLUSIVE instead of FAIL.
+      final result = (await semanticsRunner().runPlan(
+        semanticsPlan('github_reporter_flaky_group', runOffPlatform: true),
+      )).single;
+
+      expect(result.status, 'FAIL');
+      expect(result.calibrationOnly, isFalse);
+    });
 
     test('a timeout is reported as a timeout on any platform', () async {
       final result = (await semanticsRunner().runPlan(

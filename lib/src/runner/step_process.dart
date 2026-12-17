@@ -78,11 +78,14 @@ class _TestFailureScan {
 /// The compact/expanded reporter writes `00:01 +0 -1: test/x_test.dart: name
 /// [E]`; the GitHub reporter, which package:test selects when the step runs
 /// with `GITHUB_ACTIONS=true` (every workflow step does), writes
-/// `::group::❌ test/x_test.dart: name (failed)` instead. Both are failure
-/// headers, and a timeout is only ever counted inside its own block.
+/// `::group::❌ test/x_test.dart: name (failed)` instead. Its failing titles
+/// also carry `(failed after <n> attempts)` and `(failed after test
+/// completion)`, so the `::group::❌ ` prefix is the stable marker (`✅`,
+/// `⏭️` and `⚠️` are the reporter's non-failure groups). Both shapes are
+/// failure headers, and a timeout is only ever counted inside its own block.
 bool _isFailureHeader(String line) =>
     RegExp(r'\[E\]\s*$').hasMatch(line) ||
-    RegExp(r'^::group::❌ .* \(failed\)$').hasMatch(line);
+    RegExp(r'^::group::❌ ').hasMatch(line);
 
 /// The line that closes a GitHub reporter group, failure or not.
 bool _isGroupEnd(String line) => line.trim() == '::endgroup::';
