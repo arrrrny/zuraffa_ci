@@ -188,6 +188,62 @@ jobs:
     });
   });
 
+  group('applyTestTimeout', () {
+    test('adds the timeout to a bare dart test and a flutter test', () {
+      expect(applyTestTimeout('dart test', '90s'), 'dart test --timeout 90s');
+      expect(
+        applyTestTimeout('flutter test --concurrency=2', '90s'),
+        'flutter test --timeout 90s --concurrency=2',
+      );
+    });
+
+    test('keeps the rest of the command, flags included', () {
+      expect(
+        applyTestTimeout('dart test --coverage=cov -j 2 test', '90s'),
+        'dart test --timeout 90s --coverage=cov -j 2 test',
+      );
+    });
+
+    test('a command that already names its timeout is respected', () {
+      for (final line in <String>[
+        'dart test --timeout=30s',
+        'dart test --timeout 30s',
+        'flutter test --timeout=2x',
+      ]) {
+        expect(applyTestTimeout(line, '90s'), line, reason: line);
+      }
+    });
+
+    test('a quoted command is not a command', () {
+      expect(applyTestTimeout('echo "dart test"', '90s'), 'echo "dart test"');
+      expect(applyTestTimeout('# dart test', '90s'), '# dart test');
+    });
+
+    test('a quoted literal is not rewritten when real code follows it', () {
+      expect(
+        applyTestTimeout('echo "dart test" && dart test', '90s'),
+        'echo "dart test" && dart test --timeout 90s',
+      );
+    });
+
+    test('a heredoc body is data, not code', () {
+      const script = 'cat <<EOF\ndart test\nEOF\ndart test\n';
+      final rewritten = applyTestTimeout(script, '90s');
+      expect(rewritten.split('\n')[1], 'dart test');
+      expect(rewritten.split('\n')[3], 'dart test --timeout 90s');
+    });
+
+    test('a line naming no test command is left alone', () {
+      expect(applyTestTimeout('dart analyze', '90s'), 'dart analyze');
+      expect(applyTestTimeout('dart run test', '90s'), 'dart run test');
+    });
+
+    test('a non-positive or empty timeout is no rewrite', () {
+      expect(applyTestTimeout('dart test', ''), 'dart test');
+      expect(applyTestTimeout('dart test', '   '), 'dart test');
+    });
+  });
+
   group('mutation edges', () {
     group('quoting and comments', () {
       test('a quoted command is not a command', () {

@@ -55,7 +55,7 @@ directories, and report a per-job verdict with timings.
 | `0` | every runnable step passed (a job may still be `PARTIAL` when a step could not be reproduced locally) |
 | `1` | a step failed, including a step killed by `--timeout` — a timeout is a failure, never a pass |
 | `2` | configuration or usage error: bad arguments, not a git repository, no matching workflow, an empty plan |
-| `3` | inconclusive: every matching job targeted another OS, so nothing was run or graded |
+| `3` | inconclusive: every matching job targeted another OS, so nothing was run or graded — or the run was off-platform (`--run-off-platform`) and its only failures were calibration: a coverage floor calibrated for another OS, or a per-test timeout. The notes name the calibrated platform; real failures keep exit `1` |
 | `4` | inconclusive: the run stopped without a verdict. `zci` itself returns it when a step is killed by the idle watchdog (`--idle-timeout`: a silent step may be hung or waiting on something the local runner cannot supply) or when the disk guard aborts before running jobs (`--min-free-mb`). A `--timeout` kill is not 4: a timeout is a failure, reported as `1` |
 
 ## Subcommands

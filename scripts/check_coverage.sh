@@ -23,13 +23,15 @@
 #   * it names every uncovered line, and treats a red suite as no verdict at all.
 #
 # Usage:
-#   bash scripts/check_coverage.sh [--min <percent>] [--lcov <path>]
+#   bash scripts/check_coverage.sh [--min <percent>] [--floor-file <path>] [--lcov <path>]
 #
-# `--min` defaults to 100. The committed floor is `coverage-floor.txt`; CI reads
-# it — `bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"` — and
-# `test/coverage_floor_ratchet_test.dart` is the ratchet that keeps that number
-# from going down. `doc/coverage-fleet.md` is the record of every repository's
-# measured percentage and floor.
+# `--min` defaults to 100 unless `--floor-file` is given. The committed floor is
+# `coverage-floor.txt`; CI reads it through the gate itself,
+# `bash scripts/check_coverage.sh --floor-file coverage-floor.txt`, because the
+# file may carry per-OS entries (`linux 61.0`, `darwin 55.2`) and only `zci
+# coverage` resolves the host's. `test/coverage_floor_ratchet_test.dart` is the
+# ratchet that keeps every entry from going down. `doc/coverage-fleet.md` is the
+# record of every repository's measured percentage and floor.
 #
 # Exit codes: 0 pass (or nothing to cover yet), 1 below --min, 2 usage, 3 the
 # suite itself failed red.
@@ -37,24 +39,38 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-MIN=100
+MIN=""
+FLOOR_FILE=""
 LCOV="coverage/lcov.info"
 while [ $# -gt 0 ]; do
     case "$1" in
-        --min|--lcov)
+        --min|--floor-file|--lcov)
             # A missing value is a usage error (exit 2), not an unbound
             # variable abort: the header promises 2 for usage.
             [ $# -ge 2 ] || { echo "check_coverage: $1 needs a value" >&2; exit 2; }
-            if [ "$1" = --min ]; then MIN="$2"; else LCOV="$2"; fi
+            case "$1" in
+                --min) MIN="$2" ;;
+                --floor-file) FLOOR_FILE="$2" ;;
+                --lcov) LCOV="$2" ;;
+            esac
             shift 2 ;;
-        -h|--help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "check_coverage: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
 command -v dart >/dev/null 2>&1 || { echo "check_coverage: dart is required" >&2; exit 2; }
 
-args=(coverage --min "$MIN" --lcov "$LCOV")
+if [ -z "$MIN" ] && [ -z "$FLOOR_FILE" ] && [ -f "$ROOT_DIR/coverage-floor.txt" ]; then
+    FLOOR_FILE="$ROOT_DIR/coverage-floor.txt"
+fi
+
+args=(coverage --lcov "$LCOV")
+if [ -n "$MIN" ]; then
+    args+=(--min "$MIN")
+elif [ -n "$FLOOR_FILE" ]; then
+    args+=(--floor-file "$FLOOR_FILE")
+fi
 
 if [ ! -f "$ROOT_DIR/bin/zci.dart" ]; then
     echo "check_coverage: no bin/zci.dart — this adapter only runs inside the" >&2

@@ -50,6 +50,73 @@ class StepResult {
 
   bool get ran => exitCode != null;
   bool get passed => exitCode == 0;
+
+  /// The reasons this step's failure is explained by platform calibration,
+  /// read from its output: the coverage gate's off-platform marker, or a test
+  /// runner timeout that no assertion failure accompanies. Empty when the
+  /// output shows no such evidence.
+  List<String> get calibrations => _calibrationReasons(output);
+
+  /// How many tests the output shows hit their per-test timeout.
+  int get timedOutTests => _testFailureScan(output).timeouts;
+}
+
+/// The marker `zci coverage` prints when a shortfall is a calibration
+/// mismatch rather than a code regression (zuraffa_ci#68).
+const String _offPlatformMarker = 'zci-off-platform-inconclusive';
+
+/// The failing tests and how many of them timed out, read from a runner log.
+class _TestFailureScan {
+  _TestFailureScan(this.failures, this.timeouts);
+
+  final int failures;
+  final int timeouts;
+}
+
+/// A `package:test` failure header: `00:01 +0 -1: test/x_test.dart: name [E]`.
+bool _isFailureHeader(String line) => RegExp(r'\[E\]\s*$').hasMatch(line);
+
+/// The exception `package:test` prints for a test that outlived its timeout.
+bool _isTimeoutLine(String line) =>
+    line.contains('TimeoutException after') ||
+    line.contains('Test timed out after');
+
+/// The verdict summary that ends a suite's output.
+bool _isSuiteSummary(String line) =>
+    RegExp(r'^\d\d:\d\d \+\d+ -\d+: Some tests failed\.').hasMatch(line);
+
+/// Counts the failing tests in [lines] and how many of them are timeouts.
+///
+/// A block is a `[E]` header and the lines under it; it is a timeout only when
+/// its own block carries the timeout exception. A compile error or a thrown
+/// assertion has no such line, so it is never mistaken for one.
+_TestFailureScan _testFailureScan(List<String> lines) {
+  var failures = 0;
+  var timeouts = 0;
+  for (var index = 0; index < lines.length; index++) {
+    if (!_isFailureHeader(lines[index])) continue;
+    failures += 1;
+    var timeout = false;
+    for (var next = index + 1; next < lines.length; next++) {
+      if (_isFailureHeader(lines[next]) || _isSuiteSummary(lines[next])) break;
+      if (_isTimeoutLine(lines[next])) timeout = true;
+    }
+    if (timeout) timeouts += 1;
+  }
+  return _TestFailureScan(failures, timeouts);
+}
+
+/// The calibration explanations [output] carries, in a stable order.
+List<String> _calibrationReasons(List<String> output) {
+  final reasons = <String>[];
+  if (output.any((line) => line.contains(_offPlatformMarker))) {
+    reasons.add('coverage floor shortfall');
+  }
+  final scan = _testFailureScan(output);
+  if (scan.failures > 0 && scan.timeouts == scan.failures) {
+    reasons.add('${scan.timeouts} test(s) hit the per-test timeout');
+  }
+  return reasons;
 }
 
 /// Runs one step's script and returns its verdict.
@@ -66,6 +133,7 @@ class StepProcess {
     required this.verbose,
     required this.allowClean,
     required this.testConcurrency,
+    this.testTimeout,
     this.idleTimeoutSeconds,
   });
 
@@ -85,6 +153,10 @@ class StepProcess {
 
   /// Cap applied to a bare `dart test` / `flutter test` in a step.
   final int? testConcurrency;
+
+  /// Per-test timeout applied to a bare `dart test` / `flutter test` in a step
+  /// (e.g. `90s`). Null leaves the runner's own default.
+  final String? testTimeout;
 
   /// How long a step may go without emitting a byte before the watchdog kills
   /// its process group. `0` disables the idle watchdog.
@@ -118,9 +190,12 @@ class StepProcess {
         '${masker.mask(command)}',
       );
     }
-    final effectiveScript = testConcurrency == null
+    final withTimeout = testTimeout == null
         ? guard.script
-        : applyTestConcurrency(guard.script, testConcurrency!);
+        : applyTestTimeout(guard.script, testTimeout!);
+    final effectiveScript = testConcurrency == null
+        ? withTimeout
+        : applyTestConcurrency(withTimeout, testConcurrency!);
     // GitHub's `sh` shell is `sh -e {0}`: POSIX sh does not define `pipefail`,
     // and a pipeline's status is its last command's there. Bash keeps
     // `-eo pipefail`, matching GitHub's bash shell.

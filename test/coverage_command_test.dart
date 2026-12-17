@@ -17,10 +17,19 @@ class Harness {
     this.suiteOutput = 'suite output\n',
     this.writeLcov = true,
     this.lcovText,
+    this.hostOs,
+    this.offPlatformOs,
   });
 
   final int suiteExit;
   final int formatExit;
+
+  /// The OS this run is on, when a test pins it: a floor file is graded
+  /// against the host's entry, so the host is an input, not the CI machine.
+  final String? hostOs;
+
+  /// The OS the job's workflow was written for, when the run is off-platform.
+  final String? offPlatformOs;
 
   /// What the suite process printed: the red-suite report quotes its tail.
   final String suiteOutput;
@@ -71,6 +80,8 @@ class Harness {
 
   Future<int> run(Directory root, List<String> arguments) => CoverageCommand(
     root: root.path,
+    hostOs: hostOs,
+    offPlatformOs: offPlatformOs,
     runProcess: (executable, argv, directory) async {
       calls.add(<String>[executable, ...argv, '@$directory']);
       if (executable == 'flutter' && argv.first == 'test') {
@@ -1110,6 +1121,324 @@ dev_dependencies:
         1,
       );
       expect(failing.reportText, contains('measured source missing on disk'));
+    });
+  });
+
+  group('per-OS floors and off-platform calibration', () {
+    File floorFile(String contents) =>
+        File(p.join(root.path, 'coverage-floor.txt'))
+          ..writeAsStringSync(contents);
+
+    test('grades against the host entry, not another OS entry', () async {
+      // The fixture measures 5/6 = 83.33% with the default exemptions.
+      floorFile('linux 80.0\ndarwin 99.0\n');
+      // A floor file is per-OS and graded against the host's entry, so the
+      // host is an input: pin it or this test grades the real machine.
+      final host = Harness(hostOs: 'linux');
+
+      expect(
+        await host.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        0,
+      );
+      expect(
+        host.reportText,
+        contains('coverage: pass — 83.33% >= required 80.0%'),
+      );
+    });
+
+    test('a host entry above the measurement fails', () async {
+      floorFile('linux 99.0\ndarwin 10.0\n');
+      final host = Harness(hostOs: 'linux');
+
+      expect(
+        await host.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        1,
+      );
+      expect(
+        host.reportText,
+        contains('coverage: FAIL — 83.33% < required 99.0%'),
+      );
+    });
+
+    test('a bare number stays the calibrated default', () async {
+      floorFile('92.0\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        1,
+      );
+      expect(harness.reportText, contains('required 92.0%'));
+      expect(
+        harness.reportText,
+        isNot(contains('no entry for')),
+        reason: 'a one-number file is the calibrated floor for every host',
+      );
+    });
+
+    test('a bare number warns when the run is off-platform', () async {
+      floorFile('92.0\n');
+      final off = Harness(hostOs: 'macos', offPlatformOs: 'linux');
+
+      await off.run(root, <String>['--floor-file', 'coverage-floor.txt']);
+
+      expect(off.reportText, contains('no entry for darwin'));
+      expect(off.reportText, contains('calibrated default 92.0'));
+    });
+
+    test(
+      'a host with no entry warns and grades against the calibrated entry',
+      () async {
+        floorFile('darwin 99.0\n');
+        // On darwin there WOULD be an entry, and on Windows the fallback
+        // warning names the highest entry: pin the host this fixture assumes.
+        final host = Harness(hostOs: 'linux');
+
+        expect(
+          await host.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+          1,
+        );
+        expect(host.reportText, contains('no entry for linux'));
+        expect(
+          host.reportText,
+          contains('grading against'),
+          reason: 'the warning must name the floor it used, not just complain',
+        );
+        expect(host.reportText, contains('(darwin)'));
+      },
+    );
+
+    test(
+      'the off-platform target is the calibrated entry when known',
+      () async {
+        floorFile('linux 40.0\ndarwin 60.0\n');
+        final off = Harness(hostOs: 'windows', offPlatformOs: 'linux');
+
+        // 83.33% clears both, so the resolved floor is read from the report.
+        expect(
+          await off.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+          0,
+        );
+        expect(
+          off.reportText,
+          contains('required 40.0%'),
+          reason:
+              'the job targets linux, so the linux entry is the calibrated one',
+        );
+      },
+    );
+
+    test('comments and blank lines are not entries', () async {
+      floorFile('# calibrated on CI\n\nlinux 80.0\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        0,
+      );
+    });
+
+    test('an unparseable line is a usage error', () async {
+      floorFile('linux high\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('coverage-floor'));
+    });
+
+    test('a duplicate OS entry is a usage error', () async {
+      floorFile('linux 80.0\nlinux 81.0\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('twice'));
+    });
+
+    test('a line with more than two fields is a usage error', () async {
+      // Inline comments are not part of the format: a parse that quietly took
+      // the first field would read `80.0` here and hide the stray text.
+      floorFile('linux 80.0 stale\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('<os> <percent>'));
+    });
+
+    test('a default floor declared twice is a usage error', () async {
+      floorFile('92.0\n93.0\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('declared twice'));
+    });
+
+    test('a floor file with no entry is a usage error', () async {
+      floorFile('# only a comment\n\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('no floor declared'));
+    });
+
+    test('a NaN floor is a usage error', () async {
+      // NaN passes `< 0` and `> 100` as false and later crashes the percentage
+      // formatting; it must be refused as a usage error instead.
+      floorFile('linux NaN\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(harness.reportText, contains('not a percentage'));
+    });
+
+    test(
+      'a host with no entry and no default grades against the highest',
+      () async {
+        floorFile('darwin 60.0\nwindows 10.0\n');
+        final unknown = Harness(hostOs: 'freebsd');
+
+        expect(
+          await unknown.run(root, <String>[
+            '--floor-file',
+            'coverage-floor.txt',
+          ]),
+          0,
+          reason: '83.33% clears the highest declared floor, 60.0',
+        );
+        expect(
+          unknown.reportText,
+          contains('highest declared floor 60.0 (darwin)'),
+        );
+      },
+    );
+
+    test('a missing floor file is a usage error', () async {
+      expect(await harness.run(root, <String>['--floor-file', 'nope.txt']), 2);
+      expect(harness.reportText, contains('nope.txt'));
+    });
+
+    test('an explicit --min wins over the floor file', () async {
+      floorFile('linux 99.0\n');
+
+      expect(
+        await harness.run(root, <String>[
+          '--floor-file',
+          'coverage-floor.txt',
+          '--min',
+          '80',
+        ]),
+        0,
+      );
+    });
+
+    test('an off-platform shortfall names the calibrated platform', () async {
+      // The zuraffa case: a Linux floor, the job written for Linux, run on macOS.
+      floorFile('linux 92.0\n');
+      final off = Harness(hostOs: 'macos', offPlatformOs: 'linux');
+
+      expect(
+        await off.run(root, <String>[
+          '--floor-file',
+          'coverage-floor.txt',
+          '--no-exempt',
+        ]),
+        1,
+      );
+      expect(off.reportText, contains('zci-off-platform-inconclusive'));
+      expect(off.reportText, contains('calibrated for linux'));
+      expect(off.reportText, contains('host darwin'));
+      expect(
+        off.reportText,
+        contains('no entry for darwin'),
+        reason: 'the host has no entry, so the warning names the mismatch',
+      );
+    });
+
+    test(
+      'an off-platform shortfall with a host floor still names it',
+      () async {
+        floorFile('darwin 99.0\n');
+        final off = Harness(hostOs: 'macos', offPlatformOs: 'linux');
+
+        expect(
+          await off.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+          1,
+        );
+        expect(off.reportText, contains('zci-off-platform-inconclusive'));
+        expect(off.reportText, contains('floor from darwin'));
+      },
+    );
+
+    test('an on-platform shortfall carries no off-platform marker', () async {
+      floorFile('linux 99.0\n');
+
+      expect(
+        await harness.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        1,
+      );
+      expect(
+        harness.reportText,
+        isNot(contains('zci-off-platform-inconclusive')),
+      );
+    });
+
+    test('--test-timeout is passed to the suite', () async {
+      expect(
+        await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--test-timeout',
+          '90s',
+        ]),
+        0,
+      );
+      expect(
+        harness.calls.first,
+        containsAllInOrder(<String>['test', '--timeout', '90s']),
+      );
+    });
+
+    test(
+      'an off-platform run lifts the suite timeout to 90s by default',
+      () async {
+        final off = Harness(offPlatformOs: 'linux');
+
+        await off.run(root, <String>['--min', '0']);
+
+        expect(
+          off.calls.first,
+          containsAllInOrder(<String>['test', '--timeout', '90s']),
+        );
+      },
+    );
+
+    test(
+      'a declared suite timeout wins over the off-platform default',
+      () async {
+        final off = Harness(offPlatformOs: 'linux');
+
+        await off.run(root, <String>['--min', '0', '--test-timeout', '2m']);
+
+        expect(
+          off.calls.first,
+          containsAllInOrder(<String>['test', '--timeout', '2m']),
+        );
+      },
+    );
+
+    test('an on-platform run passes no timeout of its own', () async {
+      await harness.run(root, <String>['--min', '0']);
+
+      expect(harness.calls.first, isNot(contains('--timeout')));
     });
   });
 }

@@ -47,7 +47,7 @@ jobs:
       # exits 3 when it is red, so folding the floor in here does not weaken
       # the test gate. The floor is committed at coverage-floor.txt and only
       # ever rises (test/coverage_floor_ratchet_test.dart).
-      - run: bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"
+      - run: bash scripts/check_coverage.sh --floor-file coverage-floor.txt
 
   # Self-dogfooding: the gate is built by the gate. This job runs the same
   # analyze/test jobs through `zci` (scripts/local_ci.sh). It names its jobs

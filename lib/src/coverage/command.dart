@@ -38,6 +38,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import '../cleanup.dart';
+import '../model.dart';
 import '../paths.dart';
 import '../process.dart';
 import '../workspace_command.dart' show ProcessStep;
@@ -58,15 +59,36 @@ class CoverageCommand {
     Directory Function()? makeWorkdir,
     void Function(String line)? report,
     void Function(String document)? emit,
+    String? hostOs,
+    String? offPlatformOs,
   }) : runProcess = runProcess ?? processRun,
        _makeWorkdir =
            makeWorkdir ??
            (() => Directory.systemTemp.createTempSync('zci_coverage_')),
        _report = report ?? stderr.writeln,
-       _emit = emit ?? stdout.writeln;
+       _emit = emit ?? stdout.writeln,
+       hostOs = normalizeOsName(hostOs ?? Platform.operatingSystem),
+       offPlatformOs = _resolveOffPlatform(offPlatformOs);
 
   /// The package to measure.
   final String root;
+
+  /// The OS this run is on, normalized (`linux`, `darwin`, `windows`). A
+  /// per-OS floor is graded against this host's entry.
+  final String hostOs;
+
+  /// The OS the job's workflow was written for, when the job runs here anyway
+  /// (`--run-off-platform`). Null on an on-platform run.
+  final String? offPlatformOs;
+
+  /// Reads the off-platform target from `ZCI_OFF_PLATFORM` (exported into a
+  /// step by the runner), so a coverage gate run inside an off-platform job
+  /// knows the verdict is calibrated for another OS.
+  static String? _resolveOffPlatform(String? given) {
+    final value = given ?? Platform.environment['ZCI_OFF_PLATFORM'];
+    if (value == null || value.trim().isEmpty) return null;
+    return normalizeOsName(value);
+  }
 
   /// How a command is executed; tests substitute a recorder.
   final ProcessStep runProcess;
@@ -88,6 +110,22 @@ class CoverageCommand {
         'min',
         defaultsTo: '100',
         help: 'Required line-coverage percentage of the package\'s own lib/.',
+      )
+      ..addOption(
+        'floor-file',
+        valueHelp: 'path',
+        help:
+            'Read the floor from this file instead of --min: a bare number '
+            'is the calibrated default, "<os> <number>" lines override it '
+            'per OS, and the host\'s entry is the one graded.',
+      )
+      ..addOption(
+        'test-timeout',
+        valueHelp: 'duration',
+        help:
+            'Per-test timeout passed to the suite runner (e.g. 90s). Default: '
+            '90s under --run-off-platform (ZCI_OFF_PLATFORM set), else the '
+            'runner\'s own.',
       )
       ..addOption(
         'lcov',
@@ -174,11 +212,41 @@ class CoverageCommand {
       return 0;
     }
 
-    final min = double.tryParse(args['min'] as String);
-    if (min == null || min < 0 || min > 100) {
+    final minGiven = args.wasParsed('min');
+    var min = double.tryParse(args['min'] as String);
+    if (minGiven && (min == null || min < 0 || min > 100)) {
       _report('coverage: --min needs a percentage between 0 and 100');
       return 2;
     }
+    _FloorChoice? floorChoice;
+    final floorFileArg = args['floor-file'] as String?;
+    if (!minGiven && floorFileArg != null) {
+      final floorFile = File(
+        p.isAbsolute(floorFileArg) ? floorFileArg : p.join(root, floorFileArg),
+      );
+      if (!floorFile.existsSync()) {
+        _report('coverage: --floor-file ${floorFile.path} does not exist');
+        return 2;
+      }
+      final _CoverageFloor table;
+      try {
+        table = _CoverageFloor.parse(floorFile.readAsStringSync());
+      } on _FloorFormatException catch (error) {
+        _report(
+          'coverage: ${floorFile.path} is not a floor table: ${error.message}',
+        );
+        return 2;
+      }
+      floorChoice = table.resolve(hostOs, offPlatformOs);
+      min = floorChoice.floor;
+      if (floorChoice.warning != null) {
+        _report('coverage-floor: ${floorChoice.warning}');
+      }
+    }
+    min ??= 100;
+    final testTimeout =
+        args['test-timeout'] as String? ??
+        (offPlatformOs == null ? null : '90s');
     final concurrency = int.tryParse(args['test-concurrency'] as String);
     if (concurrency == null || concurrency < 1) {
       _report('coverage: --test-concurrency needs a number, 1 or more');
@@ -299,6 +367,7 @@ class CoverageCommand {
           ? await runProcess('flutter', <String>[
               'test',
               '--coverage',
+              if (testTimeout != null) ...<String>['--timeout', testTimeout],
               '--concurrency',
               '$concurrency',
               '-j',
@@ -310,6 +379,7 @@ class CoverageCommand {
             ], root)
           : await runProcess('dart', <String>[
               'test',
+              if (testTimeout != null) ...<String>['--timeout', testTimeout],
               '--coverage=$coverageDir',
               '-j',
               '$concurrency',
@@ -412,6 +482,9 @@ class CoverageCommand {
         min: min,
         measurement: measurement,
         asJson: asJson,
+        hostOs: hostOs,
+        offPlatformOs: offPlatformOs,
+        floorSource: floorChoice?.source,
       );
     } on LcovFormatException catch (error) {
       _report('coverage: FAIL — $error');
@@ -439,10 +512,11 @@ class CoverageCommand {
   }
 
   String _usage(ArgParser parser) => '''
-Usage: zci coverage [--min 100] [--lcov <path>] [--lib lib] [--test-dir test]
-                    [--test-concurrency 2] [--sdk auto|dart|flutter]
-                    [--runner auto|dart|flutter] [--exempt-file <glob>]
-                    [--exempt-marker <text>]
+Usage: zci coverage [--min 100] [--floor-file <path>]
+                    [--test-timeout <duration>] [--lcov <path>] [--lib lib]
+                    [--test-dir test] [--test-concurrency 2]
+                    [--sdk auto|dart|flutter] [--runner auto|dart|flutter]
+                    [--exempt-file <glob>] [--exempt-marker <text>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
@@ -472,4 +546,128 @@ Exit codes: 0 pass (or nothing to cover yet), 1 below --min, 2 usage, 3 the
 suite itself failed — coverage of a red suite cannot be trusted.
 
 ${parser.usage}''';
+}
+
+/// A floor table read from `coverage-floor.txt`.
+///
+/// The format is one entry per line; comments take a whole line:
+///
+///     # calibrated on the Linux CI runner
+///     # a one-number file is the calibrated default for every host
+///     61.0
+///     # a per-OS override
+///     linux 61.0
+///     darwin 55.2
+///
+/// A host grades against its own entry; with none it is warned and graded
+/// against the calibrated entry instead - never silently against whatever it
+/// happens to measure.
+class _CoverageFloor {
+  _CoverageFloor({required this.entries, this.defaultFloor});
+
+  final Map<String, double> entries;
+  final double? defaultFloor;
+
+  static _CoverageFloor parse(String contents) {
+    final entries = <String, double>{};
+    double? fallback;
+    final lines = contents.split('\n');
+    for (var index = 0; index < lines.length; index++) {
+      final line = lines[index].trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final fields = line.split(RegExp(r'\s+'));
+      final where = 'line ${index + 1} ("$line")';
+      if (fields.length > 2) {
+        throw _FloorFormatException(
+          '$where: write "<os> <percent>" or one percent',
+        );
+      }
+      final value = double.tryParse(fields.last);
+      // NaN is neither < 0 nor > 100, and it crashes the percentage
+      // formatting later: refuse it (and any infinity) as a usage error here.
+      if (value == null || !value.isFinite || value < 0 || value > 100) {
+        throw _FloorFormatException(
+          '$where: "${fields.last}" is not a percentage between 0 and 100',
+        );
+      }
+      if (fields.length == 1) {
+        if (fallback != null) {
+          throw _FloorFormatException(
+            '$where: the default floor is declared twice',
+          );
+        }
+        fallback = value;
+        continue;
+      }
+      final os = normalizeOsName(fields.first);
+      if (entries.containsKey(os)) {
+        throw _FloorFormatException(
+          '$where: ${fields.first} is declared twice',
+        );
+      }
+      entries[os] = value;
+    }
+    if (entries.isEmpty && fallback == null) {
+      throw _FloorFormatException('no floor declared');
+    }
+    return _CoverageFloor(entries: entries, defaultFloor: fallback);
+  }
+
+  /// The floor [host] is graded against, and the warning saying so when the
+  /// host has no entry of its own.
+  _FloorChoice resolve(String host, String? calibratedOs) {
+    final own = entries[host];
+    if (own != null) return _FloorChoice(floor: own, source: host);
+    for (final candidate in <String?>[calibratedOs, 'linux']) {
+      final entry = candidate == null ? null : entries[candidate];
+      if (entry != null) {
+        return _FloorChoice(
+          floor: entry,
+          source: candidate,
+          warning:
+              'no entry for $host; grading against the calibrated '
+              '$candidate floor $entry',
+        );
+      }
+    }
+    if (defaultFloor != null) {
+      // A one-number file IS the calibrated floor for every host: only a
+      // per-OS table (a host is expected to have an entry) or a known
+      // off-platform target makes the missing entry worth a warning.
+      final warn = entries.isNotEmpty || calibratedOs != null;
+      return _FloorChoice(
+        floor: defaultFloor!,
+        warning: warn
+            ? 'no entry for $host; grading against the calibrated default '
+                  '$defaultFloor'
+            : null,
+      );
+    }
+    final highest = entries.entries.reduce(
+      (a, b) => a.value >= b.value ? a : b,
+    );
+    return _FloorChoice(
+      floor: highest.value,
+      source: highest.key,
+      warning:
+          'no entry for $host and no calibrated default; grading against the '
+          'highest declared floor ${highest.value} (${highest.key})',
+    );
+  }
+}
+
+/// A resolved floor and where it came from.
+class _FloorChoice {
+  _FloorChoice({required this.floor, this.source, this.warning});
+
+  final double floor;
+  final String? source;
+  final String? warning;
+}
+
+/// A malformed floor table: the caller reports it as a usage error.
+class _FloorFormatException implements Exception {
+  _FloorFormatException(this.message);
+
+  final String message;
 }

@@ -3,6 +3,22 @@
 /// commands each one runs.
 library;
 
+/// The OS vocabulary used when naming a platform in a verdict, normalized
+/// from whatever a caller carries: `Platform.operatingSystem` (`macos`),
+/// GitHub's `runs-on` name (`macos-latest`) or the kernel name an issue uses
+/// (`darwin`).
+String normalizeOsName(String name) {
+  final value = name.trim().toLowerCase();
+  if (value.startsWith('macos') || value == 'darwin' || value == 'osx') {
+    return 'darwin';
+  }
+  if (value.startsWith('ubuntu') || value.startsWith('linux')) return 'linux';
+  if (value.startsWith('windows') || value == 'win32' || value == 'win') {
+    return 'windows';
+  }
+  return value;
+}
+
 /// Maps a `Platform.operatingSystem` value to GitHub's `runner.os` spelling.
 String runnerOsName(String operatingSystem) {
   switch (operatingSystem) {

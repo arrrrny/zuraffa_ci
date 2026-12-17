@@ -64,8 +64,9 @@ that runs a globally activated engine sources `scripts/zci_engine.sh` (which
 satisfy the pin, and fails with the remedy instead of running a stranger.
 
 Exit codes: `0` pass, `1` a step failed, `2` configuration/usage error, `3`
-inconclusive (every matching job was off-platform), `4` a step was killed by
-the wrapper's idle watchdog.
+inconclusive (every matching job was off-platform, or an off-platform run's
+only failures were calibration: a coverage floor for another OS or a per-test
+timeout), `4` a step was killed by the wrapper's idle watchdog.
 
 ## Development gate
 
@@ -373,5 +374,5 @@ third-party action, and the caller expansion into runnable jobs.
 | `FAIL` | a step exited non-zero; the job stopped there and the plan stopped with it |
 | `PARTIAL` | the job finished, but a step could not be reproduced locally (named in the notes) |
 | `SKIPPED` | every step was skipped (an `if:` that is false, or only setup steps) |
-| `INCONCLUSIVE-OFF-PLATFORM` | `runs-on:` targets another OS, so nothing was run or graded; exit `3` when every matching job is off-platform |
+| `INCONCLUSIVE-OFF-PLATFORM` | `runs-on:` targets another OS, so nothing was run or graded (exit `3` when every matching job is off-platform); or the job ran under `--run-off-platform` and its only failures were calibration — a coverage floor for another OS, or a per-test timeout (exit `3`, with the calibrated platform in the notes) |
 | `INCONCLUSIVE-HUNG` | a step stopped emitting output and was killed with its process group; the run exits `4` |

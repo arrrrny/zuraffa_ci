@@ -77,7 +77,7 @@ Two runs of the same tree (`master` `83bbd89a5`), both through
 
 | platform | command | what it printed |
 |---|---|---|
-| macOS (Dart 3.14.3) | `bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"` | `coverage: zuraffa 1480 / 2468 executable lines covered (59.97%)` → `coverage: pass — 59.97% >= required 58.87%` |
+| macOS (Dart 3.14.3) | `bash scripts/check_coverage.sh --floor-file coverage-floor.txt` | `coverage: zuraffa 1480 / 2468 executable lines covered (59.97%)` → `coverage: pass — 59.97% >= required 58.87%` |
 | `linux_x64` (Docker `dart:stable`, Dart 3.14.3) | `bash scripts/check_coverage.sh --min 59.88` | `coverage: zuraffa 1478 / 2468 executable lines covered (59.89%)` → `coverage: pass — 59.89% >= required 59.88%` |
 
 The Linux run exists because the number CI enforces has to come from the
@@ -150,17 +150,24 @@ same rule this fleet's mutation backlog lives by (`zuraffa_codegen`'s
   buys a green run by measuring less"*. "The branch would otherwise be red" is
   not a reason: if a change really did remove coverage, the fix is the missing
   test.
-- The ratchet also asserts that the floor file parses (one line, one number,
-  0–100), that the floor is ≤ 100, that **some workflow actually passes the floor
-  to the gate** (a number nothing checks is a comment with a decimal point), and
-  that the adapter stays an adapter (no `format_coverage` in the shim — a shim
-  that formats its own report has forked the engine).
+- The ratchet also asserts that the floor file parses (a bare number, or
+  `<os> <number>` entries, each 0–100), that every floor is ≤ 100, that **some
+  workflow actually passes the floor to the gate** (a number nothing checks is
+  a comment with a decimal point), and that the adapter stays an adapter (no
+  `format_coverage` in the shim — a shim that formats its own report has forked
+  the engine).
 
 CI reads the floor the same way everywhere:
 
 ```bash
-bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"
+bash scripts/check_coverage.sh --floor-file coverage-floor.txt
 ```
+
+The file may carry per-OS entries (`linux 61.0`, `darwin 55.2`) because a
+suite's reachable line count differs by platform; `zci coverage` grades against
+the host's entry, warns when the host has none, and under
+`--run-off-platform` reports a floor-only shortfall as `INCONCLUSIVE
+(off-platform)` instead of a code failure.
 
 ## Exemptions
 

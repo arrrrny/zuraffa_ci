@@ -105,6 +105,9 @@ int _reportMeasurement({
   required double min,
   required _Measurement measurement,
   required bool asJson,
+  String? hostOs,
+  String? offPlatformOs,
+  String? floorSource,
 }) {
   final lines = measurement.lines;
   final covered = measurement.covered;
@@ -173,6 +176,19 @@ int _reportMeasurement({
   }
   if (!passed) {
     report('coverage: FAIL — ${percent.toStringAsFixed(2)}% < required $min%');
+    if (offPlatformOs != null) {
+      // The floor is a calibration for the CI platform, not a property of the
+      // code: an off-platform shortfall is inconclusive, and the line says so
+      // in a marker the runner reads (zuraffa_ci#68).
+      final sourceNote = floorSource == null || floorSource == offPlatformOs
+          ? ''
+          : ', floor from $floorSource';
+      report(
+        'coverage: zci-off-platform-inconclusive: '
+        '${percent.toStringAsFixed(2)}% < $min% floor; calibrated for '
+        '$offPlatformOs, host ${hostOs ?? 'unknown'}$sourceNote',
+      );
+    }
   } else {
     report('coverage: pass — ${percent.toStringAsFixed(2)}% >= required $min%');
   }

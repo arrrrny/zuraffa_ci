@@ -73,6 +73,34 @@ String applyTestConcurrency(String script, int concurrency) {
   });
 }
 
+/// Adds a per-test timeout to a bare `dart test` / `flutter test`, so an
+/// off-platform run is not graded by a 30-second window calibrated for one
+/// Linux runner (zuraffa_ci#68).
+///
+/// The flag is `--timeout <duration>` on both runners (`90s`, `2x`, ...). A
+/// line that already names its own timeout is respected: the repo's explicit
+/// choice wins over the runner default. Heredoc bodies are data and are left
+/// alone, like in [interceptDestructiveCacheCommands].
+String applyTestTimeout(String script, String timeout) {
+  final value = timeout.trim();
+  if (value.isEmpty) return script;
+  return _rewriteCodeLines(script, (line) {
+    final code = _codeOnly(line);
+    for (final command in const <String>['dart test', 'flutter test']) {
+      final pattern = RegExp('\\b${command.replaceFirst(' ', r'\s+')}\\b');
+      if (!pattern.hasMatch(code)) continue;
+      if (RegExp(r'\s--timeout[= ]').hasMatch(code)) return line;
+      return _replaceCodeMatch(
+        line,
+        code,
+        pattern,
+        '$command --timeout $value',
+      );
+    }
+    return line;
+  });
+}
+
 /// Replaces the first [pattern] match of [code] in [line].
 ///
 /// [_codeOnly] keeps every index of [line], so the match offsets apply to the

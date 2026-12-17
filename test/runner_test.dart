@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -628,6 +629,47 @@ jobs:
     steps:
       - name: mac only
         run: touch mac-only.txt
+  calibration:
+    runs-on: macos-14
+    steps:
+      - name: a coverage floor calibrated for another OS
+        run: |
+          echo "coverage: FAIL - 55.22% < required 61.0%"
+          echo "coverage: zci-off-platform-inconclusive: 55.22% < 61.0% floor; calibrated for linux, host darwin"
+          exit 1
+  timeout_only:
+    runs-on: macos-14
+    steps:
+      - name: a test times out
+        run: |
+          echo "00:01 +0 -1: test/x_test.dart: slow [E]"
+          echo "  TimeoutException after 0:00:30.000000: Test timed out after 30 seconds."
+          exit 1
+  mixed_failure:
+    runs-on: macos-14
+    steps:
+      - name: a timeout beside a real assertion failure
+        run: |
+          echo "00:01 +0 -1: test/x_test.dart: slow [E]"
+          echo "  TimeoutException after 0:00:30.000000: Test timed out after 30 seconds."
+          echo "00:02 +0 -2: test/x_test.dart: asserts [E]"
+          echo "  Expected: <1>"
+          echo "    Actual: <2>"
+          exit 1
+  off_env:
+    runs-on: macos-14
+    steps:
+      - name: the off-platform target reaches the step
+        run: echo "zp=\$ZCI_OFF_PLATFORM" > off-env.txt
+  timeout_rewrite:
+    runs-on: macos-14
+    steps:
+      - name: a fake dart records the suite flags
+        run: |
+          mkdir -p "\$RUNNER_TEMP/fakebin"
+          printf '#!/bin/sh\\necho "\$@" > dart-args.txt\\n' > "\$RUNNER_TEMP/fakebin/dart"
+          chmod +x "\$RUNNER_TEMP/fakebin/dart"
+          PATH="\$RUNNER_TEMP/fakebin:\$PATH" dart test
 ''';
 
     setUp(() {
@@ -648,25 +690,36 @@ jobs:
     LocalCiRunner semanticsRunner({
       bool Function(String command)? hasExecutable,
       bool keepGoing = false,
+      int? testTimeoutSeconds,
     }) => LocalCiRunner(
       repoRoot: semanticsRepo.path,
       runnerTemp: semanticsTemp,
       verbose: false,
       keepGoing: keepGoing,
+      testTimeoutSeconds: testTimeoutSeconds,
       hasExecutable: hasExecutable ?? (_) => true,
     );
 
     WorkflowPlan semanticsPlanAll(
       Set<String> jobs, {
       String hostOs = 'linux',
+      bool runOffPlatform = false,
     }) => PlanBuilder(
       includeMutationSweeps: false,
       hostOs: hostOs,
+      runOffPlatform: runOffPlatform,
       jobFilter: jobs,
     ).buildForWorkflow(semanticsWorkflow);
 
-    WorkflowPlan semanticsPlan(String job, {String hostOs = 'linux'}) =>
-        semanticsPlanAll(<String>{job}, hostOs: hostOs);
+    WorkflowPlan semanticsPlan(
+      String job, {
+      String hostOs = 'linux',
+      bool runOffPlatform = false,
+    }) => semanticsPlanAll(
+      <String>{job},
+      hostOs: hostOs,
+      runOffPlatform: runOffPlatform,
+    );
 
     test(
       'a job-level if that is false skips the job without running it',
@@ -778,6 +831,133 @@ jobs:
       expect(
         File(p.join(semanticsRepo.path, 'mac-only.txt')).existsSync(),
         isFalse,
+      );
+    });
+
+    test('a forced off-platform job failing only on the coverage floor is '
+        'inconclusive, not red', () async {
+      // The zuraffa case: the suite is green, the floor is a Linux
+      // measurement, and the job runs natively on another OS. The verdict
+      // must not read as a code failure (zuraffa_ci#68).
+      final result = (await semanticsRunner().runPlan(
+        semanticsPlan('calibration', runOffPlatform: true),
+      )).single;
+
+      expect(result.status, 'INCONCLUSIVE-OFF-PLATFORM');
+      expect(result.calibrationOnly, isTrue);
+      expect(result.failed, isTrue, reason: 'the step did fail');
+      expect(
+        result.notes.join('\n'),
+        contains('calibrated for darwin'),
+        reason: 'the verdict names the platform it is calibrated for',
+      );
+    });
+
+    test('the same coverage failure on-platform is a plain FAIL', () async {
+      final result = (await semanticsRunner().runPlan(
+        semanticsPlan('calibration', hostOs: 'macos'),
+      )).single;
+
+      expect(result.status, 'FAIL');
+      expect(result.calibrationOnly, isFalse);
+    });
+
+    test(
+      'a timeout-only failure in a forced off-platform job is inconclusive',
+      () async {
+        final result = (await semanticsRunner().runPlan(
+          semanticsPlan('timeout_only', runOffPlatform: true),
+        )).single;
+
+        expect(result.status, 'INCONCLUSIVE-OFF-PLATFORM');
+        expect(result.calibrationOnly, isTrue);
+        expect(result.notes.join('\n'), contains('per-test timeout'));
+      },
+    );
+
+    test('a timeout beside a real assertion failure stays FAIL', () async {
+      final result = (await semanticsRunner().runPlan(
+        semanticsPlan('mixed_failure', runOffPlatform: true),
+      )).single;
+
+      expect(result.status, 'FAIL');
+      expect(
+        result.calibrationOnly,
+        isFalse,
+        reason: 'one real assertion failure is enough to make the job red',
+      );
+    });
+
+    test('a timeout is reported as a timeout on any platform', () async {
+      final result = (await semanticsRunner().runPlan(
+        semanticsPlan('timeout_only', hostOs: 'macos'),
+      )).single;
+
+      expect(result.status, 'FAIL');
+      expect(
+        result.notes.join('\n'),
+        allOf(
+          contains('per-test timeout'),
+          contains('not an assertion failure'),
+        ),
+      );
+    });
+
+    test('the off-platform target reaches the step environment', () async {
+      await semanticsRunner().runPlan(
+        semanticsPlan('off_env', runOffPlatform: true),
+      );
+
+      expect(
+        File(
+          p.join(semanticsRepo.path, 'off-env.txt'),
+        ).readAsStringSync().trim(),
+        'zp=macos',
+      );
+    });
+
+    test(
+      'the per-test timeout is lifted to 90s in an off-platform job',
+      () async {
+        await semanticsRunner().runPlan(
+          semanticsPlan('timeout_rewrite', runOffPlatform: true),
+        );
+
+        expect(
+          File(
+            p.join(semanticsRepo.path, 'dart-args.txt'),
+          ).readAsStringSync().trim(),
+          'test --timeout 90s',
+        );
+      },
+    );
+
+    test(
+      'a declared per-test timeout wins over the off-platform default',
+      () async {
+        await semanticsRunner(
+          testTimeoutSeconds: 120,
+        ).runPlan(semanticsPlan('timeout_rewrite', runOffPlatform: true));
+
+        expect(
+          File(
+            p.join(semanticsRepo.path, 'dart-args.txt'),
+          ).readAsStringSync().trim(),
+          'test --timeout 120s',
+        );
+      },
+    );
+
+    test('an on-platform job keeps the suite\'s own timeout', () async {
+      await semanticsRunner().runPlan(
+        semanticsPlan('timeout_rewrite', hostOs: 'macos'),
+      );
+
+      expect(
+        File(
+          p.join(semanticsRepo.path, 'dart-args.txt'),
+        ).readAsStringSync().trim(),
+        'test',
       );
     });
 
@@ -1148,4 +1328,65 @@ jobs:
       },
     );
   });
+
+  group('per-test timeouts', () {
+    test('a test that sleeps past its timeout reads as a timeout, not an '
+        'assertion failure', () async {
+      // The zorphy case: the file passes when run alone; under load a
+      // subprocess test trips the 30s window. The classification must see a
+      // timeout, and an off-platform job must read it as inconclusive.
+      final root = await _packageRoot();
+      final dir = Directory.systemTemp.createTempSync('zci_sleep_case_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final file = File(p.join(dir.path, 'sleep_test.dart'))
+        ..writeAsStringSync('''
+import 'dart:async';
+import 'package:test/test.dart';
+void main() {
+  test('sleeps past its timeout', () async {
+    await Future<void>.delayed(const Duration(seconds: 5));
+  });
+}
+''');
+      final process = await Process.run('dart', <String>[
+        'test',
+        '--timeout=1s',
+        file.path,
+      ], workingDirectory: root);
+      expect(process.exitCode, isNot(0));
+      final output = '${process.stdout}\n${process.stderr}'
+          .split('\n')
+          .where((line) => line.isNotEmpty)
+          .toList();
+      final step = StepResult(
+        name: 'sleeping test',
+        seconds: 2,
+        exitCode: process.exitCode,
+        output: output,
+      );
+      expect(step.timedOutTests, 1);
+      expect(step.calibrations.join('\n'), contains('per-test timeout'));
+
+      final job = JobResult(
+        workflowFile: 'ci.yaml',
+        jobId: 'test',
+        matrix: const <String, String>{},
+        steps: <StepResult>[step],
+        notes: const <String>[],
+        seconds: 2,
+        foreignOs: 'linux',
+      );
+      expect(job.calibrationOnly, isTrue);
+      expect(job.status, 'INCONCLUSIVE-OFF-PLATFORM');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  });
+}
+
+Future<String> _packageRoot() async {
+  final resolved = await Isolate.resolvePackageUri(
+    Uri.parse('package:zuraffa_ci/zuraffa_ci.dart'),
+  );
+  return Directory(resolved!.toFilePath()).parent.parent.path;
 }

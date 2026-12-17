@@ -51,10 +51,11 @@ stopped the run early.
 -h, --help            Show this help.''';
 
 const String coverageHelp =
-    r'''Usage: zci coverage [--min 100] [--lcov <path>] [--lib lib] [--test-dir test]
-                    [--test-concurrency 2] [--sdk auto|dart|flutter]
-                    [--runner auto|dart|flutter] [--exempt-file <glob>]
-                    [--exempt-marker <text>]
+    r'''Usage: zci coverage [--min 100] [--floor-file <path>]
+                    [--test-timeout <duration>] [--lcov <path>] [--lib lib]
+                    [--test-dir test] [--test-concurrency 2]
+                    [--sdk auto|dart|flutter] [--runner auto|dart|flutter]
+                    [--exempt-file <glob>] [--exempt-marker <text>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
@@ -85,6 +86,8 @@ suite itself failed — coverage of a red suite cannot be trusted.
 
     --min                           Required line-coverage percentage of the package's own lib/.
                                     (defaults to "100")
+    --floor-file=<path>             Read the floor from this file instead of --min: a bare number is the calibrated default, "<os> <number>" lines override it per OS, and the host's entry is the one graded.
+    --test-timeout=<duration>       Per-test timeout passed to the suite runner (e.g. 90s). Default: 90s under --run-off-platform (ZCI_OFF_PLATFORM set), else the runner's own.
     --lcov                          Write the lcov report here. Default: the temp workdir, so nothing lands in the checkout.
     --lib                           The tree whose lines are measured (relative to the package).
                                     (defaults to "lib")

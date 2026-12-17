@@ -31,6 +31,7 @@ class JobResult {
     required this.seconds,
     this.gaps = const <String>[],
     this.offPlatform = false,
+    this.foreignOs,
     this.continueOnError = false,
   });
 
@@ -43,6 +44,10 @@ class JobResult {
   /// True when the job targets an OS this host is not: it was skipped without
   /// a pass or a fail verdict.
   final bool offPlatform;
+
+  /// The OS the job's workflow was written for, when it ran here anyway
+  /// (`--run-off-platform`). Null on an ordinary or a skipped run.
+  final String? foreignOs;
 
   /// The job's `continue-on-error: true`: its failure is advisory.
   final bool continueOnError;
@@ -59,6 +64,25 @@ class JobResult {
   /// True when the job's failure must stop the workflow. A job marked
   /// `continue-on-error` fails without blocking.
   bool get blocking => failed && !continueOnError;
+
+  /// The calibration reasons behind every failure of this job.
+  List<String> get calibrations => <String>[
+    for (final step in steps)
+      if (step.ran && !step.passed && !step.advisory) ...step.calibrations,
+  ];
+
+  /// True when the job ran off-platform and every one of its failures is
+  /// explained by that: a coverage floor calibrated for another OS, or a
+  /// per-test timeout. The verdict is then inconclusive, not red
+  /// (zuraffa_ci#68).
+  bool get calibrationOnly {
+    if (foreignOs == null || offPlatform || hung) return false;
+    final failures = steps.where(
+      (step) => step.ran && !step.passed && !step.advisory,
+    );
+    return failures.isNotEmpty &&
+        failures.every((step) => step.calibrations.isNotEmpty);
+  }
 
   /// True when the job finished but a step could not be reproduced locally.
   bool get partial => !failed && gaps.isNotEmpty;
@@ -83,6 +107,7 @@ class JobResult {
   String get status {
     if (offPlatform) return 'INCONCLUSIVE-OFF-PLATFORM';
     if (hung) return 'INCONCLUSIVE-HUNG';
+    if (calibrationOnly) return 'INCONCLUSIVE-OFF-PLATFORM';
     if (failed) return 'FAIL';
     if (partial) return 'PARTIAL';
     if (!executed) return 'SKIPPED';
@@ -110,6 +135,7 @@ class LocalCiRunner {
     this.parallelism = 1,
     this.stepTimeoutSeconds,
     this.idleTimeoutSeconds,
+    this.testTimeoutSeconds,
     this.onEvent,
     this.hasExecutable = defaultHasExecutable,
     this.secrets = const <String, String>{},
@@ -126,6 +152,16 @@ class LocalCiRunner {
   /// Cap applied to a bare `dart test` / `flutter test` in a step. Null leaves
   /// the workflow's own command unchanged.
   final int? testConcurrency;
+
+  /// Per-test timeout, in seconds, applied to a bare `dart test` /
+  /// `flutter test` in a step. Null leaves the runner's own default, except in
+  /// an off-platform job where [defaultOffPlatformTestTimeoutSeconds] applies:
+  /// the 30s default is calibrated for one Linux runner, and a subprocess test
+  /// on a slower host trips it without any code being wrong.
+  final int? testTimeoutSeconds;
+
+  /// The per-test timeout an off-platform job gets when none is declared.
+  static const int defaultOffPlatformTestTimeoutSeconds = 90;
 
   /// The secrets this run holds, resolved from the environment by the CLI.
   final Map<String, String> secrets;
@@ -187,6 +223,12 @@ class LocalCiRunner {
 
   /// The hard ceiling when the caller does not choose one.
   static const int defaultStepTimeoutSeconds = 45 * 60;
+
+  /// The per-test timeout for [planned]'s suite: the declared value, the
+  /// off-platform default, or none (the runner's own).
+  int? _testTimeoutFor(PlannedJob planned) =>
+      testTimeoutSeconds ??
+      (planned.foreignOs == null ? null : defaultOffPlatformTestTimeoutSeconds);
 
   final void Function(String line)? onEvent;
 
@@ -501,6 +543,7 @@ class LocalCiRunner {
           steps: const <StepResult>[],
           notes: <String>['if: ${planned.job.ifCondition!.trim()} is false'],
           continueOnError: jobAdvisory,
+          foreignOs: planned.foreignOs,
           seconds: stopwatch.elapsedMilliseconds / 1000,
         );
       }
@@ -535,6 +578,7 @@ class LocalCiRunner {
       notes: state.notes,
       gaps: state.gaps,
       continueOnError: jobAdvisory,
+      foreignOs: planned.foreignOs,
       seconds: stopwatch.elapsedMilliseconds / 1000,
     );
   }
@@ -872,6 +916,7 @@ class LocalCiRunner {
             inheritedAdvisory ||
             _resolveContinueOnError(step.continueOnError, context),
         timeout: stepTimeoutSeconds,
+        testTimeout: _testTimeoutFor(planned),
         env: <String, String>{
           ...declaredEnv,
           ...state.jobEnv,
@@ -895,6 +940,10 @@ class LocalCiRunner {
           'RUNNER_TEMP': workspace.temp.path,
           'GITHUB_ACTIONS': 'true',
           'CI': 'true',
+          // The job's workflow was written for another OS and runs here
+          // anyway: a tool that knows it (zci coverage) can grade honestly
+          // instead of reporting a calibration mismatch as a regression.
+          if (planned.foreignOs != null) 'ZCI_OFF_PLATFORM': planned.foreignOs!,
         },
       );
       state.steps.add(result);
@@ -929,6 +978,19 @@ class LocalCiRunner {
         workspace.emit(
           '  ✗ ${step.name} (exit ${result.exitCode}, ${job_state.formatStepDuration(result.seconds)})',
         );
+        if (result.timedOutTests > 0) {
+          state.notes.add(
+            '${result.timedOutTests} test(s) hit the per-test timeout, '
+            'not an assertion failure',
+          );
+        }
+        if (planned.foreignOs != null && result.calibrations.isNotEmpty) {
+          state.notes.add(
+            'off-platform (calibrated for '
+            '${normalizeOsName(planned.foreignOs!)}): '
+            '${result.calibrations.join('; ')}',
+          );
+        }
         if (result.advisory) {
           state.notes.add('${step.name}: failed with continue-on-error');
           continue;
@@ -1057,6 +1119,7 @@ class LocalCiRunner {
     String? shell,
     bool advisory = false,
     int? timeout,
+    int? testTimeout,
   }) =>
       StepProcess(
         runnerTemp: runnerTemp,
@@ -1065,6 +1128,7 @@ class LocalCiRunner {
         verbose: verbose,
         allowClean: allowClean,
         testConcurrency: testConcurrency,
+        testTimeout: testTimeout == null ? null : '${testTimeout}s',
         idleTimeoutSeconds: idleTimeoutSeconds,
       ).run(
         name: name,

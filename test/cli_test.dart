@@ -332,6 +332,118 @@ jobs:
     );
   });
 
+  group('off-platform calibration', () {
+    /// A runner this host is not: the job then only runs with
+    /// --run-off-platform.
+    String foreignRunner() =>
+        Platform.isMacOS ? 'ubuntu-latest' : 'macos-latest';
+
+    String hostRunner() => Platform.isMacOS
+        ? 'macos-latest'
+        : Platform.isWindows
+        ? 'windows-latest'
+        : 'ubuntu-latest';
+
+    Directory project(String runsOn, String step, {String jobExtra = ''}) {
+      final repo = Directory.systemTemp.createTempSync('zuraffa_ci_cli_cal_');
+      addTearDown(() => repo.deleteSync(recursive: true));
+      Process.runSync('git', <String>['-C', repo.path, 'init']);
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
+name: calibration
+on:
+  pull_request:
+jobs:
+  verify:
+    runs-on: $runsOn
+$jobExtra    steps:
+      - run: |
+$step
+''');
+      return repo;
+    }
+
+    test('a coverage-floor-only failure off-platform exits 3', () async {
+      final repo = project(
+        foreignRunner(),
+        '          echo "coverage: zci-off-platform-inconclusive: 55.22% < 61.0% floor; calibrated for linux, host darwin"\n'
+        '          exit 1',
+      );
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--quiet',
+          '--run-off-platform',
+        ]),
+        3,
+        reason: 'a calibration mismatch is inconclusive, not a code failure',
+      );
+    });
+
+    test('a timeout-only failure off-platform exits 3', () async {
+      final repo = project(
+        foreignRunner(),
+        '          echo "00:01 +0 -1: test/x_test.dart: slow [E]"\n'
+        '          echo "  TimeoutException after 0:00:30.000000: Test timed out after 30 seconds."\n'
+        '          exit 1',
+      );
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--quiet',
+          '--run-off-platform',
+        ]),
+        3,
+      );
+    });
+
+    test('an advisory job calibration failure off-platform exits 0', () async {
+      final repo = project(
+        foreignRunner(),
+        '          echo "coverage: zci-off-platform-inconclusive: 55.22% < 61.0% floor; calibrated for linux, host darwin"\n'
+        '          exit 1',
+        jobExtra: '    continue-on-error: true\n',
+      );
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--quiet',
+          '--run-off-platform',
+        ]),
+        0,
+        reason: 'an advisory job is never run-defining, calibrated or not',
+      );
+    });
+
+    test('a real failure off-platform still exits 1', () async {
+      final repo = project(foreignRunner(), '          exit 1');
+
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--quiet',
+          '--run-off-platform',
+        ]),
+        1,
+        reason: 'only calibration failures are inconclusive',
+      );
+    });
+
+    test('a real failure on-platform exits 1', () async {
+      final repo = project(hostRunner(), '          exit 1');
+
+      expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 1);
+    });
+  });
+
   group('the github context steps see', () {
     late Directory repo;
     late String headSha;
