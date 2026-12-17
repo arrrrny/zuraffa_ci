@@ -157,7 +157,7 @@
          and `inheritsSecrets` reaches the inlined job independently, so the
          `&&` mutant is observationally identical. The pattern is anchored to
          this assignment, so it masks only this mutant. -->
-    <regex pattern="final callerSecrets = inheritsSecrets \|\| callerSecretsNode == null\n\s*\? const &lt;String, String&gt;\{\}" />
+    <regex pattern="final callerSecrets = inheritsSecrets \|\| callerSecretsNode" />
 
     <!-- ==== workspace.dart ==== -->
 
@@ -168,6 +168,6 @@
          the final filesystem and registration are identical. The pattern
          spans exactly the dispose call (its `if (...) {` block distinguishes
          it from the checkout call, which is graded). -->
-    <regex pattern="Process\.runSync\('git', &lt;String&gt;\[\n\s*'-C',\n\s*repoRoot,\n\s*'worktree',\n\s*'remove',\n\s*'--force',\n\s*directory\.path,\n\s*\]\);\n\s*if \(directory\.existsSync\(\)\) \{" />
+    <regex pattern="Process\.runSync\('git', &lt;String&gt;\[\n\s*'-C',\n\s*repoRoot,\n\s*'worktree',\n\s*'remove',\n\s*'--force',\n\s*directory\.path,\n\s*\]\);(?=\n\s*if \(directory\.existsSync\(\)\) \{)" />
   </exclude>
 </mutations>

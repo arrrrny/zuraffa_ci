@@ -301,7 +301,7 @@ void main() {
       expect(await failing.run(<String>['run', 'pre-commit']), 1);
       expect(calls, hasLength(1));
       expect(errors.join('\n'), contains('dart format'));
-      expect(lines.join('\n'), contains('changed'));
+      expect(lines, contains('changed'));
     });
 
     test('a failing analyze reports its output and stops', () async {
@@ -340,7 +340,7 @@ void main() {
       File(p.join(repo.path, 'pubspec.lock')).writeAsStringSync('# lock\n');
       Process.runSync('git', <String>['-C', repo.path, 'add', 'pubspec.lock']);
 
-      await command().run(<String>['run', 'pre-commit']);
+      expect(await command().run(<String>['run', 'pre-commit']), 0);
       expect(
         lines.join('\n'),
         isNot(contains('no staged Dart or pubspec files')),
