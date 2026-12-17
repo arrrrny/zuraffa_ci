@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/src/progress.dart';
 
@@ -240,6 +242,45 @@ void main() {
         '[coverage] summary: pass (exit 0) after 3m02s - '
         'prepare 2.0s, suite 2m45s',
       );
+    });
+  });
+
+  group('SnapshotSink', () {
+    test('the snapshot sink always leaves one complete latest-event document', () {
+      final dir = Directory.systemTemp.createTempSync('zci_progress_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = p.join(dir.path, 'status.json');
+      final sink = SnapshotSink(path);
+
+      sink.add(
+        ProgressEvent(
+          kind: ProgressKind.start,
+          operation: 'coverage',
+          phase: 'prepare',
+          elapsed: Duration.zero,
+        ),
+      );
+      expect(File(path).existsSync(), isTrue);
+      final first =
+          jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+      expect(first['event'], 'start');
+
+      sink.add(
+        ProgressEvent(
+          kind: ProgressKind.progress,
+          operation: 'coverage',
+          phase: 'suite',
+          completed: 2,
+          total: 5,
+          unit: 'tests',
+          elapsed: const Duration(seconds: 3),
+        ),
+      );
+      final second =
+          jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+      expect(second['event'], 'progress');
+      expect(second['completed'], 2);
+      expect(File('$path.tmp').existsSync(), isFalse);
     });
   });
 }

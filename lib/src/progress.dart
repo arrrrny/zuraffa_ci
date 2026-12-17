@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'report.dart' show formatSeconds;
 
@@ -60,6 +61,19 @@ class ProgressEvent {
 String etaLabel(Duration? eta) => eta == null
     ? 'ETA unknown'
     : 'ETA ${formatSeconds(eta.inMilliseconds / 1000)}';
+
+/// Keeps [path] holding the latest event as one complete JSON document.
+class SnapshotSink {
+  SnapshotSink(this.path);
+
+  final String path;
+
+  void add(ProgressEvent event) {
+    final tmp = File('$path.tmp');
+    tmp.writeAsStringSync(event.toJsonLine());
+    tmp.renameSync(path);
+  }
+}
 
 /// One plain-text line for [event], the human progress rendering.
 String renderPlain(ProgressEvent event) {
