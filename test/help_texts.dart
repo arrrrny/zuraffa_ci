@@ -111,6 +111,9 @@ suite itself failed — coverage of a red suite cannot be trusted.
     --progress                      Progress rendering on the diagnostic stream: auto (plain text), plain, json (one event per line) or none.
                                     [auto (default), plain, json, none]
     --progress-file=<path>          Also write the latest status (one JSON document) to this path, replaced atomically at every update.
+    --[no-]fail-fast                Stop the suite at the first failing test: coverage of a red suite is not a verdict (--no-fail-fast runs every test).
+                                    (defaults to on)
+    --reuse-coverage                Reuse the previous measurement when the manifests, lib/ and test/ are unchanged (a content hash keys the cache).
 -h, --help                          Show this help.''';
 
 const String appGateHelp =

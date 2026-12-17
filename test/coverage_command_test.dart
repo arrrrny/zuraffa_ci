@@ -22,6 +22,7 @@ class Harness {
     this.offPlatformOs,
     this.clock,
     this.suiteLines,
+    this.cacheDir,
   });
 
   final int suiteExit;
@@ -40,6 +41,9 @@ class Harness {
   /// Lines the suite "streams" through the line sink, when a test wants the
   /// progress parser to see them.
   final List<String>? suiteLines;
+
+  /// The reuse cache location; null uses the command's default.
+  final Directory? cacheDir;
 
   /// What the suite process printed: the red-suite report quotes its tail.
   final String suiteOutput;
@@ -165,6 +169,7 @@ class Harness {
       hostOs: hostOs,
       offPlatformOs: offPlatformOs,
       clock: clock,
+      makeCacheDir: cacheDir == null ? null : () => cacheDir!,
       runProcess: recorded,
       streamProcess: suiteLines == null
           ? null
@@ -2043,6 +2048,43 @@ dev_dependencies:
     });
   });
 
+  group('reuse', () {
+    test(
+      '--reuse-coverage reuses an unchanged measurement and re-runs on change',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+
+        final first = Harness(cacheDir: cache);
+        expect(
+          await first.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(first.calls, isNotEmpty);
+
+        final second = Harness(cacheDir: cache);
+        expect(
+          await second.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(second.calls, isEmpty, reason: 'the suite was not re-run');
+        expect(second.reportText, contains('reusing the previous measurement'));
+
+        File(
+          p.join(root.path, 'lib', 'src', 'a.dart'),
+        ).writeAsStringSync('int a() => 11;\n');
+        final third = Harness(cacheDir: cache);
+        expect(
+          await third.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(third.calls, isNotEmpty, reason: 'a changed input re-runs');
+      },
+    );
+  });
+
   group('acceptance', () {
     test('a coverage run streams suite progress before the verdict', () async {
       final root = fixturePackage();
@@ -2130,6 +2172,38 @@ dev_dependencies:
           jsonDecode(File(snapshot).readAsStringSync()) as Map<String, Object?>;
       expect(onDisk, events.last);
       expect(onDisk['event'], 'end');
+    });
+
+    test('a red suite keeps exit 3 and reuse labels a cached run', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_cache_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+
+      final red = Harness(
+        suiteExit: 1,
+        suiteOutput: '00:02 +0 -1: test/a_test.dart: fails [E]\n',
+        cacheDir: cache,
+      );
+      expect(
+        await red.run(root, <String>['--min', '50', '--reuse-coverage']),
+        3,
+      );
+      expect(red.calls.first, contains('--fail-fast'));
+
+      final seeded = Harness(cacheDir: cache);
+      expect(
+        await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+
+      final reused = Harness(cacheDir: cache);
+      expect(
+        await reused.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(reused.calls, isEmpty);
+      expect(reused.reportText, contains('reusing the previous measurement'));
     });
   });
 }

@@ -42,6 +42,7 @@ import '../model.dart';
 import '../paths.dart';
 import '../process.dart';
 import '../progress.dart';
+import '../sha256.dart';
 import '../workspace_command.dart' show ProcessStep, StreamingProcessStep;
 import 'exemptions.dart';
 import 'lcov.dart';
@@ -60,6 +61,7 @@ class CoverageCommand {
     StreamingProcessStep? streamProcess,
     this.clock,
     Directory Function()? makeWorkdir,
+    Directory Function()? makeCacheDir,
     void Function(String line)? report,
     void Function(String document)? emit,
     String? hostOs,
@@ -68,6 +70,7 @@ class CoverageCommand {
        _makeWorkdir =
            makeWorkdir ??
            (() => Directory.systemTemp.createTempSync('zci_coverage_')),
+       _makeCacheDir = makeCacheDir ?? _defaultCoverageCache,
        _report = report ?? stderr.writeln,
        _emit = emit ?? stdout.writeln,
        hostOs = normalizeOsName(hostOs ?? Platform.operatingSystem),
@@ -112,6 +115,9 @@ class CoverageCommand {
   final Duration Function()? clock;
 
   final Directory Function() _makeWorkdir;
+
+  /// Where the opt-in reuse cache lives; tests point it at a temp directory.
+  final Directory Function() _makeCacheDir;
   final void Function(String line) _report;
   final void Function(String document) _emit;
 
@@ -237,6 +243,13 @@ class CoverageCommand {
         help:
             'Stop the suite at the first failing test: coverage of a red '
             'suite is not a verdict (--no-fail-fast runs every test).',
+      )
+      ..addFlag(
+        'reuse-coverage',
+        negatable: false,
+        help:
+            'Reuse the previous measurement when the manifests, lib/ and '
+            'test/ are unchanged (a content hash keys the cache).',
       )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
@@ -431,6 +444,56 @@ class CoverageCommand {
       final lcovPath =
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
 
+      int measureAndReport(File lcov) {
+        final policy = (args['no-exempt'] as bool)
+            ? ExemptionPolicy(declarationPatterns: const <String>[])
+            : ExemptionPolicy(
+                declarationPatterns:
+                    (args['exempt-declaration'] as List<String>).isEmpty
+                    ? null
+                    : args['exempt-declaration'] as List<String>,
+                filePatterns: args['exempt-file'] as List<String>,
+                markers: args['exempt-marker'] as List<String>,
+              );
+        final measurement = _measure(root, lcov, libRelative, policy);
+        return _reportMeasurement(
+          report: _report,
+          emit: _emit,
+          package: package,
+          min: min ?? 100,
+          measurement: measurement,
+          asJson: asJson,
+          hostOs: hostOs,
+          offPlatformOs: offPlatformOs,
+          floorSource: floorChoice?.source,
+        );
+      }
+
+      final cacheEntry = (args['reuse-coverage'] as bool)
+          ? Directory(
+              p.join(
+                _makeCacheDir().path,
+                _coverageReuseKey(
+                  root: root,
+                  libDir: libDir,
+                  testDir: testDir,
+                  usesFlutter: usesFlutter,
+                ),
+              ),
+            )
+          : null;
+      final cachedLcov = cacheEntry == null
+          ? null
+          : File(p.join(cacheEntry.path, 'lcov.info'));
+      if (cachedLcov != null && cachedLcov.existsSync()) {
+        _report(
+          'coverage: reusing the previous measurement '
+          '(${p.basename(cacheEntry!.path).substring(0, 12)})',
+        );
+        progress?.phase('measure');
+        return finish(measureAndReport(cachedLcov));
+      }
+
       // `flutter test` collects coverage only with --coverage; --coverage-path
       // merely names the lcov file it writes. It needs no
       // coverage:format_coverage step; `dart test` records raw VM JSON first.
@@ -588,32 +651,17 @@ class CoverageCommand {
         return finish(2);
       }
 
-      final policy = (args['no-exempt'] as bool)
-          ? ExemptionPolicy(declarationPatterns: const <String>[])
-          : ExemptionPolicy(
-              declarationPatterns:
-                  (args['exempt-declaration'] as List<String>).isEmpty
-                  ? null
-                  : args['exempt-declaration'] as List<String>,
-              filePatterns: args['exempt-file'] as List<String>,
-              markers: args['exempt-marker'] as List<String>,
-            );
+      if (cacheEntry != null) {
+        try {
+          cacheEntry.createSync(recursive: true);
+          File(lcovPath).copySync(p.join(cacheEntry.path, 'lcov.info'));
+        } on FileSystemException {
+          // A cache that cannot be written is not worth failing a verdict over.
+        }
+      }
 
       progress?.phase('measure');
-      final measurement = _measure(root, file, libRelative, policy);
-      return finish(
-        _reportMeasurement(
-          report: _report,
-          emit: _emit,
-          package: package,
-          min: min,
-          measurement: measurement,
-          asJson: asJson,
-          hostOs: hostOs,
-          offPlatformOs: offPlatformOs,
-          floorSource: floorChoice?.source,
-        ),
-      );
+      return finish(measureAndReport(file));
     } on LcovFormatException catch (error) {
       _report('coverage: FAIL — $error');
       return finish(1);
@@ -835,4 +883,55 @@ int _countTestFiles(Directory directory) {
   } on FileSystemException {
     return 0;
   }
+}
+
+/// The user cache the opt-in coverage reuse writes into.
+///
+/// Never inside the measured package: the gate must not write into a tree it
+/// does not own.
+Directory _defaultCoverageCache() {
+  final environment = Platform.environment;
+  final base = Platform.isWindows
+      ? environment['LOCALAPPDATA']
+      : environment['XDG_CACHE_HOME'] ??
+            (environment['HOME'] == null
+                ? null
+                : p.join(environment['HOME']!, '.cache'));
+  return Directory(
+    p.join(base ?? Directory.systemTemp.path, 'zuraffa_ci', 'coverage-cache'),
+  );
+}
+
+/// A content hash of everything that can change a coverage measurement.
+String _coverageReuseKey({
+  required String root,
+  required Directory libDir,
+  required Directory testDir,
+  required bool usesFlutter,
+}) {
+  final parts = <String>['runner=${usesFlutter ? 'flutter' : 'dart'}'];
+  void add(String label, File file) {
+    parts.add('$label\u0000${file.readAsStringSync()}');
+  }
+
+  void addTree(Directory directory) {
+    final files =
+        directory
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((file) => file.path.endsWith('.dart'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+    for (final file in files) {
+      add(p.relative(file.path, from: root), file);
+    }
+  }
+
+  addTree(libDir);
+  addTree(testDir);
+  for (final manifest in const <String>['pubspec.yaml', 'pubspec.lock']) {
+    final file = File(p.join(root, manifest));
+    if (file.existsSync()) add(manifest, file);
+  }
+  return sha256Hex(utf8.encode(parts.join('\u0001')));
 }
