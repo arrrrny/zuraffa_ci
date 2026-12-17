@@ -608,8 +608,9 @@ void main() {
       );
       expect(await harness.run(root, <String>['--min', '0']), 3);
       expect(
-        harness.reportText,
-        contains('test/a_test.dart: the failing test'),
+        harness.report,
+        contains('  test/a_test.dart: the failing test'),
+        reason: 'the progress prefix, the [E] marker and its color are gone',
       );
     });
 
@@ -718,7 +719,7 @@ void main() {
         ].join('\n');
         harness = Harness(suiteExit: 1, suiteOutput: output);
         expect(await harness.run(root, <String>[]), 3);
-        expect(harness.reportText, contains('Unhandled exception:'));
+        expect(harness.report, contains('  Unhandled exception:'));
       },
     );
   });
@@ -739,6 +740,12 @@ void main() {
       expect(await harness.run(root, <String>['--min', '0']), 2);
       expect(harness.reportText, contains('coverage: formatter diagnostics:'));
       expect(harness.reportText, contains('the coverage record is malformed'));
+      expect(
+        harness.reportText,
+        isNot(contains('frame0')),
+        reason:
+            'the stack frames are not diagnostics: the message ends the block',
+      );
     });
 
     test('surfaces its exception, not only the stack tail', () async {
