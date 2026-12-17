@@ -61,7 +61,7 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 
 | id  | behavior                                                                          | traces         | kind    | state   | test |
 | --- | --------------------------------------------------------------------------------- | -------------- | ------- | ------- | ---- |
-| U27 | Workspace reports package/step progress against the overall package total          | FR-013, US2-5  | example | PENDING |      |
+| U27 | Workspace reports package/step progress against the overall package total          | FR-013, US2-5  | example | DONE |      |
 
 ### `lib/src/app_gate.dart`
 
