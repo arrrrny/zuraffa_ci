@@ -2059,6 +2059,27 @@ flutter:
       }
     });
 
+    test('a legacy dependency message keeps its separator and value', () async {
+      // The violation line is operator-facing: the `'<name>' - <reason>`
+      // shape and the remediation text are the contract, so both are
+      // asserted whole rather than by the bare package name.
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  get_it: ^7.0.0
+''');
+
+      expect(await check().run(<String>['--profile', 'app']), 1);
+      expect(
+        output(),
+        contains(
+          "app dependencies must not contain 'get_it' - get_it is banned; "
+          'wire dependencies via compile-time AppCompositionFactory and '
+          'ZfaModule',
+        ),
+      );
+    });
+
     test(
       'the codegen dependencies are rejected in dev_dependencies too',
       () async {

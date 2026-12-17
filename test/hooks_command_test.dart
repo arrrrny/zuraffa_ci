@@ -77,6 +77,7 @@ void main() {
           expect(file.existsSync(), isTrue, reason: name);
           final contents = file.readAsStringSync();
           expect(contents, contains(HooksCommand.sentinel));
+          expect(contents, contains('#!/bin/sh'));
           expect(contents, contains('exec zci hooks run $name'));
           if (!Platform.isWindows) {
             expect(
@@ -86,6 +87,17 @@ void main() {
             );
           }
         }
+        expect(
+          lines.join('\n'),
+          contains(
+            'hooks: installed pre-commit '
+            '(staged format, analyze and manifest-check)',
+          ),
+        );
+        expect(
+          lines.join('\n'),
+          contains('hooks: installed pre-push (stacked-PR integrity)'),
+        );
 
         lines.clear();
         expect(await command().run(<String>['status']), 0);
@@ -122,7 +134,21 @@ void main() {
 
       expect(await command().run(<String>['uninstall']), 0);
       expect(File(hookPath('pre-push')).existsSync(), isTrue);
-      expect(lines.join('\n'), contains('kept pre-push'));
+      expect(lines.join('\n'), contains('kept pre-push (not zci-managed)'));
+    });
+
+    test('install creates the hooks directory git names', () async {
+      final custom = p.join(repo.path, '.githooks-custom');
+      Process.runSync('git', <String>[
+        '-C',
+        repo.path,
+        'config',
+        'core.hooksPath',
+        custom,
+      ]);
+
+      expect(await command().run(<String>['install']), 0);
+      expect(File(p.join(custom, 'pre-commit')).existsSync(), isTrue);
     });
 
     test('status names an absent hook', () async {
@@ -149,6 +175,67 @@ void main() {
       expect(await command().run(<String>['run']), 2);
       expect(await command().run(<String>['run', 'nope']), 2);
       expect(await command().run(<String>['--nope']), 2);
+    });
+
+    test('a usage error names what was wrong', () async {
+      await command().run(<String>[]);
+      expect(
+        errors.last,
+        contains('hooks: expected install, uninstall, status or run'),
+      );
+
+      errors.clear();
+      await command().run(<String>['run']);
+      expect(
+        errors.last,
+        contains('hooks: run needs a hook name (pre-commit, pre-push)'),
+      );
+
+      errors.clear();
+      await command().run(<String>['run', 'nope']);
+      expect(errors.last, 'hooks: unknown hook nope');
+
+      errors.clear();
+      await command().run(<String>['nope']);
+      expect(errors.last, 'hooks: unknown command nope');
+
+      errors.clear();
+      await command().run(<String>['--nope']);
+      expect(errors.last, contains('Usage: zci hooks'));
+    });
+
+    test('--help documents the hooks and their command line', () async {
+      expect(await command().run(<String>['--help']), 0);
+      final usage = lines.join('\n');
+      expect(
+        usage,
+        contains('Usage: zci hooks <install|uninstall|status|run> [options]'),
+      );
+      expect(
+        usage,
+        contains(
+          'pre-commit  dart format and dart analyze over the staged Dart '
+          'files, then',
+        ),
+      );
+      expect(usage, contains('manifest-check --profile <profile>'));
+      expect(
+        usage,
+        contains(
+          'pre-push    stacked-PR integrity: refuses a push that drops merge '
+          'commits',
+        ),
+      );
+      expect(
+        usage,
+        contains(
+          '(`git rev-parse --git-path hooks`, honouring core.hooksPath).',
+        ),
+      );
+      expect(
+        usage,
+        contains('manifest-check profile the pre-commit hook runs.'),
+      );
     });
   });
 
@@ -214,6 +301,50 @@ void main() {
       expect(await failing.run(<String>['run', 'pre-commit']), 1);
       expect(calls, hasLength(1));
       expect(errors.join('\n'), contains('dart format'));
+      expect(lines.join('\n'), contains('changed'));
+    });
+
+    test('a failing analyze reports its output and stops', () async {
+      final lib = Directory(p.join(repo.path, 'lib'))..createSync();
+      File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
+      Process.runSync('git', <String>['-C', repo.path, 'add', 'lib/a.dart']);
+      final failing = command(
+        runProcess: (executable, arguments, directory) async {
+          calls.add(<String>[executable, ...arguments]);
+          return ProcessResult(
+            0,
+            arguments.first == 'analyze' ? 1 : 0,
+            '',
+            'analyzer says no',
+          );
+        },
+      );
+
+      expect(await failing.run(<String>['run', 'pre-commit']), 1);
+      expect(lines.join('\n'), contains('analyzer says no'));
+      expect(
+        errors.join('\n'),
+        contains('dart analyze failed on staged files'),
+      );
+    });
+
+    test('a staged non-pubspec yaml is not a manifest file', () async {
+      File(p.join(repo.path, 'notes.yaml')).writeAsStringSync('a: 1\n');
+      Process.runSync('git', <String>['-C', repo.path, 'add', 'notes.yaml']);
+
+      expect(await command().run(<String>['run', 'pre-commit']), 0);
+      expect(lines.join('\n'), contains('no staged Dart or pubspec files'));
+    });
+
+    test('a staged pubspec.lock is a manifest file', () async {
+      File(p.join(repo.path, 'pubspec.lock')).writeAsStringSync('# lock\n');
+      Process.runSync('git', <String>['-C', repo.path, 'add', 'pubspec.lock']);
+
+      await command().run(<String>['run', 'pre-commit']);
+      expect(
+        lines.join('\n'),
+        isNot(contains('no staged Dart or pubspec files')),
+      );
     });
 
     test('a manifest violation fails after format and analyze', () async {
@@ -287,7 +418,14 @@ void main() {
 
       expect(await command().runPrePush(refs: <String>[refLine]), 1);
       expect(errors.join('\n'), contains(remote));
-      expect(errors.join('\n'), contains('STACK_REBASE_OK=1'));
+      expect(errors.join('\n'), contains('would drop merge commit'));
+      expect(
+        errors.join('\n'),
+        contains(
+          'hooks: re-target or reopen the PRs those merges landed, or '
+          'rebase and re-merge the whole stack; STACK_REBASE_OK=1 bypasses.',
+        ),
+      );
 
       errors.clear();
       expect(
@@ -308,6 +446,10 @@ void main() {
         0,
       );
       expect(lines.join('\n'), contains('bypassed'));
+      expect(
+        lines.join('\n'),
+        contains('hooks: pre-push integrity bypassed (STACK_REBASE_OK=1)'),
+      );
     });
 
     test('a run from a terminal refuses to wait on stdin', () async {
@@ -319,7 +461,10 @@ void main() {
       );
 
       expect(await terminal.run(<String>['run', 'pre-push']), 2);
-      expect(errors.join('\n'), contains('expects ref lines on stdin'));
+      expect(
+        errors.join('\n'),
+        contains('hooks: pre-push expects ref lines on stdin; run it from git'),
+      );
     });
 
     test('allows a fast-forward, a new branch and a deletion', () async {
@@ -346,6 +491,20 @@ void main() {
         ),
         0,
       );
+      expect(errors, isEmpty);
+    });
+
+    test('a ref line naming an unknown commit is reported', () async {
+      final now = head();
+      final bogus = 'deadbeef' * 5;
+
+      expect(
+        await command().runPrePush(
+          refs: <String>['refs/heads/x $now refs/heads/x $bogus'],
+        ),
+        0,
+      );
+      expect(errors.join('\n'), contains('could not compare'));
     });
 
     test('ignores a malformed ref line', () async {

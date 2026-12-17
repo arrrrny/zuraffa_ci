@@ -777,6 +777,17 @@ workspace:
             for (final file in <String>['vendure.dart', 'widgets.dart']) {
               File(p.join(packageRoot.path, 'lib', file)).writeAsStringSync('');
             }
+            // Neither a generated file nor a directory named `*.dart` is an
+            // entrypoint a consumer may import.
+            File(
+              p.join(packageRoot.path, 'lib', 'generated.g.dart'),
+            ).writeAsStringSync('');
+            File(
+              p.join(packageRoot.path, 'lib', 'generated.zorphy.dart'),
+            ).writeAsStringSync('');
+            Directory(
+              p.join(packageRoot.path, 'lib', 'folder.dart'),
+            ).createSync();
             File(p.join(packageRoot.path, 'pubspec.yaml')).writeAsStringSync('''
 name: vendure
 version: 1.0.0
@@ -793,6 +804,15 @@ dependencies:
               jsonEncode(<String, Object>{
                 'configVersion': 2,
                 'packages': <Object>[
+                  // A non-matching entry first: the resolver must skip it by
+                  // name, not take the first map it meets.
+                  <String, Object>{
+                    'name': 'other',
+                    'rootUri': Directory(
+                      p.join(root.path, 'other_root'),
+                    ).uri.toString(),
+                    'packageUri': 'lib/',
+                  },
                   <String, Object>{
                     'name': 'vendure',
                     'rootUri': packageRoot.uri.toString(),
@@ -834,6 +854,9 @@ dependencies:
           capturedProbe,
           contains("export 'package:vendure/widgets.dart';"),
         );
+        expect(capturedProbe, isNot(contains('generated.g.dart')));
+        expect(capturedProbe, isNot(contains('generated.zorphy.dart')));
+        expect(capturedProbe, isNot(contains('folder.dart')));
       },
     );
 

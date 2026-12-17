@@ -147,5 +147,27 @@
     <regex pattern="#!/bin/bash" />
     <regex pattern="Timer\.periodic\(const Duration\(milliseconds: 100\)" />
     <regex pattern="static const int defaultIdleTimeoutSeconds = 15 \* 60;" />
+
+    <!-- ==== workflow_loader.dart ==== -->
+
+    <!-- `callerSecrets` is only ever read as a map to expand: for
+         `secrets: inherit` the node is the string 'inherit' and _parseEnv
+         returns the empty map for a non-map; for a null node it returns the
+         empty map too. Both sides of the `||` therefore yield the same map,
+         and `inheritsSecrets` reaches the inlined job independently, so the
+         `&&` mutant is observationally identical. The pattern is anchored to
+         this assignment, so it masks only this mutant. -->
+    <regex pattern="final callerSecrets = inheritsSecrets \|\| callerSecretsNode == null\n\s*\? const &lt;String, String&gt;\{\}" />
+
+    <!-- ==== workspace.dart ==== -->
+
+    <!-- dispose ignores git's exit status. When `git worktree remove` fails
+         (or is garbled or dropped: the list cleared, `-C` flipped, the call
+         removed), the directory is deleted immediately after and the closing
+         `worktree prune` clears the registration a failed removal leaves, so
+         the final filesystem and registration are identical. The pattern
+         spans exactly the dispose call (its `if (...) {` block distinguishes
+         it from the checkout call, which is graded). -->
+    <regex pattern="Process\.runSync\('git', &lt;String&gt;\[\n\s*'-C',\n\s*repoRoot,\n\s*'worktree',\n\s*'remove',\n\s*'--force',\n\s*directory\.path,\n\s*\]\);\n\s*if \(directory\.existsSync\(\)\) \{" />
   </exclude>
 </mutations>

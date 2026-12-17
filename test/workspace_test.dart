@@ -186,6 +186,18 @@ void main() {
       );
     });
 
+    test('dispose prunes a registration whose directory is already gone', () {
+      final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
+      final checkout = worktrees.checkout('job a')!;
+      // The directory dies without git noticing: only `worktree prune` can
+      // clear the registration, so a disposed runner leaves nothing behind.
+      Directory(checkout).deleteSync(recursive: true);
+
+      worktrees.dispose();
+
+      expect(registeredWorktrees(repo), isNot(contains(checkout)));
+    });
+
     test('dispose deletes a directory git no longer owns', () {
       final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
       final checkout = worktrees.checkout('job a')!;
