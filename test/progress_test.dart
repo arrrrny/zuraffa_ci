@@ -387,4 +387,28 @@ void main() {
       ]);
     });
   });
+
+  group('summary', () {
+    test('the terminal event carries every phase duration', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      clock.advance(const Duration(seconds: 4));
+      reporter.phase('suite');
+      clock.advance(const Duration(seconds: 30));
+      reporter.phase('measure');
+      clock.advance(const Duration(seconds: 2));
+      reporter.end(exitCode: 0, outcome: 'pass');
+
+      expect(events.last.detail, 'prepare 4.0s, suite 30.0s, measure 2.0s');
+      expect(renderPlain(events.last), contains(' - prepare 4.0s'));
+    });
+  });
 }

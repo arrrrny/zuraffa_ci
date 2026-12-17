@@ -189,13 +189,16 @@ class ProgressReporter {
   int _completed = 0;
   int? _total;
   Duration _lastEmit = Duration.zero;
+  Duration _phaseStart = Duration.zero;
+  final List<String> _phaseLog = <String>[];
 
   void phase(String name, {String? unit, int? total, String? detail}) {
+    final now = _clock();
+    _closePhase(now);
     _phase = name;
     _unit = unit;
     _total = total;
     _completed = 0;
-    final now = _clock();
     _lastEmit = now;
     _deliver(
       ProgressEvent(
@@ -286,17 +289,27 @@ class ProgressReporter {
 
   /// Closes the operation: emits the terminal event and answers [exitCode].
   int end({required int exitCode, String? outcome}) {
+    final now = _clock();
+    _closePhase(now);
     _deliver(
       ProgressEvent(
         kind: ProgressKind.end,
         operation: operation,
         phase: _phase,
-        elapsed: _clock(),
+        elapsed: now,
+        detail: _phaseLog.join(', '),
         outcome: outcome ?? (exitCode == 0 ? 'pass' : 'fail'),
         exitCode: exitCode,
       ),
     );
     return exitCode;
+  }
+
+  void _closePhase(Duration now) {
+    _phaseLog.add(
+      '$_phase ${formatSeconds((now - _phaseStart).inMilliseconds / 1000)}',
+    );
+    _phaseStart = now;
   }
 
   /// Time left from the measured rate against the best known denominator.
@@ -318,12 +331,14 @@ class ProgressReporter {
   }
 
   void start() {
+    final now = _clock();
+    _phaseStart = now;
     _deliver(
       ProgressEvent(
         kind: ProgressKind.start,
         operation: operation,
         phase: 'prepare',
-        elapsed: _clock(),
+        elapsed: now,
       ),
     );
   }
