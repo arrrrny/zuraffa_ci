@@ -328,8 +328,9 @@ compares it against the committed `api.txt` after normalization: the
 annotation becomes one placeholder. A renamed, added, removed or retyped
 declaration still fails, with the isolated `-`/`+` lines printed. `--strict`
 skips the normalization, so a version-only diff is a declared choice to pin the
-resolved graph rather than a blind truncation. `--allow-non-public-types` is
-forwarded to `api_summary`.
+resolved graph rather than a blind truncation. There is no
+`--allow-non-public-types`: `api_summary` accepts it only with `--check`, and
+the generation path here runs no type-exposure validation to waive.
 
 Exit codes: `0` the golden matches, `1` the golden differs or `api_summary`
 failed, `2` usage.

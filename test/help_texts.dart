@@ -186,11 +186,12 @@ version bump rewrites without moving a declaration.
   --normalize
              the explicit spelling of the default compare; --no-normalize is
              the raw compare
-  --allow-non-public-types
-             forward api_summary's flag: allow non-public or unexported
-             primary-barrel types
   write      regenerate the committed api.txt in place (the fix command the
              gate names)
+
+There is no --allow-non-public-types: api_summary accepts it only with
+--check, and this command generates with --output, where no type-exposure
+validation runs.
 
 Exit codes: 0 the golden matches, 1 the golden differs or api_summary failed,
 2 usage.''';

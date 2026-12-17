@@ -136,7 +136,6 @@ class ApiGoldenCommand {
       ..addOption('package-path', defaultsTo: '.')
       ..addFlag('normalize', defaultsTo: true)
       ..addFlag('strict', negatable: false)
-      ..addFlag('allow-non-public-types', negatable: false)
       ..addFlag('help', abbr: 'h', negatable: false);
 
     final ArgResults args;
@@ -179,7 +178,6 @@ class ApiGoldenCommand {
         package,
         '--output',
         freshPath,
-        if (args['allow-non-public-types'] as bool) '--allow-non-public-types',
       ], root);
       if (result.exitCode != 0) {
         _report('api-golden: api_summary failed (exit ${result.exitCode})');
@@ -307,11 +305,12 @@ version bump rewrites without moving a declaration.
   --normalize
              the explicit spelling of the default compare; --no-normalize is
              the raw compare
-  --allow-non-public-types
-             forward api_summary's flag: allow non-public or unexported
-             primary-barrel types
   write      regenerate the committed api.txt in place (the fix command the
              gate names)
+
+There is no --allow-non-public-types: api_summary accepts it only with
+--check, and this command generates with --output, where no type-exposure
+validation runs.
 
 Exit codes: 0 the golden matches, 1 the golden differs or api_summary failed,
 2 usage.''';

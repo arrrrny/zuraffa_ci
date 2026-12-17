@@ -370,21 +370,28 @@ $redLine
       expect(harness.invocation, contains(root.path));
     });
 
-    test(
-      '--allow-non-public-types is forwarded, and absent by default',
-      () async {
-        final forwarded = Harness();
-        await forwarded.run(root.path, <String>[
+    test('--allow-non-public-types is refused: the generation path runs no '
+        'type-exposure validation to waive', () async {
+      // api_summary accepts the flag only with --check; this command always
+      // generates with --output, and generation never validates type
+      // exposure, so forwarding it could only ever fail.
+      final harness = Harness();
+      expect(
+        await harness.run(root.path, <String>[
           'check',
           '--allow-non-public-types',
-        ]);
-        expect(forwarded.invocation, contains('--allow-non-public-types'));
-
-        final plain = Harness();
-        await plain.run(root.path, <String>['check']);
-        expect(plain.invocation, isNot(contains('--allow-non-public-types')));
-      },
-    );
+        ]),
+        2,
+      );
+      expect(harness.calls, isEmpty);
+      expect(
+        harness.report.single,
+        startsWith(
+          'api-golden: Could not find an option named '
+          '"--allow-non-public-types".\n',
+        ),
+      );
+    });
 
     test('the committed golden is never written by check', () async {
       await Harness(fresh: bumped(apiGolden)).run(root.path, <String>['check']);
