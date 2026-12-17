@@ -9,10 +9,10 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 
 | id  | behavior                                                                                                       | traces                                | kind    | state   | test |
 | --- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------- | ------- | ------- | ---- |
-| A1  | A coverage run streams suite progress (counts, elapsed, rate, ETA or unknown) before the child process exits     | FR-003, FR-004, FR-011, US1-1, US1-2   | example | DONE | `coverage_command_test.dart::acceptance a coverage run streams suite progress before the verdict` |
-| A2  | A coverage run ends with a summary naming the verdict and phase durations; `--progress none` restores the old output | FR-010, FR-015, US1-4, US1-5       | example | DONE | `coverage_command_test.dart::acceptance the summary names the verdict and phases` |
-| A3  | `--progress json` yields start/progress/end events with the shared schema, and the snapshot equals the last event | FR-007, FR-008, US2-1, US2-2           | example | DONE | `coverage_command_test.dart::acceptance JSON progress events end in the snapshot` |
-| A4  | A red suite stops early by default yet keeps exit 3; `--reuse-coverage` reuses an unchanged measurement          | FR-012, FR-016, US3-1, US3-2           | example | DONE | `coverage_command_test.dart::acceptance a red suite keeps exit 3 and reuse labels a cached run` |
+| A1  | A coverage run streams suite progress (counts, elapsed, rate, ETA or unknown) before the child process exits     | FR-003, FR-004, FR-011, US1-1, US1-2   | example | DONE | `coverage_command_test.dart::acceptance a coverage run streams suite progress before the verdict (acceptance composition, no red)` |
+| A2  | A coverage run ends with a summary naming the verdict and phase durations; `--progress none` restores the old output | FR-010, FR-015, US1-4, US1-5       | example | DONE | `coverage_command_test.dart::acceptance the summary names the verdict and phases (acceptance composition, no red)` |
+| A3  | `--progress json` yields start/progress/end events with the shared schema, and the snapshot equals the last event | FR-007, FR-008, US2-1, US2-2           | example | DONE | `coverage_command_test.dart::acceptance JSON progress events end in the snapshot (acceptance composition, no red)` |
+| A4  | A red suite stops early by default yet keeps exit 3; `--reuse-coverage` reuses an unchanged measurement          | FR-012, FR-016, US3-1, US3-2           | example | DONE | `coverage_command_test.dart::acceptance a red suite keeps exit 3 and reuse labels a cached run (acceptance composition, no red)` |
 
 ## Inner loop: unit behaviors
 
