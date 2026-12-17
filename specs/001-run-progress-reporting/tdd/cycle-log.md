@@ -215,3 +215,24 @@ existed and failed before the implementation.
   exact test name of every cycle is recorded above, not in the list's `test` column.
 - Formatting, `dart analyze --fatal-infos` and the public-API golden were re-run at the
   end of the session: clean, with `api.txt` regenerated for the new public surface.
+
+## Cycle 19: U21 none-mode parity
+
+- test: `test/coverage_command_test.dart::progress --progress none produces the old report and exit code` (new)
+- first run: PASSED -> deliberate-mutant check.
+  Mutant (`progressMode != 'none'` forced true): KILLED ->
+  `Expected: empty Actual: WhereIterable<String>:[...]`; code restored and the test passes.
+- green: no implementation change; `--progress none` already installs no reporter.
+- refactor: none needed
+- commit: `e832df1`
+
+## Cycle 20: U22 JSON progress beside the JSON report
+
+- test: `test/coverage_command_test.dart::progress --progress json --json keeps the report alone on stdout` (new)
+- first run: PASSED -> deliberate-mutant check.
+  Mutant (`progressMode == 'json'` never matches, so plain rendering is used): KILLED ->
+  `Expected: non-empty Actual: []`; code restored and the test passes.
+- green: no implementation change; the JSON progress sink writes to the diagnostic stream
+  and the report stays the only stdout document.
+- refactor: none needed
+- commit: (recorded with this entry's bookkeeping commit)

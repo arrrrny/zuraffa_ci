@@ -50,8 +50,8 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 | U18 | Compact reporter lines update the passed/failed/skipped counts and the current test file        | FR-011, US1-2  | example | DONE |      |
 | U19 | ETA uses the test-file denominator once a file completed, and is unknown before that            | FR-005, US1-2  | example | DONE |      |
 | U20 | A malformed runner line is ignored and the gate continues                                      | FR-017, US3-3  | example | DONE |      |
-| U21 | `--progress none` produces the same report and exit code as before the feature                  | FR-010, US1-5  | example | PENDING |      |
-| U22 | `--progress json --json` keeps the result document alone on stdout while progress goes to stderr | FR-009, US2-1  | example | PENDING |      |
+| U21 | `--progress none` produces the same report and exit code as before the feature                  | FR-010, US1-5  | example | DONE |      |
+| U22 | `--progress json --json` keeps the result document alone on stdout while progress goes to stderr | FR-009, US2-1  | example | DONE |      |
 | U23 | The run ends with a terminal event and a summary naming the verdict and phase durations         | FR-015, US1-4  | example | PENDING |      |
 | U24 | The suite invocation carries `--fail-fast` by default and not with `--no-fail-fast`             | FR-012, US3-1  | example | DONE |      |
 | U25 | A red suite still ends with a terminal progress event and exit code 3                           | FR-012, US3-1  | example | PENDING |      |
