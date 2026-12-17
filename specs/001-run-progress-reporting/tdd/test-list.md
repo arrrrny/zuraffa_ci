@@ -20,7 +20,7 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 
 | id  | behavior                                                                                         | traces               | kind    | state   | test |
 | --- | ------------------------------------------------------------------------------------------------ | -------------------- | ------- | ------- | ---- |
-| U1  | A progress event encodes as one JSON object with the contract field names and omits unknown fields | FR-002, FR-007       | example | PENDING |      |
+| U1  | A progress event encodes as one JSON object with the contract field names and omits unknown fields | FR-002, FR-007       | example | DONE    | `test/progress_test.dart::a progress event encodes as one JSON object with the contract fields` |
 | U2  | A reporter emits its start event immediately, before any update                                   | FR-003               | example | PENDING |      |
 | U3  | Repeated updates inside the throttle window print once, and a later update prints again            | FR-004, FR-014       | example | PENDING |      |
 | U4  | A phase change always prints and resets the phase's counters                                      | FR-004               | example | PENDING |      |
