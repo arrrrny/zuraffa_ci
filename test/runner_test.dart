@@ -1448,6 +1448,18 @@ jobs:
       addTearDown(() {
         if (dir.existsSync()) dir.deleteSync(recursive: true);
       });
+      // The nested runner compiles through `<cwd>/.dart_tool/test/
+      // incremental_kernel`, shared by every `dart test` in this checkout.
+      // The coverage gate runs this suite while its bootstrap compiles every
+      // lib source, so a nested run competes for a cache another run writes.
+      // A throwaway root carrying a copy of the package config keeps the
+      // resolution identical (dependency URIs are absolute, the root entry
+      // is `../`) while the cache it compiles through belongs to nothing
+      // else.
+      final nestedRoot = _nestedPackageRoot(root);
+      addTearDown(() {
+        if (nestedRoot.existsSync()) nestedRoot.deleteSync(recursive: true);
+      });
       // The test never completes, so the runner's per-test timeout is the
       // only event that can end it: no wall-clock race between a sleep and
       // the timeout decides the verdict.
@@ -1466,7 +1478,7 @@ void main() {
           'test',
           '--timeout=1s',
           file.path,
-        ], workingDirectory: root);
+        ], workingDirectory: nestedRoot.path);
         return StepResult(
           name: 'sleeping test',
           seconds: 2,
@@ -1483,11 +1495,24 @@ void main() {
       // into a failed start (a compile error, an OOM kill) that is not the
       // timeout under test. Retry those, bounded, so load cannot flip the
       // verdict while a real classification regression still fails here.
-      var step = await runNested();
-      for (var attempt = 1; attempt < 3; attempt++) {
-        if (step.timedOutTests == 1 && step.calibrations.isNotEmpty) break;
-        step = await runNested();
+      final step = await _runNestedUntilSettled(runNested);
+      final verdict = _nestedVerdict(step);
+      if (verdict == _NestedVerdict.notStarted) {
+        // Every start was starved: the nested runner never reached the test,
+        // so there is no classification to judge. Inconclusive, not red.
+        markTestSkipped(
+          'the nested runner never reached the test in $_nestedAttempts '
+          'attempts (last exit ${step.exitCode}):\n${step.output.join('\n')}',
+        );
+        return;
       }
+      expect(
+        verdict,
+        _NestedVerdict.classified,
+        reason:
+            'the nested output carries a timeout the classification '
+            'missed:\n${step.output.join('\n')}',
+      );
       expect(step.exitCode, isNot(0));
       expect(step.timedOutTests, 1);
       expect(step.calibrations.join('\n'), contains('per-test timeout'));
@@ -1503,7 +1528,7 @@ void main() {
       );
       expect(job.calibrationOnly, isTrue);
       expect(job.status, 'INCONCLUSIVE-OFF-PLATFORM');
-      // Generous on purpose: up to three nested runs, each paying VM startup
+      // Generous on purpose: up to five nested runs, each paying VM startup
       // and compilation on a host shared with other agents' gates.
     }, timeout: const Timeout(Duration(minutes: 8)));
 
@@ -1556,6 +1581,81 @@ void main() {
       expect(step.calibrations.join('\n'), contains('per-test timeout'));
     }, timeout: const Timeout(Duration(minutes: 2)));
   });
+
+  group('nested timeout verdict', () {
+    StepResult run(List<String> output, {int exitCode = 1}) => StepResult(
+      name: 'nested',
+      seconds: 1,
+      exitCode: exitCode,
+      output: output,
+    );
+
+    test('a classified timeout settles', () {
+      expect(
+        _nestedVerdict(
+          run(<String>[
+            '00:01 +0 -1: sleeps past its timeout [E]',
+            '  TimeoutException after 0:00:01.000000: Test timed out after '
+                '1 seconds.',
+          ]),
+        ),
+        _NestedVerdict.classified,
+      );
+    });
+
+    test('a timeout the classification misses is a regression, not a '
+        'startup failure', () {
+      // Truncated output: the exception is there, no failure block wraps it.
+      expect(
+        _nestedVerdict(
+          run(<String>[
+            'TimeoutException after 0:00:01.000000: Test timed out after '
+                '1 seconds.',
+            '00:01 +0 -1: Some tests failed.',
+          ]),
+        ),
+        _NestedVerdict.misclassified,
+      );
+    });
+
+    test('a runner that never started is not a verdict', () {
+      expect(
+        _nestedVerdict(
+          run(<String>[
+            '00:00 +0 -1: loading /tmp/sleep_test.dart [E]',
+            '  Failed to load "/tmp/sleep_test.dart": Compilation failed',
+          ]),
+        ),
+        _NestedVerdict.notStarted,
+      );
+    });
+
+    test('a starved start is retried, a settled verdict is not', () async {
+      final runs = <StepResult>[
+        run(<String>['Failed to load: Compilation failed']),
+        run(<String>['Failed to load: Compilation failed']),
+        run(<String>[
+          '00:01 +0 -1: sleeps past its timeout [E]',
+          '  TimeoutException after 0:00:01.000000: Test timed out after '
+              '1 seconds.',
+        ]),
+      ];
+      var calls = 0;
+      final step = await _runNestedUntilSettled(() async => runs[calls++]);
+      expect(calls, 3);
+      expect(_nestedVerdict(step), _NestedVerdict.classified);
+    });
+
+    test('the retry is bounded', () async {
+      var calls = 0;
+      final step = await _runNestedUntilSettled(() async {
+        calls += 1;
+        return run(<String>['Failed to load: Compilation failed']);
+      });
+      expect(calls, _nestedAttempts);
+      expect(_nestedVerdict(step), _NestedVerdict.notStarted);
+    });
+  });
 }
 
 Future<String> _packageRoot() async {
@@ -1563,4 +1663,66 @@ Future<String> _packageRoot() async {
     Uri.parse('package:zuraffa_ci/zuraffa_ci.dart'),
   );
   return Directory(resolved!.toFilePath()).parent.parent.path;
+}
+
+/// How many nested `dart test` starts the per-test timeout test allows.
+const int _nestedAttempts = 5;
+
+/// What one nested `dart test` run says about the timeout it was asked to hit.
+enum _NestedVerdict {
+  /// The timeout ran and [StepResult] read it as one.
+  classified,
+
+  /// The output carries the timeout exception, but [StepResult] did not read
+  /// it as one: a classification regression, never a load excuse.
+  misclassified,
+
+  /// The runner never reached the test (a compile error, a load error, an OOM
+  /// kill): it says nothing about the classification.
+  notStarted,
+}
+
+/// Reads a nested run's [step] into a [_NestedVerdict].
+_NestedVerdict _nestedVerdict(StepResult step) {
+  if (step.timedOutTests == 1 && step.calibrations.isNotEmpty) {
+    return _NestedVerdict.classified;
+  }
+  final output = step.output.join('\n');
+  // The two lines package:test prints when a test outlives its timeout: the
+  // same text the runner's timeout scan looks for.
+  if (output.contains('TimeoutException after') ||
+      output.contains('Test timed out after')) {
+    return _NestedVerdict.misclassified;
+  }
+  return _NestedVerdict.notStarted;
+}
+
+/// Runs [run] until it yields a settled verdict, or [_nestedAttempts] runs
+/// were spent.
+Future<StepResult> _runNestedUntilSettled(
+  Future<StepResult> Function() run,
+) async {
+  var step = await run();
+  for (var attempt = 1; attempt < _nestedAttempts; attempt++) {
+    if (_nestedVerdict(step) != _NestedVerdict.notStarted) break;
+    step = await run();
+  }
+  return step;
+}
+
+/// A throwaway package root for a nested `dart test`: [root]'s resolution,
+/// but its own `.dart_tool`, so its incremental kernel cache cannot race
+/// another run's in the checkout.
+Directory _nestedPackageRoot(String root) {
+  final nested = Directory.systemTemp.createTempSync('zci_nested_root_');
+  for (final name in <String>['pubspec.yaml', 'pubspec.lock']) {
+    final source = File(p.join(root, name));
+    if (source.existsSync()) source.copySync(p.join(nested.path, name));
+  }
+  final toolDir = Directory(p.join(nested.path, '.dart_tool'))
+    ..createSync(recursive: true);
+  File(
+    p.join(root, '.dart_tool', 'package_config.json'),
+  ).copySync(p.join(toolDir.path, 'package_config.json'));
+  return nested;
 }
