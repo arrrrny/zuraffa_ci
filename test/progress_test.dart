@@ -176,5 +176,28 @@ void main() {
 
       expect(events.last.eta, const Duration(seconds: 90));
     });
+
+    test('ETA is unknown without a total or a history entry', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      reporter.phase('suite');
+      clock.advance(const Duration(seconds: 5));
+      reporter.update(1);
+
+      expect(events.last.eta, isNull);
+      expect(etaLabel(events.last.eta), 'ETA unknown');
+      expect(
+        etaLabel(const Duration(minutes: 1, seconds: 32)),
+        'ETA 1m32s',
+      );
+    });
   });
 }

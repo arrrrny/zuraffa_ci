@@ -3,6 +3,8 @@ library;
 
 import 'dart:convert';
 
+import 'report.dart' show formatSeconds;
+
 /// How progress is rendered.
 enum ProgressMode { auto, plain, json, none }
 
@@ -53,6 +55,11 @@ class ProgressEvent {
 
   String toJsonLine() => jsonEncode(toJson());
 }
+
+/// The ETA as a human fragment: a duration, or the explicit unknown.
+String etaLabel(Duration? eta) => eta == null
+    ? 'ETA unknown'
+    : 'ETA ${formatSeconds(eta.inMilliseconds / 1000)}';
 
 /// Emits [ProgressEvent]s for one long-running operation.
 class ProgressReporter {
