@@ -22,5 +22,17 @@ void main() {
         expect(result.stdout, contains('two'));
       },
     );
+
+    test('a partial line is held until its newline, and flushed at the end', () async {
+      final lines = <String>[];
+      await processRun(
+        'bash',
+        <String>['-c', "printf 'a'; printf 'b\\n'; printf 'tail'"],
+        Directory.current.path,
+        onLine: lines.add,
+      );
+
+      expect(lines, <String>['ab', 'tail']);
+    });
   });
 }
