@@ -73,7 +73,7 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 
 | id  | behavior                                                                       | traces        | kind    | state   | test |
 | --- | ------------------------------------------------------------------------------ | ------------- | ------- | ------- | ---- |
-| U29 | Publish-check reports a phase per package and heartbeats while polling          | FR-013        | example | PENDING |      |
+| U29 | Publish-check reports a phase per package and heartbeats while polling          | FR-013        | example | DONE |      |
 | U30 | Janitor reports discovery, then per-repository progress against the planned total | FR-013      | example | DONE |      |
 
 ## Invariants and edge cases still to place
