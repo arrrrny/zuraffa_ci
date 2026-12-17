@@ -34,21 +34,24 @@ Auth: GITHUB_TOKEN, else `gh auth token`.
 Exit codes: 0 clean, 1 a cancel or delete failed, 2 usage, 3 the rate floor
 stopped the run early.
 
-    --owner           The GitHub user whose repos to clean (defaults to the authenticated user).
-    --repos=<name>    Restrict to these repos of the owner (repeatable, comma-separated; a bare name is read as <owner>/<name>).
-    --older-than      Delete completed runs created more than this many days ago (accepts 30 or 30d).
-                      (defaults to "30")
-    --cap             The most mutations one invocation may perform, cancels first.
-                      (defaults to "1000")
-    --concurrency     How many mutations may be in flight at once.
-                      (defaults to "4")
-    --rate-floor      Stop before the next request once X-RateLimit-Remaining is at or below this, and say so in the report.
-                      (defaults to "500")
-    --dry-run         Print the exact plan (counts, and one line per run with -v) and mutate nothing.
-    --yes             Actually cancel and delete. Without it the plan is printed and the exit is 2.
-    --json            Print the machine-readable report on stdout. The human report goes to stderr.
--v, --verbose         Print one line per planned run, the runs kept included.
--h, --help            Show this help.''';
+    --owner                   The GitHub user whose repos to clean (defaults to the authenticated user).
+    --repos=<name>            Restrict to these repos of the owner (repeatable, comma-separated; a bare name is read as <owner>/<name>).
+    --older-than              Delete completed runs created more than this many days ago (accepts 30 or 30d).
+                              (defaults to "30")
+    --cap                     The most mutations one invocation may perform, cancels first.
+                              (defaults to "1000")
+    --concurrency             How many mutations may be in flight at once.
+                              (defaults to "4")
+    --rate-floor              Stop before the next request once X-RateLimit-Remaining is at or below this, and say so in the report.
+                              (defaults to "500")
+    --dry-run                 Print the exact plan (counts, and one line per run with -v) and mutate nothing.
+    --yes                     Actually cancel and delete. Without it the plan is printed and the exit is 2.
+    --progress                Progress rendering on the diagnostic stream.
+                              [auto (default), plain, json, none]
+    --progress-file=<path>    Also write the latest status snapshot to this path.
+    --json                    Print the machine-readable report on stdout. The human report goes to stderr.
+-v, --verbose                 Print one line per planned run, the runs kept included.
+-h, --help                    Show this help.''';
 
 const String coverageHelp =
     r'''Usage: zci coverage [--min 100] [--floor-file <path>]

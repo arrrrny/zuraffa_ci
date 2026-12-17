@@ -22,6 +22,7 @@ library;
 
 import 'dart:io';
 
+import '../progress.dart';
 import '../strings.dart';
 
 import 'package:args/args.dart';
@@ -70,11 +71,17 @@ class JanitorCommand {
   /// The machine report (stdout by default): only written under `--json`.
   final void Function(String document) _emit;
 
+  /// Progress sink for a long janitor pass; null when progress is off.
+  ProgressReporter? _progress;
+
   HttpGitHubTransport? _ownedTransport;
 
   Future<int> run(List<String> arguments) async {
+    _progress = null;
     try {
-      return await _run(arguments);
+      final code = await _run(arguments);
+      _progress?.end(exitCode: code);
+      return code;
     } finally {
       _ownedTransport?.close();
       _ownedTransport = null;
@@ -133,6 +140,17 @@ class JanitorCommand {
         help:
             'Actually cancel and delete. Without it the plan is printed '
             'and the exit is 2.',
+      )
+      ..addOption(
+        'progress',
+        allowed: const <String>['auto', 'plain', 'json', 'none'],
+        defaultsTo: 'auto',
+        help: 'Progress rendering on the diagnostic stream.',
+      )
+      ..addOption(
+        'progress-file',
+        valueHelp: 'path',
+        help: 'Also write the latest status snapshot to this path.',
       )
       ..addFlag(
         'json',
@@ -307,6 +325,29 @@ class JanitorCommand {
       return stopped ? 3 : 1;
     }
 
+    final progressMode = args['progress'] as String;
+    final snapshotPath = args['progress-file'] as String?;
+    if (progressMode != 'none') {
+      final stopwatch = Stopwatch()..start();
+      final sinks = <void Function(ProgressEvent)>[
+        if (progressMode == 'json')
+          (event) => _report(event.toJsonLine())
+        else
+          (event) => _report(renderPlain(event)),
+        if (snapshotPath != null) SnapshotSink(snapshotPath).add,
+      ];
+      _progress = ProgressReporter(
+        operation: 'janitor',
+        clock: () => stopwatch.elapsed,
+        emit: (event) {
+          for (final sink in sinks) {
+            sink(event);
+          }
+        },
+        minInterval: Duration.zero,
+      )..start();
+    }
+    _progress?.phase('plan');
     final plan = planJanitor(
       runsByRepo: runsByRepo,
       now: now,
@@ -346,11 +387,17 @@ class JanitorCommand {
       return 0;
     }
 
+    _progress?.phase('execute', unit: 'actions', total: plan.actions.length);
+    var done = 0;
     final outcome = await executeJanitorPlan(
       plan,
       client,
       concurrency: concurrency,
-      audit: _report,
+      audit: (line) {
+        done += 1;
+        _progress?.update(done, total: plan.actions.length, detail: line);
+        _report(line);
+      },
       onFailure: (failure) => _report('janitor: ${failure.auditLine}'),
     );
     for (final line in renderJanitorSummary(plan, outcome, dryRun: false)) {
