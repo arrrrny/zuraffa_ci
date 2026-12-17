@@ -1954,5 +1954,18 @@ dev_dependencies:
       expect(code, 0);
       expect(harness.report.any((line) => line.contains('1 passed')), isTrue);
     });
+
+    test('the suite carries --fail-fast by default', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final harness = Harness();
+
+      await harness.run(root, <String>['--min', '50']);
+      expect(harness.calls.first, contains('--fail-fast'));
+
+      final optOut = Harness();
+      await optOut.run(root, <String>['--min', '50', '--no-fail-fast']);
+      expect(optOut.calls.first, isNot(contains('--fail-fast')));
+    });
   });
 }

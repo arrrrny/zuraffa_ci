@@ -231,6 +231,13 @@ class CoverageCommand {
             'Also write the latest status (one JSON document) to this path, '
             'replaced atomically at every update.',
       )
+      ..addFlag(
+        'fail-fast',
+        defaultsTo: true,
+        help:
+            'Stop the suite at the first failing test: coverage of a red '
+            'suite is not a verdict (--no-fail-fast runs every test).',
+      )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
     final ArgResults args;
@@ -245,6 +252,7 @@ class CoverageCommand {
       return 0;
     }
 
+    final failFast = args['fail-fast'] as bool;
     final minGiven = args.wasParsed('min');
     var min = double.tryParse(args['min'] as String);
     if (minGiven && (min == null || min < 0 || min > 100)) {
@@ -456,6 +464,7 @@ class CoverageCommand {
       final suite = usesFlutter
           ? await streamProcess('flutter', <String>[
               'test',
+              if (failFast) '--fail-fast',
               '--coverage',
               if (testTimeout != null) ...<String>['--timeout', testTimeout],
               '--concurrency',
@@ -469,6 +478,7 @@ class CoverageCommand {
             ], root, onLine: progress == null ? null : onSuiteLine)
           : await streamProcess('dart', <String>[
               'test',
+              if (failFast) '--fail-fast',
               if (testTimeout != null) ...<String>['--timeout', testTimeout],
               '--coverage=$coverageDir',
               '-j',
