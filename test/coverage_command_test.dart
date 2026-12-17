@@ -2102,5 +2102,34 @@ dev_dependencies:
         isEmpty,
       );
     });
+
+    test('JSON progress events end in the snapshot', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final dir = Directory.systemTemp.createTempSync('zci_progress_file_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final snapshot = p.join(dir.path, 'status.json');
+      final harness = Harness();
+
+      final code = await harness.run(root, <String>[
+        '--min',
+        '50',
+        '--progress',
+        'json',
+        '--progress-file',
+        snapshot,
+      ]);
+
+      expect(code, 0);
+      final events = harness.report
+          .where((line) => line.trimLeft().startsWith('{'))
+          .map((line) => jsonDecode(line) as Map<String, Object?>)
+          .toList();
+      expect(events, isNotEmpty);
+      final onDisk =
+          jsonDecode(File(snapshot).readAsStringSync()) as Map<String, Object?>;
+      expect(onDisk, events.last);
+      expect(onDisk['event'], 'end');
+    });
   });
 }
