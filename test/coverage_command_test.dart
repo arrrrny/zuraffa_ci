@@ -740,33 +740,6 @@ void main() {
       );
     });
 
-    test('does not repeat a line the named block already printed', () async {
-      // On a short output the last-20 window overlaps the named block: the
-      // same line would print once as a diagnostic and once as its tail.
-      final output = <String>[
-        '::group::Failed tests',
-        '  test/a_test.dart: the repeated name',
-        '',
-        '  test/b_test.dart: the other name',
-        '::endgroup::',
-        for (var i = 1; i <= 5; i++) '00:0$i +$i: running test/file_$i.dart',
-      ].join('\n');
-      harness = Harness(suiteExit: 1, suiteOutput: output);
-      expect(await harness.run(root, <String>[]), 3);
-      expect(
-        harness.report.where(
-          (line) => line.trim() == 'test/a_test.dart: the repeated name',
-        ),
-        hasLength(1),
-        reason: 'the named block and the tail are the same line, printed once',
-      );
-      expect(
-        harness.reportText,
-        contains('00:05 +5: running test/file_5.dart'),
-        reason: 'a line only the tail has is still printed',
-      );
-    });
-
     test('names the failing tests after Failing tests:', () async {
       // The expanded reporter closes with a `Failing tests:` list; the list
       // ends at the next blank line.
@@ -827,6 +800,127 @@ void main() {
       },
     );
 
+    test(
+      'a line in both windows prints once, the counters still print',
+      () async {
+        // The named block can sit inside the 20-line tail: printing both
+        // windows verbatim repeats every shared line (issue #86).
+        final output = <String>[
+          '::group::Failed tests',
+          '  test/a_test.dart: the overlapping failing test',
+          '::endgroup::',
+          for (var i = 1; i <= 5; i++) '00:0$i +$i: running test/file_$i.dart',
+          '',
+          '::error::10 tests passed, 1 failed.',
+        ].join('\n');
+        harness = Harness(suiteExit: 1, suiteOutput: output);
+        expect(await harness.run(root, <String>['--min', '0']), 3);
+        expect(
+          harness.report.where(
+            (line) => line.contains('the overlapping failing test'),
+          ),
+          hasLength(1),
+          reason: 'the diagnostics and the tail do not both print the name',
+        );
+        expect(
+          harness.reportText,
+          contains('::error::10 tests passed, 1 failed.'),
+        );
+        expect(
+          harness.report.where((line) => line.trim().isEmpty),
+          isEmpty,
+          reason: 'the blank line is not output',
+        );
+      },
+    );
+
+    test('a rewritten [E] line in the window prints once', () async {
+      // _diagnostics names the [E] line by its test name, not by the raw
+      // progress line: the tail must not print the raw line a second time.
+      final output = <String>[
+        '00:01 +1: running test/file_1.dart',
+        '00:02 +2 -1: test/d_test.dart: the E fallback names it [E]',
+        '00:03 +3: running test/file_3.dart',
+        '::error::3 tests passed, 1 failed.',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(
+        harness.report.where(
+          (line) => line.contains('the E fallback names it'),
+        ),
+        hasLength(1),
+        reason: 'the named line and the raw line are the same finding',
+      );
+    });
+
+    test('a rewritten -N: line in the window prints once', () async {
+      // The named form drops the `-N:` marker: the raw line must be excluded
+      // by its own text, not by the named text it contains.
+      final output = <String>[
+        '-1: test/e_test.dart: the dash fallback names it',
+        '00:03 +3: running test/file_3.dart',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(
+        harness.report.where(
+          (line) => line.contains('the dash fallback names it'),
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('a rewritten group title in the window prints once', () async {
+      // The ❌ group title is named without its marker and `(failed)` suffix:
+      // the raw group line must not survive in the tail beside it.
+      final output = <String>[
+        '::group::❌ test/a_test.dart: the group title (failed)',
+        '  Expected: <1>',
+        '::endgroup::',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(
+        harness.report.where((line) => line.contains('the group title')),
+        hasLength(1),
+      );
+    });
+
+    test('an ansi-colored copy of a diagnostic is not repeated', () async {
+      // _diagnostics strips the color escapes before naming a line; the tail
+      // compares the same way or the colored copy prints twice.
+      final output = <String>[
+        '\x1b[31mUnhandled exception:\x1b[0m',
+        'FormatException: the colored reason',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(
+        harness.report.where((line) => line.contains('Unhandled exception:')),
+        hasLength(1),
+      );
+    });
+
+    test('an exception without a stack trace stops at the cap', () async {
+      // The message block ends at the first `#N` frame; without a trace (or
+      // with one truncated away) it must not swallow the rest of the output
+      // (issue #86).
+      final output = <String>[
+        'Unhandled exception:',
+        for (var i = 1; i <= 20; i++) '  message line $i',
+        '-1: test/f_test.dart: the named line after the block',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(harness.report, contains('  message line 20'));
+      expect(
+        harness.report,
+        contains('  test/f_test.dart: the named line after the block'),
+        reason: 'the block is capped, so the next line is parsed again',
+      );
+    });
+
     test('an exception block with no stack frame stops at its cap', () async {
       // A truncated trace (or one printed without frames) would otherwise
       // classify every following line as part of the exception.
@@ -838,10 +932,10 @@ void main() {
       ].join('\n');
       harness = Harness(suiteExit: 1, suiteOutput: output);
       expect(await harness.run(root, <String>[]), 3);
-      expect(harness.report, contains('  detail line 17'));
+      expect(harness.report, contains('  detail line 18'));
       expect(
         harness.report,
-        isNot(contains('  detail line 18')),
+        isNot(contains('  detail line 19')),
         reason: 'the block is capped: it cannot swallow the rest of the output',
       );
     });
@@ -892,30 +986,28 @@ void main() {
       );
     });
 
-    test('does not repeat a line its diagnostics already printed', () async {
-      // A short formatter output puts the exception block inside the tail:
-      // the reason would print twice.
+    test('a formatter diagnostic is not repeated by its tail', () async {
+      // A short formatter output is entirely inside the 20-line tail: the
+      // diagnostics and the tail are the same lines, printed once (issue #86).
       harness = Harness(
         formatExit: 1,
         formatOutput: <String>[
           'Unhandled exception:',
-          'FormatException: the repeated reason',
-          for (var i = 10; i < 15; i++)
-            '#$i      frame$i (package:coverage/src/lcov.dart:$i:1)',
+          'FormatException: the coverage record is malformed',
+          '#0      frame0 (package:coverage/src/lcov.dart:0:1)',
         ].join('\n'),
       );
       expect(await harness.run(root, <String>['--min', '0']), 2);
       expect(
         harness.report.where(
-          (line) => line.trim() == 'FormatException: the repeated reason',
+          (line) => line.contains('the coverage record is malformed'),
         ),
         hasLength(1),
-        reason: 'the diagnostics and the tail overlap on a short output',
       );
       expect(
         harness.reportText,
-        contains('frame12'),
-        reason: 'the stack frames stay in the tail',
+        contains('frame0'),
+        reason: 'the tail still prints the lines the diagnostics did not name',
       );
     });
   });

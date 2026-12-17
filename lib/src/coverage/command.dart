@@ -395,13 +395,13 @@ class CoverageCommand {
         );
         final suiteOutput = '${suite.stdout}\n${suite.stderr}';
         final diagnostics = _diagnostics(suiteOutput);
-        if (diagnostics.isNotEmpty) {
+        if (diagnostics.named.isNotEmpty) {
           _report('coverage: failing tests:');
-          for (final line in diagnostics) {
+          for (final line in diagnostics.named) {
             _report('  $line');
           }
         }
-        for (final line in _unnamedTail(suiteOutput, diagnostics)) {
+        for (final line in _tail(suiteOutput, exclude: diagnostics.excluded)) {
           _report('  $line');
         }
         if (asJson) {
@@ -459,13 +459,16 @@ class CoverageCommand {
           );
           final formatOutput = '${formatted.stdout}\n${formatted.stderr}';
           final diagnostics = _diagnostics(formatOutput);
-          if (diagnostics.isNotEmpty) {
+          if (diagnostics.named.isNotEmpty) {
             _report('coverage: formatter diagnostics:');
-            for (final line in diagnostics) {
+            for (final line in diagnostics.named) {
               _report('  $line');
             }
           }
-          for (final line in _unnamedTail(formatOutput, diagnostics)) {
+          for (final line in _tail(
+            formatOutput,
+            exclude: diagnostics.excluded,
+          )) {
             _report('  $line');
           }
           return 2;
