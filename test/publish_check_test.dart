@@ -782,6 +782,17 @@ workspace:
             ]) {
               File(p.join(packageRoot.path, 'lib', file)).writeAsStringSync('');
             }
+            // Neither a generated file nor a directory named `*.dart` is an
+            // entrypoint a consumer may import.
+            File(
+              p.join(packageRoot.path, 'lib', 'generated.g.dart'),
+            ).writeAsStringSync('');
+            File(
+              p.join(packageRoot.path, 'lib', 'generated.zorphy.dart'),
+            ).writeAsStringSync('');
+            Directory(
+              p.join(packageRoot.path, 'lib', 'folder.dart'),
+            ).createSync();
             // A directory whose name ends in .dart: not a source, so it must
             // never become an export.
             Directory(
@@ -856,6 +867,7 @@ dependencies:
         expect(capturedProbe, isNot(contains('nested.dart')));
         expect(capturedProbe, isNot(contains('.g.dart')));
         expect(capturedProbe, isNot(contains('.zorphy.dart')));
+        expect(capturedProbe, isNot(contains('folder.dart')));
       },
     );
 

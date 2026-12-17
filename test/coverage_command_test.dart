@@ -418,6 +418,38 @@ void main() {
       },
     );
 
+    test('an lcov spelled through a symlinked root is reconciled', () async {
+      // format_coverage can spell the tree through the path the caller gave
+      // (`/var` vs `/private/var` on macOS, a linked checkout anywhere):
+      // reconcile maps that spelling onto the resolved root, and the record
+      // must survive it.
+      final linkDir = Directory.systemTemp.createTempSync('zci_link2_');
+      final link = Link(p.join(linkDir.path, 'pkg'))..createSync(root.path);
+      addTearDown(() {
+        if (link.existsSync()) link.deleteSync();
+        linkDir.deleteSync(recursive: true);
+      });
+      final throughLink = Harness(
+        lcovText: <String>[
+          'SF:${p.join(link.path, 'lib', 'src', 'a.dart')}',
+          'DA:1,1',
+          'DA:2,1',
+          'DA:3,0',
+          'end_of_record',
+        ].join('\n'),
+      );
+
+      expect(
+        await throughLink.run(Directory(link.path), <String>[
+          '--json',
+          '--min',
+          '0',
+        ]),
+        0,
+      );
+      expect(throughLink.measuredPaths, contains('lib/src/a.dart'));
+    });
+
     test('a root reached through a symlink reconciles lcov paths spelled '
         'through the link', () async {
       // The lcov may spell the tree through the path as given while the

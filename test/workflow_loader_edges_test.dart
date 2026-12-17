@@ -365,4 +365,91 @@ jobs:
       );
     },
   );
+
+  test(
+    'a non-list caller matrix dimension names the exact gap marker',
+    () async {
+      // The marker is a stable operator-facing token: a one-character drift in
+      // it (the `-` separators) is invisible to a `contains` on a substring
+      // that never spans one, so the whole token is asserted.
+      write('caller.yaml', '''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    strategy:
+      matrix:
+        sdk: 3.5
+''');
+      write('callee.yml', '''
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+''');
+
+      final result = await runCli();
+      expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
+      expect(result.stderr, contains('matrix.sdk is not a list'));
+    },
+  );
+
+  test(
+    'an expression caller matrix value names the exact gap marker',
+    () async {
+      write('caller.yaml', '''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    strategy:
+      matrix:
+        sdk: ['\${{ github.event.number }}']
+''');
+      write('callee.yml', '''
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+''');
+
+      final result = await runCli();
+      expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
+      expect(result.stderr, contains('an expression matrix value'));
+    },
+  );
+
+  test('a matrix combination keeps its punctuation in the job id', () {
+    // The slug is the id suffix: every allowed character must survive
+    // verbatim, and the entries must be joined by one `-`. 'Linux' carries an
+    // uppercase letter that is not A/Z and 'beta' a lowercase one that is
+    // not a/z, so a narrowed character class renames the job.
+    write('caller.yaml', '''
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    strategy:
+      matrix:
+        os: [Linux]
+        sdk: [beta]
+''');
+    write('callee.yml', '''
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+''');
+
+    expect(
+      load('caller.yaml').jobs.keys,
+      contains('call__os-Linux-sdk-beta__inner'),
+    );
+  });
 }
