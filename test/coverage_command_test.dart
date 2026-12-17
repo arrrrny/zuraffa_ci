@@ -834,6 +834,74 @@ void main() {
       },
     );
 
+    test('a rewritten [E] line in the window prints once', () async {
+      // _diagnostics names the [E] line by its test name, not by the raw
+      // progress line: the tail must not print the raw line a second time.
+      final output = <String>[
+        '00:01 +1: running test/file_1.dart',
+        '00:02 +2 -1: test/d_test.dart: the E fallback names it [E]',
+        '00:03 +3: running test/file_3.dart',
+        '::error::3 tests passed, 1 failed.',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(
+        harness.report.where(
+          (line) => line.contains('the E fallback names it'),
+        ),
+        hasLength(1),
+        reason: 'the named line and the raw line are the same finding',
+      );
+    });
+
+    test('a rewritten -N: line in the window prints once', () async {
+      // The named form drops the `-N:` marker: the raw line must be excluded
+      // by its own text, not by the named text it contains.
+      final output = <String>[
+        '-1: test/e_test.dart: the dash fallback names it',
+        '00:03 +3: running test/file_3.dart',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(
+        harness.report.where(
+          (line) => line.contains('the dash fallback names it'),
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('a rewritten group title in the window prints once', () async {
+      // The ❌ group title is named without its marker and `(failed)` suffix:
+      // the raw group line must not survive in the tail beside it.
+      final output = <String>[
+        '::group::❌ test/a_test.dart: the group title (failed)',
+        '  Expected: <1>',
+        '::endgroup::',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(
+        harness.report.where((line) => line.contains('the group title')),
+        hasLength(1),
+      );
+    });
+
+    test('an ansi-colored copy of a diagnostic is not repeated', () async {
+      // _diagnostics strips the color escapes before naming a line; the tail
+      // compares the same way or the colored copy prints twice.
+      final output = <String>[
+        '\x1b[31mUnhandled exception:\x1b[0m',
+        'FormatException: the colored reason',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(
+        harness.report.where((line) => line.contains('Unhandled exception:')),
+        hasLength(1),
+      );
+    });
+
     test('an exception without a stack trace stops at the cap', () async {
       // The message block ends at the first `#N` frame; without a trace (or
       // with one truncated away) it must not swallow the rest of the output

@@ -256,15 +256,21 @@ String _json({
 List<String> _tail(
   String output, {
   int count = 20,
-  List<String> exclude = const <String>[],
+  Set<String> exclude = const <String>{},
 }) {
   final lines = output
       .split('\n')
       .map((line) => line.trimRight())
-      .where((line) => line.isNotEmpty && !exclude.contains(line.trim()))
+      .where(
+        (line) => line.isNotEmpty && !exclude.contains(_plain(line).trim()),
+      )
       .toList();
   return lines.length <= count ? lines : lines.sublist(lines.length - count);
 }
+
+/// The line without its color escapes, so the diagnostics and the tail
+/// compare the same text.
+String _plain(String line) => line.replaceAll(_colorEscape, '');
 
 /// The most lines an uncaught exception's message may contribute to the
 /// diagnostics block. A VM stack trace normally ends the block at its first
@@ -279,6 +285,22 @@ final RegExp _expandedFailure = RegExp(r'^(.*?)\s*\[E\]$');
 final RegExp _progressPrefix = RegExp(r'^\d+:\d+ [^:]*: ');
 final RegExp _numberedFailure = RegExp(r'^-\d+: (.+)$');
 
+/// The failure block of a red process's output: the lines [named] in the
+/// report, plus every raw line the tail must [excluded] from its window.
+class _Diagnostics {
+  final List<String> named = <String>[];
+  final Set<String> excluded = <String>{};
+
+  /// Records one diagnostic: [line] as reported, [raw] as it appeared in the
+  /// output (the same text when the line is not transformed).
+  void add(String line, {String? raw}) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return;
+    excluded.add((raw ?? line).trim());
+    if (!named.contains(trimmed)) named.add(trimmed);
+  }
+}
+
 /// The failure block of a red process's output, extracted by MARKER rather
 /// than by position.
 ///
@@ -291,17 +313,18 @@ final RegExp _numberedFailure = RegExp(r'^-\d+: (.+)$');
 /// the tail keeps. That block ends at the first `#N` frame or after
 /// [_exceptionBlockMaxLines] lines, so a trace-less exception cannot swallow
 /// the rest of the output.
-List<String> _diagnostics(String output) {
+///
+/// A named line may be a rewritten form of its source line (the `[E]` name,
+/// the `-N:` group, the `❌` title), so the raw line is recorded beside it and
+/// the tail excludes that too.
+_Diagnostics _diagnostics(String output) {
   final lines = output
       .replaceAll(_colorEscape, '')
       .split('\n')
       .map((line) => line.trimRight())
       .toList();
-  final found = <String>[];
-  void add(String line) {
-    final trimmed = line.trim();
-    if (trimmed.isNotEmpty && !found.contains(trimmed)) found.add(trimmed);
-  }
+  final found = _Diagnostics();
+  void add(String line, {String? raw}) => found.add(line, raw: raw);
 
   var inFailedGroup = false;
   var inFailingTests = false;
@@ -313,7 +336,10 @@ List<String> _diagnostics(String output) {
       final title = trimmed.substring('::group::'.length).trim();
       inFailedGroup = title.startsWith('Failed tests');
       if (title.startsWith('❌ ')) {
-        add(title.substring('❌ '.length).replaceFirst(_failedSuffix, ''));
+        add(
+          title.substring('❌ '.length).replaceFirst(_failedSuffix, ''),
+          raw: trimmed,
+        );
       }
       continue;
     }
@@ -358,11 +384,11 @@ List<String> _diagnostics(String output) {
     }
     final expanded = _expandedFailure.firstMatch(trimmed);
     if (expanded != null) {
-      add(expanded.group(1)!.replaceFirst(_progressPrefix, ''));
+      add(expanded.group(1)!.replaceFirst(_progressPrefix, ''), raw: trimmed);
       continue;
     }
     final numbered = _numberedFailure.firstMatch(trimmed);
-    if (numbered != null) add(numbered.group(1)!);
+    if (numbered != null) add(numbered.group(1)!, raw: trimmed);
   }
   return found;
 }
