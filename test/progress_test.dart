@@ -105,5 +105,37 @@ void main() {
           .toList();
       expect(progress, <int?>[0, 2, 4]);
     });
+
+    test('a phase change always prints and resets the counters', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: const Duration(minutes: 5),
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(minutes: 6));
+      reporter.update(4);
+      expect(events.last.total, 10);
+      expect(events.last.completed, 4);
+
+      clock.advance(const Duration(seconds: 1));
+      reporter.phase('format');
+
+      final format = events.last;
+      expect(format.phase, 'format');
+      expect(format.completed, isNull);
+      expect(format.total, isNull);
+
+      clock.advance(const Duration(minutes: 6));
+      reporter.update(1);
+      expect(events.last.phase, 'format');
+      expect(events.last.total, isNull);
+      expect(events.last.completed, 1);
+    });
   });
 }
