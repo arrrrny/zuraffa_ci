@@ -99,6 +99,10 @@ workspace members, Zorphy/`.g.dart` misuse, retired v7 symbols, `proof.v2`
 header skew, the `zorphy_annotation >=3.8.0` floor, and committed
 `dependency_overrides`.
 
+A `pubspec_overrides.yaml` that git does not track (untracked or git-ignored)
+is a machine-local resolution aid and is skipped; a committed or staged one is
+still held to the `dependency_overrides` ban and the registry law.
+
 `--profile federated-plugin` adds the federated contract: every
 `flutter.plugin.platforms.<os>.default_package` endorsement names a real
 package and every platform package is endorsed, the app-facing package, its

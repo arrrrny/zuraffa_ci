@@ -626,6 +626,128 @@ dependency_overrides:
     });
   });
 
+  group('pubspec_overrides.yaml is repository content only', () {
+    void git(List<String> arguments) {
+      final result = Process.runSync(
+        'git',
+        arguments,
+        workingDirectory: root.path,
+      );
+      expect(result.exitCode, 0, reason: 'git ${arguments.join(' ')}');
+    }
+
+    // An untracked or git-ignored overrides file is the machine-local sibling
+    // resolution a fleet checkout uses; it is not repository content and must
+    // not fail the check (issue #77).
+    const localOverrides = '''
+dependency_overrides:
+  zikzak_core:
+    path: ../zikzak_core
+  zorphy_annotation: 3.6.2
+''';
+
+    test(
+      'an untracked pubspec_overrides.yaml is ignored by every profile',
+      () async {
+        git(<String>['init', '-q']);
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'pubspec_overrides.yaml', localOverrides);
+
+        for (final profile in ManifestCheck.profiles) {
+          lines.clear();
+          expect(
+            await check().run(<String>['--profile', profile]),
+            0,
+            reason: '$profile: ${output()}',
+          );
+        }
+      },
+    );
+
+    test(
+      'a git-ignored pubspec_overrides.yaml is ignored by every profile',
+      () async {
+        git(<String>['init', '-q']);
+        write(root.path, '.gitignore', 'pubspec_overrides.yaml\n');
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'pubspec_overrides.yaml', localOverrides);
+
+        for (final profile in ManifestCheck.profiles) {
+          lines.clear();
+          expect(
+            await check().run(<String>['--profile', profile]),
+            0,
+            reason: '$profile: ${output()}',
+          );
+        }
+      },
+    );
+
+    test('a staged pubspec_overrides.yaml is still checked', () async {
+      git(<String>['init', '-q']);
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(root.path, 'pubspec_overrides.yaml', '''
+dependency_overrides:
+  zikzak_core:
+    path: ../zikzak_core
+''');
+      git(<String>['add', '--', 'pubspec_overrides.yaml']);
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('remove committed dependency_overrides'));
+      expect(output(), contains('pubspec_overrides.yaml'));
+    });
+
+    test(
+      'a staged pubspec_overrides.yaml registry override is still checked',
+      () async {
+        git(<String>['init', '-q']);
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'pubspec_overrides.yaml', '''
+dependency_overrides:
+  zorphy_annotation: 3.6.2
+''');
+        git(<String>['add', '--', 'pubspec_overrides.yaml']);
+
+        expect(await check().run(<String>['--profile', 'kernel']), 1);
+        expect(output(), contains('zuzu-override-of-pubdev-package'));
+      },
+    );
+
+    test(
+      'without git on PATH the local overrides file is still checked',
+      () async {
+        // No git to answer "is it tracked?" - the check stays strict rather
+        // than silently dropping a possibly committed overrides file.
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'pubspec_overrides.yaml', localOverrides);
+        final dart = Platform.resolvedExecutable;
+        final result = await Process.run(
+          dart,
+          <String>[
+            'run',
+            p.join(Directory.current.path, 'bin', 'local_ci.dart'),
+            'manifest-check',
+            '--profile',
+            'kernel',
+          ],
+          workingDirectory: root.path,
+          environment: <String, String>{
+            'PATH': p.dirname(dart),
+            'HOME': Platform.environment['HOME'] ?? '',
+          },
+        );
+
+        expect(
+          result.exitCode,
+          1,
+          reason: 'stdout: ${result.stdout}\nstderr: ${result.stderr}',
+        );
+        expect('${result.stdout}', contains('dependency_overrides'));
+      },
+    );
+  });
+
   group('registry law', () {
     const zuzu = 'https://pub.zuzu.dev';
 

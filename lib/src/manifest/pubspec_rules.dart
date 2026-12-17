@@ -99,10 +99,8 @@ void _checkPinnedDependencies(
       doc: package.doc,
       violations: violations,
     );
-    final overridesFile = File(
-      p.join(package.directory, 'pubspec_overrides.yaml'),
-    );
-    if (!overridesFile.existsSync()) continue;
+    final overridesFile = _committedOverrides(package.directory);
+    if (overridesFile == null) continue;
     final overridesPath = p.relative(overridesFile.path, from: root);
     final overridesDoc = _readYaml(overridesFile);
     if (overridesDoc == null) {

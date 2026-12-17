@@ -50,6 +50,43 @@ List<_ManifestPackage> _packages(
   return packages;
 }
 
+/// The package's `pubspec_overrides.yaml` when it is repository content.
+///
+/// A machine-local overrides file - untracked or git-ignored, the usual way a
+/// fleet checkout resolves sibling packages - is not committed and must not
+/// fail the check: `hooks/pre_commit.sh` runs manifest-check on a developer
+/// machine where one exists by design (issue #77). Git tracks the file the
+/// moment it is staged, so a committed override is still rejected.
+///
+/// Outside a git work tree (or without git) there is no tracked/local
+/// distinction, so the file is returned and checked as before.
+File? _committedOverrides(String directory) {
+  final file = File(p.join(directory, 'pubspec_overrides.yaml'));
+  if (!file.existsSync()) return null;
+  return _isTracked(file) ? file : null;
+}
+
+/// Whether git tracks [file], i.e. it is committed or staged.
+///
+/// `git ls-files --error-unmatch` exits 0 for a tracked path and 1 for an
+/// untracked or ignored one; any other outcome (128 outside a work tree, or
+/// no git at all) cannot answer the question, so the strict check is kept
+/// rather than skipping a possibly committed file.
+bool _isTracked(File file) {
+  final int exitCode;
+  try {
+    exitCode = Process.runSync('git', <String>[
+      'ls-files',
+      '--error-unmatch',
+      '--',
+      p.basename(file.path),
+    ], workingDirectory: file.parent.path).exitCode;
+  } on ProcessException {
+    return true;
+  }
+  return exitCode != 1;
+}
+
 Iterable<File> _dartFiles(String directory) sync* {
   // bin/ and test/ are hand-written sources too: a banned symbol or a proof
   // header there is the same violation as one in lib/.

@@ -112,8 +112,8 @@ Iterable<_ManifestDocument> _documents(
   _ManifestPackage package,
 ) sync* {
   yield _ManifestDocument(package.path, package.doc);
-  final overrides = File(p.join(package.directory, 'pubspec_overrides.yaml'));
-  if (!overrides.existsSync()) return;
+  final overrides = _committedOverrides(package.directory);
+  if (overrides == null) return;
   final doc = _readYaml(overrides);
   if (doc == null) return;
   yield _ManifestDocument(p.relative(overrides.path, from: root), doc);

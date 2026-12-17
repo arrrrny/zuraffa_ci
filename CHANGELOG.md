@@ -23,6 +23,16 @@
   engine itself (`zci version --satisfies`); an engine too old to answer is
   judged by the pin's floor. `zci init` scaffolds it.
 
+### Fixed
+
+- **`manifest-check` scans only committed `pubspec_overrides.yaml`**: a
+  machine-local overrides file that git does not track (untracked or
+  git-ignored) no longer reports `remove committed dependency_overrides` or
+  `zuzu-override-of-pubdev-package`, so the pre-commit hook passes on a fleet
+  checkout that resolves sibling packages locally. A staged or committed file
+  is still checked, and a directory without git keeps the strict check
+  (issue #77).
+
 ## [1.1.0] - 2026-12-16
 
 ### Changed
