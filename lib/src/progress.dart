@@ -53,3 +53,28 @@ class ProgressEvent {
 
   String toJsonLine() => jsonEncode(toJson());
 }
+
+/// Emits [ProgressEvent]s for one long-running operation.
+class ProgressReporter {
+  ProgressReporter({
+    required this.operation,
+    required Duration Function() clock,
+    required void Function(ProgressEvent) emit,
+  }) : _clock = clock,
+       _emit = emit;
+
+  final String operation;
+  final Duration Function() _clock;
+  final void Function(ProgressEvent) _emit;
+
+  void start() {
+    _emit(
+      ProgressEvent(
+        kind: ProgressKind.start,
+        operation: operation,
+        phase: 'prepare',
+        elapsed: _clock(),
+      ),
+    );
+  }
+}

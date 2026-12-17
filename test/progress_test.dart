@@ -3,6 +3,15 @@ import 'dart:convert';
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/src/progress.dart';
 
+/// A clock the test moves by hand, so throttling and ETA are deterministic.
+class FakeClock {
+  Duration _elapsed = Duration.zero;
+
+  Duration now() => _elapsed;
+
+  void advance(Duration by) => _elapsed += by;
+}
+
 void main() {
   group('ProgressEvent', () {
     test(
@@ -49,5 +58,26 @@ void main() {
         });
       },
     );
+  });
+
+  group('ProgressReporter', () {
+    test('a reporter emits its start event immediately, before any update', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+      );
+
+      reporter.start();
+
+      expect(events, hasLength(1));
+      final start = events.single;
+      expect(start.kind, ProgressKind.start);
+      expect(start.operation, 'coverage');
+      expect(start.phase, 'prepare');
+      expect(start.elapsed, Duration.zero);
+    });
   });
 }
