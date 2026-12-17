@@ -9,7 +9,7 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 
 | id  | behavior                                                                                                       | traces                                | kind    | state   | test |
 | --- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------- | ------- | ------- | ---- |
-| A1  | A coverage run streams suite progress (counts, elapsed, rate, ETA or unknown) before the child process exits     | FR-003, FR-004, FR-011, US1-1, US1-2   | example | PENDING |      |
+| A1  | A coverage run streams suite progress (counts, elapsed, rate, ETA or unknown) before the child process exits     | FR-003, FR-004, FR-011, US1-1, US1-2   | example | DONE |      |
 | A2  | A coverage run ends with a summary naming the verdict and phase durations; `--progress none` restores the old output | FR-010, FR-015, US1-4, US1-5       | example | PENDING |      |
 | A3  | `--progress json` yields start/progress/end events with the shared schema, and the snapshot equals the last event | FR-007, FR-008, US2-1, US2-2           | example | PENDING |      |
 | A4  | A red suite stops early by default yet keeps exit 3; `--reuse-coverage` reuses an unchanged measurement          | FR-012, FR-016, US3-1, US3-2           | example | PENDING |      |
