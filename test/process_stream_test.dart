@@ -34,5 +34,19 @@ void main() {
 
       expect(lines, <String>['ab', 'tail']);
     });
+
+    test('stderr lines are forwarded too, and the exit code is preserved', () async {
+      final lines = <String>[];
+      final result = await processRun(
+        'bash',
+        <String>['-c', 'echo out; echo err >&2; exit 7'],
+        Directory.current.path,
+        onLine: lines.add,
+      );
+
+      expect(lines, containsAll(<String>['out', 'err']));
+      expect(result.exitCode, 7);
+      expect(result.stderr, contains('err'));
+    });
   });
 }
