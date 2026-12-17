@@ -46,7 +46,7 @@ export 'src/janitor/runs.dart' show WorkflowRun, isoSeconds;
 export 'src/manifest_check.dart' show ManifestCheck, ManifestViolation;
 export 'src/publish_check.dart' show PublishCheck;
 export 'src/workspace_command.dart'
-    show ProcessStep, WorkspaceCommand, WorkspacePackage;
+    show ProcessStep, StreamingProcessStep, WorkspaceCommand, WorkspacePackage;
 export 'src/expression.dart' show ExpressionContext, evaluateCondition;
 export 'src/hooks/command.dart' show HookDefinition, HooksCommand;
 export 'src/model.dart'

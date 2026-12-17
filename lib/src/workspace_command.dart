@@ -18,6 +18,15 @@ typedef ProcessStep =
       String workingDirectory,
     );
 
+/// [ProcessStep] with a sink for the child's output as it arrives.
+typedef StreamingProcessStep =
+    Future<ProcessResult> Function(
+      String executable,
+      List<String> arguments,
+      String workingDirectory, {
+      void Function(String line)? onLine,
+    });
+
 /// One package a workspace run may touch.
 class WorkspacePackage {
   WorkspacePackage({

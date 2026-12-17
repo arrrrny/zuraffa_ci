@@ -41,7 +41,8 @@ import '../cleanup.dart';
 import '../model.dart';
 import '../paths.dart';
 import '../process.dart';
-import '../workspace_command.dart' show ProcessStep;
+import '../progress.dart';
+import '../workspace_command.dart' show ProcessStep, StreamingProcessStep;
 import 'exemptions.dart';
 import 'lcov.dart';
 
@@ -56,6 +57,8 @@ class CoverageCommand {
   CoverageCommand({
     required this.root,
     ProcessStep? runProcess,
+    StreamingProcessStep? streamProcess,
+    this.clock,
     Directory Function()? makeWorkdir,
     void Function(String line)? report,
     void Function(String document)? emit,
@@ -68,7 +71,16 @@ class CoverageCommand {
        _report = report ?? stderr.writeln,
        _emit = emit ?? stdout.writeln,
        hostOs = normalizeOsName(hostOs ?? Platform.operatingSystem),
-       offPlatformOs = _resolveOffPlatform(offPlatformOs);
+       offPlatformOs = _resolveOffPlatform(offPlatformOs) {
+    this.streamProcess =
+        streamProcess ??
+        (runProcess == null
+            // The default runner can stream: keep its line sink.
+            ? processRun
+            // A substituted runner cannot; run it as given.
+            : (executable, arguments, directory, {onLine}) =>
+                  this.runProcess(executable, arguments, directory));
+  }
 
   /// The package to measure.
   final String root;
@@ -92,6 +104,12 @@ class CoverageCommand {
 
   /// How a command is executed; tests substitute a recorder.
   final ProcessStep runProcess;
+
+  /// [runProcess] with a line sink, for the suite whose output is parsed.
+  late final StreamingProcessStep streamProcess;
+
+  /// Monotonic time source for progress; null uses a real stopwatch.
+  final Duration Function()? clock;
 
   final Directory Function() _makeWorkdir;
   final void Function(String line) _report;
@@ -198,6 +216,21 @@ class CoverageCommand {
             'Print the machine-readable report on stdout. The human report '
             'goes to stderr.',
       )
+      ..addOption(
+        'progress',
+        allowed: const <String>['auto', 'plain', 'json', 'none'],
+        defaultsTo: 'auto',
+        help:
+            'Progress rendering on the diagnostic stream: auto (plain text), '
+            'plain, json (one event per line) or none.',
+      )
+      ..addOption(
+        'progress-file',
+        valueHelp: 'path',
+        help:
+            'Also write the latest status (one JSON document) to this path, '
+            'replaced atomically at every update.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
 
     final ArgResults args;
@@ -302,6 +335,36 @@ class CoverageCommand {
       return 2;
     }
 
+    final stopwatch = Stopwatch()..start();
+    final clock = this.clock ?? () => stopwatch.elapsed;
+    ProgressReporter? progress;
+    final progressMode = args['progress'] as String;
+    final snapshotPath = args['progress-file'] as String?;
+    if (progressMode != 'none') {
+      final sinks = <void Function(ProgressEvent)>[
+        if (progressMode == 'json')
+          (event) => _report(event.toJsonLine())
+        else
+          (event) => _report(renderPlain(event)),
+        if (snapshotPath != null) SnapshotSink(snapshotPath).add,
+      ];
+      progress = ProgressReporter(
+        operation: 'coverage',
+        clock: clock,
+        emit: (event) {
+          for (final sink in sinks) {
+            sink(event);
+          }
+        },
+      );
+    }
+    int finish(int code) {
+      progress?.end(exitCode: code);
+      return code;
+    }
+
+    progress?.start();
+
     final sources = _sources(root, libDir);
     final asJson = args['json'] as bool;
     if (sources.isEmpty) {
@@ -329,7 +392,7 @@ class CoverageCommand {
           ),
         );
       }
-      return 0;
+      return finish(0);
     }
 
     final workdir = _makeWorkdir();
@@ -363,8 +426,9 @@ class CoverageCommand {
       // `flutter test` collects coverage only with --coverage; --coverage-path
       // merely names the lcov file it writes. It needs no
       // coverage:format_coverage step; `dart test` records raw VM JSON first.
+      progress?.phase('suite');
       final suite = usesFlutter
-          ? await runProcess('flutter', <String>[
+          ? await streamProcess('flutter', <String>[
               'test',
               '--coverage',
               if (testTimeout != null) ...<String>['--timeout', testTimeout],
@@ -377,7 +441,7 @@ class CoverageCommand {
               _slashes(relativeTest),
               bootstrap,
             ], root)
-          : await runProcess('dart', <String>[
+          : await streamProcess('dart', <String>[
               'test',
               if (testTimeout != null) ...<String>['--timeout', testTimeout],
               '--coverage=$coverageDir',
@@ -420,7 +484,7 @@ class CoverageCommand {
             ),
           );
         }
-        return 3;
+        return finish(3);
       }
 
       if (usesFlutter) {
@@ -439,11 +503,12 @@ class CoverageCommand {
           }
         } else if (!File(lcovPath).existsSync()) {
           _report('coverage: flutter test wrote no coverage/lcov.info');
-          return 2;
+          return finish(2);
         }
       } else {
         _foldBootstrapCoverage(workdir, coverageDir);
 
+        progress?.phase('format');
         final formatted = await runProcess('dart', <String>[
           'run',
           'coverage:format_coverage',
@@ -468,13 +533,13 @@ class CoverageCommand {
           for (final line in _unnamedTail(formatOutput, diagnostics)) {
             _report('  $line');
           }
-          return 2;
+          return finish(2);
         }
       }
       final file = File(lcovPath);
       if (!file.existsSync()) {
         _report('coverage: $lcovPath was not produced');
-        return 2;
+        return finish(2);
       }
 
       final policy = (args['no-exempt'] as bool)
@@ -488,8 +553,10 @@ class CoverageCommand {
               markers: args['exempt-marker'] as List<String>,
             );
 
+      progress?.phase('measure');
       final measurement = _measure(root, file, libRelative, policy);
-      return _reportMeasurement(
+      return finish(
+        _reportMeasurement(
         report: _report,
         emit: _emit,
         package: package,
@@ -499,13 +566,14 @@ class CoverageCommand {
         hostOs: hostOs,
         offPlatformOs: offPlatformOs,
         floorSource: floorChoice?.source,
+        ),
       );
     } on LcovFormatException catch (error) {
       _report('coverage: FAIL — $error');
-      return 1;
+      return finish(1);
     } on ExemptionException catch (error) {
       _report('coverage: FAIL — $error');
-      return 1;
+      return finish(1);
     } finally {
       if (usesFlutter && !coverageExisted) {
         try {
@@ -532,6 +600,7 @@ Usage: zci coverage [--min 100] [--floor-file <path>]
                     [--sdk auto|dart|flutter] [--runner auto|dart|flutter]
                     [--exempt-file <glob>] [--exempt-marker <text>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
+                    [--progress auto|plain|json|none] [--progress-file <path>]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
 a line-coverage floor.

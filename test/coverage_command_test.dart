@@ -20,6 +20,8 @@ class Harness {
     this.lcovText,
     this.hostOs,
     this.offPlatformOs,
+    this.clock,
+    this.suiteLines,
   });
 
   final int suiteExit;
@@ -31,6 +33,13 @@ class Harness {
 
   /// The OS the job's workflow was written for, when the run is off-platform.
   final String? offPlatformOs;
+
+  /// The clock the progress reporter reads; null uses the real stopwatch.
+  final Duration Function()? clock;
+
+  /// Lines the suite "streams" through the line sink, when a test wants the
+  /// progress parser to see them.
+  final List<String>? suiteLines;
 
   /// What the suite process printed: the red-suite report quotes its tail.
   final String suiteOutput;
@@ -82,11 +91,12 @@ class Harness {
       .firstWhere((argument) => argument.startsWith('--coverage='))
       .substring('--coverage='.length);
 
-  Future<int> run(Directory root, List<String> arguments) => CoverageCommand(
-    root: root.path,
-    hostOs: hostOs,
-    offPlatformOs: offPlatformOs,
-    runProcess: (executable, argv, directory) async {
+  Future<int> run(Directory root, List<String> arguments) {
+    Future<ProcessResult> recorded(
+      String executable,
+      List<String> argv,
+      String directory,
+    ) async {
       calls.add(<String>[executable, ...argv, '@$directory']);
       if (executable == 'flutter' && argv.first == 'test') {
         bootstrapPath = argv.last;
@@ -148,11 +158,27 @@ class Harness {
         return ProcessResult(1, formatExit, formatOutput, '');
       }
       return ProcessResult(2, 64, '', 'unexpected command');
-    },
-    report: report.add,
-    emit: emitted.add,
-    makeWorkdir: () => Directory.systemTemp.createTempSync('zci_cov_test_'),
-  ).run(arguments);
+    }
+
+    return CoverageCommand(
+      root: root.path,
+      hostOs: hostOs,
+      offPlatformOs: offPlatformOs,
+      clock: clock,
+      runProcess: recorded,
+      streamProcess: suiteLines == null
+          ? null
+          : (executable, argv, directory, {onLine}) {
+              for (final line in suiteLines!) {
+                onLine?.call(line);
+              }
+              return recorded(executable, argv, directory);
+            },
+      report: report.add,
+      emit: emitted.add,
+      makeWorkdir: () => Directory.systemTemp.createTempSync('zci_cov_test_'),
+    ).run(arguments);
+  }
 }
 
 /// The lcov a suite would produce for the fixture tree: two measured lib files,
@@ -1828,6 +1854,34 @@ dev_dependencies:
       await harness.run(root, <String>['--min', '0']);
 
       expect(harness.calls.first, isNot(contains('--timeout')));
+    });
+  });
+
+  group('progress', () {
+    test('a coverage run emits start and one event per phase', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteLines: <String>['00:05 +3: test/a_test.dart: a'],
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      final lines = harness.report;
+      expect(
+        lines.any((line) => line.startsWith('[coverage] prepare:')),
+        isTrue,
+      );
+      expect(lines.any((line) => line.startsWith('[coverage] suite:')), isTrue);
+      expect(lines.any((line) => line.startsWith('[coverage] format:')), isTrue);
+      expect(
+        lines.any((line) => line.startsWith('[coverage] measure:')),
+        isTrue,
+      );
+      expect(lines.last, startsWith('[coverage] summary:'));
     });
   });
 }

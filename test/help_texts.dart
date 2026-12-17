@@ -57,6 +57,7 @@ const String coverageHelp =
                     [--sdk auto|dart|flutter] [--runner auto|dart|flutter]
                     [--exempt-file <glob>] [--exempt-marker <text>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
+                    [--progress auto|plain|json|none] [--progress-file <path>]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
 a line-coverage floor.
@@ -104,6 +105,9 @@ suite itself failed — coverage of a red suite cannot be trusted.
     --exempt-declaration=<regex>    Exempt the body of any top-level declaration whose simple name matches (repeatable). Default: ^\$ — the zorphy generator-input archetypes.
     --no-exempt                     Measure every line: no declaration or file exemption.
     --json                          Print the machine-readable report on stdout. The human report goes to stderr.
+    --progress                      Progress rendering on the diagnostic stream: auto (plain text), plain, json (one event per line) or none.
+                                    [auto (default), plain, json, none]
+    --progress-file=<path>          Also write the latest status (one JSON document) to this path, replaced atomically at every update.
 -h, --help                          Show this help.''';
 
 const String appGateHelp =
