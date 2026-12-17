@@ -67,7 +67,7 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 
 | id  | behavior                                                                                       | traces        | kind    | state   | test |
 | --- | ---------------------------------------------------------------------------------------------- | ------------- | ------- | ------- | ---- |
-| U28 | App-gate reports one phase per gate step with the step total and an ETA from the average step    | FR-013        | example | PENDING |      |
+| U28 | App-gate reports one phase per gate step with the step total and an ETA from the average step    | FR-013        | example | DONE |      |
 
 ### `lib/src/publish_check.dart` and `lib/src/janitor/command.dart`
 
