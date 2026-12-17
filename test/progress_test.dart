@@ -137,5 +137,25 @@ void main() {
       expect(events.last.total, isNull);
       expect(events.last.completed, 1);
     });
+
+    test('ETA is derived from elapsed and completed against a known total', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(seconds: 20));
+      reporter.update(4);
+
+      expect(events.last.completed, 4);
+      expect(events.last.total, 10);
+      expect(events.last.eta, const Duration(seconds: 30));
+    });
   });
 }

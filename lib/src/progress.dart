@@ -113,9 +113,21 @@ class ProgressReporter {
         total: _total,
         unit: _unit,
         elapsed: now,
+        eta: _eta(now),
         detail: detail,
       ),
     );
+  }
+
+  /// Time left from the measured rate against the best known denominator.
+  Duration? _eta(Duration now) {
+    final total = _total;
+    final completed = _completed;
+    if (total == null || completed <= 0) return null;
+    final perUnit = now.inMicroseconds / completed;
+    final remaining = total - completed;
+    if (remaining <= 0) return Duration.zero;
+    return Duration(microseconds: (remaining * perUnit).round());
   }
 
   void start() {
