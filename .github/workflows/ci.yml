@@ -74,13 +74,22 @@ jobs:
   # balancing stale mass.
   #
   # Sixteen shards no longer fit: in the 2026-12-17 master run (49911492332) a
-  # full shard ran at ~74-100 s/mutant (shard 0: 273 mutants, ~4.6 h estimate;
-  # shard 7: 215 mutants in 5.4 h), so a 231-273 mutant shard needs 4.8-7.6 h
-  # against the 350-minute cap. Eight shards published no report and three
-  # (2, 10, 13) were killed at the cap. At 32 shards the heaviest non-floor
-  # slice is 234 mutants and only the unsplittable floor is heavier:
-  # expression.dart, 273 mutants, which no partition can split. 350 stays
-  # under the 6-hour job ceiling.
+  # full shard ran at ~74-100 s/mutant (shard 0: 273 mutants; shard 7: 215
+  # mutants in 5.4 h), so a 231-273 mutant shard needs 4.8-7.6 h against the
+  # 350-minute cap. Eight shards published no report and three (2, 10, 13)
+  # were killed at the cap. At 32 shards the heaviest non-floor slice is 234
+  # mutants (`--emit-shard-plan 1/32`: runner.dart) and only the floor is
+  # heavier: expression.dart, 273 mutants, which the file-level partition can
+  # never split.
+  #
+  # The floor's residual risk is explicit because it cannot be partitioned
+  # away: at the ~74 s/mutant shard 0 observed it needs ~5.6 h (~337 min) of
+  # the 350-minute cap, ~13 min of headroom, and at the ~90 s/mutant shard 7
+  # sustained it needs ~6.8 h, past both the cap and the 6-hour job ceiling.
+  # A shard killed at the cap uploads no report, so the aggregate fails as a
+  # missing shard, never as a survivor; the remedies are re-running that
+  # shard and cutting the suite's per-mutant cost. 350 stays under the
+  # 6-hour job ceiling.
   mutation:
     runs-on: ubuntu-latest
     needs: test
