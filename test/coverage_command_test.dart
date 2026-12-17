@@ -2042,4 +2042,32 @@ dev_dependencies:
       expect(summary.last, contains('exit 3'));
     });
   });
+
+  group('acceptance', () {
+    test('a coverage run streams suite progress before the verdict', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteLines: <String>['00:02 +3 -1 ~2: test/a_test.dart: passes'],
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      final lines = harness.report;
+      final progress = lines.lastIndexWhere(
+        (line) =>
+            line.startsWith('[coverage] suite:') && line.contains('passed'),
+      );
+      final verdict = lines.indexWhere((line) => line.contains('coverage: pass'));
+      expect(progress, isNonNegative);
+      expect(
+        verdict,
+        greaterThan(progress),
+        reason: 'the suite progress must be reported before the verdict',
+      );
+    });
+  });
 }
