@@ -236,3 +236,49 @@ existed and failed before the implementation.
   and the report stays the only stdout document.
 - refactor: none needed
 - commit: (recorded with this entry's bookkeeping commit)
+
+## Late loop record (behaviors completed after Cycle 20)
+
+Compact entries for the cycles whose evidence was not appended as they ran; each
+line is the real observed output from this session.
+
+### U23 per-phase summary
+- red: `Expected: 'prepare 4.0s, suite 30.0s, measure 2.0s' Actual: <null>`
+- green: the reporter closes each phase and the terminal event carries the joined durations; `dart test test/progress_test.dart` -> 14 passed.
+- commit: `1422b6d`
+
+### U25 the red-suite terminal event
+- first run PASSED -> mutant (`return finish(3)` -> `return 3`): KILLED, `Expected: non-empty Actual: []`; restored.
+- commit: `38bc78e`
+
+### U26 opt-in reuse
+- red: `Expected: empty Actual: [...]` (the second run re-ran the suite)
+- green: a sha256 of manifests + lib/** + test/** + the runner keys a cache under the user cache dir (injectable; never inside the measured package); a hit copies the cached lcov and is labelled, a change re-runs. `dart test test/coverage_command_test.dart -n "reuses an unchanged measurement and re-runs on change"` -> 1 passed.
+- commit: `3fbae94`
+
+### U27 workspace progress
+- red: `Expected: non-empty Actual: []`
+- green: `--progress`/`--progress-file`, one phase for the package run, per-step updates with `packages x steps` total, terminal event on every return path; `dart test test/workspace_command_test.dart` -> 43 passed.
+- commit: `e326ecc`
+
+### U28 app-gate progress
+- red: `Expected: <0> Actual: <2>` (unknown flag)
+- green: per-step phases, per-step updates, terminal event on success and first failure; the app-gate help golden was regenerated from real output; `dart test test/app_gate_test.dart` -> 12 passed.
+- commit: `98c66f9`
+
+### U29 publish-check progress
+- red: `Expected: <1> Actual: <2>` (unknown flag)
+- green: wait-live phases, one update per poll, terminal event from `run()`; the publish-check golden (in `test/help_text_test.dart`) was regenerated; `dart test test/publish_check_test.dart` -> 29 passed.
+- commit: `d964d49`
+
+### U30 janitor progress
+- red: `Expected: <0> Actual: <2>` (unknown flag)
+- green: plan phase, execute phase counting audit lines against the planned actions, terminal event centrally in `run()`; the janitor help golden was regenerated; the janitor test file is green.
+- commit: `981d468`
+
+### A1-A4 acceptance behaviors
+- A1: suite progress is reported before the verdict (ordering assertion). `64d4990`
+- A2: the summary names the verdict and phases, and `--progress none` suppresses every progress line. `fe54703`
+- A3: JSON progress lines and the snapshot agree; the snapshot holds the terminal event. `54265d6`
+- A4: a red suite keeps exit 3 with `--fail-fast`, and a cached unchanged run is reused and labelled. `3fbae94`
+- Each is a composition of unit behaviors that already carry their own red evidence; no additional mutant was needed.
