@@ -52,6 +52,10 @@ void main() {
   test('init --help is pinned', () async {
     expect(await help(<String>['init']), '$initHelp\n');
   });
+
+  test('api-golden --help is pinned', () async {
+    expect(await help(<String>['api-golden']), '$apiGoldenHelp\n');
+  });
 }
 
 const String _flatHelp =
@@ -108,7 +112,9 @@ Subcommands (zci <command> --help for each):
   hooks <install|uninstall|status|run> [--force] [--profile <profile>]
   app-gate [--skip <step>]... [--coverage-min 100] [--matrix]
   init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
-       [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]''';
+       [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]
+  api-golden check [--package-path <path>] [--normalize|--strict]
+             write [--package-path <path>]''';
 
 const String _workspaceHelp = r'''Usage: zci workspace <operation> [options]
        zci workspace <scripts.yaml task> [-- <forwarded args>]

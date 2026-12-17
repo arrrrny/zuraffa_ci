@@ -167,3 +167,34 @@ refused unless --force; --dry-run prints the plan and writes nothing.
     --dry-run     Print what would be written and run nothing.
     --mutation    Also run `zmutation_gate init` in the target.
 -h, --help        ''';
+
+const String apiGoldenHelp =
+    r'''Usage: zci api-golden check [--package-path <path>] [--normalize|--strict]
+       zci api-golden write [--package-path <path>]
+
+Grades a committed api.txt golden by the API contract it records instead of
+the resolved dependency graph it embeds. api_summary writes the golden from
+the package's current public API; its environment: and dependencies: blocks
+and every " (^<version>)" annotation are resolution data, which a family
+version bump rewrites without moving a declaration.
+
+  check      regenerate the golden into a temp file and compare it against the
+             committed api.txt after normalization (the default): the
+             environment/dependencies blocks are dropped and resolved
+             constraints become one placeholder, so a version bump is
+             invisible while a renamed, added, removed or retyped declaration
+             still fails, with the isolated lines printed
+  --strict   compare the raw golden, for a repo that wants the resolved graph
+             pinned too
+  --normalize
+             the explicit spelling of the default compare; --no-normalize is
+             the raw compare
+  write      regenerate the committed api.txt in place (the fix command the
+             gate names)
+
+There is no --allow-non-public-types: api_summary accepts it only with
+--check, and this command generates with --output, where no type-exposure
+validation runs.
+
+Exit codes: 0 the golden matches, 1 the golden differs or api_summary failed,
+2 usage.''';

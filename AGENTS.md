@@ -78,6 +78,7 @@ zci hooks <install|uninstall|status|run> [--force] [--profile <profile>]
 zci app-gate [--skip <step>]... [--coverage-min <percent>] [--matrix]
 zci init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
          [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]
+zci api-golden <check|write> [--package-path <path>] [--normalize|--strict]
 zci version
 ```
 

@@ -15,6 +15,7 @@
   
   <files>
     <file>lib/src/actions.dart</file>
+    <file>lib/src/api_golden.dart</file>
     <file>lib/src/app_gate.dart</file>
     <file>lib/src/artifacts.dart</file>
     <file>lib/src/cleanup.dart</file>

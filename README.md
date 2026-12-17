@@ -51,6 +51,7 @@ zci publish-check --package zuraffa_ci --version 1.0.0 --wait-live
 zci hooks install                            # pre-commit and pre-push
 zci app-gate                                # the strict v8 app gate, one command
 zci init --profile app --ref <sha>           # scaffold a gated repository
+zci api-golden check                        # grade api.txt by the contract, not the resolved graph
 zci version --satisfies '^1.0.0'             # does this engine meet the pin? (0/1)
 ```
 
@@ -305,6 +306,35 @@ zci init --profile federated-plugin --dry-run
 ```
 
 An existing file is refused unless `--force`.
+
+## `zci api-golden`
+
+Grades a committed `api.txt` golden by the API contract it records instead of
+the resolved dependency graph it embeds. `api_summary` opens the golden with
+the package's `environment:` and `dependencies:` blocks and annotates
+cross-package types with the version a dependency resolved to (` (^3.9.1)`);
+a family version bump rewrites those lines while moving no declaration, so a
+raw compare reddens every consumer's api job for pure noise.
+
+```bash
+zci api-golden check                 # normalized compare: versions are invisible
+zci api-golden check --strict        # raw compare: the resolved graph pinned too
+zci api-golden check --package-path packages/foo
+zci api-golden write                 # regenerate the committed api.txt
+```
+
+`check` regenerates the golden into a temp file (`api_summary --output`) and
+compares it against the committed `api.txt` after normalization: the
+`environment:`/`dependencies:` blocks are dropped and every ` (^<version>)`
+annotation becomes one placeholder. A renamed, added, removed or retyped
+declaration still fails, with the isolated `-`/`+` lines printed. `--strict`
+skips the normalization, so a version-only diff is a declared choice to pin the
+resolved graph rather than a blind truncation. There is no
+`--allow-non-public-types`: `api_summary` accepts it only with `--check`, and
+the generation path here runs no type-exposure validation to waive.
+
+Exit codes: `0` the golden matches, `1` the golden differs or `api_summary`
+failed, `2` usage.
 
 ## Reusable workflows
 

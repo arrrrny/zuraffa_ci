@@ -1,6 +1,8 @@
 /// Reproduce a repository's GitHub Actions pull-request CI locally.
 library;
 
+export 'src/api_golden.dart'
+    show ApiGoldenCommand, apiGoldenDiff, normalizeApiGolden;
 export 'src/app_gate.dart' show AppGate, AppGateStep;
 export 'src/artifacts.dart' show LocalArtifactStore;
 export 'src/cleanup.dart' show CleanupRegistry;

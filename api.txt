@@ -7,6 +7,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   engineVersionLine (static const getter: String = 'zuraffa_ci 1.1.0')
   packageName (static const getter: String = 'zuraffa_ci')
   packageVersion (static const getter: String = '1.1.0')
+  apiGoldenDiff (function: List<String> Function(String, String))
   evaluateCondition (function: bool? Function(String, ExpressionContext, {bool cancelled = false, bool failure = false, bool success = true}))
   executeJanitorPlan (function: Future<JanitorOutcome> Function(JanitorPlan, GitHubClient, {void Function(String)? audit, int concurrency = 4, void Function(JanitorFailure)? onFailure}))
   forEachBounded (function: Future<void> Function<T>(List<T>, int, Future<void> Function(T)))
@@ -14,6 +15,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   freeDiskMb (function: int? Function(String))
   isoSeconds (function: String Function(DateTime))
   maskNonCode (function: String Function(String))
+  normalizeApiGolden (function: String Function(String))
   optimalParallelism (function: int Function({int? cores, int? memoryBytes, int perJobBytes = 2147483648, int testConcurrency = 1}))
   parseDurationSeconds (function: int? Function(String))
   planJanitor (function: JanitorPlan Function({int cap = 1000, required DateTime now, required Duration olderThan, required Map<String, List<WorkflowRun>> runsByRepo}))
@@ -28,6 +30,11 @@ package:zuraffa_ci/zuraffa_ci.dart:
   resolveSecrets (function: Map<String, String> Function(Map<String, String>))
   runLocalCi (function: Future<int> Function(List<String>))
   totalMemoryBytes (function: int? Function())
+  ApiGoldenCommand (class extends Object):
+    new (constructor: ApiGoldenCommand Function({void Function(String)? report, required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess}))
+    root (getter: String)
+    runProcess (getter: Future<ProcessResult> Function(String, List<String>, String))
+    run (method: Future<int> Function(List<String>))
   AppGate (class extends Object):
     stepIds (static const getter: List<String> = ['format', 'analyze', 'manifest', 'audit', 'tdd', 'xray-020', 'coverage', 'xray-e2e', 'matrix', 'mutation'])
     testConcurrency (static const getter: int = 2)

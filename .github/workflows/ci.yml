@@ -69,7 +69,7 @@ jobs:
   #
   # The budget is the sweep's, not a guess: the gate runs the whole test suite
   # once per mutant (no coverage is loaded on purpose). mutation-weights.txt
-  # sums to 3299 mutants, so a balanced shard of sixteen carries ~206 and the
+  # sums to 3447 mutants, so a balanced shard of sixteen carries ~215 and the
   # heaviest (expression.dart, 273, which no partition can split) is the floor.
   # Eight shards carried ~412 and did not fit: in the 2026-12-15 master run
   # (49548722716) two ~412-mutant shards were killed at the 350-minute cap,
