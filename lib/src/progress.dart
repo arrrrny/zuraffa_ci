@@ -1,0 +1,55 @@
+/// Progress reporting for long-running operations.
+library;
+
+import 'dart:convert';
+
+/// How progress is rendered.
+enum ProgressMode { auto, plain, json, none }
+
+/// Where an event sits in an operation's lifecycle.
+enum ProgressKind { start, progress, end }
+
+/// One observation of an operation at a moment in time.
+class ProgressEvent {
+  ProgressEvent({
+    required this.kind,
+    required this.operation,
+    required this.phase,
+    required this.elapsed,
+    this.completed,
+    this.total,
+    this.unit,
+    this.eta,
+    this.detail,
+    this.outcome,
+    this.exitCode,
+  });
+
+  final ProgressKind kind;
+  final String operation;
+  final String phase;
+  final int? completed;
+  final int? total;
+  final String? unit;
+  final Duration elapsed;
+  final Duration? eta;
+  final String? detail;
+  final String? outcome;
+  final int? exitCode;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'event': kind.name,
+    'operation': operation,
+    'phase': phase,
+    if (completed != null) 'completed': completed,
+    if (total != null) 'total': total,
+    if (unit != null) 'unit': unit,
+    'elapsedMs': elapsed.inMilliseconds,
+    if (eta != null) 'etaMs': eta!.inMilliseconds,
+    if (detail != null) 'detail': detail,
+    if (outcome != null) 'outcome': outcome,
+    if (exitCode != null) 'exitCode': exitCode,
+  };
+
+  String toJsonLine() => jsonEncode(toJson());
+}
