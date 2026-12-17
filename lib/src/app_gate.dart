@@ -28,6 +28,7 @@ import 'package:path/path.dart' as p;
 import 'coverage/command.dart';
 import 'manifest_check.dart';
 import 'process.dart';
+import 'progress.dart';
 import 'workspace_command.dart' show ProcessStep;
 
 /// One gate of an [AppGate] run: a stable id, the command it stands for, and
@@ -232,6 +233,17 @@ class AppGate {
         negatable: false,
         help: 'Also run the optional `zfa test --matrix` before the sweep.',
       )
+      ..addOption(
+        'progress',
+        allowed: const <String>['auto', 'plain', 'json', 'none'],
+        defaultsTo: 'auto',
+        help: 'Progress rendering on the diagnostic stream.',
+      )
+      ..addOption(
+        'progress-file',
+        valueHelp: 'path',
+        help: 'Also write the latest status snapshot to this path.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false);
 
     final ArgResults args;
@@ -261,17 +273,45 @@ class AppGate {
       coverageMin: args['coverage-min'] as String,
     ).where((step) => !skipped.contains(step.id)).toList();
 
+    final progressMode = args['progress'] as String;
+    final snapshotPath = args['progress-file'] as String?;
+    ProgressReporter? progress;
+    if (progressMode != 'none') {
+      final stopwatch = Stopwatch()..start();
+      final sinks = <void Function(ProgressEvent)>[
+        if (progressMode == 'json')
+          (event) => emitError(event.toJsonLine())
+        else
+          (event) => emitError(renderPlain(event)),
+        if (snapshotPath != null) SnapshotSink(snapshotPath).add,
+      ];
+      progress = ProgressReporter(
+        operation: 'app-gate',
+        clock: () => stopwatch.elapsed,
+        emit: (event) {
+          for (final sink in sinks) {
+            sink(event);
+          }
+        },
+        minInterval: Duration.zero,
+      )..start();
+    }
+
     for (var i = 0; i < steps.length; i++) {
       final step = steps[i];
+      progress?.phase(step.id, unit: 'steps', total: steps.length);
       emit(
         'app-gate: [${i + 1}/${steps.length}] ${step.id} - ${step.description}',
       );
       final code = await step.run();
+      progress?.update(i + 1, total: steps.length, detail: step.id);
       if (code == 0) continue;
       emitError('app-gate: ${step.id} failed (exit $code)');
+      progress?.end(exitCode: 1);
       return 1;
     }
     emit('app-gate: OK (${steps.length} step(s))');
+    progress?.end(exitCode: 0);
     return 0;
   }
 

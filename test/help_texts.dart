@@ -133,11 +133,14 @@ order, and the first failure stops the chain:
 
 --skip leaves a gate out; the mutation sweep is the expensive one.
 
-    --skip=<step>     Leave a gate out (repeatable): format, analyze, manifest, audit, tdd, xray-020, coverage, xray-e2e, matrix, mutation.
-    --coverage-min    The line-coverage floor the coverage gate enforces.
-                      (defaults to "100")
-    --matrix          Also run the optional `zfa test --matrix` before the sweep.
--h, --help            ''';
+    --skip=<step>             Leave a gate out (repeatable): format, analyze, manifest, audit, tdd, xray-020, coverage, xray-e2e, matrix, mutation.
+    --coverage-min            The line-coverage floor the coverage gate enforces.
+                              (defaults to "100")
+    --matrix                  Also run the optional `zfa test --matrix` before the sweep.
+    --progress                Progress rendering on the diagnostic stream.
+                              [auto (default), plain, json, none]
+    --progress-file=<path>    Also write the latest status snapshot to this path.
+-h, --help                    ''';
 
 const String initHelp =
     r'''Usage: zci init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app> [--dir <path>] [--ref <sha|tag>]
