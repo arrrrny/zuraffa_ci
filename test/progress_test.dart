@@ -79,5 +79,31 @@ void main() {
       expect(start.phase, 'prepare');
       expect(start.elapsed, Duration.zero);
     });
+
+    test('repeated updates inside the throttle window print once', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: const Duration(seconds: 5),
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 10);
+      reporter.update(1);
+      clock.advance(const Duration(seconds: 6));
+      reporter.update(2);
+      reporter.update(3);
+      clock.advance(const Duration(seconds: 6));
+      reporter.update(4);
+
+      final progress = events
+          .where((event) => event.kind == ProgressKind.progress)
+          .map((event) => event.completed)
+          .toList();
+      expect(progress, <int?>[0, 2, 4]);
+    });
   });
 }

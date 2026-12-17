@@ -60,12 +60,63 @@ class ProgressReporter {
     required this.operation,
     required Duration Function() clock,
     required void Function(ProgressEvent) emit,
+    this.minInterval = const Duration(seconds: 5),
   }) : _clock = clock,
        _emit = emit;
 
   final String operation;
   final Duration Function() _clock;
   final void Function(ProgressEvent) _emit;
+
+  /// The least time between two progress lines.
+  final Duration minInterval;
+
+  String _phase = 'prepare';
+  String? _unit;
+  int _completed = 0;
+  int? _total;
+  Duration _lastEmit = Duration.zero;
+
+  void phase(String name, {String? unit, int? total, String? detail}) {
+    _phase = name;
+    _unit = unit;
+    _total = total;
+    _completed = 0;
+    final now = _clock();
+    _lastEmit = now;
+    _emit(
+      ProgressEvent(
+        kind: ProgressKind.progress,
+        operation: operation,
+        phase: name,
+        completed: total == null ? null : 0,
+        total: total,
+        unit: unit,
+        elapsed: now,
+        detail: detail,
+      ),
+    );
+  }
+
+  void update(int completed, {int? total, String? detail}) {
+    _completed = completed;
+    if (total != null) _total = total;
+    final now = _clock();
+    if (now - _lastEmit < minInterval) return;
+    _lastEmit = now;
+    _emit(
+      ProgressEvent(
+        kind: ProgressKind.progress,
+        operation: operation,
+        phase: _phase,
+        completed: _completed,
+        total: _total,
+        unit: _unit,
+        elapsed: now,
+        detail: detail,
+      ),
+    );
+  }
 
   void start() {
     _emit(
