@@ -1936,5 +1936,23 @@ dev_dependencies:
       expect(updates.last, contains('1/2 test files'));
       expect(updates.last, isNot(contains('ETA unknown')));
     });
+
+    test('a malformed runner line is ignored and the gate continues', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteLines: <String>[
+          'not a runner line at all',
+          '00:02 +1: test/a_test.dart: first',
+        ],
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      expect(harness.report.any((line) => line.contains('1 passed')), isTrue);
+    });
   });
 }
