@@ -325,4 +325,23 @@ void main() {
       expect(events.last.detail, 'heartbeat: no output for 31s');
     });
   });
+
+  group('ProgressHistory', () {
+    test('a corrupt file is ignored and a completed run records its duration', () {
+      final dir = Directory.systemTemp.createTempSync('zci_history_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = p.join(dir.path, 'progress-history.json');
+      File(path).writeAsStringSync('{not json');
+
+      final history = ProgressHistory(path);
+      expect(history.durationFor('coverage'), isNull);
+
+      history.record('coverage', const Duration(minutes: 2));
+
+      expect(
+        ProgressHistory(path).durationFor('coverage'),
+        const Duration(minutes: 2),
+      );
+    });
+  });
 }

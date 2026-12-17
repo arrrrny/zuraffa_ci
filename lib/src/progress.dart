@@ -62,6 +62,51 @@ String etaLabel(Duration? eta) => eta == null
     ? 'ETA unknown'
     : 'ETA ${formatSeconds(eta.inMilliseconds / 1000)}';
 
+/// The durations of previous runs, keyed by operation, kept on disk.
+///
+/// Best effort by design: a missing, unreadable or corrupt file reads as "no
+/// history", and a failed write never fails the operation it was timing.
+class ProgressHistory {
+  ProgressHistory(this.path);
+
+  final String path;
+
+  Map<String, Object?> _read() {
+    try {
+      final file = File(path);
+      if (!file.existsSync()) return <String, Object?>{};
+      final decoded = jsonDecode(file.readAsStringSync());
+      return decoded is Map<String, Object?> ? decoded : <String, Object?>{};
+    } catch (_) {
+      return <String, Object?>{};
+    }
+  }
+
+  /// The recorded duration of [operation], or null when absent or unreadable.
+  Duration? durationFor(String operation) {
+    final entry = _read()[operation];
+    if (entry is! Map) return null;
+    final milliseconds = entry['durationMs'];
+    return milliseconds is int ? Duration(milliseconds: milliseconds) : null;
+  }
+
+  /// Records [duration] for [operation], replacing any earlier entry.
+  void record(String operation, Duration duration) {
+    try {
+      final entries = _read();
+      entries[operation] = <String, Object?>{
+        'durationMs': duration.inMilliseconds,
+        'recordedAt': DateTime.now().toUtc().toIso8601String(),
+      };
+      File(path)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode(entries));
+    } catch (_) {
+      // A history that cannot be written is not worth failing a verdict over.
+    }
+  }
+}
+
 /// Keeps [path] holding the latest event as one complete JSON document.
 class SnapshotSink {
   SnapshotSink(this.path);
