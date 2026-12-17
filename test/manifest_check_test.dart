@@ -724,9 +724,12 @@ dependency_overrides:
       'without git on PATH the local overrides file is still checked',
       () async {
         // No git to answer "is it tracked?" - the check stays strict rather
-        // than silently dropping a possibly committed overrides file.
+        // than silently dropping a possibly committed overrides file. The
+        // empty directory states that premise directly: nothing, git
+        // included, can be found on this PATH.
         write(root.path, 'pubspec.yaml', 'name: demo\n');
         write(root.path, 'pubspec_overrides.yaml', localOverrides);
+        final noGit = Directory(p.join(root.path, 'empty-bin'))..createSync();
         final dart = Platform.resolvedExecutable;
         final result = await Process.run(
           dart,
@@ -739,7 +742,7 @@ dependency_overrides:
           ],
           workingDirectory: root.path,
           environment: <String, String>{
-            'PATH': p.dirname(dart),
+            'PATH': noGit.path,
             'HOME': Platform.environment['HOME'] ?? '',
           },
         );
