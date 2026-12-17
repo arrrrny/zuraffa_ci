@@ -93,7 +93,13 @@ class ApiGoldenCommand {
   }) : runProcess = runProcess ?? processRun,
        _report = report ?? stdout.writeln;
 
-  /// The directory a relative `--package-path` resolves against.
+  /// The directory a relative `--package-path` resolves against, and the
+  /// directory `dart run api_summary` resolves from.
+  ///
+  /// It is the invocation directory, not the golden's package: a consumer may
+  /// keep its `api_summary` dev dependency in a harness package (zuraffa_flutter
+  /// runs it from `verification/` against `--package-path ..`) while the
+  /// golden lives at the root.
   final String root;
 
   /// How a command is executed; tests substitute a recorder.
@@ -190,7 +196,7 @@ class ApiGoldenCommand {
         '--output',
         freshPath,
         if (args['allow-non-public-types'] as bool) '--allow-non-public-types',
-      ], package);
+      ], root);
       if (result.exitCode != 0) {
         _report('api-golden: api_summary failed (exit ${result.exitCode})');
         _quote('${result.stdout}\n${result.stderr}');
@@ -205,13 +211,14 @@ class ApiGoldenCommand {
       final golden = goldenFile.readAsStringSync();
       final fresh = freshFile.readAsStringSync();
       final strict = args['strict'] as bool;
-      final gradedGolden = strict ? golden : normalizeApiGolden(golden);
-      final gradedFresh = strict ? fresh : normalizeApiGolden(fresh);
+      final normalized = (args['normalize'] as bool) && !strict;
+      final gradedGolden = normalized ? normalizeApiGolden(golden) : golden;
+      final gradedFresh = normalized ? normalizeApiGolden(fresh) : fresh;
       if (gradedGolden == gradedFresh) {
         _report(
-          'api-golden: OK ${goldenFile.path}${strict ? ' (strict)' : ''}',
+          'api-golden: OK ${goldenFile.path}${normalized ? '' : ' (strict)'}',
         );
-        if (!strict && golden != fresh) {
+        if (normalized && golden != fresh) {
           _report(
             'api-golden: only resolved-version lines differ; --strict pins '
             'them',
@@ -223,7 +230,7 @@ class ApiGoldenCommand {
       final diff = apiGoldenDiff(gradedGolden, gradedFresh);
       _report(
         'api-golden: FAIL ${goldenFile.path} '
-        '(${strict ? 'strict' : 'normalized contract'})',
+        '(${normalized ? 'normalized contract' : 'strict'})',
       );
       if (diff.isEmpty) {
         _report('  the same declarations are in a different order');
@@ -276,7 +283,7 @@ class ApiGoldenCommand {
       '--package-path',
       package,
       '--write',
-    ], package);
+    ], root);
     if (result.exitCode != 0) {
       _report('api-golden: api_summary failed (exit ${result.exitCode})');
       _quote('${result.stdout}\n${result.stderr}');
@@ -318,7 +325,8 @@ version bump rewrites without moving a declaration.
   --strict   compare the raw golden, for a repo that wants the resolved graph
              pinned too
   --normalize
-             the explicit spelling of the default compare
+             the explicit spelling of the default compare; --no-normalize is
+             the raw compare
   --allow-non-public-types
              forward api_summary's flag: allow non-public or unexported
              primary-barrel types

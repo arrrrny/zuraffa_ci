@@ -184,7 +184,8 @@ version bump rewrites without moving a declaration.
   --strict   compare the raw golden, for a repo that wants the resolved graph
              pinned too
   --normalize
-             the explicit spelling of the default compare
+             the explicit spelling of the default compare; --no-normalize is
+             the raw compare
   --allow-non-public-types
              forward api_summary's flag: allow non-public or unexported
              primary-barrel types

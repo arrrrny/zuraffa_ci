@@ -56,8 +56,8 @@ class Harness {
 
   List<String> get invocation => calls.single;
 
-  Future<int> run(Directory root, List<String> arguments) => ApiGoldenCommand(
-    root: root.path,
+  Future<int> run(String rootPath, List<String> arguments) => ApiGoldenCommand(
+    root: rootPath,
     runProcess: (executable, argv, directory) async {
       calls.add(<String>[executable, ...argv, '@$directory']);
       if (writesOutput) {
@@ -92,6 +92,11 @@ $redLine
         normalizeApiGolden('  a (^1.0.0) b (^2.0.0-dev.3)'),
         '  a (^<resolved>) b (^<resolved>)',
       );
+    });
+
+    test('a caret annotation needs a version to count', () {
+      expect(normalizeApiGolden('  a (^3)'), '  a (^<resolved>)');
+      expect(normalizeApiGolden('  a (^)'), '  a (^)');
     });
 
     test('leaves a caret that is not a resolved annotation alone', () {
@@ -138,28 +143,37 @@ $redLine
 
     test('a version-only bump passes the normalized compare', () async {
       final harness = Harness(fresh: bumped(apiGolden));
-      expect(await harness.run(root, <String>['check']), 0);
+      expect(await harness.run(root.path, <String>['check']), 0);
       expect(harness.reportText, contains('api-golden: OK'));
       expect(harness.reportText, contains('--strict pins them'));
     });
 
     test('an identical golden passes without the version note', () async {
       final harness = Harness();
-      expect(await harness.run(root, <String>['check']), 0);
+      expect(await harness.run(root.path, <String>['check']), 0);
       expect(harness.reportText, contains('api-golden: OK'));
       expect(harness.reportText, isNot(contains('--strict pins them')));
     });
 
     test('--normalize is the explicit spelling of the default', () async {
       final harness = Harness(fresh: bumped(apiGolden));
-      expect(await harness.run(root, <String>['check', '--normalize']), 0);
+      expect(await harness.run(root.path, <String>['check', '--normalize']), 0);
+    });
+
+    test('--no-normalize is the raw compare, like --strict', () async {
+      final harness = Harness(fresh: bumped(apiGolden));
+      expect(
+        await harness.run(root.path, <String>['check', '--no-normalize']),
+        1,
+      );
+      expect(harness.reportText, contains('(strict)'));
     });
 
     test(
       '--strict pins the resolved graph and flags the version bump',
       () async {
         final harness = Harness(fresh: bumped(apiGolden));
-        expect(await harness.run(root, <String>['check', '--strict']), 1);
+        expect(await harness.run(root.path, <String>['check', '--strict']), 1);
         expect(harness.reportText, contains('(strict)'));
         expect(
           harness.reportText,
@@ -176,7 +190,7 @@ $redLine
 
     test('a renamed method fails, naming both declarations', () async {
       final harness = Harness(fresh: apiGolden.replaceAll('greet', 'welcome'));
-      expect(await harness.run(root, <String>['check']), 1);
+      expect(await harness.run(root.path, <String>['check']), 1);
       expect(harness.reportText, contains('- $greetLine'));
       expect(
         harness.reportText,
@@ -191,7 +205,7 @@ $redLine
           'int Function(String)',
         ),
       );
-      expect(await harness.run(root, <String>['check']), 1);
+      expect(await harness.run(root.path, <String>['check']), 1);
       expect(harness.reportText, contains('- $greetLine'));
       expect(
         harness.reportText,
@@ -206,7 +220,7 @@ $redLine
         fresh:
             '$apiGolden\n  class Extra:\n    Extra extra (constructor: Extra Function())',
       );
-      expect(await harness.run(root, <String>['check']), 1);
+      expect(await harness.run(root.path, <String>['check']), 1);
       expect(harness.reportText, contains('+   class Extra:'));
     });
 
@@ -217,7 +231,7 @@ $redLine
           '$redLine\n    constant blue (enum constant: Color)',
         ),
       );
-      expect(await harness.run(root, <String>['check']), 1);
+      expect(await harness.run(root.path, <String>['check']), 1);
       expect(
         harness.reportText,
         contains('+     constant blue (enum constant: Color)'),
@@ -231,14 +245,14 @@ $redLine
           '$redLine\n$greetLine',
         ),
       );
-      expect(await harness.run(root, <String>['check']), 1);
+      expect(await harness.run(root.path, <String>['check']), 1);
       expect(harness.reportText, contains('different order'));
       expect(harness.reportText, isNot(contains('+ ')));
     });
 
     test('an api_summary failure is reported with its output', () async {
       final harness = Harness(exit: 1);
-      expect(await harness.run(root, <String>['check']), 1);
+      expect(await harness.run(root.path, <String>['check']), 1);
       expect(harness.reportText, contains('api_summary failed (exit 1)'));
       expect(harness.reportText, contains('  process stdout'));
       expect(harness.reportText, contains('  process stderr'));
@@ -246,24 +260,24 @@ $redLine
 
     test('a silent api_summary failure quotes nothing', () async {
       final harness = Harness(exit: 1, processOutput: '', processError: '');
-      expect(await harness.run(root, <String>['check']), 1);
+      expect(await harness.run(root.path, <String>['check']), 1);
       expect(harness.report.any((line) => line.startsWith('  ')), isFalse);
     });
 
     test('a process that writes no summary fails', () async {
       final harness = Harness(writesOutput: false);
-      expect(await harness.run(root, <String>['check']), 1);
+      expect(await harness.run(root.path, <String>['check']), 1);
       expect(harness.reportText, contains('wrote no summary'));
     });
 
     test('a missing api.txt is a usage error', () async {
       File(p.join(root.path, 'api.txt')).deleteSync();
-      expect(await Harness().run(root, <String>['check']), 2);
+      expect(await Harness().run(root.path, <String>['check']), 2);
     });
 
     test('a missing pubspec.yaml is a usage error', () async {
       File(p.join(root.path, 'pubspec.yaml')).deleteSync();
-      expect(await Harness().run(root, <String>['check']), 2);
+      expect(await Harness().run(root.path, <String>['check']), 2);
     });
 
     test('--package-path resolves against the root', () async {
@@ -274,31 +288,65 @@ $redLine
       File(p.join(nested.path, 'api.txt')).writeAsStringSync(apiGolden);
       final harness = Harness();
       expect(
-        await harness.run(root, <String>['check', '--package-path', 'sub']),
+        await harness.run(root.path, <String>[
+          'check',
+          '--package-path',
+          'sub',
+        ]),
         0,
       );
-      expect(harness.invocation.last, '@${nested.path}');
+      // The summary runs from the invocation root, where api_summary resolves
+      // (a consumer may keep it in a harness package), and names the package.
+      expect(harness.invocation.last, '@${root.path}');
       expect(harness.invocation, contains(nested.path));
+    });
+
+    test('--package-path is normalized before it is used', () async {
+      final nested = Directory(p.join(root.path, 'sub'))..createSync();
+      File(
+        p.join(nested.path, 'pubspec.yaml'),
+      ).writeAsStringSync('name: example\n');
+      File(p.join(nested.path, 'api.txt')).writeAsStringSync(apiGolden);
+      final harness = Harness();
+      expect(
+        await harness.run(root.path, <String>[
+          'check',
+          '--package-path',
+          'sub/../sub',
+        ]),
+        0,
+      );
+      expect(harness.invocation, contains(nested.path));
+      expect(harness.invocation.any((arg) => arg.contains('..')), isFalse);
+    });
+
+    test('a relative root resolves to an absolute package path', () async {
+      final harness = Harness();
+      final relativeRoot = p.relative(root.path);
+      expect(await harness.run(relativeRoot, <String>['check']), 0);
+      // The package path api_summary is pointed at is absolute even when the
+      // invocation root is relative.
+      expect(harness.invocation, contains(root.path));
     });
 
     test(
       '--allow-non-public-types is forwarded, and absent by default',
       () async {
         final forwarded = Harness();
-        await forwarded.run(root, <String>[
+        await forwarded.run(root.path, <String>[
           'check',
           '--allow-non-public-types',
         ]);
         expect(forwarded.invocation, contains('--allow-non-public-types'));
 
         final plain = Harness();
-        await plain.run(root, <String>['check']);
+        await plain.run(root.path, <String>['check']);
         expect(plain.invocation, isNot(contains('--allow-non-public-types')));
       },
     );
 
     test('the committed golden is never written by check', () async {
-      await Harness(fresh: bumped(apiGolden)).run(root, <String>['check']);
+      await Harness(fresh: bumped(apiGolden)).run(root.path, <String>['check']);
       expect(File(p.join(root.path, 'api.txt')).readAsStringSync(), apiGolden);
     });
 
@@ -309,23 +357,27 @@ $redLine
           .where((path) => p.basename(path).startsWith('zci_api_golden_'))
           .toSet();
       final before = workdirs();
-      await Harness().run(root, <String>['check']);
+      await Harness().run(root.path, <String>['check']);
       expect(workdirs(), before);
     });
 
     test('--help prints the usage', () async {
       final harness = Harness();
-      expect(await harness.run(root, <String>['check', '--help']), 0);
+      expect(await harness.run(root.path, <String>['check', '--help']), 0);
       expect(harness.reportText, contains('Usage: zci api-golden check'));
     });
 
     test('an unknown flag is a usage error', () async {
-      expect(await Harness().run(root, <String>['check', '--nope']), 2);
+      expect(await Harness().run(root.path, <String>['check', '--nope']), 2);
     });
 
     test('--normalize with --strict is a usage error', () async {
       expect(
-        await Harness().run(root, <String>['check', '--normalize', '--strict']),
+        await Harness().run(root.path, <String>[
+          'check',
+          '--normalize',
+          '--strict',
+        ]),
         2,
       );
     });
@@ -345,7 +397,7 @@ $redLine
 
     test('regenerates the golden through api_summary --write', () async {
       final harness = Harness();
-      expect(await harness.run(root, <String>['write']), 0);
+      expect(await harness.run(root.path, <String>['write']), 0);
       expect(harness.invocation, contains('--write'));
       expect(
         harness.reportText,
@@ -355,23 +407,23 @@ $redLine
 
     test('a missing pubspec.yaml is a usage error', () async {
       File(p.join(root.path, 'pubspec.yaml')).deleteSync();
-      expect(await Harness().run(root, <String>['write']), 2);
+      expect(await Harness().run(root.path, <String>['write']), 2);
     });
 
     test('an api_summary failure is reported with its output', () async {
       final harness = Harness(exit: 1);
-      expect(await harness.run(root, <String>['write']), 1);
+      expect(await harness.run(root.path, <String>['write']), 1);
       expect(harness.reportText, contains('api_summary failed (exit 1)'));
       expect(harness.reportText, contains('  process stderr'));
     });
 
     test('an unknown flag is a usage error', () async {
-      expect(await Harness().run(root, <String>['write', '--nope']), 2);
+      expect(await Harness().run(root.path, <String>['write', '--nope']), 2);
     });
 
     test('--help prints the usage', () async {
       final harness = Harness();
-      expect(await harness.run(root, <String>['write', '-h']), 0);
+      expect(await harness.run(root.path, <String>['write', '-h']), 0);
       expect(harness.reportText, contains('Usage: zci api-golden check'));
     });
   });
@@ -387,20 +439,20 @@ $redLine
 
     test('no subcommand prints the usage and exits 2', () async {
       final harness = Harness();
-      expect(await harness.run(root, <String>[]), 2);
+      expect(await harness.run(root.path, <String>[]), 2);
       expect(harness.reportText, contains('Usage: zci api-golden'));
     });
 
     test('an unknown subcommand is a usage error', () async {
       final harness = Harness();
-      expect(await harness.run(root, <String>['nope']), 2);
+      expect(await harness.run(root.path, <String>['nope']), 2);
       expect(harness.reportText, contains('unknown subcommand "nope"'));
     });
 
     test('--help, -h and help each print the usage and exit 0', () async {
       for (final spelling in <String>['--help', '-h', 'help']) {
         final harness = Harness();
-        expect(await harness.run(root, <String>[spelling]), 0);
+        expect(await harness.run(root.path, <String>[spelling]), 0);
         expect(harness.reportText, contains('Usage: zci api-golden'));
       }
     });
