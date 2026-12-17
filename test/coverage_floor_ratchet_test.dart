@@ -1,16 +1,18 @@
 /// The coverage floor is a ratchet, not a slogan.
 ///
-/// `coverage-floor.txt` holds the one number CI holds this package's own `lib/`
-/// to — `bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"`,
-/// where the gate itself is `zuraffa_ci`'s `zci coverage` (one published
-/// implementation, a one-line adapter per repository). The mutation backlog in
-/// this fleet already lives by the same rule, so it is stated once here and
-/// enforced in every repository that carries a floor:
+/// `coverage-floor.txt` holds the floors CI holds this package's own `lib/` to
+/// — `bash scripts/check_coverage.sh --floor-file coverage-floor.txt`, where
+/// the gate itself is `zuraffa_ci`'s `zci coverage` (one published
+/// implementation, a one-line adapter per repository). The file is either one
+/// number (the calibrated default) or `<os> <number>` lines that override it
+/// per OS, because a suite's reachable line count differs by platform. The
+/// mutation backlog in this fleet already lives by the same rule, so it is
+/// stated once here and enforced in every repository that carries a floor:
 ///
 ///   **a floor never goes down, and it only ever moves up toward 100.**
 ///
-/// Raising the floor is a one-line commit: `coverage-floor.txt` and
-/// [recordedFloor] move together. Lowering it fails this test. "The branch
+/// Raising a floor is a one-line commit: `coverage-floor.txt` and
+/// [recordedFloors] move together. Lowering it fails this test. "The branch
 /// would otherwise be red" is not a reason to lower a floor — if a change
 /// really did remove coverage, the fix is the missing test.
 ///
@@ -30,11 +32,12 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// The highest floor this repository has ever committed.
+/// The highest floor this repository has ever committed, per entry.
 ///
-/// Move it up in the same commit that raises `coverage-floor.txt`. It never
-/// decreases — that is the whole ratchet.
-const double recordedFloor = 92.96;
+/// A bare number is keyed `default`; an `<os> <number>` line is keyed by its
+/// OS. Move an entry up in the same commit that raises `coverage-floor.txt`.
+/// It never decreases — that is the whole ratchet.
+const Map<String, double> recordedFloors = <String, double>{'default': 92.96};
 
 /// The repositories the fleet record must account for.
 ///
@@ -49,8 +52,36 @@ const List<String> fleetRepos = <String>[
   'zuraffa_ci',
 ];
 
-/// The floor the gate is handed, as committed.
-double committedFloor() {
+/// Parses floor lines into `os -> floor`, a bare number keyed `default`.
+///
+/// Mirrors the shape `zci coverage --floor-file` reads: comments and blank
+/// lines are not entries, and an OS declared twice is ambiguous, not merged.
+Map<String, double> parseFloors(List<String> lines) {
+  final floors = <String, double>{};
+  for (final (index, raw) in lines.indexed) {
+    final line = raw.trim();
+    if (line.isEmpty || line.startsWith('#')) continue;
+    final fields = line.split(RegExp(r'\s+'));
+    if (fields.length > 2) {
+      throw FormatException('line ${index + 1}: "$line" is not a floor');
+    }
+    final floor = double.tryParse(fields.last);
+    if (floor == null) {
+      throw FormatException(
+        'line ${index + 1}: "${fields.last}" is not a number',
+      );
+    }
+    final key = fields.length == 1 ? 'default' : fields.first;
+    if (floors.containsKey(key)) {
+      throw FormatException('line ${index + 1}: $key is declared twice');
+    }
+    floors[key] = floor;
+  }
+  return floors;
+}
+
+/// The floors the gate is handed, as committed.
+Map<String, double> committedFloors() {
   final file = File('coverage-floor.txt');
   expect(
     file.existsSync(),
@@ -60,29 +91,15 @@ double committedFloor() {
         'runs at its default (100%) or is not wired at all — neither is a '
         'committed floor.',
   );
-  final lines = file
-      .readAsLinesSync()
-      .map((line) => line.trim())
-      .where((line) => line.isNotEmpty)
-      .toList();
+  final floors = parseFloors(file.readAsLinesSync());
   expect(
-    lines,
-    hasLength(1),
+    floors,
+    isNotEmpty,
     reason:
-        'coverage-floor.txt is ONE line: the percentage '
-        r'`scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"` is '
-        'handed. Found $lines.',
+        'coverage-floor.txt declares no floor: at least the calibrated '
+        'default (one number) or one `<os> <number>` entry is required.',
   );
-  final floor = double.tryParse(lines.single);
-  expect(
-    floor,
-    isNotNull,
-    reason:
-        '"${lines.single}" is not a number, so `cat coverage-floor.txt` would '
-        'reach `zci coverage --min` as a usage error (exit 2) rather than a '
-        'floor.',
-  );
-  return floor!;
+  return floors;
 }
 
 /// This repository's root: the nearest ancestor carrying `.github/workflows`.
@@ -128,35 +145,66 @@ String withoutComments(String source) => source
     .join('\n');
 
 void main() {
-  test('coverage-floor.txt parses: one line, one number, 0..100', () {
-    final floor = committedFloor();
+  test('coverage-floor.txt parses: entries 0..100', () {
+    final floors = committedFloors();
+    for (final entry in floors.entries) {
+      expect(
+        entry.value,
+        greaterThanOrEqualTo(0),
+        reason: 'a negative floor is not a floor (${entry.key}).',
+      );
+      expect(
+        entry.value,
+        lessThanOrEqualTo(100),
+        reason:
+            '100 is the destination a floor moves toward, never past it: '
+            '${entry.value} (${entry.key}) is not a line-coverage percentage.',
+      );
+    }
+  });
+
+  test('per-OS entries parse beside the calibrated default', () {
     expect(
-      floor,
-      greaterThanOrEqualTo(0),
-      reason: 'a negative floor is not a floor.',
+      parseFloors(<String>[
+        '# calibrated on the Linux CI runner',
+        '',
+        '61.0',
+        'linux 61.0',
+        'darwin 55.2',
+      ]),
+      <String, double>{'default': 61.0, 'linux': 61.0, 'darwin': 55.2},
     );
     expect(
-      floor,
-      lessThanOrEqualTo(100),
-      reason:
-          '100 is the destination this floor moves toward, never past it: '
-          '$floor is not a line-coverage percentage.',
+      () => parseFloors(<String>['linux 61.0', 'linux 62.0']),
+      throwsFormatException,
+      reason: 'one OS, one floor: a duplicate is ambiguous, not a merge',
     );
+    expect(() => parseFloors(<String>['linux high']), throwsFormatException);
   });
 
   test('the floor never goes down', () {
-    final floor = committedFloor();
-    expect(
-      floor,
-      greaterThanOrEqualTo(recordedFloor),
-      reason:
-          'A floor never goes down. coverage-floor.txt reads $floor but the '
-          'highest floor recorded here is $recordedFloor: a lowered floor '
-          'buys a green run by measuring less, which is the one thing this '
-          'ratchet exists to stop. If a change really did remove coverage, '
-          'the fix is the missing test — and raising a floor moves BOTH '
-          'coverage-floor.txt and recordedFloor in the same commit.',
-    );
+    final floors = committedFloors();
+    for (final entry in recordedFloors.entries) {
+      expect(
+        floors,
+        contains(entry.key),
+        reason:
+            'coverage-floor.txt lost the ${entry.key} entry. A floor that '
+            'disappears is a floor that went down.',
+      );
+      expect(
+        floors[entry.key],
+        greaterThanOrEqualTo(entry.value),
+        reason:
+            'A floor never goes down. coverage-floor.txt reads '
+            '${floors[entry.key]} for ${entry.key} but the highest floor '
+            'recorded here is ${entry.value}: a lowered floor buys a green run '
+            'by measuring less, which is the one thing this ratchet exists to '
+            'stop. If a change really did remove coverage, the fix is the '
+            'missing test — and raising a floor moves BOTH coverage-floor.txt '
+            'and recordedFloors in the same commit.',
+      );
+    }
   });
 
   test('a floor nothing checks is a slogan: a workflow runs the gate', () {
@@ -172,11 +220,11 @@ void main() {
       wired,
       isNotEmpty,
       reason:
-          'No workflow runs `scripts/check_coverage.sh --min '
-          r'"$(cat coverage-floor.txt)"`. The shim is the adapter and the floor '
-          'is the number, but a number no job passes to the gate enforces '
-          'nothing: wire the step into the cheapest job that already resolves '
-          'dependencies and runs the suite.',
+          'No workflow runs `scripts/check_coverage.sh --floor-file '
+          'coverage-floor.txt` (or another invocation naming both). The shim '
+          'is the adapter and the floor is the number, but a number no job '
+          'passes to the gate enforces nothing: wire the step into the '
+          'cheapest job that already resolves dependencies and runs the suite.',
     );
   });
 

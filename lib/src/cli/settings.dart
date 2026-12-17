@@ -13,6 +13,7 @@ class RunControls {
     required this.testConcurrency,
     required this.stepTimeout,
     required this.idleTimeout,
+    required this.testTimeout,
   });
 
   /// How many jobs may run at once.
@@ -26,6 +27,10 @@ class RunControls {
 
   /// How long a step may go silent before the idle watchdog kills it.
   final int? idleTimeout;
+
+  /// Per-test timeout applied to a bare `dart test` / `flutter test`, in
+  /// seconds.
+  final int? testTimeout;
 }
 
 /// Resolves `--parallel`/`--jobs`, `--test-concurrency`, `--timeout`/
@@ -95,7 +100,21 @@ RunControls _resolveRunControls(ArgResults args) {
     testConcurrency: testConcurrency,
     stepTimeout: stepTimeout,
     idleTimeout: idleTimeout,
+    testTimeout: _resolveTestTimeout(args),
   );
+}
+
+/// The per-test timeout from `--test-timeout` or `LOCAL_CI_TEST_TIMEOUT`.
+int? _resolveTestTimeout(ArgResults args) {
+  final raw =
+      (args['test-timeout'] as String?) ??
+      Platform.environment['LOCAL_CI_TEST_TIMEOUT'];
+  if (raw == null || raw.trim().isEmpty) return null;
+  final seconds = parseDurationSeconds(raw);
+  if (seconds == null || seconds < 1) {
+    throw CiConfigError('--test-timeout needs a positive duration');
+  }
+  return seconds;
 }
 
 /// The disk floor in MB, from `--min-free-mb` or the environment.

@@ -81,6 +81,7 @@ const String _flatHelp =
                           (defaults to "1")
     --jobs                Alias of --parallel: how many jobs to run at once.
     --test-concurrency    Cap the concurrency of a bare `dart test` / `flutter test` in every step (env LOCAL_CI_TEST_CONCURRENCY). --optimal defaults it to 2, the shared-host cap.
+    --test-timeout        Per-test timeout for a bare `dart test` / `flutter test` in every step (e.g. 90s; env LOCAL_CI_TEST_TIMEOUT). Under --run-off-platform it defaults to 90s: the 30s default is calibrated for one Linux runner.
     --optimal             Choose --parallel from this machine: one job per core, one core left free, and no more than the memory allows.
     --timeout             Kill any step still running after this many seconds. A killed step fails the job, naming the timeout.
     --step-timeout        The hard ceiling for one step (default 45m). Accepts seconds or a duration such as 45m; --timeout is its old spelling.

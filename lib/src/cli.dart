@@ -209,6 +209,7 @@ Future<int> runLocalCi(List<String> arguments) async {
     final testConcurrency = controls.testConcurrency;
     final stepTimeout = controls.stepTimeout;
     final idleTimeout = controls.idleTimeout;
+    final testTimeout = controls.testTimeout;
 
     if ((args['dry-run'] as bool) || (args['plan'] as bool)) {
       stdout.write(renderPlan(plans));
@@ -272,6 +273,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       parallelism: parallelism,
       stepTimeoutSeconds: stepTimeout,
       idleTimeoutSeconds: idleTimeout,
+      testTimeoutSeconds: testTimeout,
       allowClean: args['allow-clean'] as bool,
       testConcurrency: testConcurrency,
       secrets: secrets,
@@ -283,11 +285,8 @@ Future<int> runLocalCi(List<String> arguments) async {
     // the way the total ends the run. --json carries it as a field instead.
     if (!(args['json'] as bool)) stdout.writeln(engineHeader);
     final results = <JobResult>[];
-    var failedJobs = 0;
     for (final plan in plans) {
-      final planResults = await runner.runPlan(plan);
-      results.addAll(planResults);
-      if (planResults.any((result) => result.blocking)) failedJobs += 1;
+      results.addAll(await runner.runPlan(plan));
     }
 
     if (args['json'] as bool) {
@@ -303,7 +302,12 @@ Future<int> runLocalCi(List<String> arguments) async {
       stdout.write(renderResults(results, masker: masker));
     }
     if (results.any((result) => result.hung)) return 4;
-    if (failedJobs > 0) return 1;
+    // A real failure is red; a forced off-platform job whose only failures are
+    // calibration is inconclusive (zuraffa_ci#68).
+    if (results.any((result) => result.blocking && !result.calibrationOnly)) {
+      return 1;
+    }
+    if (results.any((result) => result.calibrationOnly)) return 3;
     if (results.isNotEmpty && results.every((result) => result.offPlatform)) {
       return 3;
     }

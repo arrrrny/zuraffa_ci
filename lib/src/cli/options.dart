@@ -122,6 +122,14 @@ ArgParser _buildParser() {
           'every step (env LOCAL_CI_TEST_CONCURRENCY). --optimal defaults '
           'it to 2, the shared-host cap.',
     )
+    ..addOption(
+      'test-timeout',
+      help:
+          'Per-test timeout for a bare `dart test` / `flutter test` in every '
+          'step (e.g. 90s; env LOCAL_CI_TEST_TIMEOUT). Under '
+          '--run-off-platform it defaults to 90s: the 30s default is '
+          'calibrated for one Linux runner.',
+    )
     ..addFlag(
       'optimal',
       negatable: false,
