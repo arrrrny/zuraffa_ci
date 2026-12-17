@@ -280,4 +280,89 @@ jobs:
       expect(result.stderr, isNot(contains('GAP-REUSABLE-CALLER-STRATEGY')));
     },
   );
+
+  test(
+    'a caller matrix dimension that is not a list warns and runs once',
+    () async {
+      write('caller.yaml', """
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    strategy:
+      matrix:
+        sdk: 3.5
+""");
+      write('callee.yml', """
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+""");
+
+      final workflow = load('caller.yaml');
+      expect(workflow.jobs.keys, contains('call__inner'));
+
+      final result = await runCli();
+      expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
+    },
+  );
+
+  test('a caller matrix expression value warns and runs once', () async {
+    write('caller.yaml', """
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    strategy:
+      matrix:
+        sdk: ['\${{ env.SDK }}']
+""");
+    write('callee.yml', """
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+""");
+
+    final workflow = load('caller.yaml');
+    expect(workflow.jobs.keys, contains('call__inner'));
+
+    final result = await runCli();
+    expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
+  });
+
+  test(
+    'a matrix combination slug folds unsafe characters and joins with dashes',
+    () async {
+      write('caller.yaml', """
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    strategy:
+      matrix:
+        sdk: ['3.5+meta']
+        os: [linux]
+""");
+      write('callee.yml', """
+on: [workflow_call]
+jobs:
+  inner:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+""");
+
+      final workflow = load('caller.yaml');
+      expect(
+        workflow.jobs.keys,
+        contains('call__sdk-3.5_meta-os-linux__inner'),
+      );
+    },
+  );
 }
