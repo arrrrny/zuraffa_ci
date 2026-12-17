@@ -73,8 +73,19 @@ class _TestFailureScan {
   final int timeouts;
 }
 
-/// A `package:test` failure header: `00:01 +0 -1: test/x_test.dart: name [E]`.
-bool _isFailureHeader(String line) => RegExp(r'\[E\]\s*$').hasMatch(line);
+/// A `package:test` failure header.
+///
+/// The compact/expanded reporter writes `00:01 +0 -1: test/x_test.dart: name
+/// [E]`; the GitHub reporter, which package:test selects when the step runs
+/// with `GITHUB_ACTIONS=true` (every workflow step does), writes
+/// `::group::❌ test/x_test.dart: name (failed)` instead. Both are failure
+/// headers, and a timeout is only ever counted inside its own block.
+bool _isFailureHeader(String line) =>
+    RegExp(r'\[E\]\s*$').hasMatch(line) ||
+    RegExp(r'^::group::❌ .* \(failed\)$').hasMatch(line);
+
+/// The line that closes a GitHub reporter group, failure or not.
+bool _isGroupEnd(String line) => line.trim() == '::endgroup::';
 
 /// The exception `package:test` prints for a test that outlived its timeout.
 bool _isTimeoutLine(String line) =>
@@ -93,13 +104,27 @@ bool _isSuiteSummary(String line) =>
 _TestFailureScan _testFailureScan(List<String> lines) {
   var failures = 0;
   var timeouts = 0;
-  for (var index = 0; index < lines.length; index++) {
-    if (!_isFailureHeader(lines[index])) continue;
+  var index = 0;
+  while (index < lines.length) {
+    if (!_isFailureHeader(lines[index])) {
+      index += 1;
+      continue;
+    }
     failures += 1;
     var timeout = false;
-    for (var next = index + 1; next < lines.length; next++) {
-      if (_isFailureHeader(lines[next]) || _isSuiteSummary(lines[next])) break;
-      if (_isTimeoutLine(lines[next])) timeout = true;
+    index += 1;
+    while (index < lines.length) {
+      final line = lines[index];
+      // A block ends at the next failure, at the suite summary, or at the
+      // GitHub reporter's group end: without the last one an assertion group
+      // would swallow the timeout of the group that follows it.
+      if (_isFailureHeader(line) ||
+          _isSuiteSummary(line) ||
+          _isGroupEnd(line)) {
+        break;
+      }
+      if (_isTimeoutLine(line)) timeout = true;
+      index += 1;
     }
     if (timeout) timeouts += 1;
   }
