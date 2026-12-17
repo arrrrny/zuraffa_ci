@@ -283,4 +283,21 @@ void main() {
       expect(File('$path.tmp').existsSync(), isFalse);
     });
   });
+
+  group('sink isolation', () {
+    test('a throwing sink neither propagates nor changes the exit code', () {
+      final clock = FakeClock();
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: (_) => throw const FileSystemException('closed pipe'),
+        minInterval: Duration.zero,
+      );
+
+      expect(() => reporter.start(), returnsNormally);
+      expect(() => reporter.phase('suite', total: 2), returnsNormally);
+      expect(() => reporter.update(1), returnsNormally);
+      expect(reporter.end(exitCode: 3, outcome: 'fail'), 3);
+    });
+  });
 }

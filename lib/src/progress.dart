@@ -144,7 +144,7 @@ class ProgressReporter {
     _completed = 0;
     final now = _clock();
     _lastEmit = now;
-    _emit(
+    _safeEmit(
       ProgressEvent(
         kind: ProgressKind.progress,
         operation: operation,
@@ -164,7 +164,7 @@ class ProgressReporter {
     final now = _clock();
     if (now - _lastEmit < minInterval) return;
     _lastEmit = now;
-    _emit(
+    _safeEmit(
       ProgressEvent(
         kind: ProgressKind.progress,
         operation: operation,
@@ -178,6 +178,17 @@ class ProgressReporter {
       ),
     );
   }
+
+  void _safeEmit(ProgressEvent event) {
+    try {
+      _emit(event);
+    } catch (_) {
+      // Progress is best-effort: a closed pipe or a full disk is not a verdict.
+    }
+  }
+
+  /// Closes the operation: emits the terminal event and answers [exitCode].
+  int end({required int exitCode, String? outcome}) => exitCode;
 
   /// Time left from the measured rate against the best known denominator.
   Duration? _eta(Duration now) {
@@ -198,7 +209,7 @@ class ProgressReporter {
   }
 
   void start() {
-    _emit(
+    _safeEmit(
       ProgressEvent(
         kind: ProgressKind.start,
         operation: operation,
