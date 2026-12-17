@@ -165,6 +165,10 @@ Every profile except app rejects a zorphy_annotation constraint that permits
 versions below 3.8.0 (a stale emergency pin) and any committed non-empty
 dependency_overrides: block. app is exempt from both.
 
+A pubspec_overrides.yaml that git does not track (untracked or git-ignored) is
+a machine-local resolution aid and is skipped; a committed or staged one is
+held to every rule above.
+
 Registry law (every profile) - one package, one registry:
   dual-host-drift              a package that exists on pub.zuzu.dev must
                                declare publish_to: https://pub.zuzu.dev, and
