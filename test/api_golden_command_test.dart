@@ -338,6 +338,7 @@ $redLine
       // The summary runs from the invocation root, where api_summary resolves
       // (a consumer may keep it in a harness package), and names the package.
       expect(harness.invocation.last, '@${root.path}');
+      expect(harness.invocation, contains('--package-path'));
       expect(harness.invocation, contains(nested.path));
     });
 

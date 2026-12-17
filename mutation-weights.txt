@@ -1,7 +1,7 @@
 # Mutant-mass weights for zmutation_gate
 # <repo-relative path> <mutant count>
 lib/src/actions.dart 25
-lib/src/api_golden.dart 121
+lib/src/api_golden.dart 119
 lib/src/app_gate.dart 0
 lib/src/artifacts.dart 34
 lib/src/cleanup.dart 10
