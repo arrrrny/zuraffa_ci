@@ -147,5 +147,17 @@
     <regex pattern="#!/bin/bash" />
     <regex pattern="Timer\.periodic\(const Duration\(milliseconds: 100\)" />
     <regex pattern="static const int defaultIdleTimeoutSeconds = 15 \* 60;" />
+
+    <!-- ==== workspace.dart ==== -->
+
+    <!-- The `git worktree remove` in dispose is redundant with the
+         unconditional prune after the loop: whenever removal is possible the
+         directory ends up absent (git removes it, or the fallback recursive
+         delete does) and prune then drops the registration; when it is not
+         possible, both spellings leave the directory and the registration
+         behind (a locked worktree is skipped by prune either way). The
+         pattern spans the whole call and is anchored to `if (keep) continue;`
+         so it proves this one statement, not checkout's identical call. -->
+    <regex pattern="if \(keep\) continue;\n\s*Process\.runSync\('git', &lt;String&gt;\[\n\s*'-C',\n\s*repoRoot,\n\s*'worktree',\n\s*'remove',\n\s*'--force',\n\s*directory\.path,\n\s*\]\);" />
   </exclude>
 </mutations>

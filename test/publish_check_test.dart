@@ -774,9 +774,19 @@ workspace:
             Directory(
               p.join(packageRoot.path, 'lib'),
             ).createSync(recursive: true);
-            for (final file in <String>['vendure.dart', 'widgets.dart']) {
+            for (final file in <String>[
+              'vendure.dart',
+              'widgets.dart',
+              'widgets.g.dart',
+              'other.zorphy.dart',
+            ]) {
               File(p.join(packageRoot.path, 'lib', file)).writeAsStringSync('');
             }
+            // A directory whose name ends in .dart: not a source, so it must
+            // never become an export.
+            Directory(
+              p.join(packageRoot.path, 'lib', 'nested.dart'),
+            ).createSync();
             File(p.join(packageRoot.path, 'pubspec.yaml')).writeAsStringSync('''
 name: vendure
 version: 1.0.0
@@ -793,6 +803,15 @@ dependencies:
               jsonEncode(<String, Object>{
                 'configVersion': 2,
                 'packages': <Object>[
+                  // Another package first: the consumer's own entry is found
+                  // by name, never by position.
+                  <String, Object>{
+                    'name': 'other',
+                    'rootUri': Directory(
+                      p.join(root.path, 'other_root'),
+                    ).uri.toString(),
+                    'packageUri': 'lib/',
+                  },
                   <String, Object>{
                     'name': 'vendure',
                     'rootUri': packageRoot.uri.toString(),
@@ -834,6 +853,9 @@ dependencies:
           capturedProbe,
           contains("export 'package:vendure/widgets.dart';"),
         );
+        expect(capturedProbe, isNot(contains('nested.dart')));
+        expect(capturedProbe, isNot(contains('.g.dart')));
+        expect(capturedProbe, isNot(contains('.zorphy.dart')));
       },
     );
 
