@@ -1883,5 +1883,31 @@ dev_dependencies:
       );
       expect(lines.last, startsWith('[coverage] summary:'));
     });
+
+    test('compact reporter lines update the counts and the current file', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteLines: <String>['00:02 +3 -1 ~2: test/a_test.dart: passes'],
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      final updates = harness.report
+          .where((line) => line.startsWith('[coverage] suite:'))
+          .toList();
+      expect(
+        updates.any(
+          (line) => line.contains(
+            '3 passed, 1 failed, 2 skipped: test/a_test.dart',
+          ),
+        ),
+        isTrue,
+        reason: updates.join('\n'),
+      );
+    });
   });
 }

@@ -427,6 +427,30 @@ class CoverageCommand {
       // merely names the lcov file it writes. It needs no
       // coverage:format_coverage step; `dart test` records raw VM JSON first.
       progress?.phase('suite');
+      var passedTests = 0;
+      var failedTests = 0;
+      var skippedTests = 0;
+      String? currentTestFile;
+      final seenTestFiles = <String>{};
+      void onSuiteLine(String line) {
+        final parsed = _parseTestLine(line);
+        if (parsed == null) return;
+        passedTests = parsed.passed;
+        failedTests = parsed.failed;
+        skippedTests = parsed.skipped;
+        final file = parsed.file;
+        if (file != null) {
+          currentTestFile = file;
+          seenTestFiles.add(file);
+        }
+        progress?.update(
+          seenTestFiles.isEmpty ? 0 : seenTestFiles.length - 1,
+          detail:
+              '$passedTests passed, $failedTests failed, $skippedTests skipped'
+              '${currentTestFile == null ? '' : ': $currentTestFile'}',
+        );
+      }
+
       final suite = usesFlutter
           ? await streamProcess('flutter', <String>[
               'test',
@@ -440,7 +464,7 @@ class CoverageCommand {
               lcovPath,
               _slashes(relativeTest),
               bootstrap,
-            ], root)
+            ], root, onLine: progress == null ? null : onSuiteLine)
           : await streamProcess('dart', <String>[
               'test',
               if (testTimeout != null) ...<String>['--timeout', testTimeout],
@@ -449,7 +473,7 @@ class CoverageCommand {
               '$concurrency',
               _slashes(relativeTest),
               bootstrap,
-            ], root);
+            ], root, onLine: progress == null ? null : onSuiteLine);
       if (suite.exitCode != 0) {
         // Coverage of a red suite is not a verdict: some lines did not run
         // because the suite stopped, not because they are untested.
@@ -753,4 +777,27 @@ class _FloorFormatException implements Exception {
   _FloorFormatException(this.message);
 
   final String message;
+}
+
+/// A `package:test` compact/expanded progress line.
+final RegExp _testProgressLine = RegExp(
+  r'^\s*\d+:\d+ \+(\d+)(?: -(\d+))?(?: ~(\d+))?: (.*)$',
+);
+
+/// The counters of one runner progress line, or null for other output.
+///
+/// Tolerant by contract: anything that does not match the reporter's shape is
+/// ignored, never fatal.
+({int passed, int failed, int skipped, String? file})? _parseTestLine(
+  String line,
+) {
+  final match = _testProgressLine.firstMatch(line);
+  if (match == null) return null;
+  final tail = match.group(4) ?? '';
+  return (
+    passed: int.parse(match.group(1)!),
+    failed: int.tryParse(match.group(2) ?? '') ?? 0,
+    skipped: int.tryParse(match.group(3) ?? '') ?? 0,
+    file: RegExp(r'[^\s:]+_test\.dart').firstMatch(tail)?.group(0),
+  );
 }
