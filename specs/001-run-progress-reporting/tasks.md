@@ -35,8 +35,8 @@ Single Dart package: sources under `lib/src/`, tests under `test/`, specs under
 
 - [x] T002 [P] [U1] Test: a progress event encodes as one JSON object with the contract fields and omits unknowns in `test/progress_test.dart`
 - [x] T003 [U1] Implement `ProgressMode`, `ProgressKind`, `ProgressEvent` and its JSON encoding in `lib/src/progress.dart`
-- [ ] T004 [P] [U2] [U3] [U4] Test: start is immediate, repeats are throttled, a phase change always prints and resets counters (fake clock) in `test/progress_test.dart`
-- [ ] T005 [U2] [U3] [U4] Implement `ProgressReporter` (clock injection, throttle, phase bookkeeping) in `lib/src/progress.dart`
+- [x] T004 [P] [U2] [U3] [U4] Test: start is immediate, repeats are throttled, a phase change always prints and resets counters (fake clock) in `test/progress_test.dart`
+- [x] T005 [U2] [U3] [U4] Implement `ProgressReporter` (clock injection, throttle, phase bookkeeping) in `lib/src/progress.dart`
 - [ ] T006 [P] [U6] [U7] [U8] [U13] Test: ETA from a denominator, from history, or null; a corrupt history file is ignored in `test/progress_test.dart`
 - [ ] T007 [U6] [U7] [U8] [U13] Implement the ETA calculation and the best-effort history file in `lib/src/progress.dart`
 - [ ] T008 [P] [U9] Test: the plain renderer prints the documented progress and summary grammar in `test/progress_test.dart`

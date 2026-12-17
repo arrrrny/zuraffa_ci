@@ -25,3 +25,37 @@ existed and failed before the implementation.
   `dart test test/progress_test.dart` -> 1 passed (file-scoped per the fast-subset policy)
 - refactor: none needed
 - commit: `874ef24`
+
+## Cycle 2: U2 a reporter emits its start event immediately
+
+- test: `test/progress_test.dart::ProgressReporter a reporter emits its start event immediately, before any update` (new)
+- red: `dart test test/progress_test.dart -n "a reporter emits its start event immediately, before any update"`
+  -> first run: compile error (`Method not found: 'ProgressReporter'`); after the minimal stub:
+  `Expected: an object with length of <1> Actual: [] Which: has length of <0>`
+- green: `ProgressReporter.start` emits the start event with the operation, phase `prepare` and elapsed 0.
+  `dart test test/progress_test.dart` -> 2 passed (file-scoped)
+- refactor: none needed
+- commit: `0ea01cf`
+
+## Cycle 3: U3 repeated updates inside the throttle window print once
+
+- test: `test/progress_test.dart::ProgressReporter repeated updates inside the throttle window print once` (new)
+- red: `dart test test/progress_test.dart -n "repeated updates inside the throttle window print once"`
+  -> `Expected: [0, 2, 4] Actual: []`
+- green: `phase` emits immediately and stamps the throttle; `update` emits only past `minInterval`.
+  `dart test test/progress_test.dart` -> 3 passed
+- refactor: none needed
+- commit: `1166812`
+
+## Cycle 4: U4 a phase change always prints and resets the counters
+
+- test: `test/progress_test.dart::ProgressReporter a phase change always prints and resets the counters` (new)
+- first run: PASSED -> the deliberate-mutant check was required.
+  Mutant (`phase` without `_total = total`): SURVIVED the first version of the test, because it
+  only asserted the absence of leakage from the previous phase.
+  The test was strengthened (the phase's own total must be carried into an update):
+  `Expected: <10> Actual: <null>` against the mutant.
+  Mutant re-applied: KILLED (`Expected: <10> Actual: <null>`), code restored, test green.
+- green: no implementation change; the behavior already existed from U3's `phase` implementation.
+- refactor: none needed
+- commit: `1888d99`

@@ -21,9 +21,9 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 | id  | behavior                                                                                         | traces               | kind    | state   | test |
 | --- | ------------------------------------------------------------------------------------------------ | -------------------- | ------- | ------- | ---- |
 | U1  | A progress event encodes as one JSON object with the contract field names and omits unknown fields | FR-002, FR-007       | example | DONE    | `test/progress_test.dart::a progress event encodes as one JSON object with the contract fields` |
-| U2  | A reporter emits its start event immediately, before any update                                   | FR-003               | example | PENDING |      |
-| U3  | Repeated updates inside the throttle window print once, and a later update prints again            | FR-004, FR-014       | example | PENDING |      |
-| U4  | A phase change always prints and resets the phase's counters                                      | FR-004               | example | PENDING |      |
+| U2  | A reporter emits its start event immediately, before any update                                   | FR-003               | example | DONE    | `test/progress_test.dart::ProgressReporter a reporter emits its start event immediately, before any update` |
+| U3  | Repeated updates inside the throttle window print once, and a later update prints again            | FR-004, FR-014       | example | DONE    | `test/progress_test.dart::ProgressReporter repeated updates inside the throttle window print once` |
+| U4  | A phase change always prints and resets the phase's counters                                      | FR-004               | example | DONE    | `test/progress_test.dart::ProgressReporter a phase change always prints and resets the counters` |
 | U5  | A heartbeat prints after the heartbeat interval with no new information, naming the silence       | FR-006               | example | PENDING |      |
 | U6  | ETA is derived from elapsed and completed against a known total                                   | FR-005               | example | PENDING |      |
 | U7  | ETA falls back to the previous run's recorded duration when no total exists                        | FR-005               | example | PENDING |      |
@@ -31,7 +31,6 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 | U9  | The plain renderer prints the documented progress and summary grammar                             | FR-004, FR-015       | example | PENDING |      |
 | U10 | The snapshot sink always leaves one complete latest-event document (atomic replace)              | FR-008, US2-2        | example | PENDING |      |
 | U11 | A throwing sink neither propagates nor changes the operation's exit code                           | FR-018, SC-005       | example | PENDING |      |
-| U12 | A run shorter than the display threshold prints only its summary                                  | FR-014, SC-006       | example | PENDING |      |
 | U12 | A run shorter than the display threshold prints only its summary                                  | FR-014, SC-006       | example | PENDING |      |
 | U13 | A corrupt history file is ignored, and a completed run records its duration                       | FR-005               | example | PENDING |      |
 
