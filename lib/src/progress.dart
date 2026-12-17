@@ -162,6 +162,7 @@ class ProgressReporter {
     required void Function(ProgressEvent) emit,
     this.minInterval = const Duration(seconds: 5),
     this.heartbeatInterval = const Duration(seconds: 30),
+    this.displayThreshold = Duration.zero,
     this.previousRun,
   }) : _clock = clock,
        _emit = emit;
@@ -175,6 +176,9 @@ class ProgressReporter {
 
   /// How long the operation may say nothing before a heartbeat proves it runs.
   final Duration heartbeatInterval;
+
+  /// Runs shorter than this print only their summary.
+  final Duration displayThreshold;
 
   /// How long the same operation took last time, when it is known: the ETA
   /// fallback for phases without a denominator.
@@ -193,7 +197,7 @@ class ProgressReporter {
     _completed = 0;
     final now = _clock();
     _lastEmit = now;
-    _safeEmit(
+    _deliver(
       ProgressEvent(
         kind: ProgressKind.progress,
         operation: operation,
@@ -213,7 +217,7 @@ class ProgressReporter {
     final now = _clock();
     if (now - _lastEmit < minInterval) return;
     _lastEmit = now;
-    _safeEmit(
+    _deliver(
       ProgressEvent(
         kind: ProgressKind.progress,
         operation: operation,
@@ -242,7 +246,7 @@ class ProgressReporter {
     final silence = now - _lastEmit;
     if (silence < heartbeatInterval) return;
     _lastEmit = now;
-    _safeEmit(
+    _deliver(
       ProgressEvent(
         kind: ProgressKind.progress,
         operation: operation,
@@ -256,8 +260,44 @@ class ProgressReporter {
     );
   }
 
+  /// Delivers [event] unless the run is still too young to be worth narrating.
+  void _deliver(ProgressEvent event) {
+    if (_shown) {
+      _safeEmit(event);
+      return;
+    }
+    final brief = event.elapsed < displayThreshold;
+    if (event.kind != ProgressKind.end && brief) {
+      _held.add(event);
+      return;
+    }
+    _shown = true;
+    if (!brief) {
+      for (final held in _held) {
+        _safeEmit(held);
+      }
+    }
+    _held.clear();
+    _safeEmit(event);
+  }
+
+  final List<ProgressEvent> _held = <ProgressEvent>[];
+  bool _shown = false;
+
   /// Closes the operation: emits the terminal event and answers [exitCode].
-  int end({required int exitCode, String? outcome}) => exitCode;
+  int end({required int exitCode, String? outcome}) {
+    _deliver(
+      ProgressEvent(
+        kind: ProgressKind.end,
+        operation: operation,
+        phase: _phase,
+        elapsed: _clock(),
+        outcome: outcome ?? (exitCode == 0 ? 'pass' : 'fail'),
+        exitCode: exitCode,
+      ),
+    );
+    return exitCode;
+  }
 
   /// Time left from the measured rate against the best known denominator.
   Duration? _eta(Duration now) {
@@ -278,7 +318,7 @@ class ProgressReporter {
   }
 
   void start() {
-    _safeEmit(
+    _deliver(
       ProgressEvent(
         kind: ProgressKind.start,
         operation: operation,

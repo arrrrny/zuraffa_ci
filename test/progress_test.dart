@@ -344,4 +344,44 @@ void main() {
       );
     });
   });
+
+  group('short runs', () {
+    test('a run shorter than the threshold prints only its summary', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+        displayThreshold: const Duration(seconds: 10),
+      );
+
+      reporter.start();
+      reporter.phase('suite', total: 2);
+      clock.advance(const Duration(seconds: 3));
+      reporter.update(1);
+      reporter.end(exitCode: 0, outcome: 'pass');
+      expect(events.map((event) => event.kind), <ProgressKind>[
+        ProgressKind.end,
+      ]);
+
+      final longClock = FakeClock();
+      final longEvents = <ProgressEvent>[];
+      final long = ProgressReporter(
+        operation: 'coverage',
+        clock: longClock.now,
+        emit: longEvents.add,
+        minInterval: Duration.zero,
+        displayThreshold: const Duration(seconds: 10),
+      );
+      long.start();
+      longClock.advance(const Duration(seconds: 11));
+      long.phase('suite', total: 2);
+      expect(longEvents.map((event) => event.kind), <ProgressKind>[
+        ProgressKind.start,
+        ProgressKind.progress,
+      ]);
+    });
+  });
 }
