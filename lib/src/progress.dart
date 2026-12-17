@@ -61,6 +61,40 @@ String etaLabel(Duration? eta) => eta == null
     ? 'ETA unknown'
     : 'ETA ${formatSeconds(eta.inMilliseconds / 1000)}';
 
+/// One plain-text line for [event], the human progress rendering.
+String renderPlain(ProgressEvent event) {
+  final head = '[${event.operation}]';
+  switch (event.kind) {
+    case ProgressKind.start:
+      return '$head ${event.phase}: started';
+    case ProgressKind.end:
+      final outcome = event.outcome ?? (event.exitCode == 0 ? 'pass' : 'fail');
+      final exit = event.exitCode == null ? '' : ' (exit ${event.exitCode})';
+      final detail = event.detail == null ? '' : ' - ${event.detail}';
+      final took = formatSeconds(event.elapsed.inMilliseconds / 1000);
+      return '$head summary: $outcome$exit after $took$detail';
+    case ProgressKind.progress:
+      final unit = event.unit ?? 'unit';
+      final completed = event.completed;
+      final total = event.total;
+      final seconds = event.elapsed.inMilliseconds / 1000;
+      final rest = <String>[
+        '${formatSeconds(seconds)} elapsed',
+        if (completed != null && seconds > 0)
+          '${(completed / seconds).toStringAsFixed(1)} $unit/s',
+        etaLabel(event.eta),
+      ];
+      final lead = completed == null
+          ? ''
+          : total == null
+          ? '$completed $unit'
+          : '$completed/$total $unit';
+      final detail = event.detail == null ? '' : ' - ${event.detail}';
+      return '$head ${event.phase}: '
+          '${lead.isEmpty ? rest.join(', ') : '$lead - ${rest.join(', ')}'}$detail';
+  }
+}
+
 /// Emits [ProgressEvent]s for one long-running operation.
 class ProgressReporter {
   ProgressReporter({

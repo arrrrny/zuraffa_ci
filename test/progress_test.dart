@@ -199,5 +199,47 @@ void main() {
         'ETA 1m32s',
       );
     });
+
+    test('the plain renderer prints the documented grammar', () {
+      final progress = ProgressEvent(
+        kind: ProgressKind.progress,
+        operation: 'coverage',
+        phase: 'suite',
+        completed: 4,
+        total: 10,
+        unit: 'tests',
+        elapsed: const Duration(seconds: 20),
+        eta: const Duration(seconds: 30),
+        detail: 'test/a_test.dart',
+      );
+      expect(
+        renderPlain(progress),
+        '[coverage] suite: 4/10 tests - 20.0s elapsed, 0.2 tests/s, '
+        'ETA 30.0s - test/a_test.dart',
+      );
+
+      final start = ProgressEvent(
+        kind: ProgressKind.start,
+        operation: 'coverage',
+        phase: 'prepare',
+        elapsed: Duration.zero,
+      );
+      expect(renderPlain(start), '[coverage] prepare: started');
+
+      final end = ProgressEvent(
+        kind: ProgressKind.end,
+        operation: 'coverage',
+        phase: 'measure',
+        elapsed: const Duration(minutes: 3, seconds: 2),
+        outcome: 'pass',
+        exitCode: 0,
+        detail: 'prepare 2.0s, suite 2m45s',
+      );
+      expect(
+        renderPlain(end),
+        '[coverage] summary: pass (exit 0) after 3m02s - '
+        'prepare 2.0s, suite 2m45s',
+      );
+    });
   });
 }
