@@ -1993,5 +1993,33 @@ dev_dependencies:
       );
       expect(harness.reportText, contains('coverage: pass'));
     });
+
+    test('--progress json --json keeps the report alone on stdout', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final harness = Harness();
+
+      final code = await harness.run(root, <String>[
+        '--min',
+        '50',
+        '--progress',
+        'json',
+        '--json',
+      ]);
+
+      expect(code, 0);
+      expect(harness.json['percent'], isNotNull);
+      final progressLines = harness.report
+          .where((line) => line.trimLeft().startsWith('{'))
+          .toList();
+      expect(progressLines, isNotEmpty);
+      for (final line in progressLines) {
+        expect(jsonDecode(line), isA<Map<String, Object?>>());
+      }
+      expect(
+        harness.report.where((line) => line.startsWith('[coverage]')),
+        isEmpty,
+      );
+    });
   });
 }
