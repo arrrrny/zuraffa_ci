@@ -262,6 +262,92 @@ List<String> _tail(String output, {int count = 20}) {
   return lines.length <= count ? lines : lines.sublist(lines.length - count);
 }
 
+final RegExp _colorEscape = RegExp(r'\x1B\[[0-9;]*m');
+final RegExp _failedSuffix = RegExp(r' \(failed.*\)$');
+final RegExp _stackFrame = RegExp(r'^#\d+');
+final RegExp _expandedFailure = RegExp(r'^(.*?)\s*\[E\]$');
+final RegExp _progressPrefix = RegExp(r'^\d+:\d+ [^:]*: ');
+final RegExp _numberedFailure = RegExp(r'^-\d+: (.+)$');
+
+/// The failure block of a red process's output, extracted by MARKER rather
+/// than by position.
+///
+/// A reporter writes the failing tests ABOVE its final counters, so [_tail]
+/// alone keeps the count and loses every name. This gathers the named block
+/// from each reporter shape: the GitHub reporter's failure group (and its
+/// per-failure `❌` group titles), the expanded reporter's `Failing tests:`
+/// summary, and the `[E]` / `-N:` lines as a fallback. An uncaught exception's
+/// message is gathered too — it prints before its stack trace, which is what
+/// the tail keeps.
+List<String> _diagnostics(String output) {
+  final lines = output
+      .replaceAll(_colorEscape, '')
+      .split('\n')
+      .map((line) => line.trimRight())
+      .toList();
+  final found = <String>[];
+  void add(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isNotEmpty && !found.contains(trimmed)) found.add(trimmed);
+  }
+
+  var inFailedGroup = false;
+  var inFailingTests = false;
+  var inException = false;
+  for (final line in lines) {
+    final trimmed = line.trim();
+    if (trimmed.startsWith('::group::')) {
+      final title = trimmed.substring('::group::'.length).trim();
+      inFailedGroup = title.startsWith('Failed tests');
+      if (title.startsWith('❌ ')) {
+        add(title.substring('❌ '.length).replaceFirst(_failedSuffix, ''));
+      }
+      continue;
+    }
+    if (inFailedGroup) {
+      if (trimmed.startsWith('::endgroup::')) {
+        inFailedGroup = false;
+      } else {
+        add(trimmed);
+      }
+      continue;
+    }
+    if (trimmed.startsWith('Failing tests:')) {
+      inFailingTests = true;
+      continue;
+    }
+    if (inFailingTests) {
+      if (trimmed.isEmpty) {
+        inFailingTests = false;
+      } else {
+        add(trimmed);
+      }
+      continue;
+    }
+    if (trimmed.startsWith('Unhandled exception:')) {
+      inException = true;
+      add(trimmed);
+      continue;
+    }
+    if (inException) {
+      if (_stackFrame.hasMatch(trimmed)) {
+        inException = false;
+      } else {
+        add(trimmed);
+      }
+      continue;
+    }
+    final expanded = _expandedFailure.firstMatch(trimmed);
+    if (expanded != null) {
+      add(expanded.group(1)!.replaceFirst(_progressPrefix, ''));
+      continue;
+    }
+    final numbered = _numberedFailure.firstMatch(trimmed);
+    if (numbered != null) add(numbered.group(1)!);
+  }
+  return found;
+}
+
 String _slashes(String path) => path.replaceAll(r'\', '/');
 
 /// The path with its symlinks resolved, so a lcov written by the VM

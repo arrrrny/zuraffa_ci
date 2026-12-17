@@ -393,7 +393,15 @@ class CoverageCommand {
           'coverage: the suite failed — coverage of a red suite cannot be '
           'trusted (exit ${suite.exitCode})',
         );
-        for (final line in _tail('${suite.stdout}\n${suite.stderr}')) {
+        final suiteOutput = '${suite.stdout}\n${suite.stderr}';
+        final diagnostics = _diagnostics(suiteOutput);
+        if (diagnostics.isNotEmpty) {
+          _report('coverage: failing tests:');
+          for (final line in diagnostics) {
+            _report('  $line');
+          }
+        }
+        for (final line in _tail(suiteOutput)) {
           _report('  $line');
         }
         if (asJson) {
@@ -449,9 +457,15 @@ class CoverageCommand {
             'coverage package must be resolvable from this package, which it is '
             'when `test` is a dev dependency',
           );
-          for (final line in _tail(
-            '${formatted.stdout}\n${formatted.stderr}',
-          )) {
+          final formatOutput = '${formatted.stdout}\n${formatted.stderr}';
+          final diagnostics = _diagnostics(formatOutput);
+          if (diagnostics.isNotEmpty) {
+            _report('coverage: formatter diagnostics:');
+            for (final line in diagnostics) {
+              _report('  $line');
+            }
+          }
+          for (final line in _tail(formatOutput)) {
             _report('  $line');
           }
           return 2;
