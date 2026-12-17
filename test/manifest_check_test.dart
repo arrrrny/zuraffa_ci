@@ -65,7 +65,13 @@ dependencies:
 
       expect(await check().run(<String>['--profile', 'ecosystem-dart']), 1);
       expect(output(), contains('zuraffa_core'));
-      expect(output(), contains('get_it'));
+      expect(
+        output(),
+        contains(
+          'get_it is banned; wire dependencies via compile-time '
+          'AppCompositionFactory and ZfaModule',
+        ),
+      );
       expect(output(), contains('provider'));
       expect(output(), contains('flutter_test'));
     });
@@ -2057,6 +2063,14 @@ flutter:
       for (final name in ManifestCheck.appBannedDependencies.keys) {
         expect(output(), contains("'$name'"), reason: name);
       }
+      expect(
+        output(),
+        contains(
+          "app dependencies must not contain 'get_it' - get_it is banned; "
+          'wire dependencies via compile-time AppCompositionFactory and '
+          'ZfaModule',
+        ),
+      );
     });
 
     test('a legacy dependency message keeps its separator and value', () async {
@@ -2093,7 +2107,10 @@ dev_dependencies:
         expect(await check().run(<String>['--profile', 'app']), 1);
         expect(
           output(),
-          contains("app dev_dependencies must not contain 'hive_ce_generator'"),
+          contains(
+            "app dev_dependencies must not contain 'hive_ce_generator' - "
+            'hive_ce_generator is banned; zorphy owns the persistence types',
+          ),
         );
         expect(
           output(),

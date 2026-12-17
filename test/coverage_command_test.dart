@@ -450,6 +450,34 @@ void main() {
       expect(throughLink.measuredPaths, contains('lib/src/a.dart'));
     });
 
+    test('a root reached through a symlink reconciles lcov paths spelled '
+        'through the link', () async {
+      // The lcov may spell the tree through the path as given while the
+      // filesystem resolves it (`/var` -> `/private/var` on macOS): the given
+      // spelling must reconcile to the resolved root, or the record is
+      // silently dropped.
+      final linkDir = Directory.systemTemp.createTempSync('zci_link_given_');
+      final link = Link(p.join(linkDir.path, 'pkg'))..createSync(root.path);
+      addTearDown(() {
+        if (link.existsSync()) link.deleteSync();
+        linkDir.deleteSync(recursive: true);
+      });
+      final given = link.path.replaceAll(Platform.pathSeparator, '/');
+      final harness = Harness(
+        lcovText: 'SF:$given/lib/src/a.dart\nDA:1,1\nDA:2,1\nend_of_record\n',
+      );
+
+      expect(
+        await harness.run(Directory(link.path), <String>[
+          '--json',
+          '--min',
+          '0',
+        ]),
+        0,
+      );
+      expect(harness.measuredPaths, contains('lib/src/a.dart'));
+    });
+
     test('counts only the package\'s own lib/, not pub-cache or tests', () async {
       // The lcov carries ~200 pub-cache records and the suite itself; measuring
       // them would make the floor meaningless.

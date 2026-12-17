@@ -231,6 +231,21 @@ void main() {
       expect(Directory(p.join(temp.path, 'jobs')).existsSync(), isTrue);
     });
 
+    test('dispose prunes a registration whose directory vanished', () {
+      final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
+      final checkout = worktrees.checkout('job a')!;
+      // Gone behind git's back: the loop skips it, so only prune can drop the
+      // stale registration.
+      Directory(checkout).deleteSync(recursive: true);
+
+      worktrees.dispose();
+
+      expect(
+        registeredWorktrees(repo).where((path) => path.startsWith(temp.path)),
+        isEmpty,
+      );
+    });
+
     test('dispose is safe to call twice', () {
       final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
       worktrees.checkout('job a');
