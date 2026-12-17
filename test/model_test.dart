@@ -163,19 +163,31 @@ void main() {
   });
 
   test('a mutation sweep job is recognised by its sharded id', () {
-    CiJob job(String id) => CiJob(
-      id: id,
-      name: id,
-      needs: const <String>[],
-      matrix: const <String, List<String>>{},
-      steps: const <CiStep>[],
-    );
+    CiJob job(String id, {Map<String, List<String>> matrix = const {}}) =>
+        CiJob(
+          id: id,
+          name: id,
+          needs: const <String>[],
+          matrix: matrix,
+          steps: const <CiStep>[],
+        );
 
     expect(job('mutation_gate_shards').isMutationSweep, isTrue);
     expect(
       job('mutation-scope-shards').isMutationSweep,
       isTrue,
       reason: 'zuraffa_codegen spells the same job with hyphens',
+    );
+    expect(
+      job(
+        'mutation',
+        matrix: <String, List<String>>{
+          'shard': <String>['0', '1'],
+        },
+      ).isMutationSweep,
+      isTrue,
+      reason:
+          'zuraffa_ci itself names the job `mutation` and shards the matrix',
     );
     expect(job('mutation_scope').isMutationSweep, isFalse);
     expect(

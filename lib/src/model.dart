@@ -330,7 +330,13 @@ class CiJob {
   /// six sweeps as ordinary jobs.
   bool get isMutationSweep {
     final normalised = id.toLowerCase().replaceAll('_', '-');
-    return normalised.contains('mutation') && normalised.contains('shard');
+    if (!normalised.contains('mutation')) return false;
+    if (normalised.contains('shard')) return true;
+    // A matrix-sharded sweep may carry the shard in the matrix, not the id
+    // (`zuraffa_ci`'s own ci.yml names the job `mutation` and shards it with
+    // `matrix.shard`). Without this it plans as an ordinary job and the local
+    // gate runs every shard, which is hours.
+    return matrix.keys.any((key) => key.toLowerCase() == 'shard');
   }
 }
 
