@@ -401,7 +401,7 @@ class CoverageCommand {
             _report('  $line');
           }
         }
-        for (final line in _tail(suiteOutput)) {
+        for (final line in _tail(suiteOutput, exclude: diagnostics)) {
           _report('  $line');
         }
         if (asJson) {
@@ -465,7 +465,7 @@ class CoverageCommand {
               _report('  $line');
             }
           }
-          for (final line in _tail(formatOutput)) {
+          for (final line in _tail(formatOutput, exclude: diagnostics)) {
             _report('  $line');
           }
           return 2;

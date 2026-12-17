@@ -799,6 +799,59 @@ void main() {
         expect(harness.report, contains('  FormatException: the crash reason'));
       },
     );
+
+    test(
+      'a line in both windows prints once, the counters still print',
+      () async {
+        // The named block can sit inside the 20-line tail: printing both
+        // windows verbatim repeats every shared line (issue #86).
+        final output = <String>[
+          '::group::Failed tests',
+          '  test/a_test.dart: the overlapping failing test',
+          '::endgroup::',
+          for (var i = 1; i <= 5; i++) '00:0$i +$i: running test/file_$i.dart',
+          '',
+          '::error::10 tests passed, 1 failed.',
+        ].join('\n');
+        harness = Harness(suiteExit: 1, suiteOutput: output);
+        expect(await harness.run(root, <String>['--min', '0']), 3);
+        expect(
+          harness.report.where(
+            (line) => line.contains('the overlapping failing test'),
+          ),
+          hasLength(1),
+          reason: 'the diagnostics and the tail do not both print the name',
+        );
+        expect(
+          harness.reportText,
+          contains('::error::10 tests passed, 1 failed.'),
+        );
+        expect(
+          harness.report.where((line) => line.trim().isEmpty),
+          isEmpty,
+          reason: 'the blank line is not output',
+        );
+      },
+    );
+
+    test('an exception without a stack trace stops at the cap', () async {
+      // The message block ends at the first `#N` frame; without a trace (or
+      // with one truncated away) it must not swallow the rest of the output
+      // (issue #86).
+      final output = <String>[
+        'Unhandled exception:',
+        for (var i = 1; i <= 20; i++) '  message line $i',
+        '-1: test/f_test.dart: the named line after the block',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(harness.report, contains('  message line 20'));
+      expect(
+        harness.report,
+        contains('  test/f_test.dart: the named line after the block'),
+        reason: 'the block is capped, so the next line is parsed again',
+      );
+    });
   });
 
   group('a formatter failure', () {
@@ -843,6 +896,31 @@ void main() {
         contains(
           'FormatException: the formatter could not read the raw report',
         ),
+      );
+    });
+
+    test('a formatter diagnostic is not repeated by its tail', () async {
+      // A short formatter output is entirely inside the 20-line tail: the
+      // diagnostics and the tail are the same lines, printed once (issue #86).
+      harness = Harness(
+        formatExit: 1,
+        formatOutput: <String>[
+          'Unhandled exception:',
+          'FormatException: the coverage record is malformed',
+          '#0      frame0 (package:coverage/src/lcov.dart:0:1)',
+        ].join('\n'),
+      );
+      expect(await harness.run(root, <String>['--min', '0']), 2);
+      expect(
+        harness.report.where(
+          (line) => line.contains('the coverage record is malformed'),
+        ),
+        hasLength(1),
+      );
+      expect(
+        harness.reportText,
+        contains('frame0'),
+        reason: 'the tail still prints the lines the diagnostics did not name',
       );
     });
   });

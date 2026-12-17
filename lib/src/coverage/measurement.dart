@@ -253,14 +253,24 @@ String _json({
   return const JsonEncoder.withIndent('  ').convert(payload);
 }
 
-List<String> _tail(String output, {int count = 20}) {
+List<String> _tail(
+  String output, {
+  int count = 20,
+  List<String> exclude = const <String>[],
+}) {
   final lines = output
       .split('\n')
       .map((line) => line.trimRight())
-      .where((line) => line.isNotEmpty)
+      .where((line) => line.isNotEmpty && !exclude.contains(line.trim()))
       .toList();
   return lines.length <= count ? lines : lines.sublist(lines.length - count);
 }
+
+/// The most lines an uncaught exception's message may contribute to the
+/// diagnostics block. A VM stack trace normally ends the block at its first
+/// `#N` frame; a trace-less (or truncated) exception would otherwise swallow
+/// every following line, so the block is capped.
+const int _exceptionBlockMaxLines = 20;
 
 final RegExp _colorEscape = RegExp(r'\x1B\[[0-9;]*m');
 final RegExp _failedSuffix = RegExp(r' \(failed.*\)$');
@@ -278,7 +288,9 @@ final RegExp _numberedFailure = RegExp(r'^-\d+: (.+)$');
 /// per-failure `❌` group titles), the expanded reporter's `Failing tests:`
 /// summary, and the `[E]` / `-N:` lines as a fallback. An uncaught exception's
 /// message is gathered too — it prints before its stack trace, which is what
-/// the tail keeps.
+/// the tail keeps. That block ends at the first `#N` frame or after
+/// [_exceptionBlockMaxLines] lines, so a trace-less exception cannot swallow
+/// the rest of the output.
 List<String> _diagnostics(String output) {
   final lines = output
       .replaceAll(_colorEscape, '')
@@ -294,6 +306,7 @@ List<String> _diagnostics(String output) {
   var inFailedGroup = false;
   var inFailingTests = false;
   var inException = false;
+  var exceptionLines = 0;
   for (final line in lines) {
     final trimmed = line.trim();
     if (trimmed.startsWith('::group::')) {
@@ -326,16 +339,22 @@ List<String> _diagnostics(String output) {
     }
     if (trimmed.startsWith('Unhandled exception:')) {
       inException = true;
+      exceptionLines = 0;
       add(trimmed);
       continue;
     }
     if (inException) {
       if (_stackFrame.hasMatch(trimmed)) {
         inException = false;
-      } else {
-        add(trimmed);
+        continue;
       }
-      continue;
+      if (exceptionLines >= _exceptionBlockMaxLines) {
+        inException = false;
+      } else {
+        exceptionLines++;
+        add(trimmed);
+        continue;
+      }
     }
     final expanded = _expandedFailure.firstMatch(trimmed);
     if (expanded != null) {
