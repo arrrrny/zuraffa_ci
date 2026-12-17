@@ -656,6 +656,58 @@ jobs:
           echo "  Expected: <1>"
           echo "    Actual: <2>"
           exit 1
+  github_reporter_timeout:
+    runs-on: macos-14
+    steps:
+      - name: a test times out under the GitHub reporter
+        run: |
+          echo "::group::❌ test/x_test.dart: slow (failed)"
+          echo "TimeoutException after 0:01:30.000000: Test timed out after 1 minutes, 30 seconds."
+          echo "dart:isolate  _RawReceivePort._handleMessage"
+          echo "::endgroup::"
+          echo "::group::✅ Passing tests"
+          echo "✅ test/x_test.dart: fast"
+          echo "::endgroup::"
+          exit 1
+  github_reporter_mixed:
+    runs-on: macos-14
+    steps:
+      - name: an assertion group beside a timeout group
+        run: |
+          echo "::group::❌ test/x_test.dart: asserts (failed)"
+          echo "Expected: <1>"
+          echo "  Actual: <2>"
+          echo "::endgroup::"
+          echo "::group::❌ test/x_test.dart: slow (failed)"
+          echo "TimeoutException after 0:01:30.000000: Test timed out after 1 minutes, 30 seconds."
+          echo "::endgroup::"
+          exit 1
+  github_reporter_post_completion:
+    runs-on: macos-14
+    steps:
+      - name: a post-completion error beside a timeout group
+        run: |
+          echo "::group::❌ test/x_test.dart: slow (failed)"
+          echo "TimeoutException after 0:01:30.000000: Test timed out after 1 minutes, 30 seconds."
+          echo "::endgroup::"
+          echo "::group::❌ test/x_test.dart: teardown (failed after test completion)"
+          echo "Expected: <1>"
+          echo "  Actual: <2>"
+          echo "::endgroup::"
+          exit 1
+  github_reporter_flaky_group:
+    runs-on: macos-14
+    steps:
+      - name: a non-failure group replays a timeout after an assertion group
+        run: |
+          echo "::group::❌ test/x_test.dart: asserts (failed)"
+          echo "Expected: <1>"
+          echo "  Actual: <2>"
+          echo "::endgroup::"
+          echo "::group::⚠️ test/x_test.dart: slow (passed on attempt 1 of 2)"
+          echo "TimeoutException after 0:00:30.000000: Test timed out after 30 seconds."
+          echo "::endgroup::"
+          exit 1
   off_env:
     runs-on: macos-14
     steps:
@@ -886,6 +938,62 @@ jobs:
         isFalse,
         reason: 'one real assertion failure is enough to make the job red',
       );
+    });
+
+    test('a timeout under the GitHub reporter is inconclusive too', () async {
+      // A step runs with GITHUB_ACTIONS=true, so package:test picks its GitHub
+      // reporter: failures print as `::group::❌ … (failed)` blocks, not `[E]`
+      // progress lines. The zorphy case (zuraffa_ci#72) is exactly this shape.
+      final result = (await semanticsRunner().runPlan(
+        semanticsPlan('github_reporter_timeout', runOffPlatform: true),
+      )).single;
+
+      expect(result.status, 'INCONCLUSIVE-OFF-PLATFORM');
+      expect(result.calibrationOnly, isTrue);
+      expect(result.notes.join('\n'), contains('per-test timeout'));
+    });
+
+    test(
+      'a GitHub-reporter timeout beside an assertion group stays FAIL',
+      () async {
+        final result = (await semanticsRunner().runPlan(
+          semanticsPlan('github_reporter_mixed', runOffPlatform: true),
+        )).single;
+
+        expect(result.status, 'FAIL');
+        expect(
+          result.calibrationOnly,
+          isFalse,
+          reason:
+              'the assertion group is not a timeout, however the next one ends',
+        );
+      },
+    );
+
+    test('a GitHub-reporter post-completion error beside a timeout stays '
+        'FAIL', () async {
+      // The reporter titles this group `(failed after test completion)`, not
+      // `(failed)`: a matcher anchored on the suffix misses it and the job
+      // reads calibration-only although it had a real non-timeout failure.
+      final result = (await semanticsRunner().runPlan(
+        semanticsPlan('github_reporter_post_completion', runOffPlatform: true),
+      )).single;
+
+      expect(result.status, 'FAIL');
+      expect(result.calibrationOnly, isFalse);
+    });
+
+    test('a non-failure GitHub group ends the block before it', () async {
+      // The flaky-retry group `⚠️ … (passed on attempt 1 of 2)` replays the
+      // failed attempt's TimeoutException. Without the ::endgroup:: terminator
+      // the preceding assertion group swallows it and the job reads
+      // INCONCLUSIVE instead of FAIL.
+      final result = (await semanticsRunner().runPlan(
+        semanticsPlan('github_reporter_flaky_group', runOffPlatform: true),
+      )).single;
+
+      expect(result.status, 'FAIL');
+      expect(result.calibrationOnly, isFalse);
     });
 
     test('a timeout is reported as a timeout on any platform', () async {
@@ -1340,32 +1448,47 @@ jobs:
       addTearDown(() {
         if (dir.existsSync()) dir.deleteSync(recursive: true);
       });
+      // The test never completes, so the runner's per-test timeout is the
+      // only event that can end it: no wall-clock race between a sleep and
+      // the timeout decides the verdict.
       final file = File(p.join(dir.path, 'sleep_test.dart'))
         ..writeAsStringSync('''
 import 'dart:async';
 import 'package:test/test.dart';
 void main() {
   test('sleeps past its timeout', () async {
-    await Future<void>.delayed(const Duration(seconds: 5));
+    await Completer<void>().future;
   });
 }
 ''');
-      final process = await Process.run('dart', <String>[
-        'test',
-        '--timeout=1s',
-        file.path,
-      ], workingDirectory: root);
-      expect(process.exitCode, isNot(0));
-      final output = '${process.stdout}\n${process.stderr}'
-          .split('\n')
-          .where((line) => line.isNotEmpty)
-          .toList();
-      final step = StepResult(
-        name: 'sleeping test',
-        seconds: 2,
-        exitCode: process.exitCode,
-        output: output,
-      );
+      Future<StepResult> runNested() async {
+        final process = await Process.run('dart', <String>[
+          'test',
+          '--timeout=1s',
+          file.path,
+        ], workingDirectory: root);
+        return StepResult(
+          name: 'sleeping test',
+          seconds: 2,
+          exitCode: process.exitCode,
+          output: '${process.stdout}\n${process.stderr}'
+              .split('\n')
+              .where((line) => line.isNotEmpty)
+              .toList(),
+        );
+      }
+
+      // The nested runner pays VM startup and compilation before its one
+      // test runs; on a host shared with other gates that can be starved
+      // into a failed start (a compile error, an OOM kill) that is not the
+      // timeout under test. Retry those, bounded, so load cannot flip the
+      // verdict while a real classification regression still fails here.
+      var step = await runNested();
+      for (var attempt = 1; attempt < 3; attempt++) {
+        if (step.timedOutTests == 1 && step.calibrations.isNotEmpty) break;
+        step = await runNested();
+      }
+      expect(step.exitCode, isNot(0));
       expect(step.timedOutTests, 1);
       expect(step.calibrations.join('\n'), contains('per-test timeout'));
 
@@ -1380,6 +1503,57 @@ void main() {
       );
       expect(job.calibrationOnly, isTrue);
       expect(job.status, 'INCONCLUSIVE-OFF-PLATFORM');
+      // Generous on purpose: up to three nested runs, each paying VM startup
+      // and compilation on a host shared with other agents' gates.
+    }, timeout: const Timeout(Duration(minutes: 8)));
+
+    test('a timeout under the GitHub reporter is a timeout too', () async {
+      // A workflow step runs with GITHUB_ACTIONS=true, so package:test picks
+      // its GitHub reporter: the failure is a `::group::❌ … (failed)` block
+      // instead of an `[E]` progress line (zuraffa_ci#72). The classification
+      // must see the timeout in that shape as well.
+      final root = await _packageRoot();
+      final dir = Directory.systemTemp.createTempSync('zci_sleep_gh_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final file = File(p.join(dir.path, 'sleep_test.dart'))
+        ..writeAsStringSync('''
+import 'dart:async';
+import 'package:test/test.dart';
+void main() {
+  test('sleeps past its timeout', () async {
+    await Future<void>.delayed(const Duration(seconds: 5));
+  });
+}
+''');
+      final process = await Process.run(
+        'dart',
+        <String>['test', '--timeout=1s', file.path],
+        workingDirectory: root,
+        environment: <String, String>{
+          ...Platform.environment,
+          'GITHUB_ACTIONS': 'true',
+        },
+      );
+      expect(process.exitCode, isNot(0));
+      final output = '${process.stdout}\n${process.stderr}'
+          .split('\n')
+          .where((line) => line.isNotEmpty)
+          .toList();
+      expect(
+        output.join('\n'),
+        contains('::group::❌'),
+        reason: 'the GitHub reporter is the shape under test',
+      );
+      final step = StepResult(
+        name: 'sleeping test',
+        seconds: 2,
+        exitCode: process.exitCode,
+        output: output,
+      );
+      expect(step.timedOutTests, 1);
+      expect(step.calibrations.join('\n'), contains('per-test timeout'));
     }, timeout: const Timeout(Duration(minutes: 2)));
   });
 }

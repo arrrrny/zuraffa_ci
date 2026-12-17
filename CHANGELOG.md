@@ -2,6 +2,11 @@
 
 ### Added
 
+- **`release.sh --skip`**: the publish entrypoint can bypass the check steps
+  (the release gate and the production `publish-check`) and still publish and
+  tag. It is explicit only, prints every skipped check at its step and again
+  in the summary, and never skips the production preflight (clean tree, unused
+  tag) — a red gate never implies it (issue #81).
 - **`zci api-golden check|write`**: grades a committed `api.txt` golden by
   the API contract it records, not the resolved graph it embeds. `check`
   regenerates the golden into a temp file and compares it after
@@ -22,6 +27,22 @@
   the remedy instead of running a stranger. Satisfaction is decided by the
   engine itself (`zci version --satisfies`); an engine too old to answer is
   judged by the pin's floor. `zci init` scaffolds it.
+
+### Fixed
+
+- **A per-test timeout is calibration under the GitHub reporter too**: a
+  workflow step runs with `GITHUB_ACTIONS=true`, so `package:test` prints its
+  failures as `::group::❌ … (failed)` blocks instead of `[E]` progress lines;
+  the calibration scan now reads both shapes and ends a block at
+  `::endgroup::`, so a timeout-only off-platform run settles
+  `INCONCLUSIVE-OFF-PLATFORM` instead of `FAIL` (issue #72).
+- **`manifest-check` scans only committed `pubspec_overrides.yaml`**: a
+  machine-local overrides file that git does not track (untracked or
+  git-ignored) no longer reports `remove committed dependency_overrides` or
+  `zuzu-override-of-pubdev-package`, so the pre-commit hook passes on a fleet
+  checkout that resolves sibling packages locally. A staged or committed file
+  is still checked, and a directory without git keeps the strict check
+  (issue #77).
 
 ## [1.1.0] - 2026-12-16
 
