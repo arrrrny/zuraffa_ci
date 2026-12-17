@@ -159,5 +159,15 @@
          pattern spans the whole call and is anchored to `if (keep) continue;`
          so it proves this one statement, not checkout's identical call. -->
     <regex pattern="if \(keep\) continue;\n\s*Process\.runSync\('git', &lt;String&gt;\[\n\s*'-C',\n\s*repoRoot,\n\s*'worktree',\n\s*'remove',\n\s*'--force',\n\s*directory\.path,\n\s*\]\);" />
+
+    <!-- ==== workflow_loader.dart ==== -->
+
+    <!-- `callerSecretsNode` is a single YAML node: null, the string
+         'inherit', or a map. null → both spellings yield {} (inheritsSecrets
+         is false, _parseEnv(null) is {}); 'inherit' → inheritsSecrets is true
+         and _parseEnv returns {} for a non-map; a map → inheritsSecrets is
+         false and both spellings parse it. No reachable state tells `||` from
+         `&&`. -->
+    <regex pattern="final callerSecrets = inheritsSecrets \|\| callerSecretsNode == null" />
   </exclude>
 </mutations>
