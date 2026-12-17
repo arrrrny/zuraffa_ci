@@ -35,6 +35,7 @@ lib/src/model.dart 95
 lib/src/paths.dart 5
 lib/src/plan.dart 57
 lib/src/process.dart 0
+lib/src/progress.dart 87
 lib/src/publish_check.dart 75
 lib/src/report.dart 28
 lib/src/runner.dart 234

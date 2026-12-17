@@ -38,6 +38,16 @@ void main() {
       },
     );
 
+    test('a child that reads stdin sees EOF instead of blocking', () async {
+      final result = await processRun('bash', <String>[
+        '-c',
+        'read x; echo done',
+      ], Directory.current.path).timeout(const Duration(seconds: 10));
+
+      expect(result.exitCode, 0);
+      expect(result.stdout, contains('done'));
+    });
+
     test(
       'stderr lines are forwarded too, and the exit code is preserved',
       () async {

@@ -25,7 +25,10 @@ Every adopting command accepts:
 - Progress is written to the diagnostic stream (stderr) only.
 - The result stream (stdout) is untouched: the coverage JSON report remains the only
   stdout document in `--json` mode.
-- With `--progress none` the output is byte-identical to the pre-feature behavior.
+- With `--progress none` no progress event is written: the result document and the
+  exit code are those of the run itself. (The suite still stops at the first failure
+  by default, so a red run's diagnostics differ from the pre-feature full-suite run:
+  pass `--no-fail-fast` for the old behavior.)
 - A sink failure (closed pipe, full disk) is swallowed and never changes the exit code.
 
 ## Human line grammar
@@ -67,6 +70,8 @@ Field table:
 | `total`     | int    | optional | Omitted when unknown |
 | `unit`      | string | optional | With `completed` |
 | `elapsedMs` | int    | always  | Monotonic elapsed milliseconds |
+| `phaseElapsedMs` | int | optional | Elapsed milliseconds in the current phase; the denominator of the rate and the ETA |
+| `silenceMs` | int    | heartbeat only | Milliseconds with no output on a heartbeat event |
 | `etaMs`     | int    | optional | Omitted when unknown |
 | `detail`    | string | optional | Free text |
 | `outcome`   | string | end only | `pass`, `fail`, `inconclusive`, `interrupted` |
@@ -75,6 +80,8 @@ Field table:
 Guarantees:
 
 - Every run emits exactly one `start` event and exactly one `end` event.
+- The rate and the ETA divide the phase's `completed` count by `phaseElapsedMs`, never
+  by the operation-wide `elapsedMs`.
 - Every line parses as a single JSON object (no pretty printing, no trailing garbage).
 - `elapsedMs` is non-decreasing.
 

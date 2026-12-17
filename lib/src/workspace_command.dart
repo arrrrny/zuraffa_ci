@@ -551,13 +551,15 @@ class WorkspaceCommand {
       'workspace: ${package.name} (${package.path}): '
       '$executable ${arguments.join(' ')}',
     );
+    final result = await runProcess(executable, arguments, package.directory);
+    // Count the step only once it ran: a pre-increment reports a started step
+    // as completed, and a failing one as done before its verdict exists.
     _progressDone += 1;
     _progress?.update(
       _progressDone,
       total: _progressTotal,
       detail: '${package.name} $operation',
     );
-    final result = await runProcess(executable, arguments, package.directory);
     if (result.exitCode != 0) {
       final output = '${result.stdout}${result.stderr}'.trim();
       if (output.isNotEmpty) emit(output);

@@ -23,6 +23,10 @@ Future<ProcessResult> processRun(
     arguments,
     workingDirectory: workingDirectory,
   );
+  // `Process.run` hands the child EOF on stdin; `Process.start` leaves the
+  // pipe open, so a child that reads stdin would block forever. Nothing here
+  // feeds it, so close it before pumping the output.
+  await process.stdin.close();
   final stdoutBuffer = StringBuffer();
   final stderrBuffer = StringBuffer();
 

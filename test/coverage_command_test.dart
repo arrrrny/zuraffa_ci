@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -23,6 +24,9 @@ class Harness {
     this.clock,
     this.suiteLines,
     this.cacheDir,
+    this.suiteThrows = false,
+    this.suiteGate,
+    this.heartbeatInterval,
   });
 
   final int suiteExit;
@@ -44,6 +48,16 @@ class Harness {
 
   /// The reuse cache location; null uses the command's default.
   final Directory? cacheDir;
+
+  /// When true the suite step throws instead of returning a result.
+  final bool suiteThrows;
+
+  /// Holds the suite open until completed, so a test can observe the run
+  /// while it is still in flight.
+  final Completer<void>? suiteGate;
+
+  /// Drives the heartbeat; null keeps the command's 30 s default.
+  final Duration? heartbeatInterval;
 
   /// What the suite process printed: the red-suite report quotes its tail.
   final String suiteOutput;
@@ -116,6 +130,8 @@ class Harness {
         return ProcessResult(0, suiteExit, suiteOutput, '');
       }
       if (argv.first == 'test') {
+        if (suiteThrows) throw ProcessException(executable, argv);
+        if (suiteGate != null) await suiteGate!.future;
         final bootstrap = argv.last;
         bootstrapPath = bootstrap;
         testDirArg = argv[argv.length - 2];
@@ -169,6 +185,7 @@ class Harness {
       hostOs: hostOs,
       offPlatformOs: offPlatformOs,
       clock: clock,
+      heartbeatInterval: heartbeatInterval ?? const Duration(seconds: 30),
       makeCacheDir: cacheDir == null ? null : () => cacheDir!,
       runProcess: recorded,
       streamProcess: suiteLines == null
@@ -2045,6 +2062,53 @@ dev_dependencies:
           .toList();
       expect(summary, isNotEmpty);
       expect(summary.last, contains('exit 3'));
+    });
+
+    test('a silent suite is kept alive by heartbeats', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final gate = Completer<void>();
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteGate: gate,
+        heartbeatInterval: const Duration(milliseconds: 10),
+      );
+
+      final running = harness.run(root, <String>['--min', '50']);
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (!harness.report.any(
+            (line) => line.startsWith('[coverage] heartbeat:'),
+          ) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      gate.complete();
+
+      expect(await running, 0);
+      expect(
+        harness.report.any((line) => line.startsWith('[coverage] heartbeat:')),
+        isTrue,
+        reason: harness.report.join('\n'),
+      );
+    });
+
+    test('an unexpected exception still emits the terminal event', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final harness = Harness(suiteThrows: true);
+
+      await expectLater(
+        harness.run(root, <String>['--min', '50', '--progress', 'json']),
+        throwsA(isA<ProcessException>()),
+      );
+      final events = harness.report
+          .where((line) => line.trimLeft().startsWith('{'))
+          .map((line) => jsonDecode(line) as Map<String, Object?>)
+          .toList();
+      expect(events, isNotEmpty);
+      expect(events.last['event'], 'end');
+      expect(events.last['outcome'], 'interrupted');
     });
   });
 

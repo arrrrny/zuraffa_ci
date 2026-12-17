@@ -61,6 +61,7 @@ const String coverageHelp =
                     [--exempt-file <glob>] [--exempt-marker <text>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
                     [--progress auto|plain|json|none] [--progress-file <path>]
+                    [--no-fail-fast] [--reuse-coverage]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
 a line-coverage floor.

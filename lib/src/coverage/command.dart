@@ -30,6 +30,7 @@
 ///   the workdir and its directory removed.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -60,6 +61,7 @@ class CoverageCommand {
     ProcessStep? runProcess,
     StreamingProcessStep? streamProcess,
     this.clock,
+    this.heartbeatInterval = const Duration(seconds: 30),
     Directory Function()? makeWorkdir,
     Directory Function()? makeCacheDir,
     void Function(String line)? report,
@@ -113,6 +115,9 @@ class CoverageCommand {
 
   /// Monotonic time source for progress; null uses a real stopwatch.
   final Duration Function()? clock;
+
+  /// How long the suite may stay silent before a heartbeat proves it runs.
+  final Duration heartbeatInterval;
 
   final Directory Function() _makeWorkdir;
 
@@ -372,6 +377,7 @@ class CoverageCommand {
       progress = ProgressReporter(
         operation: 'coverage',
         clock: clock,
+        heartbeatInterval: heartbeatInterval,
         emit: (event) {
           for (final sink in sinks) {
             sink(event);
@@ -379,7 +385,9 @@ class CoverageCommand {
         },
       );
     }
+    var ended = false;
     int finish(int code) {
+      ended = true;
       progress?.end(exitCode: code);
       return code;
     }
@@ -524,41 +532,57 @@ class CoverageCommand {
         );
       }
 
-      final suite = usesFlutter
-          ? await streamProcess(
-              'flutter',
-              <String>[
-                'test',
-                if (failFast) '--fail-fast',
-                '--coverage',
-                if (testTimeout != null) ...<String>['--timeout', testTimeout],
-                '--concurrency',
-                '$concurrency',
-                '-j',
-                '$concurrency',
-                '--coverage-path',
-                lcovPath,
-                _slashes(relativeTest),
-                bootstrap,
-              ],
-              root,
-              onLine: progress == null ? null : onSuiteLine,
-            )
-          : await streamProcess(
-              'dart',
-              <String>[
-                'test',
-                if (failFast) '--fail-fast',
-                if (testTimeout != null) ...<String>['--timeout', testTimeout],
-                '--coverage=$coverageDir',
-                '-j',
-                '$concurrency',
-                _slashes(relativeTest),
-                bootstrap,
-              ],
-              root,
-              onLine: progress == null ? null : onSuiteLine,
-            );
+      // A silent compile is the case the heartbeat exists for: while the
+      // suite runs, a periodic tick proves the operation is still alive.
+      final heartbeat = progress == null
+          ? null
+          : Timer.periodic(heartbeatInterval, (_) => progress!.tick());
+      final ProcessResult suite;
+      try {
+        suite = usesFlutter
+            ? await streamProcess(
+                'flutter',
+                <String>[
+                  'test',
+                  if (failFast) '--fail-fast',
+                  '--coverage',
+                  if (testTimeout != null) ...<String>[
+                    '--timeout',
+                    testTimeout,
+                  ],
+                  '--concurrency',
+                  '$concurrency',
+                  '-j',
+                  '$concurrency',
+                  '--coverage-path',
+                  lcovPath,
+                  _slashes(relativeTest),
+                  bootstrap,
+                ],
+                root,
+                onLine: progress == null ? null : onSuiteLine,
+              )
+            : await streamProcess(
+                'dart',
+                <String>[
+                  'test',
+                  if (failFast) '--fail-fast',
+                  if (testTimeout != null) ...<String>[
+                    '--timeout',
+                    testTimeout,
+                  ],
+                  '--coverage=$coverageDir',
+                  '-j',
+                  '$concurrency',
+                  _slashes(relativeTest),
+                  bootstrap,
+                ],
+                root,
+                onLine: progress == null ? null : onSuiteLine,
+              );
+      } finally {
+        heartbeat?.cancel();
+      }
       if (suite.exitCode != 0) {
         // Coverage of a red suite is not a verdict: some lines did not run
         // because the suite stopped, not because they are untested.
@@ -669,6 +693,11 @@ class CoverageCommand {
       _report('coverage: FAIL — $error');
       return finish(1);
     } finally {
+      if (!ended) {
+        // An unexpected exception skips every finish() path, but the contract
+        // still promises exactly one terminal event per run.
+        progress?.end(exitCode: 4, outcome: 'interrupted');
+      }
       if (usesFlutter && !coverageExisted) {
         try {
           if (checkoutCoverage.existsSync()) {
@@ -695,6 +724,7 @@ Usage: zci coverage [--min 100] [--floor-file <path>]
                     [--exempt-file <glob>] [--exempt-marker <text>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
                     [--progress auto|plain|json|none] [--progress-file <path>]
+                    [--no-fail-fast] [--reuse-coverage]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
 a line-coverage floor.

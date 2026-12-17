@@ -160,6 +160,27 @@ void main() {
       expect(events.last.eta, const Duration(seconds: 30));
     });
 
+    test('ETA and rate measure the phase, not the whole operation', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      clock.advance(const Duration(seconds: 60));
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(seconds: 1));
+      reporter.update(2);
+
+      expect(events.last.phaseElapsed, const Duration(seconds: 1));
+      expect(events.last.eta, const Duration(seconds: 4));
+      expect(renderPlain(events.last), contains('2.0 tests/s'));
+    });
+
     test('ETA falls back to the previous run when no total exists', () {
       final clock = FakeClock();
       final events = <ProgressEvent>[];
@@ -279,7 +300,11 @@ void main() {
             jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
         expect(second['event'], 'progress');
         expect(second['completed'], 2);
-        expect(File('$path.tmp').existsSync(), isFalse);
+        expect(
+          dir.listSync().map((entity) => p.basename(entity.path)),
+          <String>['status.json'],
+          reason: 'the temp file is renamed away, never left behind',
+        );
       },
     );
   });
@@ -322,7 +347,12 @@ void main() {
       clock.advance(const Duration(seconds: 26));
       reporter.tick();
       expect(events.last.phase, 'suite');
-      expect(events.last.detail, 'heartbeat: no output for 31s');
+      expect(events.last.silence, const Duration(seconds: 31));
+      expect(
+        renderPlain(events.last),
+        '[coverage] heartbeat: still running, no output for 31.0s '
+        '(elapsed 31.0s)',
+      );
     });
   });
 
@@ -343,6 +373,11 @@ void main() {
         expect(
           ProgressHistory(path).durationFor('coverage'),
           const Duration(minutes: 2),
+        );
+        expect(
+          dir.listSync().map((entity) => p.basename(entity.path)),
+          <String>['progress-history.json'],
+          reason: 'the record replaces the document atomically',
         );
       },
     );

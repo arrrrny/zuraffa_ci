@@ -23,6 +23,8 @@ class ProgressEvent {
     this.total,
     this.unit,
     this.eta,
+    this.phaseElapsed,
+    this.silence,
     this.detail,
     this.outcome,
     this.exitCode,
@@ -36,6 +38,13 @@ class ProgressEvent {
   final String? unit;
   final Duration elapsed;
   final Duration? eta;
+
+  /// How long the current phase has run: [completed] counts this phase's
+  /// units, so a rate must divide by this, never by [elapsed].
+  final Duration? phaseElapsed;
+
+  /// How long the operation has been silent, on a heartbeat event.
+  final Duration? silence;
   final String? detail;
   final String? outcome;
   final int? exitCode;
@@ -49,6 +58,8 @@ class ProgressEvent {
     if (unit != null) 'unit': unit,
     'elapsedMs': elapsed.inMilliseconds,
     if (eta != null) 'etaMs': eta!.inMilliseconds,
+    if (phaseElapsed != null) 'phaseElapsedMs': phaseElapsed!.inMilliseconds,
+    if (silence != null) 'silenceMs': silence!.inMilliseconds,
     if (detail != null) 'detail': detail,
     if (outcome != null) 'outcome': outcome,
     if (exitCode != null) 'exitCode': exitCode,
@@ -98,9 +109,12 @@ class ProgressHistory {
         'durationMs': duration.inMilliseconds,
         'recordedAt': DateTime.now().toUtc().toIso8601String(),
       };
-      File(path)
-        ..parent.createSync(recursive: true)
-        ..writeAsStringSync(jsonEncode(entries));
+      final file = File(path)..parent.createSync(recursive: true);
+      // Replace atomically, like the snapshot sink: a concurrent reader sees
+      // the old document or the new one, never a partial write.
+      final tmp = File('${file.path}.$pid.tmp');
+      tmp.writeAsStringSync(jsonEncode(entries));
+      tmp.renameSync(file.path);
     } catch (_) {
       // A history that cannot be written is not worth failing a verdict over.
     }
@@ -114,7 +128,9 @@ class SnapshotSink {
   final String path;
 
   void add(ProgressEvent event) {
-    final tmp = File('$path.tmp');
+    // A pid-unique temp name: two concurrent runs sharing one --progress-file
+    // must not clobber each other's temp file before the rename.
+    final tmp = File('$path.$pid.tmp');
     tmp.writeAsStringSync(event.toJsonLine());
     tmp.renameSync(path);
   }
@@ -133,14 +149,21 @@ String renderPlain(ProgressEvent event) {
       final took = formatSeconds(event.elapsed.inMilliseconds / 1000);
       return '$head summary: $outcome$exit after $took$detail';
     case ProgressKind.progress:
+      if (event.silence != null) {
+        return '$head heartbeat: still running, no output for '
+            '${formatSeconds(event.silence!.inMilliseconds / 1000)} '
+            '(elapsed ${formatSeconds(event.elapsed.inMilliseconds / 1000)})';
+      }
       final unit = event.unit ?? 'unit';
       final completed = event.completed;
       final total = event.total;
       final seconds = event.elapsed.inMilliseconds / 1000;
+      final rateWindow =
+          (event.phaseElapsed ?? event.elapsed).inMilliseconds / 1000;
       final rest = <String>[
         '${formatSeconds(seconds)} elapsed',
-        if (completed != null && seconds > 0)
-          '${(completed / seconds).toStringAsFixed(1)} $unit/s',
+        if (completed != null && rateWindow > 0)
+          '${(completed / rateWindow).toStringAsFixed(1)} $unit/s',
         etaLabel(event.eta),
       ];
       final lead = completed == null
@@ -209,6 +232,7 @@ class ProgressReporter {
         total: total,
         unit: unit,
         elapsed: now,
+        phaseElapsed: Duration.zero,
         detail: detail,
       ),
     );
@@ -230,6 +254,7 @@ class ProgressReporter {
         unit: _unit,
         elapsed: now,
         eta: _eta(now),
+        phaseElapsed: now - _phaseStart,
         detail: detail,
       ),
     );
@@ -258,7 +283,8 @@ class ProgressReporter {
         total: _total,
         unit: _unit,
         elapsed: now,
-        detail: 'heartbeat: no output for ${silence.inSeconds}s',
+        phaseElapsed: now - _phaseStart,
+        silence: silence,
       ),
     );
   }
@@ -313,11 +339,15 @@ class ProgressReporter {
   }
 
   /// Time left from the measured rate against the best known denominator.
+  ///
+  /// [completed] counts only the current phase's units, so the rate divides
+  /// the phase's elapsed time: a long prepare phase must not inflate it.
   Duration? _eta(Duration now) {
     final total = _total;
     final completed = _completed;
     if (total != null && completed > 0) {
-      final perUnit = now.inMicroseconds / completed;
+      final phaseElapsed = now - _phaseStart;
+      final perUnit = phaseElapsed.inMicroseconds / completed;
       final remaining = total - completed;
       if (remaining <= 0) return Duration.zero;
       return Duration(microseconds: (remaining * perUnit).round());

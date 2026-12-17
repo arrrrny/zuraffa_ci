@@ -124,8 +124,9 @@ package:zuraffa_ci/zuraffa_ci.dart:
     unregister (method: void Function(void Function()))
   CoverageCommand (class extends Object):
     generatedSuffixes (static const getter: List<String> = ['.g.dart', '.zorphy.dart'])
-    new (constructor: CoverageCommand Function({Duration Function()? clock, void Function(String)? emit, String? hostOs, Directory Function()? makeWorkdir, String? offPlatformOs, void Function(String)? report, required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess, Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine})? streamProcess}))
+    new (constructor: CoverageCommand Function({Duration Function()? clock, void Function(String)? emit, Duration heartbeatInterval = Duration(seconds: 30), String? hostOs, Directory Function()? makeCacheDir, Directory Function()? makeWorkdir, String? offPlatformOs, void Function(String)? report, required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess, Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine})? streamProcess}))
     clock (getter: Duration Function()?)
+    heartbeatInterval (getter: Duration)
     hostOs (getter: String)
     offPlatformOs (getter: String?)
     root (getter: String)
