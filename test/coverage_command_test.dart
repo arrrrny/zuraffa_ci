@@ -1973,5 +1973,25 @@ dev_dependencies:
       await optOut.run(root, <String>['--min', '50', '--no-fail-fast']);
       expect(optOut.calls.first, isNot(contains('--fail-fast')));
     });
+
+    test('--progress none produces the old report and exit code', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final harness = Harness();
+
+      final code = await harness.run(root, <String>[
+        '--min',
+        '50',
+        '--progress',
+        'none',
+      ]);
+
+      expect(code, 0);
+      expect(
+        harness.report.where((line) => line.startsWith('[coverage]')),
+        isEmpty,
+      );
+      expect(harness.reportText, contains('coverage: pass'));
+    });
   });
 }
