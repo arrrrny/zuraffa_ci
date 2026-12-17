@@ -167,7 +167,8 @@
          is false, _parseEnv(null) is {}); 'inherit' → inheritsSecrets is true
          and _parseEnv returns {} for a non-map; a map → inheritsSecrets is
          false and both spellings parse it. No reachable state tells `||` from
-         `&&`. -->
-    <regex pattern="final callerSecrets = inheritsSecrets \|\| callerSecretsNode == null" />
+         `&&`. The pattern ends before `== null`: the `==` → `!=` mutant is
+         not equivalent (a caller map would flip to {}) and the suite kills it. -->
+    <regex pattern="final callerSecrets = inheritsSecrets \|\| callerSecretsNode" />
   </exclude>
 </mutations>

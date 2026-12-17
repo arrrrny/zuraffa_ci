@@ -221,12 +221,18 @@ exec zci hooks run pre-push "\$@"
       },
     );
 
-    test('--help documents every line of the usage', () async {
+    test('--help documents the commands, hooks, policy and options', () async {
       expect(await command().run(<String>['--help']), 0);
       final usage = lines.join('\n');
       expect(
         usage,
         contains('Usage: zci hooks <install|uninstall|status|run> [options]'),
+      );
+      expect(
+        usage,
+        contains(
+          'Installs the git hooks that run the same gates a merge needs:',
+        ),
       );
       expect(
         usage,
@@ -249,9 +255,31 @@ exec zci hooks run pre-push "\$@"
       expect(
         usage,
         contains(
+          'already on the remote branch (STACK_REBASE_OK=1 bypasses it)',
+        ),
+      );
+      expect(
+        usage,
+        contains('Only hooks carrying the "${HooksCommand.sentinel}" marker'),
+      );
+      expect(
+        usage,
+        contains(
+          'are overwritten or removed, so a repo can adopt hooksman later '
+          'without a',
+        ),
+      );
+      expect(
+        usage,
+        contains('fight. Hooks are written to the directory git actually uses'),
+      );
+      expect(
+        usage,
+        contains(
           '(`git rev-parse --git-path hooks`, honouring core.hooksPath).',
         ),
       );
+      expect(usage, contains('-h, --help'));
       expect(
         usage,
         contains('manifest-check profile the pre-commit hook runs.'),
