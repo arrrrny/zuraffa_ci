@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
+import 'api_golden.dart';
 import 'app_gate.dart';
 import 'cleanup.dart';
 import 'coverage/command.dart';
@@ -71,6 +72,8 @@ Future<int> runLocalCi(List<String> arguments) async {
         return AppGate(root: root).run(arguments.sublist(1));
       case 'init':
         return ZciInit(root: root).run(arguments.sublist(1));
+      case 'api-golden':
+        return ApiGoldenCommand(root: root).run(arguments.sublist(1));
     }
   }
 

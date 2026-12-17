@@ -1,0 +1,330 @@
+/// The `zci api-golden` subcommand: grade a committed `api.txt` golden by the
+/// API contract it records instead of the resolved graph it embeds.
+library;
+
+import 'dart:io';
+
+import 'package:args/args.dart';
+import 'package:path/path.dart' as p;
+
+import 'process.dart';
+import 'workspace_command.dart' show ProcessStep;
+
+/// A ` (^<constraint>)` annotation is resolution data: the version a
+/// dependency happened to resolve to, not a declaration.
+final RegExp _resolvedConstraint = RegExp(r' \(\^[0-9][^)]*\)');
+
+/// The normalized form of an api golden: the contract without the resolved
+/// graph.
+///
+/// `api_summary` opens the golden with the package's `environment:` and
+/// `dependencies:` blocks and annotates cross-package types with the resolved
+/// constraint (` (^3.9.1)`). A family version bump rewrites only those lines,
+/// moving no declaration, so they are dropped and rewritten before the
+/// compare; every declaration line is kept verbatim.
+String normalizeApiGolden(String golden) {
+  final lines = <String>[];
+  var inResolvedBlock = false;
+  for (final line in golden.split('\n')) {
+    final indented = line.startsWith(' ') || line.startsWith('\t');
+    if (line.isNotEmpty && !indented) {
+      inResolvedBlock = line == 'environment:' || line == 'dependencies:';
+      if (inResolvedBlock) continue;
+    } else if (inResolvedBlock) {
+      continue;
+    }
+    lines.add(line.replaceAll(_resolvedConstraint, ' (^<resolved>)'));
+  }
+  return lines.join('\n');
+}
+
+/// The isolated lines that differ between [golden] and [fresh], as `-`/`+`
+/// lines.
+///
+/// Each line is paired by exact text, so a rename prints the old declaration
+/// and the new one, and a pure reorder prints nothing (the caller reports it
+/// separately).
+List<String> apiGoldenDiff(String golden, String fresh) {
+  final removed = _multisetDifference(golden, fresh);
+  final added = _multisetDifference(fresh, golden);
+  return <String>[
+    for (final line in removed) '- $line',
+    for (final line in added) '+ $line',
+  ];
+}
+
+/// The lines of [from] whose multiplicity exceeds their multiplicity in
+/// [against], in [from]'s order.
+List<String> _multisetDifference(String from, String against) {
+  final counts = <String, int>{};
+  for (final line in _lines(against)) {
+    counts[line] = (counts[line] ?? 0) + 1;
+  }
+  final difference = <String>[];
+  for (final line in _lines(from)) {
+    final count = counts[line] ?? 0;
+    if (count == 0) {
+      difference.add(line);
+    } else {
+      counts[line] = count - 1;
+    }
+  }
+  return difference;
+}
+
+/// [text]'s lines, without the empty line a final newline leaves behind.
+List<String> _lines(String text) {
+  final lines = text.split('\n');
+  while (lines.isNotEmpty && lines.last.isEmpty) {
+    lines.removeLast();
+  }
+  return lines;
+}
+
+/// Runs `api-golden` and returns the process exit code.
+///
+/// Exit codes: 0 the golden matches, 1 the golden differs or `api_summary`
+/// failed, 2 usage.
+class ApiGoldenCommand {
+  ApiGoldenCommand({
+    required this.root,
+    ProcessStep? runProcess,
+    void Function(String line)? report,
+  }) : runProcess = runProcess ?? processRun,
+       _report = report ?? stdout.writeln;
+
+  /// The directory a relative `--package-path` resolves against.
+  final String root;
+
+  /// How a command is executed; tests substitute a recorder.
+  final ProcessStep runProcess;
+
+  final void Function(String line) _report;
+
+  Future<int> run(List<String> arguments) async {
+    if (arguments.isEmpty) {
+      _report(_usage());
+      return 2;
+    }
+    final subcommand = arguments.first;
+    if (subcommand == '--help' || subcommand == '-h' || subcommand == 'help') {
+      _report(_usage());
+      return 0;
+    }
+    final rest = arguments.sublist(1);
+    switch (subcommand) {
+      case 'check':
+        return _check(rest);
+      case 'write':
+        return _write(rest);
+      default:
+        _report('api-golden: unknown subcommand "$subcommand"\n\n${_usage()}');
+        return 2;
+    }
+  }
+
+  Future<int> _check(List<String> arguments) async {
+    final parser = ArgParser()
+      ..addOption(
+        'package-path',
+        defaultsTo: '.',
+        help: 'The package whose api.txt is graded.',
+      )
+      ..addFlag(
+        'normalize',
+        defaultsTo: true,
+        help: 'Compare the normalized API contract (the default).',
+      )
+      ..addFlag(
+        'strict',
+        negatable: false,
+        help: 'Compare the raw golden, resolved versions included.',
+      )
+      ..addFlag(
+        'allow-non-public-types',
+        negatable: false,
+        help:
+            'Forward api_summary\'s flag: allow non-public or unexported '
+            'primary-barrel types.',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
+
+    final ArgResults args;
+    try {
+      args = parser.parse(arguments);
+    } on FormatException catch (error) {
+      _report('api-golden: ${error.message}\n\n${_usage()}');
+      return 2;
+    }
+    if (args['help'] as bool) {
+      _report(_usage());
+      return 0;
+    }
+    if (args.wasParsed('normalize') && args.wasParsed('strict')) {
+      _report('api-golden: --normalize and --strict are alternatives');
+      return 2;
+    }
+
+    final package = _resolvePackage(args['package-path'] as String);
+    if (!File(p.join(package, 'pubspec.yaml')).existsSync()) {
+      _report('api-golden: no pubspec.yaml under $package');
+      return 2;
+    }
+    final goldenFile = File(p.join(package, 'api.txt'));
+    if (!goldenFile.existsSync()) {
+      _report(
+        'api-golden: no api.txt golden under $package — run '
+        '`zci api-golden write` first',
+      );
+      return 2;
+    }
+
+    final workdir = Directory.systemTemp.createTempSync('zci_api_golden_');
+    try {
+      final freshPath = p.join(workdir.path, 'api.txt');
+      final result = await runProcess('dart', <String>[
+        'run',
+        'api_summary',
+        '--package-path',
+        package,
+        '--output',
+        freshPath,
+        if (args['allow-non-public-types'] as bool) '--allow-non-public-types',
+      ], package);
+      if (result.exitCode != 0) {
+        _report('api-golden: api_summary failed (exit ${result.exitCode})');
+        _quote('${result.stdout}\n${result.stderr}');
+        return 1;
+      }
+      final freshFile = File(freshPath);
+      if (!freshFile.existsSync()) {
+        _report('api-golden: api_summary wrote no summary to $freshPath');
+        return 1;
+      }
+
+      final golden = goldenFile.readAsStringSync();
+      final fresh = freshFile.readAsStringSync();
+      final strict = args['strict'] as bool;
+      final gradedGolden = strict ? golden : normalizeApiGolden(golden);
+      final gradedFresh = strict ? fresh : normalizeApiGolden(fresh);
+      if (gradedGolden == gradedFresh) {
+        _report(
+          'api-golden: OK ${goldenFile.path}${strict ? ' (strict)' : ''}',
+        );
+        if (!strict && golden != fresh) {
+          _report(
+            'api-golden: only resolved-version lines differ; --strict pins '
+            'them',
+          );
+        }
+        return 0;
+      }
+
+      final diff = apiGoldenDiff(gradedGolden, gradedFresh);
+      _report(
+        'api-golden: FAIL ${goldenFile.path} '
+        '(${strict ? 'strict' : 'normalized contract'})',
+      );
+      if (diff.isEmpty) {
+        _report('  the same declarations are in a different order');
+      } else {
+        for (final line in diff) {
+          _report('  $line');
+        }
+      }
+      _report('api-golden: regenerate with `zci api-golden write`');
+      return 1;
+    } finally {
+      try {
+        workdir.deleteSync(recursive: true);
+      } on FileSystemException {
+        // A locked temp directory is not worth failing a verdict over.
+      }
+    }
+  }
+
+  Future<int> _write(List<String> arguments) async {
+    final parser = ArgParser()
+      ..addOption(
+        'package-path',
+        defaultsTo: '.',
+        help: 'The package whose api.txt is regenerated.',
+      )
+      ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.');
+
+    final ArgResults args;
+    try {
+      args = parser.parse(arguments);
+    } on FormatException catch (error) {
+      _report('api-golden: ${error.message}\n\n${_usage()}');
+      return 2;
+    }
+    if (args['help'] as bool) {
+      _report(_usage());
+      return 0;
+    }
+
+    final package = _resolvePackage(args['package-path'] as String);
+    if (!File(p.join(package, 'pubspec.yaml')).existsSync()) {
+      _report('api-golden: no pubspec.yaml under $package');
+      return 2;
+    }
+
+    final result = await runProcess('dart', <String>[
+      'run',
+      'api_summary',
+      '--package-path',
+      package,
+      '--write',
+    ], package);
+    if (result.exitCode != 0) {
+      _report('api-golden: api_summary failed (exit ${result.exitCode})');
+      _quote('${result.stdout}\n${result.stderr}');
+      return 1;
+    }
+    _report('api-golden: wrote ${p.join(package, 'api.txt')}');
+    return 0;
+  }
+
+  String _resolvePackage(String packagePath) =>
+      p.normalize(p.absolute(p.join(root, packagePath)));
+
+  /// The failure output, indented under the report line; a silent process
+  /// adds nothing.
+  void _quote(String output) {
+    final trimmed = output.trim();
+    if (trimmed.isEmpty) return;
+    for (final line in trimmed.split('\n')) {
+      _report('  $line');
+    }
+  }
+
+  String _usage() => '''
+Usage: zci api-golden check [--package-path <path>] [--normalize|--strict]
+       zci api-golden write [--package-path <path>]
+
+Grades a committed api.txt golden by the API contract it records instead of
+the resolved dependency graph it embeds. api_summary writes the golden from
+the package's current public API; its environment: and dependencies: blocks
+and every " (^<version>)" annotation are resolution data, which a family
+version bump rewrites without moving a declaration.
+
+  check      regenerate the golden into a temp file and compare it against the
+             committed api.txt after normalization (the default): the
+             environment/dependencies blocks are dropped and resolved
+             constraints become one placeholder, so a version bump is
+             invisible while a renamed, added, removed or retyped declaration
+             still fails, with the isolated lines printed
+  --strict   compare the raw golden, for a repo that wants the resolved graph
+             pinned too
+  --normalize
+             the explicit spelling of the default compare
+  --allow-non-public-types
+             forward api_summary's flag: allow non-public or unexported
+             primary-barrel types
+  write      regenerate the committed api.txt in place (the fix command the
+             gate names)
+
+Exit codes: 0 the golden matches, 1 the golden differs or api_summary failed,
+2 usage.''';
+}
