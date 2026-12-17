@@ -323,10 +323,17 @@ class CoverageCommand {
           'coverage: the suite failed — coverage of a red suite cannot be '
           'trusted (exit ${suite.exitCode})',
         );
-        _reportOutput(
-          'coverage: failing tests:',
-          '${suite.stdout}\n${suite.stderr}',
-        );
+        final suiteOutput = '${suite.stdout}\n${suite.stderr}';
+        final diagnostics = _diagnostics(suiteOutput);
+        if (diagnostics.isNotEmpty) {
+          _report('coverage: failing tests:');
+          for (final line in diagnostics) {
+            _report('  $line');
+          }
+        }
+        for (final line in _tail(suiteOutput)) {
+          _report('  $line');
+        }
         if (asJson) {
           _emit(
             _json(
@@ -380,10 +387,17 @@ class CoverageCommand {
             'coverage package must be resolvable from this package, which it is '
             'when `test` is a dev dependency',
           );
-          _reportOutput(
-            'coverage: format_coverage output:',
-            '${formatted.stdout}\n${formatted.stderr}',
-          );
+          final formatOutput = '${formatted.stdout}\n${formatted.stderr}';
+          final diagnostics = _diagnostics(formatOutput);
+          if (diagnostics.isNotEmpty) {
+            _report('coverage: formatter diagnostics:');
+            for (final line in diagnostics) {
+              _report('  $line');
+            }
+          }
+          for (final line in _tail(formatOutput)) {
+            _report('  $line');
+          }
           return 2;
         }
       }
@@ -435,22 +449,6 @@ class CoverageCommand {
       } on FileSystemException {
         // A locked temp directory is not worth failing a verdict over.
       }
-    }
-  }
-
-  /// Reports the failure block first, then the tail: the block is what a
-  /// tail-only window drops (failing test names, a crash's exception), and
-  /// the tail is the surrounding prose.
-  void _reportOutput(String heading, String output) {
-    final block = _failureBlock(output);
-    if (block.isNotEmpty) {
-      _report(heading);
-      for (final line in block) {
-        _report('  $line');
-      }
-    }
-    for (final line in _tail(output)) {
-      _report('  $line');
     }
   }
 

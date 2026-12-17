@@ -246,47 +246,91 @@ List<String> _tail(String output, {int count = 20}) {
   return lines.length <= count ? lines : lines.sublist(lines.length - count);
 }
 
-/// The lines of a red process's output that carry the failure itself, found
-/// by marker rather than by position.
+final RegExp _colorEscape = RegExp(r'\x1B\[[0-9;]*m');
+final RegExp _failedSuffix = RegExp(r' \(failed.*\)$');
+final RegExp _stackFrame = RegExp(r'^#\d+');
+final RegExp _expandedFailure = RegExp(r'^(.*?)\s*\[E\]$');
+final RegExp _progressPrefix = RegExp(r'^\d+:\d+ [^:]*: ');
+final RegExp _numberedFailure = RegExp(r'^-\d+: (.+)$');
+
+/// The failure block of a red process's output, extracted by MARKER rather
+/// than by position.
 ///
-/// A tail-only window is the wrong window onto a red run: `dart test`'s
-/// GitHub reporter prints the failing tests ABOVE the skipped group and the
-/// count line, the expanded reporter closes with a `Failing tests:` list, and
-/// a crash prints its exception ABOVE a long stack. Keeping the last lines
-/// keeps the noise and drops the cause (issue #67).
-List<String> _failureBlock(String output) {
-  final lines = output.split('\n').map((line) => line.trimRight()).toList();
-  final block = <String>[];
+/// A reporter writes the failing tests ABOVE its final counters, so [_tail]
+/// alone keeps the count and loses every name. This gathers the named block
+/// from each reporter shape: the GitHub reporter's failure group (and its
+/// per-failure `❌` group titles), the expanded reporter's `Failing tests:`
+/// summary, and the `[E]` / `-N:` lines as a fallback. An uncaught exception's
+/// message is gathered too — it prints before its stack trace, which is what
+/// the tail keeps.
+List<String> _diagnostics(String output) {
+  final lines = output
+      .replaceAll(_colorEscape, '')
+      .split('\n')
+      .map((line) => line.trimRight())
+      .toList();
+  final found = <String>[];
   void add(String line) {
-    if (line.trim().isNotEmpty && !block.contains(line)) block.add(line);
+    final trimmed = line.trim();
+    if (trimmed.isNotEmpty && !found.contains(trimmed)) found.add(trimmed);
   }
 
-  for (var i = 0; i < lines.length; i++) {
-    final line = lines[i];
-    if (line.contains('::group::Failed tests')) {
-      // The GitHub reporter's failure block.
-      for (i++; i < lines.length && !lines[i].contains('::endgroup::'); i++) {
-        add(lines[i]);
+  var inFailedGroup = false;
+  var inFailingTests = false;
+  var inException = false;
+  for (final line in lines) {
+    final trimmed = line.trim();
+    if (trimmed.startsWith('::group::')) {
+      final title = trimmed.substring('::group::'.length).trim();
+      inFailedGroup = title.startsWith('Failed tests');
+      if (title.startsWith('❌ ')) {
+        add(title.substring('❌ '.length).replaceFirst(_failedSuffix, ''));
       }
-    } else if (line.trim() == 'Failing tests:') {
-      // The expanded reporter's closing list, ended by a blank line.
-      for (i++; i < lines.length && lines[i].trim().isNotEmpty; i++) {
-        add(lines[i]);
-      }
-    } else if (_failingEntry.hasMatch(line) || line.endsWith(' [E]')) {
-      // A failing test named inline, in either reporter.
-      add(line);
-    } else if (line.trim() == 'Unhandled exception:') {
-      // Keep the exception's message, which precedes the stack frames.
-      add(line);
-      if (i + 1 < lines.length) add(lines[++i]);
+      continue;
     }
+    if (inFailedGroup) {
+      if (trimmed.startsWith('::endgroup::')) {
+        inFailedGroup = false;
+      } else {
+        add(trimmed);
+      }
+      continue;
+    }
+    if (trimmed.startsWith('Failing tests:')) {
+      inFailingTests = true;
+      continue;
+    }
+    if (inFailingTests) {
+      if (trimmed.isEmpty) {
+        inFailingTests = false;
+      } else {
+        add(trimmed);
+      }
+      continue;
+    }
+    if (trimmed.startsWith('Unhandled exception:')) {
+      inException = true;
+      add(trimmed);
+      continue;
+    }
+    if (inException) {
+      if (_stackFrame.hasMatch(trimmed)) {
+        inException = false;
+      } else {
+        add(trimmed);
+      }
+      continue;
+    }
+    final expanded = _expandedFailure.firstMatch(trimmed);
+    if (expanded != null) {
+      add(expanded.group(1)!.replaceFirst(_progressPrefix, ''));
+      continue;
+    }
+    final numbered = _numberedFailure.firstMatch(trimmed);
+    if (numbered != null) add(numbered.group(1)!);
   }
-  return block;
+  return found;
 }
-
-/// `  -N: <test name>` entries some reporters print.
-final RegExp _failingEntry = RegExp(r'^\s*-\d+:\s+\S');
 
 String _slashes(String path) => path.replaceAll(r'\', '/');
 
