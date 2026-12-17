@@ -216,4 +216,7 @@ dependency is checked before what depends on it. Then optionally polls
     --wait-seconds                How long --wait-live keeps polling (default 180).
                                   (defaults to "180")
     --check-consumer=<package>    Materialize a throwaway consumer depending on this published package with a local dependency_overrides for the candidate, then run `dart pub get` and `dart analyze --fatal-infos`.
+    --progress                    Progress rendering on the diagnostic stream.
+                                  [auto (default), plain, json, none]
+    --progress-file=<path>        Also write the latest status snapshot to this path.
 -h, --help                        ''';
