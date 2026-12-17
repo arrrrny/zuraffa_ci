@@ -246,6 +246,48 @@ List<String> _tail(String output, {int count = 20}) {
   return lines.length <= count ? lines : lines.sublist(lines.length - count);
 }
 
+/// The lines of a red process's output that carry the failure itself, found
+/// by marker rather than by position.
+///
+/// A tail-only window is the wrong window onto a red run: `dart test`'s
+/// GitHub reporter prints the failing tests ABOVE the skipped group and the
+/// count line, the expanded reporter closes with a `Failing tests:` list, and
+/// a crash prints its exception ABOVE a long stack. Keeping the last lines
+/// keeps the noise and drops the cause (issue #67).
+List<String> _failureBlock(String output) {
+  final lines = output.split('\n').map((line) => line.trimRight()).toList();
+  final block = <String>[];
+  void add(String line) {
+    if (line.trim().isNotEmpty && !block.contains(line)) block.add(line);
+  }
+
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    if (line.contains('::group::Failed tests')) {
+      // The GitHub reporter's failure block.
+      for (i++; i < lines.length && !lines[i].contains('::endgroup::'); i++) {
+        add(lines[i]);
+      }
+    } else if (line.trim() == 'Failing tests:') {
+      // The expanded reporter's closing list, ended by a blank line.
+      for (i++; i < lines.length && lines[i].trim().isNotEmpty; i++) {
+        add(lines[i]);
+      }
+    } else if (_failingEntry.hasMatch(line) || line.endsWith(' [E]')) {
+      // A failing test named inline, in either reporter.
+      add(line);
+    } else if (line.trim() == 'Unhandled exception:') {
+      // Keep the exception's message, which precedes the stack frames.
+      add(line);
+      if (i + 1 < lines.length) add(lines[++i]);
+    }
+  }
+  return block;
+}
+
+/// `  -N: <test name>` entries some reporters print.
+final RegExp _failingEntry = RegExp(r'^\s*-\d+:\s+\S');
+
 String _slashes(String path) => path.replaceAll(r'\', '/');
 
 /// The path with its symlinks resolved, so a lcov written by the VM

@@ -323,9 +323,10 @@ class CoverageCommand {
           'coverage: the suite failed — coverage of a red suite cannot be '
           'trusted (exit ${suite.exitCode})',
         );
-        for (final line in _tail('${suite.stdout}\n${suite.stderr}')) {
-          _report('  $line');
-        }
+        _reportOutput(
+          'coverage: failing tests:',
+          '${suite.stdout}\n${suite.stderr}',
+        );
         if (asJson) {
           _emit(
             _json(
@@ -379,11 +380,10 @@ class CoverageCommand {
             'coverage package must be resolvable from this package, which it is '
             'when `test` is a dev dependency',
           );
-          for (final line in _tail(
+          _reportOutput(
+            'coverage: format_coverage output:',
             '${formatted.stdout}\n${formatted.stderr}',
-          )) {
-            _report('  $line');
-          }
+          );
           return 2;
         }
       }
@@ -435,6 +435,22 @@ class CoverageCommand {
       } on FileSystemException {
         // A locked temp directory is not worth failing a verdict over.
       }
+    }
+  }
+
+  /// Reports the failure block first, then the tail: the block is what a
+  /// tail-only window drops (failing test names, a crash's exception), and
+  /// the tail is the surrounding prose.
+  void _reportOutput(String heading, String output) {
+    final block = _failureBlock(output);
+    if (block.isNotEmpty) {
+      _report(heading);
+      for (final line in block) {
+        _report('  $line');
+      }
+    }
+    for (final line in _tail(output)) {
+      _report('  $line');
     }
   }
 

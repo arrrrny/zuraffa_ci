@@ -15,6 +15,7 @@ class Harness {
     this.suiteExit = 0,
     this.formatExit = 0,
     this.suiteOutput = 'suite output\n',
+    this.formatOutput = '',
     this.writeLcov = true,
     this.lcovText,
   });
@@ -24,6 +25,9 @@ class Harness {
 
   /// What the suite process printed: the red-suite report quotes its tail.
   final String suiteOutput;
+
+  /// What `coverage:format_coverage` printed when it failed.
+  final String formatOutput;
 
   /// When false the formatter "succeeds" but leaves no report behind.
   final bool writeLcov;
@@ -130,7 +134,7 @@ class Harness {
             ..parent.createSync(recursive: true)
             ..writeAsStringSync(lcovText ?? lcov(root));
         }
-        return ProcessResult(1, formatExit, '', '');
+        return ProcessResult(1, formatExit, formatOutput, '');
       }
       return ProcessResult(2, 64, '', 'unexpected command');
     },
@@ -516,6 +520,116 @@ void main() {
         harness.calls,
         hasLength(1),
         reason: 'a red suite stops before formatting a report',
+      );
+    });
+
+    test('names the failing tests the tail drops (GitHub reporter)', () async {
+      // The GitHub reporter prints the failure block ABOVE the skipped group
+      // and the count line, so the last-20 window keeps the counters and
+      // loses every name (issue #67).
+      final output = <String>[
+        for (var i = 1; i <= 10; i++) '00:0$i +$i: loading test/file_$i.dart',
+        '::group::Failed tests',
+        '  test/a_test.dart: the first broken thing',
+        '',
+        '  test/b_test.dart: the second broken thing',
+        '::endgroup::',
+        '::group::⏭️ Skipped tests',
+        for (var i = 1; i <= 22; i++) '  test/skip_$i.dart: (skipped)',
+        '::endgroup::',
+        '::error::267 tests passed, 2 failed, 1 skipped.',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      // --min 0 does not soften a red suite: the verdict is 3, not a pass.
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(harness.reportText, contains('coverage: failing tests:'));
+      expect(harness.reportText, contains('the first broken thing'));
+      expect(harness.reportText, contains('the second broken thing'));
+      expect(
+        harness.reportText,
+        contains('::error::267 tests passed, 2 failed, 1 skipped.'),
+        reason: 'the tail still prints below the named block',
+      );
+      expect(
+        harness.report.where((line) => line.trim().isEmpty),
+        isEmpty,
+        reason: 'the blank line inside the group is not a name',
+      );
+    });
+
+    test('names the failing tests after Failing tests:', () async {
+      // The expanded reporter closes with a `Failing tests:` list; the list
+      // ends at the next blank line.
+      final output = <String>[
+        for (var i = 1; i <= 25; i++) '00:0$i +$i: running test/file_$i.dart',
+        'Failing tests:',
+        '  test/c_test.dart: the expanded reporter names it',
+        '',
+        for (var i = 1; i <= 25; i++) '00:0$i +$i: cleanup line $i',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>[]), 3);
+      expect(harness.reportText, contains('the expanded reporter names it'));
+      expect(
+        harness.reportText,
+        isNot(contains('  00:01 +1: cleanup line 1')),
+        reason: 'the list stops at the blank line',
+      );
+    });
+
+    test('names [E] and -N: lines the tail drops', () async {
+      final output = <String>[
+        for (var i = 1; i <= 10; i++) '00:0$i +$i: running test/file_$i.dart',
+        '00:10 +10 -1: test/d_test.dart: the [E] fallback names it [E]',
+        '00:10 +10 -1: test/d_test.dart: the [E] fallback names it [E]',
+        '  -1: test/e_test.dart: the dash fallback names it',
+        for (var i = 1; i <= 25; i++) '00:1$i +$i: more output $i',
+      ].join('\n');
+      harness = Harness(suiteExit: 1, suiteOutput: output);
+      expect(await harness.run(root, <String>[]), 3);
+      expect(harness.reportText, contains('the [E] fallback names it'));
+      expect(harness.reportText, contains('the dash fallback names it'));
+      expect(
+        harness.report
+            .where((line) => line.contains('the [E] fallback names it'))
+            .length,
+        1,
+        reason: 'a repeated line is named once',
+      );
+    });
+
+    test(
+      'an exception line at the very end is reported, never a crash',
+      () async {
+        final output = <String>[
+          for (var i = 1; i <= 25; i++) '00:0$i +$i: running test/file_$i.dart',
+          'Unhandled exception:',
+        ].join('\n');
+        harness = Harness(suiteExit: 1, suiteOutput: output);
+        expect(await harness.run(root, <String>[]), 3);
+        expect(harness.reportText, contains('Unhandled exception:'));
+      },
+    );
+
+    test('a formatter failure surfaces its exception, not only the stack '
+        'tail', () async {
+      // `dart run` prints the exception ABOVE the stack: the tail keeps the
+      // frames and loses the reason.
+      harness = Harness(
+        formatExit: 1,
+        formatOutput: <String>[
+          'Unhandled exception:',
+          'FormatException: the formatter could not read the raw report',
+          for (var i = 0; i < 30; i++)
+            '#$i  _File.open (dart:io/file_impl.dart:$i:$i)',
+        ].join('\n'),
+      );
+      expect(await harness.run(root, <String>[]), 2);
+      expect(
+        harness.reportText,
+        contains(
+          'FormatException: the formatter could not read the raw report',
+        ),
       );
     });
   });
