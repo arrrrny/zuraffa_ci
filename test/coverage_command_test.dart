@@ -711,15 +711,21 @@ void main() {
     });
 
     test(
-      'an exception line at the very end is reported, never a crash',
+      'an exception line the tail drops is reported, never a crash',
       () async {
+        // The marker and its message sit ABOVE the stack frames: the tail keeps
+        // the frames, so only the marker extraction can surface the reason.
         final output = <String>[
           for (var i = 1; i <= 25; i++) '00:0$i +$i: running test/file_$i.dart',
           'Unhandled exception:',
+          'FormatException: the crash reason',
+          for (var i = 0; i < 25; i++)
+            '#$i      frame$i (dart:io/file_impl.dart:$i:$i)',
         ].join('\n');
         harness = Harness(suiteExit: 1, suiteOutput: output);
         expect(await harness.run(root, <String>[]), 3);
         expect(harness.report, contains('  Unhandled exception:'));
+        expect(harness.report, contains('  FormatException: the crash reason'));
       },
     );
   });
