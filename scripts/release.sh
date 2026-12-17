@@ -17,6 +17,8 @@
 #      `scripts/local_ci.sh --job analyze --job test` (format, analyze
 #      --fatal-infos, api_summary, the coverage floor). The PUBLISH task's
 #      clone IS the clean checkout the fleet release-gate rule requires.
+#      `--skip` bypasses this gate (and the production publish-check in step
+#      3) but still publishes and tags; every skipped check is printed.
 #   3. Publish to pub.dev - the one registry this package has:
 #        development / staging -> `dart pub publish --dry-run` (verify only)
 #        production            -> the repo's own clean-worktree verify
@@ -25,7 +27,7 @@
 #                                 the version to appear on pub.dev.
 #
 # Usage:
-#   release.sh <environment> [--dry-run] [--version <v>] [--root <dir>]
+#   release.sh <environment> [--dry-run] [--version <v>] [--root <dir>] [--skip]
 #
 #   <environment>   development | staging | production
 #   --dry-run       print every step the release would take and change NOTHING
@@ -37,6 +39,12 @@
 #                   production release must already be committed.
 #   --root <dir>    directory holding this package's pubspec.yaml (default: the
 #                   parent of this script's directory).
+#   --skip          bypass the CHECK steps (the release gate and the production
+#                   publish-check) and still publish and tag. Every skipped
+#                   check is printed where it would have run and repeated in
+#                   the summary. The production preflight (clean tree, unused
+#                   tag) is never skipped, and --skip is never implied by a
+#                   red gate: it must be passed explicitly.
 #
 # Exit codes: 0 success; 1 a gate/publish failure; 2 a usage error.
 set -euo pipefail
@@ -53,13 +61,16 @@ trap cleanup_tmp EXIT
 
 usage() {
   cat <<'EOF'
-usage: release.sh <environment> [--dry-run] [--version <v>] [--root <dir>]
+usage: release.sh <environment> [--dry-run] [--version <v>] [--root <dir>] [--skip]
 
   <environment>   development | staging | production
   --dry-run       print every step the release would take; change nothing
   --version <v>   release as <v> (rewrites pubspec + lib/src/version.dart)
   --root <dir>    directory holding this package's pubspec.yaml
                   (default: the parent of this script's directory)
+  --skip          bypass the check steps (the release gate and the production
+                  publish-check) and still publish; every skipped check is
+                  printed and repeated in the summary
 EOF
 }
 
@@ -67,11 +78,14 @@ ENVIRONMENT=""
 DRY_RUN=false
 VERSION=""
 ROOT=""
+SKIP=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run)
       DRY_RUN=true; shift ;;
+    --skip)
+      SKIP=true; shift ;;
     --version)
       [ $# -ge 2 ] || { echo "error: --version needs a value" >&2; usage >&2; exit 2; }
       VERSION="$2"; shift 2 ;;
@@ -236,7 +250,10 @@ fi
 # gate is announced but NOT executed: `dart pub get` mutates .dart_tool/ and
 # may hit the network, breaking the "changes nothing / no network" promise.
 echo "release gate (the pull-request CI steps, through this repo's own adapter):"
-if [ "$DRY_RUN" = true ]; then
+if [ "$SKIP" = true ]; then
+  echo "  SKIPPED (--skip): dart pub get --enforce-lockfile"
+  echo "  SKIPPED (--skip): bash scripts/local_ci.sh --job analyze --job test"
+elif [ "$DRY_RUN" = true ]; then
   echo "  [dry-run] ( cd $ROOT && dart pub get --enforce-lockfile )"
   echo "  [dry-run] ( cd $ROOT && bash scripts/local_ci.sh --job analyze --job test )"
 else
@@ -249,8 +266,12 @@ if [ "$ENVIRONMENT" = production ]; then
   # The repo's own clean-worktree verify (identity, the lockfile resolve, a
   # publish dry run at HEAD) before the irreversible upload. It runs from a
   # detached worktree, so it also proves the checkout is publishable as-is.
-  ( cd "$ROOT" && run dart run zuraffa_ci:zci publish-check \
-      --package "zuraffa_ci@$RELEASE_VERSION" --enforce-lockfile )
+  if [ "$SKIP" = true ]; then
+    echo "  SKIPPED (--skip): dart run zuraffa_ci:zci publish-check --package zuraffa_ci@$RELEASE_VERSION --enforce-lockfile"
+  else
+    ( cd "$ROOT" && run dart run zuraffa_ci:zci publish-check \
+        --package "zuraffa_ci@$RELEASE_VERSION" --enforce-lockfile )
+  fi
   if [ "$DRY_RUN" = true ]; then
     echo "  [dry-run] dart pub publish --force"
     echo "  [dry-run] git tag -a v$RELEASE_VERSION -m \"zuraffa_ci $RELEASE_VERSION\""
@@ -274,6 +295,16 @@ else
   # development and staging: a single-registry package has no separate staging
   # registry, so both verify publishability without shipping.
   ( cd "$ROOT" && run dart pub publish --dry-run )
+fi
+
+if [ "$SKIP" = true ]; then
+  echo "summary:"
+  echo "  SKIPPED CHECKS (--skip was explicit; a release without it runs every one):"
+  echo "    SKIPPED (--skip): dart pub get --enforce-lockfile"
+  echo "    SKIPPED (--skip): bash scripts/local_ci.sh --job analyze --job test"
+  if [ "$ENVIRONMENT" = production ]; then
+    echo "    SKIPPED (--skip): dart run zuraffa_ci:zci publish-check --package zuraffa_ci@$RELEASE_VERSION --enforce-lockfile"
+  fi
 fi
 
 echo "done: $RELEASE_VERSION -> $ENVIRONMENT"

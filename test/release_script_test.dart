@@ -58,17 +58,24 @@ void commitAll(Directory repo) {
   git(repo, <String>['commit', '-qm', 'base']);
 }
 
+/// Writes an executable stub [name] into [dir] running [body].
+File stubExecutable(Directory dir, String name, String body) {
+  dir.createSync(recursive: true);
+  final file = File(p.join(dir.path, name));
+  file.writeAsStringSync('#!/usr/bin/env bash\n$body\n');
+  Process.runSync('chmod', <String>['+x', file.path]);
+  return file;
+}
+
 /// A `dart` stub on PATH that records every invocation into [log] instead of
 /// resolving packages, running tests or publishing.
 Directory stubDart(Directory root, File log) {
-  final bin = Directory(p.join(root.path, 'bin'))..createSync();
-  final dart = File(p.join(bin.path, 'dart'));
-  dart.writeAsStringSync(
-    '#!/usr/bin/env bash\n'
-    'printf \'%s\\n\' "\$*" >> "${log.path}"\n'
-    'exit 0\n',
+  final bin = Directory(p.join(root.path, 'bin'));
+  stubExecutable(
+    bin,
+    'dart',
+    'printf \'%s\\n\' "\$*" >> "${log.path}"\nexit 0',
   );
-  Process.runSync('chmod', <String>['+x', dart.path]);
   return bin;
 }
 
@@ -291,5 +298,130 @@ void main() {
       expect(result.exitCode, 1);
       expect(result.stderr, contains('cannot reach origin'));
     });
+
+    test('--help documents --skip', () async {
+      final result = await release(<String>['--help']);
+      expect(result.exitCode, 0);
+      expect(result.stdout, contains('--skip'));
+    });
+
+    test('without --skip a red release gate fails the release', () async {
+      final root = packageRoot();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final log = File(p.join(root.path, 'dart.log'));
+      final bin = stubDart(root, log);
+      stubExecutable(
+        Directory(p.join(root.path, 'scripts')),
+        'local_ci.sh',
+        'exit 1',
+      );
+      final result = await release(<String>[
+        'staging',
+        '--root',
+        root.path,
+      ], environment: pathWith(bin));
+      expect(result.exitCode, 1);
+      final invocations = log.readAsLinesSync();
+      expect(invocations, contains('pub get --enforce-lockfile'));
+      expect(invocations, isNot(contains('pub publish --dry-run')));
+    });
+
+    test('--skip bypasses the gate but still publishes (staging)', () async {
+      final root = packageRoot();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final log = File(p.join(root.path, 'dart.log'));
+      final bin = stubDart(root, log);
+      final marker = File(p.join(root.path, 'local_ci.ran'));
+      stubExecutable(
+        Directory(p.join(root.path, 'scripts')),
+        'local_ci.sh',
+        'touch "${marker.path}"\nexit 1',
+      );
+      final result = await release(<String>[
+        'staging',
+        '--skip',
+        '--root',
+        root.path,
+      ], environment: pathWith(bin));
+      expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+      expect(marker.existsSync(), isFalse, reason: 'the gate ran under --skip');
+      final invocations = log.readAsLinesSync();
+      expect(invocations, contains('pub publish --dry-run'));
+      expect(invocations, isNot(contains('pub get --enforce-lockfile')));
+      // Loud: each skipped check is printed and repeated in the summary.
+      expect(
+        RegExp(r'SKIPPED \(--skip\)').allMatches('${result.stdout}').length,
+        4,
+        reason: '2 gate steps, each printed at the gate and in the summary',
+      );
+      expect(result.stdout, contains('SKIPPED CHECKS'));
+    });
+
+    test(
+      'production --skip still publishes, tags and pushes the tag',
+      () async {
+        final root = packageRoot();
+        final origin = Directory.systemTemp.createTempSync(
+          'zuraffa_ci_origin_',
+        );
+        final tools = Directory.systemTemp.createTempSync('zuraffa_ci_tools_');
+        addTearDown(() {
+          root.deleteSync(recursive: true);
+          origin.deleteSync(recursive: true);
+          tools.deleteSync(recursive: true);
+        });
+        commitAll(root);
+        Process.runSync('git', <String>['init', '--bare', '-q', origin.path]);
+        git(root, <String>['remote', 'add', 'origin', origin.path]);
+        final log = File(p.join(tools.path, 'dart.log'));
+        stubExecutable(
+          tools,
+          'dart',
+          'printf \'%s\\n\' "\$*" >> "${log.path}"\nexit 0',
+        );
+        // The registry already lists the version: the post-publish wait is a
+        // single poll, no network.
+        stubExecutable(tools, 'curl', 'printf \'{"version":"$version"}\'');
+        final result = await release(<String>[
+          'production',
+          '--skip',
+          '--root',
+          root.path,
+        ], environment: pathWith(tools));
+        expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+        final invocations = log.readAsLinesSync();
+        expect(invocations, contains('pub publish --force'));
+        expect(invocations, isNot(contains('pub get --enforce-lockfile')));
+        expect(
+          invocations.where((line) => line.contains('publish-check')),
+          isEmpty,
+        );
+        expect(
+          Process.runSync('git', <String>[
+            '-C',
+            root.path,
+            'tag',
+            '-l',
+            'v$version',
+          ]).stdout,
+          contains('v$version'),
+        );
+        expect(
+          Process.runSync('git', <String>[
+            '-C',
+            origin.path,
+            'tag',
+            '-l',
+            'v$version',
+          ]).stdout,
+          contains('v$version'),
+        );
+        expect(
+          RegExp(r'SKIPPED \(--skip\)').allMatches('${result.stdout}').length,
+          6,
+          reason: '3 checks (2 gate steps + publish-check), each printed twice',
+        );
+      },
+    );
   });
 }
