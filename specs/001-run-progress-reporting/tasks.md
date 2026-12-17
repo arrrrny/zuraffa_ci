@@ -168,3 +168,17 @@ A behavior is not started before its test is red.
 
 US2 then US3, each validated independently; the final polish runs the repository gate and
 opens the PR.
+
+---
+
+## Phase 7: TDD remediation
+
+The audit (`tdd/verification.md`) returned **FAIL**: the feature is not done until the
+blocking findings are cleared. Ordered by severity.
+
+- [ ] T055 [R1] Re-open `A1-A4` as red-first acceptance cycles in `test/coverage_command_test.dart`: record a real failing output in `tdd/cycle-log.md` before accepting each. Proven by `dart test test/coverage_command_test.dart -n "acceptance"` plus the log entries.
+- [ ] T056 [R2] Give `U15`, `U16`, `U21`, `U22`, `U25` recorded red evidence, or reclassify them explicitly as mutant-validated in `tdd/test-list.md`. Proven by `dart test test/progress_test.dart test/process_stream_test.dart test/coverage_command_test.dart`.
+- [ ] T057 [R3] Fill the `test` column of every DONE behavior in `tdd/test-list.md` with its `file::name` from the cycle log. Proven by a list with no DONE row missing a test.
+- [ ] T058 [R4] Run the mutation gate on the changed files (`dart run zuraffa_mutation_gate:zmutation_gate --run mutation-scope.xml --changed-only --base origin/master`) in CI or overnight and triage every survivor. Proven by a mutation report attached to the PR.
+- [ ] T059 [R5] Split the multi-assertion acceptance tests into one test per property in `test/coverage_command_test.dart`. Proven by `dart test test/coverage_command_test.dart -n "acceptance"`.
+- [ ] T060 [R6] Replace the exact rendered-string pins that are not contract with targeted matchers in `test/progress_test.dart`. Proven by `dart test test/progress_test.dart`.
