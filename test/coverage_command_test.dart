@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,6 +21,12 @@ class Harness {
     this.lcovText,
     this.hostOs,
     this.offPlatformOs,
+    this.clock,
+    this.suiteLines,
+    this.cacheDir,
+    this.suiteThrows = false,
+    this.suiteGate,
+    this.heartbeatInterval,
   });
 
   final int suiteExit;
@@ -31,6 +38,26 @@ class Harness {
 
   /// The OS the job's workflow was written for, when the run is off-platform.
   final String? offPlatformOs;
+
+  /// The clock the progress reporter reads; null uses the real stopwatch.
+  final Duration Function()? clock;
+
+  /// Lines the suite "streams" through the line sink, when a test wants the
+  /// progress parser to see them.
+  final List<String>? suiteLines;
+
+  /// The reuse cache location; null uses the command's default.
+  final Directory? cacheDir;
+
+  /// When true the suite step throws instead of returning a result.
+  final bool suiteThrows;
+
+  /// Holds the suite open until completed, so a test can observe the run
+  /// while it is still in flight.
+  final Completer<void>? suiteGate;
+
+  /// Drives the heartbeat; null keeps the command's 30 s default.
+  final Duration? heartbeatInterval;
 
   /// What the suite process printed: the red-suite report quotes its tail.
   final String suiteOutput;
@@ -82,11 +109,12 @@ class Harness {
       .firstWhere((argument) => argument.startsWith('--coverage='))
       .substring('--coverage='.length);
 
-  Future<int> run(Directory root, List<String> arguments) => CoverageCommand(
-    root: root.path,
-    hostOs: hostOs,
-    offPlatformOs: offPlatformOs,
-    runProcess: (executable, argv, directory) async {
+  Future<int> run(Directory root, List<String> arguments) {
+    Future<ProcessResult> recorded(
+      String executable,
+      List<String> argv,
+      String directory,
+    ) async {
       calls.add(<String>[executable, ...argv, '@$directory']);
       if (executable == 'flutter' && argv.first == 'test') {
         bootstrapPath = argv.last;
@@ -102,6 +130,8 @@ class Harness {
         return ProcessResult(0, suiteExit, suiteOutput, '');
       }
       if (argv.first == 'test') {
+        if (suiteThrows) throw ProcessException(executable, argv);
+        if (suiteGate != null) await suiteGate!.future;
         final bootstrap = argv.last;
         bootstrapPath = bootstrap;
         testDirArg = argv[argv.length - 2];
@@ -148,11 +178,29 @@ class Harness {
         return ProcessResult(1, formatExit, formatOutput, '');
       }
       return ProcessResult(2, 64, '', 'unexpected command');
-    },
-    report: report.add,
-    emit: emitted.add,
-    makeWorkdir: () => Directory.systemTemp.createTempSync('zci_cov_test_'),
-  ).run(arguments);
+    }
+
+    return CoverageCommand(
+      root: root.path,
+      hostOs: hostOs,
+      offPlatformOs: offPlatformOs,
+      clock: clock,
+      heartbeatInterval: heartbeatInterval ?? const Duration(seconds: 30),
+      makeCacheDir: cacheDir == null ? null : () => cacheDir!,
+      runProcess: recorded,
+      streamProcess: suiteLines == null
+          ? null
+          : (executable, argv, directory, {onLine}) {
+              for (final line in suiteLines!) {
+                onLine?.call(line);
+              }
+              return recorded(executable, argv, directory);
+            },
+      report: report.add,
+      emit: emitted.add,
+      makeWorkdir: () => Directory.systemTemp.createTempSync('zci_cov_test_'),
+    ).run(arguments);
+  }
 }
 
 /// The lcov a suite would produce for the fixture tree: two measured lib files,
@@ -1920,6 +1968,398 @@ dev_dependencies:
       await harness.run(root, <String>['--min', '0']);
 
       expect(harness.calls.first, isNot(contains('--timeout')));
+    });
+  });
+
+  group('progress', () {
+    test('a coverage run emits start and one event per phase', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteLines: <String>['00:05 +3: test/a_test.dart: a'],
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      final lines = harness.report;
+      expect(
+        lines.any((line) => line.startsWith('[coverage] prepare:')),
+        isTrue,
+      );
+      expect(lines.any((line) => line.startsWith('[coverage] suite:')), isTrue);
+      expect(
+        lines.any((line) => line.startsWith('[coverage] format:')),
+        isTrue,
+      );
+      expect(
+        lines.any((line) => line.startsWith('[coverage] measure:')),
+        isTrue,
+      );
+      expect(lines.last, startsWith('[coverage] summary:'));
+    });
+
+    test(
+      'compact reporter lines update the counts and the current file',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        var elapsed = Duration.zero;
+        final harness = Harness(
+          clock: () => elapsed += const Duration(minutes: 1),
+          suiteLines: <String>['00:02 +3 -1 ~2: test/a_test.dart: passes'],
+        );
+
+        final code = await harness.run(root, <String>['--min', '50']);
+
+        expect(code, 0);
+        final updates = harness.report
+            .where((line) => line.startsWith('[coverage] suite:'))
+            .toList();
+        expect(
+          updates.any(
+            (line) => line.contains(
+              '3 passed, 1 failed, 2 skipped: test/a_test.dart',
+            ),
+          ),
+          isTrue,
+          reason: updates.join('\n'),
+        );
+      },
+    );
+
+    test('ETA uses the test-file denominator once a file completed', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteLines: <String>[
+          '00:02 +1: test/a_test.dart: first',
+          '00:04 +2: test/b_test.dart: second',
+        ],
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      final updates = harness.report
+          .where(
+            (line) =>
+                line.startsWith('[coverage] suite:') && line.contains('passed'),
+          )
+          .toList();
+      expect(updates.first, contains('0/2 test files'));
+      expect(updates.first, contains('ETA unknown'));
+      expect(updates.last, contains('1/2 test files'));
+      expect(updates.last, isNot(contains('ETA unknown')));
+    });
+
+    test('a malformed runner line is ignored and the gate continues', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteLines: <String>[
+          'not a runner line at all',
+          '00:02 +1: test/a_test.dart: first',
+        ],
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      expect(harness.report.any((line) => line.contains('1 passed')), isTrue);
+    });
+
+    test('the suite carries --fail-fast by default', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final harness = Harness();
+
+      await harness.run(root, <String>['--min', '50']);
+      expect(harness.calls.first, contains('--fail-fast'));
+
+      final optOut = Harness();
+      await optOut.run(root, <String>['--min', '50', '--no-fail-fast']);
+      expect(optOut.calls.first, isNot(contains('--fail-fast')));
+    });
+
+    test('--progress none produces the old report and exit code', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final harness = Harness();
+
+      final code = await harness.run(root, <String>[
+        '--min',
+        '50',
+        '--progress',
+        'none',
+      ]);
+
+      expect(code, 0);
+      expect(
+        harness.report.where((line) => line.startsWith('[coverage]')),
+        isEmpty,
+      );
+      expect(harness.reportText, contains('coverage: pass'));
+    });
+
+    test('--progress json --json keeps the report alone on stdout', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final harness = Harness();
+
+      final code = await harness.run(root, <String>[
+        '--min',
+        '50',
+        '--progress',
+        'json',
+        '--json',
+      ]);
+
+      expect(code, 0);
+      expect(harness.json['percent'], isNotNull);
+      final progressLines = harness.report
+          .where((line) => line.trimLeft().startsWith('{'))
+          .toList();
+      expect(progressLines, isNotEmpty);
+      for (final line in progressLines) {
+        expect(jsonDecode(line), isA<Map<String, Object?>>());
+      }
+      expect(
+        harness.report.where((line) => line.startsWith('[coverage]')),
+        isEmpty,
+      );
+    });
+
+    test('a red suite ends with a terminal event and exit 3', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        suiteExit: 1,
+        suiteOutput: '00:02 +0 -1: test/a_test.dart: fails [E]\n',
+        clock: () => elapsed += const Duration(minutes: 1),
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 3);
+      final summary = harness.report
+          .where((line) => line.startsWith('[coverage] summary:'))
+          .toList();
+      expect(summary, isNotEmpty);
+      expect(summary.last, contains('exit 3'));
+    });
+
+    test('a silent suite is kept alive by heartbeats', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final gate = Completer<void>();
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteGate: gate,
+        heartbeatInterval: const Duration(milliseconds: 10),
+      );
+
+      final running = harness.run(root, <String>['--min', '50']);
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (!harness.report.any(
+            (line) => line.startsWith('[coverage] heartbeat:'),
+          ) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      gate.complete();
+
+      expect(await running, 0);
+      expect(
+        harness.report.any((line) => line.startsWith('[coverage] heartbeat:')),
+        isTrue,
+        reason: harness.report.join('\n'),
+      );
+    });
+
+    test('an unexpected exception still emits the terminal event', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final harness = Harness(suiteThrows: true);
+
+      await expectLater(
+        harness.run(root, <String>['--min', '50', '--progress', 'json']),
+        throwsA(isA<ProcessException>()),
+      );
+      final events = harness.report
+          .where((line) => line.trimLeft().startsWith('{'))
+          .map((line) => jsonDecode(line) as Map<String, Object?>)
+          .toList();
+      expect(events, isNotEmpty);
+      expect(events.last['event'], 'end');
+      expect(events.last['outcome'], 'interrupted');
+    });
+  });
+
+  group('reuse', () {
+    test(
+      '--reuse-coverage reuses an unchanged measurement and re-runs on change',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+
+        final first = Harness(cacheDir: cache);
+        expect(
+          await first.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(first.calls, isNotEmpty);
+
+        final second = Harness(cacheDir: cache);
+        expect(
+          await second.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(second.calls, isEmpty, reason: 'the suite was not re-run');
+        expect(second.reportText, contains('reusing the previous measurement'));
+
+        File(
+          p.join(root.path, 'lib', 'src', 'a.dart'),
+        ).writeAsStringSync('int a() => 11;\n');
+        final third = Harness(cacheDir: cache);
+        expect(
+          await third.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(third.calls, isNotEmpty, reason: 'a changed input re-runs');
+      },
+    );
+  });
+
+  group('acceptance', () {
+    test('a coverage run streams suite progress before the verdict', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteLines: <String>['00:02 +3 -1 ~2: test/a_test.dart: passes'],
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      final lines = harness.report;
+      final progress = lines.lastIndexWhere(
+        (line) =>
+            line.startsWith('[coverage] suite:') && line.contains('passed'),
+      );
+      final verdict = lines.indexWhere(
+        (line) => line.contains('coverage: pass'),
+      );
+      expect(progress, isNonNegative);
+      expect(
+        verdict,
+        greaterThan(progress),
+        reason: 'the suite progress must be reported before the verdict',
+      );
+    });
+
+    test('the summary names the verdict and phases', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      final summary = harness.report.lastWhere(
+        (line) => line.startsWith('[coverage] summary:'),
+      );
+      expect(summary, contains('pass (exit 0)'));
+      expect(summary, contains('suite'));
+
+      final quiet = Harness();
+      final quietCode = await quiet.run(root, <String>[
+        '--min',
+        '50',
+        '--progress',
+        'none',
+      ]);
+      expect(quietCode, 0);
+      expect(
+        quiet.report.where((line) => line.startsWith('[coverage]')),
+        isEmpty,
+      );
+    });
+
+    test('JSON progress events end in the snapshot', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final dir = Directory.systemTemp.createTempSync('zci_progress_file_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final snapshot = p.join(dir.path, 'status.json');
+      final harness = Harness();
+
+      final code = await harness.run(root, <String>[
+        '--min',
+        '50',
+        '--progress',
+        'json',
+        '--progress-file',
+        snapshot,
+      ]);
+
+      expect(code, 0);
+      final events = harness.report
+          .where((line) => line.trimLeft().startsWith('{'))
+          .map((line) => jsonDecode(line) as Map<String, Object?>)
+          .toList();
+      expect(events, isNotEmpty);
+      final onDisk =
+          jsonDecode(File(snapshot).readAsStringSync()) as Map<String, Object?>;
+      expect(onDisk, events.last);
+      expect(onDisk['event'], 'end');
+    });
+
+    test('a red suite keeps exit 3 and reuse labels a cached run', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_cache_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+
+      final red = Harness(
+        suiteExit: 1,
+        suiteOutput: '00:02 +0 -1: test/a_test.dart: fails [E]\n',
+        cacheDir: cache,
+      );
+      expect(
+        await red.run(root, <String>['--min', '50', '--reuse-coverage']),
+        3,
+      );
+      expect(red.calls.first, contains('--fail-fast'));
+
+      final seeded = Harness(cacheDir: cache);
+      expect(
+        await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+
+      final reused = Harness(cacheDir: cache);
+      expect(
+        await reused.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(reused.calls, isEmpty);
+      expect(reused.reportText, contains('reusing the previous measurement'));
     });
   });
 }

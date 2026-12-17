@@ -1,0 +1,449 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/progress.dart';
+
+/// A clock the test moves by hand, so throttling and ETA are deterministic.
+class FakeClock {
+  Duration _elapsed = Duration.zero;
+
+  Duration now() => _elapsed;
+
+  void advance(Duration by) => _elapsed += by;
+}
+
+void main() {
+  group('ProgressEvent', () {
+    test(
+      'a progress event encodes as one JSON object with the contract fields',
+      () {
+        final event = ProgressEvent(
+          kind: ProgressKind.progress,
+          operation: 'coverage',
+          phase: 'suite',
+          completed: 3,
+          total: 10,
+          unit: 'tests',
+          elapsed: const Duration(seconds: 5),
+          eta: const Duration(seconds: 10),
+          detail: 'test/coverage_command_test.dart',
+        );
+
+        final expected = <String, Object?>{
+          'event': 'progress',
+          'operation': 'coverage',
+          'phase': 'suite',
+          'completed': 3,
+          'total': 10,
+          'unit': 'tests',
+          'elapsedMs': 5000,
+          'etaMs': 10000,
+          'detail': 'test/coverage_command_test.dart',
+        };
+        expect(event.toJson(), expected);
+        expect(jsonDecode(event.toJsonLine()), expected);
+        expect(event.toJsonLine(), isNot(contains('\n')));
+
+        final start = ProgressEvent(
+          kind: ProgressKind.start,
+          operation: 'coverage',
+          phase: 'prepare',
+          elapsed: Duration.zero,
+        );
+        expect(start.toJson(), <String, Object?>{
+          'event': 'start',
+          'operation': 'coverage',
+          'phase': 'prepare',
+          'elapsedMs': 0,
+        });
+      },
+    );
+  });
+
+  group('ProgressReporter', () {
+    test('a reporter emits its start event immediately, before any update', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+      );
+
+      reporter.start();
+
+      expect(events, hasLength(1));
+      final start = events.single;
+      expect(start.kind, ProgressKind.start);
+      expect(start.operation, 'coverage');
+      expect(start.phase, 'prepare');
+      expect(start.elapsed, Duration.zero);
+    });
+
+    test('repeated updates inside the throttle window print once', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: const Duration(seconds: 5),
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 10);
+      reporter.update(1);
+      clock.advance(const Duration(seconds: 6));
+      reporter.update(2);
+      reporter.update(3);
+      clock.advance(const Duration(seconds: 6));
+      reporter.update(4);
+
+      final progress = events
+          .where((event) => event.kind == ProgressKind.progress)
+          .map((event) => event.completed)
+          .toList();
+      expect(progress, <int?>[0, 2, 4]);
+    });
+
+    test('a phase change always prints and resets the counters', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: const Duration(minutes: 5),
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(minutes: 6));
+      reporter.update(4);
+      expect(events.last.total, 10);
+      expect(events.last.completed, 4);
+
+      clock.advance(const Duration(seconds: 1));
+      reporter.phase('format');
+
+      final format = events.last;
+      expect(format.phase, 'format');
+      expect(format.completed, isNull);
+      expect(format.total, isNull);
+
+      clock.advance(const Duration(minutes: 6));
+      reporter.update(1);
+      expect(events.last.phase, 'format');
+      expect(events.last.total, isNull);
+      expect(events.last.completed, 1);
+    });
+
+    test('ETA is derived from elapsed and completed against a known total', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(seconds: 20));
+      reporter.update(4);
+
+      expect(events.last.completed, 4);
+      expect(events.last.total, 10);
+      expect(events.last.eta, const Duration(seconds: 30));
+    });
+
+    test('ETA and rate measure the phase, not the whole operation', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      clock.advance(const Duration(seconds: 60));
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(seconds: 1));
+      reporter.update(2);
+
+      expect(events.last.phaseElapsed, const Duration(seconds: 1));
+      expect(events.last.eta, const Duration(seconds: 4));
+      expect(renderPlain(events.last), contains('2.0 tests/s'));
+    });
+
+    test('ETA falls back to the previous run when no total exists', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+        previousRun: const Duration(minutes: 2),
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests');
+      clock.advance(const Duration(seconds: 30));
+      reporter.update(3);
+
+      expect(events.last.eta, const Duration(seconds: 90));
+    });
+
+    test('ETA is unknown without a total or a history entry', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      reporter.phase('suite');
+      clock.advance(const Duration(seconds: 5));
+      reporter.update(1);
+
+      expect(events.last.eta, isNull);
+      expect(etaLabel(events.last.eta), 'ETA unknown');
+      expect(etaLabel(const Duration(minutes: 1, seconds: 32)), 'ETA 1m32s');
+    });
+
+    test('the plain renderer prints the documented grammar', () {
+      final progress = ProgressEvent(
+        kind: ProgressKind.progress,
+        operation: 'coverage',
+        phase: 'suite',
+        completed: 4,
+        total: 10,
+        unit: 'tests',
+        elapsed: const Duration(seconds: 20),
+        eta: const Duration(seconds: 30),
+        detail: 'test/a_test.dart',
+      );
+      expect(
+        renderPlain(progress),
+        '[coverage] suite: 4/10 tests - 20.0s elapsed, 0.2 tests/s, '
+        'ETA 30.0s - test/a_test.dart',
+      );
+
+      final start = ProgressEvent(
+        kind: ProgressKind.start,
+        operation: 'coverage',
+        phase: 'prepare',
+        elapsed: Duration.zero,
+      );
+      expect(renderPlain(start), '[coverage] prepare: started');
+
+      final end = ProgressEvent(
+        kind: ProgressKind.end,
+        operation: 'coverage',
+        phase: 'measure',
+        elapsed: const Duration(minutes: 3, seconds: 2),
+        outcome: 'pass',
+        exitCode: 0,
+        detail: 'prepare 2.0s, suite 2m45s',
+      );
+      expect(
+        renderPlain(end),
+        '[coverage] summary: pass (exit 0) after 3m02s - '
+        'prepare 2.0s, suite 2m45s',
+      );
+    });
+  });
+
+  group('SnapshotSink', () {
+    test(
+      'the snapshot sink always leaves one complete latest-event document',
+      () {
+        final dir = Directory.systemTemp.createTempSync('zci_progress_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = p.join(dir.path, 'status.json');
+        final sink = SnapshotSink(path);
+
+        sink.add(
+          ProgressEvent(
+            kind: ProgressKind.start,
+            operation: 'coverage',
+            phase: 'prepare',
+            elapsed: Duration.zero,
+          ),
+        );
+        expect(File(path).existsSync(), isTrue);
+        final first =
+            jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+        expect(first['event'], 'start');
+
+        sink.add(
+          ProgressEvent(
+            kind: ProgressKind.progress,
+            operation: 'coverage',
+            phase: 'suite',
+            completed: 2,
+            total: 5,
+            unit: 'tests',
+            elapsed: const Duration(seconds: 3),
+          ),
+        );
+        final second =
+            jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
+        expect(second['event'], 'progress');
+        expect(second['completed'], 2);
+        expect(
+          dir.listSync().map((entity) => p.basename(entity.path)),
+          <String>['status.json'],
+          reason: 'the temp file is renamed away, never left behind',
+        );
+      },
+    );
+  });
+
+  group('sink isolation', () {
+    test('a throwing sink neither propagates nor changes the exit code', () {
+      final clock = FakeClock();
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: (_) => throw const FileSystemException('closed pipe'),
+        minInterval: Duration.zero,
+      );
+
+      expect(() => reporter.start(), returnsNormally);
+      expect(() => reporter.phase('suite', total: 2), returnsNormally);
+      expect(() => reporter.update(1), returnsNormally);
+      expect(reporter.end(exitCode: 3, outcome: 'fail'), 3);
+    });
+  });
+
+  group('heartbeat', () {
+    test('a heartbeat prints after the interval with no new information', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: const Duration(seconds: 5),
+        heartbeatInterval: const Duration(seconds: 30),
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(seconds: 5));
+      reporter.tick();
+      expect(events, hasLength(2), reason: 'nothing to say inside the window');
+
+      clock.advance(const Duration(seconds: 26));
+      reporter.tick();
+      expect(events.last.phase, 'suite');
+      expect(events.last.silence, const Duration(seconds: 31));
+      expect(
+        renderPlain(events.last),
+        '[coverage] heartbeat: still running, no output for 31.0s '
+        '(elapsed 31.0s)',
+      );
+    });
+  });
+
+  group('ProgressHistory', () {
+    test(
+      'a corrupt file is ignored and a completed run records its duration',
+      () {
+        final dir = Directory.systemTemp.createTempSync('zci_history_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = p.join(dir.path, 'progress-history.json');
+        File(path).writeAsStringSync('{not json');
+
+        final history = ProgressHistory(path);
+        expect(history.durationFor('coverage'), isNull);
+
+        history.record('coverage', const Duration(minutes: 2));
+
+        expect(
+          ProgressHistory(path).durationFor('coverage'),
+          const Duration(minutes: 2),
+        );
+        expect(
+          dir.listSync().map((entity) => p.basename(entity.path)),
+          <String>['progress-history.json'],
+          reason: 'the record replaces the document atomically',
+        );
+      },
+    );
+  });
+
+  group('short runs', () {
+    test('a run shorter than the threshold prints only its summary', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+        displayThreshold: const Duration(seconds: 10),
+      );
+
+      reporter.start();
+      reporter.phase('suite', total: 2);
+      clock.advance(const Duration(seconds: 3));
+      reporter.update(1);
+      reporter.end(exitCode: 0, outcome: 'pass');
+      expect(events.map((event) => event.kind), <ProgressKind>[
+        ProgressKind.end,
+      ]);
+
+      final longClock = FakeClock();
+      final longEvents = <ProgressEvent>[];
+      final long = ProgressReporter(
+        operation: 'coverage',
+        clock: longClock.now,
+        emit: longEvents.add,
+        minInterval: Duration.zero,
+        displayThreshold: const Duration(seconds: 10),
+      );
+      long.start();
+      longClock.advance(const Duration(seconds: 11));
+      long.phase('suite', total: 2);
+      expect(longEvents.map((event) => event.kind), <ProgressKind>[
+        ProgressKind.start,
+        ProgressKind.progress,
+      ]);
+    });
+  });
+
+  group('summary', () {
+    test('the terminal event carries every phase duration', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      clock.advance(const Duration(seconds: 4));
+      reporter.phase('suite');
+      clock.advance(const Duration(seconds: 30));
+      reporter.phase('measure');
+      clock.advance(const Duration(seconds: 2));
+      reporter.end(exitCode: 0, outcome: 'pass');
+
+      expect(events.last.detail, 'prepare 4.0s, suite 30.0s, measure 2.0s');
+      expect(renderPlain(events.last), contains(' - prepare 4.0s'));
+    });
+  });
+}

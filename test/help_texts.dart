@@ -34,21 +34,24 @@ Auth: GITHUB_TOKEN, else `gh auth token`.
 Exit codes: 0 clean, 1 a cancel or delete failed, 2 usage, 3 the rate floor
 stopped the run early.
 
-    --owner           The GitHub user whose repos to clean (defaults to the authenticated user).
-    --repos=<name>    Restrict to these repos of the owner (repeatable, comma-separated; a bare name is read as <owner>/<name>).
-    --older-than      Delete completed runs created more than this many days ago (accepts 30 or 30d).
-                      (defaults to "30")
-    --cap             The most mutations one invocation may perform, cancels first.
-                      (defaults to "1000")
-    --concurrency     How many mutations may be in flight at once.
-                      (defaults to "4")
-    --rate-floor      Stop before the next request once X-RateLimit-Remaining is at or below this, and say so in the report.
-                      (defaults to "500")
-    --dry-run         Print the exact plan (counts, and one line per run with -v) and mutate nothing.
-    --yes             Actually cancel and delete. Without it the plan is printed and the exit is 2.
-    --json            Print the machine-readable report on stdout. The human report goes to stderr.
--v, --verbose         Print one line per planned run, the runs kept included.
--h, --help            Show this help.''';
+    --owner                   The GitHub user whose repos to clean (defaults to the authenticated user).
+    --repos=<name>            Restrict to these repos of the owner (repeatable, comma-separated; a bare name is read as <owner>/<name>).
+    --older-than              Delete completed runs created more than this many days ago (accepts 30 or 30d).
+                              (defaults to "30")
+    --cap                     The most mutations one invocation may perform, cancels first.
+                              (defaults to "1000")
+    --concurrency             How many mutations may be in flight at once.
+                              (defaults to "4")
+    --rate-floor              Stop before the next request once X-RateLimit-Remaining is at or below this, and say so in the report.
+                              (defaults to "500")
+    --dry-run                 Print the exact plan (counts, and one line per run with -v) and mutate nothing.
+    --yes                     Actually cancel and delete. Without it the plan is printed and the exit is 2.
+    --progress                Progress rendering on the diagnostic stream.
+                              [auto (default), plain, json, none]
+    --progress-file=<path>    Also write the latest status snapshot to this path.
+    --json                    Print the machine-readable report on stdout. The human report goes to stderr.
+-v, --verbose                 Print one line per planned run, the runs kept included.
+-h, --help                    Show this help.''';
 
 const String coverageHelp =
     r'''Usage: zci coverage [--min 100] [--floor-file <path>]
@@ -57,6 +60,8 @@ const String coverageHelp =
                     [--sdk auto|dart|flutter] [--runner auto|dart|flutter]
                     [--exempt-file <glob>] [--exempt-marker <text>]
                     [--exempt-declaration <regex>] [--no-exempt] [--json]
+                    [--progress auto|plain|json|none] [--progress-file <path>]
+                    [--no-fail-fast] [--reuse-coverage]
 
 Runs the suite with coverage, formats lcov, and holds the package's own lib/ to
 a line-coverage floor.
@@ -104,6 +109,12 @@ suite itself failed — coverage of a red suite cannot be trusted.
     --exempt-declaration=<regex>    Exempt the body of any top-level declaration whose simple name matches (repeatable). Default: ^\$ — the zorphy generator-input archetypes.
     --no-exempt                     Measure every line: no declaration or file exemption.
     --json                          Print the machine-readable report on stdout. The human report goes to stderr.
+    --progress                      Progress rendering on the diagnostic stream: auto (plain text), plain, json (one event per line) or none.
+                                    [auto (default), plain, json, none]
+    --progress-file=<path>          Also write the latest status (one JSON document) to this path, replaced atomically at every update.
+    --[no-]fail-fast                Stop the suite at the first failing test: coverage of a red suite is not a verdict (--no-fail-fast runs every test).
+                                    (defaults to on)
+    --reuse-coverage                Reuse the previous measurement when the manifests, lib/ and test/ are unchanged (a content hash keys the cache).
 -h, --help                          Show this help.''';
 
 const String appGateHelp =
@@ -129,11 +140,14 @@ order, and the first failure stops the chain:
 
 --skip leaves a gate out; the mutation sweep is the expensive one.
 
-    --skip=<step>     Leave a gate out (repeatable): format, analyze, manifest, audit, tdd, xray-020, coverage, xray-e2e, matrix, mutation.
-    --coverage-min    The line-coverage floor the coverage gate enforces.
-                      (defaults to "100")
-    --matrix          Also run the optional `zfa test --matrix` before the sweep.
--h, --help            ''';
+    --skip=<step>             Leave a gate out (repeatable): format, analyze, manifest, audit, tdd, xray-020, coverage, xray-e2e, matrix, mutation.
+    --coverage-min            The line-coverage floor the coverage gate enforces.
+                              (defaults to "100")
+    --matrix                  Also run the optional `zfa test --matrix` before the sweep.
+    --progress                Progress rendering on the diagnostic stream.
+                              [auto (default), plain, json, none]
+    --progress-file=<path>    Also write the latest status snapshot to this path.
+-h, --help                    ''';
 
 const String initHelp =
     r'''Usage: zci init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app> [--dir <path>] [--ref <sha|tag>]

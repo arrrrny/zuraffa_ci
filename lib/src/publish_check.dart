@@ -12,6 +12,7 @@ import 'package:yaml/yaml.dart';
 
 import 'cleanup.dart';
 import 'process.dart';
+import 'progress.dart';
 import 'workspace_command.dart'
     show
         ProcessStep,
@@ -59,6 +60,9 @@ class PublishCheck {
   /// Emits one line of output.
   final void Function(String) emit;
 
+  /// Progress sink for the wait-live poll; null when progress is off.
+  ProgressReporter? _progress;
+
   /// Waits between polls; tests substitute a clock.
   final Future<void> Function(Duration) sleep;
 
@@ -70,8 +74,11 @@ class PublishCheck {
 
   /// Parses and runs `publish-check --package <name> --version <semver>`.
   Future<int> run(List<String> arguments) async {
+    _progress = null;
     try {
-      return await _runCommand(arguments);
+      final code = await _runCommand(arguments);
+      _progress?.end(exitCode: code);
+      return code;
     } finally {
       dispose();
     }
@@ -125,6 +132,17 @@ class PublishCheck {
             'package with a local dependency_overrides for the candidate, '
             'then run `dart pub get` and `dart analyze --fatal-infos`.',
       )
+      ..addOption(
+        'progress',
+        allowed: const <String>['auto', 'plain', 'json', 'none'],
+        defaultsTo: 'auto',
+        help: 'Progress rendering on the diagnostic stream.',
+      )
+      ..addOption(
+        'progress-file',
+        valueHelp: 'path',
+        help: 'Also write the latest status snapshot to this path.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false);
     final ArgResults args;
     try {
@@ -136,6 +154,29 @@ class PublishCheck {
     if (args['help'] as bool) {
       emit(_usage(parser));
       return 0;
+    }
+
+    final progressMode = args['progress'] as String;
+    final snapshotPath = args['progress-file'] as String?;
+    if (progressMode != 'none') {
+      final stopwatch = Stopwatch()..start();
+      final sinks = <void Function(ProgressEvent)>[
+        if (progressMode == 'json')
+          (event) => emit(event.toJsonLine())
+        else
+          (event) => emit(renderPlain(event)),
+        if (snapshotPath != null) SnapshotSink(snapshotPath).add,
+      ];
+      _progress = ProgressReporter(
+        operation: 'publish-check',
+        clock: () => stopwatch.elapsed,
+        emit: (event) {
+          for (final sink in sinks) {
+            sink(event);
+          }
+        },
+        minInterval: Duration.zero,
+      )..start();
     }
 
     final entries = (args['package'] as List<String>)
@@ -629,11 +670,22 @@ dependency_overrides:
   ) async {
     final base = _registryBase(registry);
     final deadline = now().add(Duration(seconds: waitSeconds));
+    _progress?.phase('wait: $package', detail: version);
+    var attempt = 0;
     while (true) {
+      attempt += 1;
       if (await _isLive(package, version, base)) {
+        _progress?.update(
+          attempt,
+          detail: '$package $version is live on $base',
+        );
         emit('publish-check: $package $version is live on $base');
         return 0;
       }
+      _progress?.update(
+        attempt,
+        detail: 'waiting for $package $version on $base',
+      );
       if (!now().add(pollInterval).isBefore(deadline)) {
         emit(
           'publish-check: timed out after ${waitSeconds}s waiting for '

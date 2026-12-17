@@ -66,6 +66,30 @@ class Harness {
 }
 
 void main() {
+  group('progress', () {
+    test('reports the plan phase through the shared reporter', () async {
+      final harness = Harness();
+
+      final code = await harness.run(<String>[
+        '--dry-run',
+        '--progress',
+        'plain',
+      ]);
+
+      expect(code, 0);
+      final progress = harness.report
+          .where((line) => line.startsWith('[janitor]'))
+          .toList();
+      expect(progress, isNotEmpty);
+      expect(
+        progress.any((line) => line.contains('plan')),
+        isTrue,
+        reason: progress.join('\n'),
+      );
+      expect(progress.last, startsWith('[janitor] summary:'));
+    });
+  });
+
   test('--help exits 0', () async {
     expect(await Harness().run(<String>['--help']), 0);
   });

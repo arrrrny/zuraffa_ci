@@ -138,12 +138,15 @@ Any other operation is a task path in the root scripts.yaml, delegated to
 sip_cli: `zci workspace pub:get -- --enforce-lockfile` runs
 `sip run pub get --enforce-lockfile` (arguments after `--` are forwarded).
 
-    --packages            Only packages whose name or path matches this glob.
-    --test-concurrency    Concurrent test files/suites (default 2, the fleet cap).
-                          (defaults to "2")
--j, --parallel            How many independent packages run at once (default 1).
-                          (defaults to "1")
--h, --help                ''';
+    --packages                Only packages whose name or path matches this glob.
+    --test-concurrency        Concurrent test files/suites (default 2, the fleet cap).
+                              (defaults to "2")
+-j, --parallel                How many independent packages run at once (default 1).
+                              (defaults to "1")
+    --progress                Progress rendering on the diagnostic stream.
+                              [auto (default), plain, json, none]
+    --progress-file=<path>    Also write the latest status snapshot to this path.
+-h, --help                    ''';
 
 const String _manifestCheckHelp =
     r'''Usage: zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
@@ -216,4 +219,7 @@ dependency is checked before what depends on it. Then optionally polls
     --wait-seconds                How long --wait-live keeps polling (default 180).
                                   (defaults to "180")
     --check-consumer=<package>    Materialize a throwaway consumer depending on this published package with a local dependency_overrides for the candidate, then run `dart pub get` and `dart analyze --fatal-infos`.
+    --progress                    Progress rendering on the diagnostic stream.
+                                  [auto (default), plain, json, none]
+    --progress-file=<path>        Also write the latest status snapshot to this path.
 -h, --help                        ''';

@@ -9,6 +9,7 @@ import 'package:yaml/yaml.dart';
 
 import 'glob.dart';
 import 'process.dart';
+import 'progress.dart';
 
 /// Runs one external command and returns its result.
 typedef ProcessStep =
@@ -17,6 +18,15 @@ typedef ProcessStep =
       List<String> arguments,
       String workingDirectory,
     );
+
+/// [ProcessStep] with a sink for the child's output as it arrives.
+typedef StreamingProcessStep =
+    Future<ProcessResult> Function(
+      String executable,
+      List<String> arguments,
+      String workingDirectory, {
+      void Function(String line)? onLine,
+    });
 
 /// One package a workspace run may touch.
 class WorkspacePackage {
@@ -93,6 +103,11 @@ class WorkspaceCommand {
 
   /// Emits one line of output.
   final void Function(String) emit;
+
+  /// Progress sink for long workspace runs; null when progress is off.
+  ProgressReporter? _progress;
+  int _progressDone = 0;
+  int _progressTotal = 0;
 
   static const List<String> operations = <String>[
     'format',
@@ -250,6 +265,17 @@ class WorkspaceCommand {
         defaultsTo: '1',
         help: 'How many independent packages run at once (default 1).',
       )
+      ..addOption(
+        'progress',
+        allowed: const <String>['auto', 'plain', 'json', 'none'],
+        defaultsTo: 'auto',
+        help: 'Progress rendering on the diagnostic stream.',
+      )
+      ..addOption(
+        'progress-file',
+        valueHelp: 'path',
+        help: 'Also write the latest status snapshot to this path.',
+      )
       ..addFlag('help', abbr: 'h', negatable: false);
 
     final ArgResults args;
@@ -302,6 +328,29 @@ class WorkspaceCommand {
       return 2;
     }
 
+    final progressMode = args['progress'] as String;
+    final snapshotPath = args['progress-file'] as String?;
+    if (progressMode != 'none') {
+      final stopwatch = Stopwatch()..start();
+      final sinks = <void Function(ProgressEvent)>[
+        if (progressMode == 'json')
+          (event) => emitError(event.toJsonLine())
+        else
+          (event) => emitError(renderPlain(event)),
+        if (snapshotPath != null) SnapshotSink(snapshotPath).add,
+      ];
+      _progress = ProgressReporter(
+        operation: 'workspace',
+        clock: () => stopwatch.elapsed,
+        emit: (event) {
+          for (final sink in sinks) {
+            sink(event);
+          }
+        },
+        minInterval: Duration.zero,
+      )..start();
+    }
+
     return _runPackages(
       topologicalOrder(packages),
       operation,
@@ -318,14 +367,17 @@ class WorkspaceCommand {
     required int concurrency,
     required int parallelism,
   }) async {
+    _progressTotal = ordered.length * _steps(operation).length;
+    _progressDone = 0;
+    _progress?.phase('packages', unit: 'steps', total: _progressTotal);
     if (parallelism == 1) {
       for (final package in ordered) {
         for (final step in _steps(operation)) {
           final code = await _runOperation(package, step, concurrency);
-          if (code != 0) return code;
+          if (code != 0) return _endProgress(code);
         }
       }
-      return 0;
+      return _endProgress(0);
     }
 
     final byName = <String, WorkspacePackage>{
@@ -384,7 +436,7 @@ class WorkspaceCommand {
         break;
       }
     }
-    return failure;
+    return _endProgress(failure);
   }
 
   /// The operation's step list: `all` is format, analyze, test.
@@ -451,6 +503,11 @@ class WorkspaceCommand {
     return current is Map && current.containsKey('(command)');
   }
 
+  int _endProgress(int code) {
+    _progress?.end(exitCode: code);
+    return code;
+  }
+
   Future<int> _runOperation(
     WorkspacePackage package,
     String operation,
@@ -495,6 +552,14 @@ class WorkspaceCommand {
       '$executable ${arguments.join(' ')}',
     );
     final result = await runProcess(executable, arguments, package.directory);
+    // Count the step only once it ran: a pre-increment reports a started step
+    // as completed, and a failing one as done before its verdict exists.
+    _progressDone += 1;
+    _progress?.update(
+      _progressDone,
+      total: _progressTotal,
+      detail: '${package.name} $operation',
+    );
     if (result.exitCode != 0) {
       final output = '${result.stdout}${result.stderr}'.trim();
       if (output.isNotEmpty) emit(output);

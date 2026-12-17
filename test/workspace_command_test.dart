@@ -807,4 +807,30 @@ pub:
       expect(lines.join('\n'), contains('sip lint failed (exit 1)'));
     });
   });
+
+  group('progress', () {
+    test('reports each package step against the total', () async {
+      write(
+        root.path,
+        'pubspec.yaml',
+        'name: root\nworkspace:\n  - packages/a\n  - packages/b\n',
+      );
+      write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
+      write(root.path, 'packages/b/pubspec.yaml', 'name: b\n');
+
+      final code = await command().run(<String>['format']);
+
+      expect(code, 0);
+      final progress = errors
+          .where((line) => line.startsWith('[workspace]'))
+          .toList();
+      expect(progress, isNotEmpty);
+      expect(
+        progress.any((line) => line.contains('3/3 steps')),
+        isTrue,
+        reason: progress.join('\n'),
+      );
+      expect(progress.last, startsWith('[workspace] summary:'));
+    });
+  });
 }

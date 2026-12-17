@@ -49,6 +49,18 @@ void main() {
 
   String reported() => <String>[...lines, ...errors].join('\n');
 
+  test('progress narrates every step and ends with a summary', () async {
+    expect(await gate().run(<String>['--progress', 'plain']), 0);
+
+    final progress = errors
+        .where((line) => line.startsWith('[app-gate]'))
+        .toList();
+    expect(progress, isNotEmpty);
+    expect(progress.any((line) => line.contains('format')), isTrue);
+    expect(progress.any((line) => line.contains('steps')), isTrue);
+    expect(progress.last, startsWith('[app-gate] summary:'));
+  });
+
   test('the gate runs the whole chain in order', () async {
     expect(await gate().run(<String>[]), 0);
 

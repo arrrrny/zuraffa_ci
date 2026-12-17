@@ -97,6 +97,34 @@ description: A demo package.
 
   String output() => lines.join('\n');
 
+  test('progress narrates the wait for a version to go live', () async {
+    final client = MockClient((_) async => http.Response('not found', 404));
+
+    final code = await check(client: client).run(<String>[
+      '--package',
+      'demo',
+      '--version',
+      '1.0.0',
+      '--wait-live',
+      '--wait-seconds',
+      '10',
+      '--progress',
+      'plain',
+    ]);
+
+    expect(code, 1);
+    final progress = lines
+        .where((line) => line.startsWith('[publish-check]'))
+        .toList();
+    expect(progress, isNotEmpty);
+    expect(
+      progress.any((line) => line.contains('waiting for demo 1.0.0')),
+      isTrue,
+      reason: output(),
+    );
+    expect(progress.last, startsWith('[publish-check] summary:'));
+  });
+
   group('clean worktree dry-run', () {
     test('runs dart pub publish --dry-run in a clean worktree', () async {
       expect(

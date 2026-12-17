@@ -49,6 +49,7 @@
     <file>lib/src/paths.dart</file>
     <file>lib/src/plan.dart</file>
     <file>lib/src/process.dart</file>
+    <file>lib/src/progress.dart</file>
     <file>lib/src/publish_check.dart</file>
     <file>lib/src/report.dart</file>
     <file>lib/src/runner.dart</file>
