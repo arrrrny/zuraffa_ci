@@ -39,12 +39,12 @@ Single Dart package: sources under `lib/src/`, tests under `test/`, specs under
 - [x] T005 [U2] [U3] [U4] Implement `ProgressReporter` (clock injection, throttle, phase bookkeeping) in `lib/src/progress.dart`
 - [ ] T006 [P] [U6] [U7] [U8] [U13] Test: ETA from a denominator, from history, or null; a corrupt history file is ignored in `test/progress_test.dart`
 - [ ] T007 [U6] [U7] [U8] [U13] Implement the ETA calculation and the best-effort history file in `lib/src/progress.dart`
-- [ ] T008 [P] [U9] Test: the plain renderer prints the documented progress and summary grammar in `test/progress_test.dart`
-- [ ] T009 [U9] Implement the plain and JSON renderers in `lib/src/progress.dart`
-- [ ] T010 [P] [U10] [U11] Test: the snapshot is always one complete latest document, and a throwing sink never propagates in `test/progress_test.dart`
-- [ ] T011 [U10] [U11] Implement the atomic snapshot sink and the error-swallowing sink wrapper in `lib/src/progress.dart`
-- [ ] T012 [P] [U14] [U15] [U16] Test: complete lines stream live, a partial line is held and flushed, stderr is forwarded, the full output and exit code are returned in `test/process_stream_test.dart`
-- [ ] T013 [U14] [U15] [U16] Implement the streaming `processRun` (`Process.start` + line pump) in `lib/src/process.dart`
+- [x] T008 [P] [U9] Test: the plain renderer prints the documented progress and summary grammar in `test/progress_test.dart`
+- [x] T009 [U9] Implement the plain and JSON renderers in `lib/src/progress.dart`
+- [x] T010 [P] [U10] [U11] Test: the snapshot is always one complete latest document, and a throwing sink never propagates in `test/progress_test.dart`
+- [x] T011 [U10] [U11] Implement the atomic snapshot sink and the error-swallowing sink wrapper in `lib/src/progress.dart`
+- [x] T012 [P] [U14] [U15] [U16] Test: complete lines stream live, a partial line is held and flushed, stderr is forwarded, the full output and exit code are returned in `test/process_stream_test.dart`
+- [x] T013 [U14] [U15] [U16] Implement the streaming `processRun` (`Process.start` + line pump) in `lib/src/process.dart`
 - [ ] T014 Extend `ProcessStep` with the optional line sink and update every implementer and test double in `lib/src/workspace_command.dart`, `lib/src/app_gate.dart`, `lib/src/coverage/command.dart` and `test/`
 - [ ] T015 [P] [U21] [U22] Test: the shared `--progress` / `--progress-file` options parse and `auto` resolves to plain in `test/cli_progress_options_test.dart`
 - [ ] T016 [U21] [U22] Implement the shared option registration and mode resolution in `lib/src/cli/options.dart`

@@ -25,12 +25,12 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 | U3  | Repeated updates inside the throttle window print once, and a later update prints again            | FR-004, FR-014       | example | DONE    | `test/progress_test.dart::ProgressReporter repeated updates inside the throttle window print once` |
 | U4  | A phase change always prints and resets the phase's counters                                      | FR-004               | example | DONE    | `test/progress_test.dart::ProgressReporter a phase change always prints and resets the counters` |
 | U5  | A heartbeat prints after the heartbeat interval with no new information, naming the silence       | FR-006               | example | PENDING |      |
-| U6  | ETA is derived from elapsed and completed against a known total                                   | FR-005               | example | PENDING |      |
-| U7  | ETA falls back to the previous run's recorded duration when no total exists                        | FR-005               | example | PENDING |      |
-| U8  | ETA is null when neither a total nor a history entry exists, and the plain line says "ETA unknown" | FR-005, SC-002       | example | PENDING |      |
-| U9  | The plain renderer prints the documented progress and summary grammar                             | FR-004, FR-015       | example | PENDING |      |
-| U10 | The snapshot sink always leaves one complete latest-event document (atomic replace)              | FR-008, US2-2        | example | PENDING |      |
-| U11 | A throwing sink neither propagates nor changes the operation's exit code                           | FR-018, SC-005       | example | PENDING |      |
+| U6  | ETA is derived from elapsed and completed against a known total                                   | FR-005               | example | DONE    | `test/progress_test.dart::ProgressReporter ETA is derived from elapsed and completed against a known total` |
+| U7  | ETA falls back to the previous run's recorded duration when no total exists                        | FR-005               | example | DONE    | `test/progress_test.dart::ProgressReporter ETA falls back to the previous run when no total exists` |
+| U8  | ETA is null when neither a total nor a history entry exists, and the plain line says "ETA unknown" | FR-005, SC-002       | example | DONE    | `test/progress_test.dart::ProgressReporter ETA is unknown without a total or a history entry` |
+| U9  | The plain renderer prints the documented progress and summary grammar                             | FR-004, FR-015       | example | DONE    | `test/progress_test.dart::ProgressReporter the plain renderer prints the documented grammar` |
+| U10 | The snapshot sink always leaves one complete latest-event document (atomic replace)              | FR-008, US2-2        | example | DONE    | `test/progress_test.dart::SnapshotSink the snapshot sink always leaves one complete latest-event document` |
+| U11 | A throwing sink neither propagates nor changes the operation's exit code                           | FR-018, SC-005       | example | DONE    | `test/progress_test.dart::sink isolation a throwing sink neither propagates nor changes the exit code` |
 | U12 | A run shorter than the display threshold prints only its summary                                  | FR-014, SC-006       | example | PENDING |      |
 | U13 | A corrupt history file is ignored, and a completed run records its duration                       | FR-005               | example | PENDING |      |
 
@@ -38,9 +38,9 @@ recorded process step; the profile has no separate end-to-end acceptance runner.
 
 | id  | behavior                                                                                   | traces         | kind    | state   | test |
 | --- | ------------------------------------------------------------------------------------------ | -------------- | ------- | ------- | ---- |
-| U14 | Complete child lines reach the line sink while the full output is still returned            | FR-003         | example | PENDING |      |
-| U15 | A partial line is held until its newline, and flushed at stream end                         | FR-003         | example | PENDING |      |
-| U16 | stderr lines are forwarded too, and the child's exit code is preserved                      | FR-003         | example | PENDING |      |
+| U14 | Complete child lines reach the line sink while the full output is still returned            | FR-003         | example | DONE    | `test/process_stream_test.dart::processRun complete lines reach the sink while the full output is returned` |
+| U15 | A partial line is held until its newline, and flushed at stream end                         | FR-003         | example | DONE    | `test/process_stream_test.dart::processRun a partial line is held until its newline, and flushed at the end` |
+| U16 | stderr lines are forwarded too, and the child's exit code is preserved                      | FR-003         | example | DONE    | `test/process_stream_test.dart::processRun stderr lines are forwarded too, and the exit code is preserved` |
 
 ### `lib/src/coverage/command.dart`
 

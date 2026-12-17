@@ -59,3 +59,91 @@ existed and failed before the implementation.
 - green: no implementation change; the behavior already existed from U3's `phase` implementation.
 - refactor: none needed
 - commit: `1888d99`
+
+## Cycle 5: U6 ETA from a known denominator
+
+- test: `test/progress_test.dart::ProgressReporter ETA is derived from elapsed and completed against a known total` (new)
+- red: `dart test test/progress_test.dart -n "ETA is derived from elapsed and completed against a known total"`
+  -> `Expected: Duration:<0:00:30.000000> Actual: <null>`
+- green: `update` carries `_eta(now)` (4 of 10 units after 20 s -> 30 s left).
+  `dart test test/progress_test.dart` -> 5 passed
+- refactor: none needed
+- commit: `6ce03c6`
+
+## Cycle 6: U7 previous-run ETA fallback
+
+- test: `test/progress_test.dart::ProgressReporter ETA falls back to the previous run when no total exists` (new)
+- red: `dart test test/progress_test.dart -n "ETA falls back to the previous run when no total exists"`
+  -> `Expected: Duration:<0:01:30.000000> Actual: <null>`
+- green: `_eta` falls back to `previousRun - elapsed` (clamped at zero) when no denominator
+  exists. `dart test test/progress_test.dart` -> 6 passed
+- refactor: none needed
+- commit: `07ff279`
+
+## Cycle 7: U8 the explicit unknown ETA
+
+- test: `test/progress_test.dart::ProgressReporter ETA is unknown without a total or a history entry` (new)
+- red: `dart test test/progress_test.dart -n "ETA is unknown without a total or a history entry"`
+  -> `Expected: 'ETA unknown' Actual: '' Which: is different. ... missing ... ETA unknow ...`
+- green: `etaLabel` renders `ETA unknown` for a null ETA and `ETA 1m32s` for a duration
+  (reusing `formatSeconds`). `dart test test/progress_test.dart` -> 7 passed
+- refactor: none needed
+- commit: `fb0c3b3`
+
+## Cycle 8: U9 the plain grammar
+
+- test: `test/progress_test.dart::ProgressReporter the plain renderer prints the documented grammar` (new)
+- red: `dart test test/progress_test.dart -n "the plain renderer prints the documented grammar"`
+  -> `Expected: '[coverage] suite: 4/10 tests - 20.0s elapsed, ...' Actual: ''`
+- green: `renderPlain` renders start (`... started`), progress (counts, elapsed, rate, ETA,
+  detail) and the terminal summary line. `dart test test/progress_test.dart` -> 8 passed
+- refactor: none needed
+- commit: `7d2142e`
+
+## Cycle 9: U10 the atomic snapshot
+
+- test: `test/progress_test.dart::SnapshotSink the snapshot sink always leaves one complete latest-event document` (new)
+- red: `dart test test/progress_test.dart -n "the snapshot sink always leaves one complete latest-event document"`
+  -> `Expected: true Actual: <false>` (no snapshot file yet)
+- green: `SnapshotSink.add` writes `path.tmp` then renames it over `path`; the test reads the
+  latest event back and confirms no temp file remains. `dart test test/progress_test.dart` -> 9 passed
+- refactor: none needed
+- commit: `42977da`
+
+## Cycle 10: U11 sink isolation
+
+- test: `test/progress_test.dart::sink isolation a throwing sink neither propagates nor changes the exit code` (new)
+- red: `dart test test/progress_test.dart -n "a throwing sink neither propagates nor changes the exit code"`
+  -> `Expected: return normally Actual: <Closure: () => void> Which: threw FileSystemException:<FileSystemException: closed pipe, path = ''>`
+- green: every reporter emit goes through `_safeEmit`, which swallows sink errors;
+  `end(exitCode: 3)` still answers 3. `dart test test/progress_test.dart` -> 10 passed
+- refactor: none needed
+- commit: `10187d9`
+
+## Cycle 11: U14 streaming child lines
+
+- test: `test/process_stream_test.dart::processRun complete lines reach the sink while the full output is returned` (new)
+- red: `dart test test/process_stream_test.dart` (after the parameter stub)
+  -> `Expected: ['one', 'two'] Actual: []`
+- green: `processRun` spawns with `Process.start`, pumps both streams line-buffered into
+  `onLine`, and still returns the collected `ProcessResult`. `dart test test/process_stream_test.dart` -> 1 passed
+- refactor: none needed
+- commit: `708fe62`
+
+## Cycle 12: U15 partial lines
+
+- test: `test/process_stream_test.dart::processRun a partial line is held until its newline, and flushed at the end` (new)
+- first run: PASSED -> deliberate-mutant check.
+  Mutant (final flush removed): KILLED -> `Expected: ['ab', 'tail'] Actual: ['ab']`; code restored.
+- green: the pending buffer already held and flushed correctly; no implementation change.
+- refactor: none needed
+- commit: `d09813c`
+
+## Cycle 13: U16 stderr and exit code
+
+- test: `test/process_stream_test.dart::processRun stderr lines are forwarded too, and the exit code is preserved` (new)
+- first run: PASSED -> deliberate-mutant check.
+  Mutant (stderr not pumped): KILLED -> `Expected: contains all of ['out', 'err'] Actual: ['out']`; code restored.
+- green: no implementation change; the pump already forwarded stderr and preserved exit 7.
+- refactor: none needed
+- commit: `82175d5`
