@@ -34,7 +34,7 @@ _Measurement _measure(
     final given = _slashes(record.path);
     final absolute = p.isAbsolute(given)
         ? record.path
-        : p.join(givenRoot, given);
+        : p.normalize(p.join(givenRoot, given));
     final recordPath = reconcile(absolute);
     if (!recordPath.startsWith('$libPath/')) continue;
     final relative = recordPath.substring(libPath.length + 1);

@@ -959,6 +959,42 @@ dev_dependencies:
         0,
       );
       expect(harness.json['lines'], 6, reason: 'the lib records were kept');
+      expect(harness.json['covered'], 5, reason: 'the hits are pinned too');
+      expect(
+        harness.measuredPaths,
+        containsAll(<String>['lib/src/a.dart', 'lib/src/b.dart']),
+      );
+      expect(harness.reportText, isNot(contains('VACUOUS PASS')));
+    });
+
+    test('a relative SF: with a . segment is normalized, not dropped', () async {
+      // `p.join` does not normalize, so `SF:./lib/src/a.dart` would resolve to
+      // `<root>/./lib/src/a.dart` and still miss the `<root>/lib/` prefix check
+      // — the same vacuous pass this PR fixes, one `.` away.
+      final at = root.resolveSymbolicLinksSync();
+      final prefix = 'SF:$at${Platform.pathSeparator}';
+      harness = Harness(
+        lcovText: lcov(root)
+            .split('\n')
+            .map(
+              (line) => line.startsWith(prefix)
+                  ? 'SF:./${line.substring(prefix.length).replaceAll(Platform.pathSeparator, '/')}'
+                  : line,
+            )
+            .join('\n'),
+      );
+
+      expect(
+        await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--runner',
+          'flutter',
+          '--json',
+        ]),
+        0,
+      );
+      expect(harness.json['lines'], 6, reason: 'the lib records were kept');
       expect(
         harness.measuredPaths,
         containsAll(<String>['lib/src/a.dart', 'lib/src/b.dart']),
