@@ -27,10 +27,21 @@ _Measurement _measure(
   }
 
   for (final record in report.records) {
-    final recordPath = reconcile(record.path);
+    // `flutter test --coverage` writes SF paths relative to the package root
+    // (`lib/src/x.dart`) while `format_coverage` writes absolute ones: resolve
+    // a relative record against the root before matching, or every Flutter
+    // record is silently dropped and the gate passes vacuously.
+    final given = _slashes(record.path);
+    final absolute = p.isAbsolute(given)
+        ? record.path
+        : p.join(givenRoot, given);
+    final recordPath = reconcile(absolute);
     if (!recordPath.startsWith('$libPath/')) continue;
     final relative = recordPath.substring(libPath.length + 1);
     final measuredPath = '$libRelative/$relative';
+    // A relative record is read through its resolved path; an absolute one
+    // keeps its own spelling (a Windows-shaped report names the file that way).
+    final sourcePath = p.isAbsolute(given) ? record.path : recordPath;
 
     if (_isGenerated(relative)) {
       generated.add(measuredPath);
@@ -41,13 +52,13 @@ _Measurement _measure(
       continue;
     }
     if (policy.markers.isNotEmpty &&
-        policy.exemptsContent(_readMeasured(record.path))) {
+        policy.exemptsContent(_readMeasured(sourcePath))) {
       exemptedFiles.add(measuredPath);
       continue;
     }
 
     var effective = record;
-    final ranges = policy.rangesForFile(record.path);
+    final ranges = policy.rangesForFile(sourcePath);
     final owners = <int, String>{};
     for (final range in ranges) {
       for (final line in record.lines) {
