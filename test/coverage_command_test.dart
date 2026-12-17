@@ -1909,5 +1909,32 @@ dev_dependencies:
         reason: updates.join('\n'),
       );
     });
+
+    test('ETA uses the test-file denominator once a file completed', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteLines: <String>[
+          '00:02 +1: test/a_test.dart: first',
+          '00:04 +2: test/b_test.dart: second',
+        ],
+      );
+
+      final code = await harness.run(root, <String>['--min', '50']);
+
+      expect(code, 0);
+      final updates = harness.report
+          .where(
+            (line) =>
+                line.startsWith('[coverage] suite:') && line.contains('passed'),
+          )
+          .toList();
+      expect(updates.first, contains('0/2 test files'));
+      expect(updates.first, contains('ETA unknown'));
+      expect(updates.last, contains('1/2 test files'));
+      expect(updates.last, isNot(contains('ETA unknown')));
+    });
   });
 }

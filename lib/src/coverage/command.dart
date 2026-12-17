@@ -426,7 +426,8 @@ class CoverageCommand {
       // `flutter test` collects coverage only with --coverage; --coverage-path
       // merely names the lcov file it writes. It needs no
       // coverage:format_coverage step; `dart test` records raw VM JSON first.
-      progress?.phase('suite');
+      final testFileCount = _countTestFiles(testDir) + 1;
+      progress?.phase('suite', unit: 'test files', total: testFileCount);
       var passedTests = 0;
       var failedTests = 0;
       var skippedTests = 0;
@@ -445,6 +446,7 @@ class CoverageCommand {
         }
         progress?.update(
           seenTestFiles.isEmpty ? 0 : seenTestFiles.length - 1,
+          total: testFileCount,
           detail:
               '$passedTests passed, $failedTests failed, $skippedTests skipped'
               '${currentTestFile == null ? '' : ': $currentTestFile'}',
@@ -800,4 +802,17 @@ final RegExp _testProgressLine = RegExp(
     skipped: int.tryParse(match.group(3) ?? '') ?? 0,
     file: RegExp(r'[^\s:]+_test\.dart').firstMatch(tail)?.group(0),
   );
+}
+
+/// How many test files [directory] holds, recursively.
+int _countTestFiles(Directory directory) {
+  try {
+    return directory
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((file) => file.path.endsWith('_test.dart'))
+        .length;
+  } on FileSystemException {
+    return 0;
+  }
 }
