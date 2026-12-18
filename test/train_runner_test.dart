@@ -794,33 +794,39 @@ dependencies:
         }),
       );
 
-      expect(
-        await registry.versions('zuraffa_core'),
-        <String>{'1.0.0', '2.0.0'},
-      );
+      expect(await registry.versions('zuraffa_core'), <String>{
+        '1.0.0',
+        '2.0.0',
+      });
     });
 
-    test('a missing package, a wrong shape and a bad body all read as empty',
-        () async {
-      final notFound = over(MockClient((_) async => http.Response('{}', 404)));
-      expect(await notFound.versions('x'), isEmpty);
+    test(
+      'a missing package, a wrong shape and a bad body all read as empty',
+      () async {
+        final notFound = over(
+          MockClient((_) async => http.Response('{}', 404)),
+        );
+        expect(await notFound.versions('x'), isEmpty);
 
-      final notAMap = over(MockClient((_) async => http.Response('[]', 200)));
-      expect(await notAMap.versions('x'), isEmpty);
+        final notAMap = over(MockClient((_) async => http.Response('[]', 200)));
+        expect(await notAMap.versions('x'), isEmpty);
 
-      final versionsNotAList = over(
-        MockClient((_) async => http.Response('{"versions":{}}', 200)),
-      );
-      expect(await versionsNotAList.versions('x'), isEmpty);
+        final versionsNotAList = over(
+          MockClient((_) async => http.Response('{"versions":{}}', 200)),
+        );
+        expect(await versionsNotAList.versions('x'), isEmpty);
 
-      final entriesNotMaps = over(
-        MockClient((_) async => http.Response('{"versions":["1.0.0"]}', 200)),
-      );
-      expect(await entriesNotMaps.versions('x'), isEmpty);
+        final entriesNotMaps = over(
+          MockClient((_) async => http.Response('{"versions":["1.0.0"]}', 200)),
+        );
+        expect(await entriesNotMaps.versions('x'), isEmpty);
 
-      final badJson = over(MockClient((_) async => http.Response('not json', 200)));
-      expect(await badJson.versions('x'), isEmpty);
-    });
+        final badJson = over(
+          MockClient((_) async => http.Response('not json', 200)),
+        );
+        expect(await badJson.versions('x'), isEmpty);
+      },
+    );
 
     test('a registry that cannot be reached answers nothing', () async {
       final unreachable = over(

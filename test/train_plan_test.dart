@@ -433,31 +433,34 @@ dependencies:
   });
 
   group('LocalTrainFs', () {
-    test('answers existence, contents, listings and executability from disk',
-        () {
-      final dir = Directory.systemTemp.createTempSync('plan_fs');
-      addTearDown(() => dir.deleteSync(recursive: true));
+    test(
+      'answers existence, contents, listings and executability from disk',
+      () {
+        final dir = Directory.systemTemp.createTempSync('plan_fs');
+        addTearDown(() => dir.deleteSync(recursive: true));
 
-      final spec = File(p.join(dir.path, 'pubspec.yaml'))
-        ..writeAsStringSync('name: example\n');
-      final script = File(p.join(dir.path, 'run.sh'))..writeAsStringSync('#!');
-      Process.runSync('chmod', <String>['+x', script.path]);
+        final spec = File(p.join(dir.path, 'pubspec.yaml'))
+          ..writeAsStringSync('name: example\n');
+        final script = File(p.join(dir.path, 'run.sh'))
+          ..writeAsStringSync('#!');
+        Process.runSync('chmod', <String>['+x', script.path]);
 
-      const fs = LocalTrainFs();
+        const fs = LocalTrainFs();
 
-      expect(fs.fileExists(spec.path), isTrue);
-      expect(fs.fileExists(p.join(dir.path, 'absent')), isFalse);
-      expect(fs.readFile(spec.path), 'name: example\n');
-      expect(fs.directoryExists(dir.path), isTrue);
-      expect(fs.directoryExists(p.join(dir.path, 'absent')), isFalse);
-      expect(
-        fs.listDirectory(dir.path),
-        containsAll(<String>['pubspec.yaml', 'run.sh']),
-      );
-      expect(fs.listDirectory(p.join(dir.path, 'absent')), isEmpty);
-      expect(fs.isExecutable(script.path), isTrue);
-      expect(fs.isExecutable(spec.path), isFalse);
-      expect(fs.isExecutable(p.join(dir.path, 'absent')), isFalse);
-    });
+        expect(fs.fileExists(spec.path), isTrue);
+        expect(fs.fileExists(p.join(dir.path, 'absent')), isFalse);
+        expect(fs.readFile(spec.path), 'name: example\n');
+        expect(fs.directoryExists(dir.path), isTrue);
+        expect(fs.directoryExists(p.join(dir.path, 'absent')), isFalse);
+        expect(
+          fs.listDirectory(dir.path),
+          containsAll(<String>['pubspec.yaml', 'run.sh']),
+        );
+        expect(fs.listDirectory(p.join(dir.path, 'absent')), isEmpty);
+        expect(fs.isExecutable(script.path), isTrue);
+        expect(fs.isExecutable(spec.path), isFalse);
+        expect(fs.isExecutable(p.join(dir.path, 'absent')), isFalse);
+      },
+    );
   });
 }
