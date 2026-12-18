@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Fixed
+
+- **A SHA-pinned reusable workflow caller builds a local plan**: `local_ci`
+  resolves job-level `uses: owner/repo/.github/workflows/<file>@<ref>`
+  references before planning, fetching the pinned workflow (the raw file,
+  then the contents API with a GitHub token for a private repository) and
+  inlining its jobs exactly as a repo-local call. An unfetchable reference is
+  kept as a skipped job named in the plan and in the empty-plan error, which
+  still points at `--job` / `--workflow` (issue #101).
+
 ## [1.2.0] - 2026-12-17
 
 ### Added

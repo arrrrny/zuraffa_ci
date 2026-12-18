@@ -18,6 +18,7 @@ import 'manifest_check.dart';
 import 'plan.dart';
 import 'publish_check.dart';
 import 'report.dart';
+import 'reusable_workflows.dart';
 import 'secrets.dart';
 import 'strings.dart';
 import 'tuning.dart';
@@ -149,7 +150,19 @@ Future<int> runLocalCi(List<String> arguments) async {
       );
     }
 
-    final loader = WorkflowLoader(runRoot);
+    // A generated caller is often only a SHA-pinned reusable call; fetch the
+    // pinned sources first so the plan can expand them instead of finding
+    // every job step-less. --list only names what the local files hold, so it
+    // never pays for the network, and a fetch failure is always named on
+    // stderr: a plan that still has local jobs would otherwise hide it.
+    final remoteWorkflows = (args['list'] as bool)
+        ? const <String, String>{}
+        : await resolveRemoteReusableWorkflows(
+            repoRoot: runRoot,
+            fetch: fetchReusableWorkflow,
+            onGap: (message) => stderr.writeln('[zuraffa_ci] $message'),
+          );
+    final loader = WorkflowLoader(runRoot, remoteWorkflows: remoteWorkflows);
     final diffOnly = args['diff-only'] as bool;
     final event = args['event'] as String;
     final allWorkflows = loader.loadAll();
@@ -196,15 +209,20 @@ Future<int> runLocalCi(List<String> arguments) async {
     }
 
     final mutationOnly = args['mutation'] as bool;
-    final plans = PlanBuilder(
+    final planBuilder = PlanBuilder(
       includeMutationSweeps: (args['include-mutation'] as bool) || mutationOnly,
       jobFilter: splitAll(args['job'] as List<String>),
       mutationOnly: mutationOnly,
       runOffPlatform: args['run-off-platform'] as bool,
-    ).build(workflows);
+    );
+    final plans = planBuilder.build(workflows);
 
     if (plans.isEmpty) {
-      throw CiConfigError('the plan is empty — check --job / --workflow');
+      final skipped = planBuilder.notes;
+      throw CiConfigError(
+        'the plan is empty — check --job / --workflow'
+        '${skipped.isEmpty ? '' : '\n${skipped.join('\n')}'}',
+      );
     }
 
     final controls = _resolveRunControls(args);

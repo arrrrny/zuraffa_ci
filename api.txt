@@ -58,7 +58,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     message (getter: String)
     toString (method: String Function())
   CiJob (class extends Object):
-    new (constructor: CiJob Function({String? concurrencyGroup, String? container, String? continueOnError, String? defaultShell, String? defaultWorkingDirectory, Map<String, String> env = {}, required String id, String? ifCondition, bool inheritsSecrets = false, Map<String, String> inputs = {}, required Map<String, List<String>> matrix, List<Map<String, String>> matrixExclude = [], List<Map<String, String>> matrixInclude = [], required String name, required List<String> needs, Map<String, String> outputs = {}, List<String> runsOn = [], Map<String, String>? secrets, Map<String, String> services = {}, required List<CiStep> steps, int? timeoutMinutes}))
+    new (constructor: CiJob Function({String? concurrencyGroup, String? container, String? continueOnError, String? defaultShell, String? defaultWorkingDirectory, Map<String, String> env = {}, required String id, String? ifCondition, bool inheritsSecrets = false, Map<String, String> inputs = {}, required Map<String, List<String>> matrix, List<Map<String, String>> matrixExclude = [], List<Map<String, String>> matrixInclude = [], required String name, required List<String> needs, Map<String, String> outputs = {}, List<String> runsOn = [], Map<String, String>? secrets, Map<String, String> services = {}, required List<CiStep> steps, int? timeoutMinutes, String? unresolvedReusableWorkflow}))
     concurrencyGroup (getter: String?)
     container (getter: String?)
     continueOnError (getter: String?)
@@ -83,6 +83,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     services (getter: Map<String, String>)
     steps (getter: List<CiStep>)
     timeoutMinutes (getter: int?)
+    unresolvedReusableWorkflow (getter: String?)
   CiStep (class extends Object):
     new (constructor: CiStep Function({String? continueOnError, Map<String, String> env = {}, String? id, String? ifCondition, required String name, String? run, String? shell, String? uses, Map<String, String> withInputs = {}, String? workingDirectory}))
     continueOnError (getter: String?)
@@ -459,6 +460,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     includeMutationSweeps (getter: bool)
     jobFilter (getter: Set<String>)
     mutationOnly (getter: bool)
+    notes (getter: List<String>)
     runOffPlatform (getter: bool)
     build (method: List<WorkflowPlan> Function(List<CiWorkflow>))
     buildForWorkflow (method: WorkflowPlan Function(CiWorkflow))
@@ -538,7 +540,8 @@ package:zuraffa_ci/zuraffa_ci.dart:
     toString (method: String Function())
   WorkflowLoader (class extends Object):
     parseSteps (static method: List<CiStep> Function(Object?, {String? defaultShell, String? defaultWorkingDirectory}))
-    new (constructor: WorkflowLoader Function(String))
+    new (constructor: WorkflowLoader Function(String, {Map<String, String> remoteWorkflows = {}}))
+    remoteWorkflows (getter: Map<String, String>)
     repoRoot (getter: String)
     workflowDir (getter: Directory)
     loadAll (method: List<CiWorkflow> Function())
