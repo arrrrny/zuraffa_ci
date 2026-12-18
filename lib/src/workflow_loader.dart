@@ -31,15 +31,8 @@ class WorkflowLoader {
 
   /// Every workflow file that parses.
   List<CiWorkflow> loadAll() {
-    final dir = workflowDir;
-    if (!dir.existsSync()) return const <CiWorkflow>[];
-    final files = dir.listSync().whereType<File>().where((file) {
-      final name = p.basename(file.path);
-      return name.endsWith('.yml') || name.endsWith('.yaml');
-    }).toList()..sort((a, b) => a.path.compareTo(b.path));
-
     final workflows = <CiWorkflow>[];
-    for (final file in files) {
+    for (final file in workflowFiles(repoRoot)) {
       final parsed = _parse(file);
       if (parsed != null) workflows.add(parsed);
     }
@@ -109,6 +102,7 @@ class WorkflowLoader {
           final callee = _parseCalledWorkflow(
             uses: uses,
             remote: remote,
+            origin: origin,
             depth: depth,
             stack: stack,
           );
@@ -171,16 +165,28 @@ class WorkflowLoader {
   /// Parses the reusable workflow [uses] names.
   ///
   /// [remote] is the parsed remote reference, or null for a repo-local
-  /// `./.github/workflows/...` call. Returns null only when a remote workflow
-  /// was not fetched: a local workflow that cannot be read, a cycle and a
-  /// chain deeper than five are configuration errors.
+  /// `./.github/workflows/...` call, and [origin] names the document making
+  /// the call. Returns null only when a remote workflow was not fetched: a
+  /// local workflow that cannot be read, a relative call made from a fetched
+  /// remote document, a cycle and a chain deeper than five are configuration
+  /// errors.
   CiWorkflow? _parseCalledWorkflow({
     required String uses,
     required ReusableWorkflowRef? remote,
+    required String origin,
     required int depth,
     required List<String> stack,
   }) {
     if (remote == null) {
+      // GitHub scopes a relative reference to the repository that owns the
+      // workflow file, so the caller's checkout is the wrong tree to read
+      // from: name the limitation instead of inlining the wrong workflow.
+      if (origin.startsWith('remote:')) {
+        throw CiConfigError(
+          'a remote reusable workflow cannot call a local workflow: '
+          '$uses (from $origin)',
+        );
+      }
       if (!uses.startsWith('./.github/workflows/')) {
         throw CiConfigError(
           'a local job uses: is only supported for .github/workflows: $uses',
@@ -234,7 +240,9 @@ class WorkflowLoader {
     final callee = _parseSource(
       source,
       fileLabel: p.basename(remote.path),
-      origin: key,
+      // The `remote:` prefix tells a relative call inside this document that
+      // it belongs to the remote repository, not to the caller's checkout.
+      origin: identity,
       depth: depth + 1,
       stack: <String>[...stack, identity],
     );

@@ -15,6 +15,7 @@
 /// GitHub.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -136,51 +137,101 @@ Future<String?> _read(
   return response.body;
 }
 
+/// Every workflow file under [repoRoot]/.github/workflows, in file-name order.
+///
+/// The one scan both the loader and the remote resolver seed from, so they
+/// cannot drift on what counts as a workflow file.
+List<File> workflowFiles(String repoRoot) {
+  final dir = Directory(p.join(repoRoot, '.github', 'workflows'));
+  if (!dir.existsSync()) return const <File>[];
+  return dir.listSync().whereType<File>().where((file) {
+    final name = p.basename(file.path);
+    return name.endsWith('.yml') || name.endsWith('.yaml');
+  }).toList()..sort((a, b) => a.path.compareTo(b.path));
+}
+
+/// How many pinned workflows one resolution fetches at a time.
+const int _maxConcurrentFetches = 4;
+
+/// The wall-clock budget for one resolution: a network that blackholes
+/// packets cannot stall the gate for 30 s per pinned ref.
+const Duration _resolveDeadline = Duration(minutes: 2);
+
 /// Collects the source of every remote reusable workflow a checkout calls.
 ///
 /// Seeds from the job-level `uses:` of every workflow under
 /// [repoRoot]/.github/workflows, then follows the calls inside each fetched
 /// document to [maxNesting] levels. Each reference is fetched once (a cycle
-/// costs one fetch per distinct ref), and a reference that cannot be fetched
-/// is a [onGap] line, not a failure: the rest of the plan still builds.
+/// costs one fetch per distinct ref), at most [maxConcurrent] at a time and
+/// within one overall [deadline]. A reference that cannot be fetched is a
+/// [onGap] line, not a failure: the rest of the plan still builds.
 Future<Map<String, String>> resolveRemoteReusableWorkflows({
   required String repoRoot,
   required ReusableWorkflowFetch fetch,
   int maxNesting = 5,
+  int maxConcurrent = _maxConcurrentFetches,
+  Duration deadline = _resolveDeadline,
   void Function(String message)? onGap,
 }) async {
   final resolved = <String, String>{};
   final failed = <String>{};
+  // Every key queued or being fetched: a nested call shared by two in-flight
+  // documents is fetched once.
+  final inFlight = <String>{};
   final pending = <({ReusableWorkflowRef ref, int depth})>[];
 
   void enqueue(String source, int depth) {
     for (final ref in _refsIn(source)) {
       if (resolved.containsKey(ref.key) || failed.contains(ref.key)) continue;
-      if (pending.any((entry) => entry.ref.key == ref.key)) continue;
+      if (!inFlight.add(ref.key)) continue;
       pending.add((ref: ref, depth: depth));
     }
   }
 
-  final dir = Directory(p.join(repoRoot, '.github', 'workflows'));
-  if (dir.existsSync()) {
-    for (final file in dir.listSync().whereType<File>()) {
-      final name = p.basename(file.path);
-      if (!name.endsWith('.yml') && !name.endsWith('.yaml')) continue;
-      enqueue(file.readAsStringSync(), 0);
-    }
+  void recordGap(String key) {
+    inFlight.remove(key);
+    failed.add(key);
+    onGap?.call('reusable workflow could not be fetched: $key');
   }
 
+  for (final file in workflowFiles(repoRoot)) {
+    enqueue(file.readAsStringSync(), 0);
+  }
+
+  final stopwatch = Stopwatch()..start();
   while (pending.isNotEmpty) {
-    final next = pending.removeAt(0);
-    final key = next.ref.key;
-    final source = await fetch(next.ref);
-    if (source == null) {
-      failed.add(key);
-      onGap?.call('reusable workflow could not be fetched: $key');
+    final batch = <({ReusableWorkflowRef ref, int depth})>[];
+    while (pending.isNotEmpty && batch.length < maxConcurrent) {
+      batch.add(pending.removeAt(0));
+    }
+    final remaining = deadline - stopwatch.elapsed;
+    if (remaining <= Duration.zero) {
+      for (final entry in batch) {
+        recordGap(entry.ref.key);
+      }
       continue;
     }
-    resolved[key] = source;
-    if (next.depth + 1 < maxNesting) enqueue(source, next.depth + 1);
+    final sources = await Future.wait(
+      batch.map((entry) async {
+        try {
+          return await fetch(entry.ref).timeout(remaining);
+        } on TimeoutException {
+          return null;
+        }
+      }),
+    );
+    for (var i = 0; i < batch.length; i++) {
+      final entry = batch[i];
+      final key = entry.ref.key;
+      final source = sources[i];
+      if (source == null) {
+        recordGap(key);
+        continue;
+      }
+      inFlight.remove(key);
+      resolved[key] = source;
+      if (entry.depth + 1 < maxNesting) enqueue(source, entry.depth + 1);
+    }
   }
   return resolved;
 }

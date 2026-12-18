@@ -152,11 +152,16 @@ Future<int> runLocalCi(List<String> arguments) async {
 
     // A generated caller is often only a SHA-pinned reusable call; fetch the
     // pinned sources first so the plan can expand them instead of finding
-    // every job step-less.
-    final remoteWorkflows = await resolveRemoteReusableWorkflows(
-      repoRoot: runRoot,
-      fetch: fetchReusableWorkflow,
-    );
+    // every job step-less. --list only names what the local files hold, so it
+    // never pays for the network, and a fetch failure is always named on
+    // stderr: a plan that still has local jobs would otherwise hide it.
+    final remoteWorkflows = (args['list'] as bool)
+        ? const <String, String>{}
+        : await resolveRemoteReusableWorkflows(
+            repoRoot: runRoot,
+            fetch: fetchReusableWorkflow,
+            onGap: (message) => stderr.writeln('[zuraffa_ci] $message'),
+          );
     final loader = WorkflowLoader(runRoot, remoteWorkflows: remoteWorkflows);
     final diffOnly = args['diff-only'] as bool;
     final event = args['event'] as String;

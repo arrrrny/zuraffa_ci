@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -270,6 +272,48 @@ jobs:
       expect(builder.notes.join('\n'), contains('ci.yml'));
       expect(builder.notes.join('\n'), contains(remoteUses));
     });
+
+    test('a relative call inside a fetched remote workflow is named', () {
+      // A relative reference inside a remote document belongs to the remote
+      // repository, not to the caller's checkout: inlining the caller's file
+      // of that name would run the wrong workflow.
+      write('.github/workflows/ci.yml', '''
+on: [pull_request]
+jobs:
+  ci:
+    uses: $remoteUses
+''');
+      write('.github/workflows/helper.yml', '''
+on: [workflow_call]
+jobs:
+  wrong:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo the caller's helper
+''');
+      const String remoteCaller = '''
+on: [workflow_call]
+jobs:
+  nested:
+    uses: ./.github/workflows/helper.yml
+''';
+      expect(
+        () => WorkflowLoader(
+          repo.path,
+          remoteWorkflows: <String, String>{remoteUses: remoteCaller},
+        ).loadForEvent('pull_request'),
+        throwsA(
+          isA<CiConfigError>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('./.github/workflows/helper.yml'),
+              contains(remoteUses),
+            ),
+          ),
+        ),
+      );
+    });
   });
 
   group('resolveRemoteReusableWorkflows', () {
@@ -360,6 +404,86 @@ jobs:
         },
       );
       expect(fetched, <String>[refA, refB]);
+    });
+
+    const String leaf =
+        'on: [workflow_call]\njobs:\n  ok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n';
+
+    test('fetches a batch concurrently, capped at maxConcurrent', () async {
+      write('.github/workflows/ci.yml', '''
+on: [pull_request]
+jobs:
+  first:
+    uses: $refA
+  second:
+    uses: $refB
+  third:
+    uses: $refC
+''');
+      var active = 0;
+      var peak = 0;
+      await resolveRemoteReusableWorkflows(
+        repoRoot: repo.path,
+        maxConcurrent: 2,
+        fetch: (ref) async {
+          active += 1;
+          if (active > peak) peak = active;
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          active -= 1;
+          return leaf;
+        },
+      );
+      expect(peak, 2);
+    });
+
+    test(
+      'a nested call shared by two in-flight refs is fetched once',
+      () async {
+        write('.github/workflows/ci.yml', '''
+on: [pull_request]
+jobs:
+  first:
+    uses: $refA
+  second:
+    uses: $refC
+''');
+        final fetched = <String>[];
+        await resolveRemoteReusableWorkflows(
+          repoRoot: repo.path,
+          fetch: (ref) async {
+            fetched.add(ref.key);
+            return ref.key == refA ? calls(refC) : leaf;
+          },
+        );
+        expect(fetched.where((key) => key == refC), hasLength(1));
+      },
+    );
+
+    test('the overall deadline turns the rest into named gaps', () async {
+      write('.github/workflows/ci.yml', '''
+on: [pull_request]
+jobs:
+  first:
+    uses: $refA
+  second:
+    uses: $refB
+''');
+      final gaps = <String>[];
+      final stalled = Completer<void>();
+      final resolved = await resolveRemoteReusableWorkflows(
+        repoRoot: repo.path,
+        maxConcurrent: 1,
+        deadline: const Duration(milliseconds: 200),
+        fetch: (ref) async {
+          await stalled.future;
+          return leaf;
+        },
+        onGap: gaps.add,
+      );
+      expect(resolved, isEmpty);
+      expect(gaps, hasLength(2));
+      expect(gaps.first, contains(refA));
+      expect(gaps.last, contains(refB));
     });
   });
 
@@ -499,7 +623,140 @@ jobs:
         'expanded',
       );
     });
+
+    test('--list never fetches a remote workflow', () async {
+      write('.github/workflows/ci.yml', '''
+on: [pull_request]
+jobs:
+  ci:
+    uses: $remoteUses
+''');
+      var requests = 0;
+      final code = await http.runWithClient(
+        () => runLocalCi(<String>['--repo', repo.path, '--list']),
+        () => MockClient((request) async {
+          requests += 1;
+          return http.Response('not found', 404);
+        }),
+      );
+      expect(code, 0);
+      expect(requests, 0);
+    });
+
+    test('a fetch gap reaches stderr while the local job still runs', () async {
+      write('.github/workflows/ci.yml', '''
+on: [pull_request]
+jobs:
+  local:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: echo local > local-ran.txt
+  ci:
+    uses: $remoteUses
+''');
+      final captured = _CapturedStdout();
+      addTearDown(captured.close);
+      final code = await IOOverrides.runZoned(
+        () => http.runWithClient(
+          () => runLocalCi(<String>['--repo', repo.path, '--quiet']),
+          () => MockClient(
+            (request) async => throw http.ClientException('offline'),
+          ),
+        ),
+        stderr: () => captured,
+      );
+      expect(code, 0);
+      expect(captured.text, contains('reusable workflow could not be fetched'));
+      expect(captured.text, contains(remoteUses));
+      expect(File(p.join(repo.path, 'local-ran.txt')).existsSync(), isTrue);
+    });
+
+    test('the empty-plan error names the workflow file and the ref', () async {
+      write('.github/workflows/ci.yml', '''
+on: [pull_request]
+jobs:
+  ci:
+    uses: $remoteUses
+''');
+      final captured = _CapturedStdout();
+      addTearDown(captured.close);
+      final code = await IOOverrides.runZoned(
+        () => http.runWithClient(
+          () => runLocalCi(<String>['--repo', repo.path, '--quiet']),
+          () => MockClient(
+            (request) async => throw http.ClientException('offline'),
+          ),
+        ),
+        stderr: () => captured,
+      );
+      expect(code, 2);
+      expect(captured.text, contains('the plan is empty'));
+      expect(captured.text, contains('ci.yml'));
+      expect(captured.text, contains(remoteUses));
+    });
   });
+}
+
+/// A [Stdout] that records what the CLI writes, so a test can assert on
+/// stderr without spawning a subprocess.
+class _CapturedStdout implements Stdout {
+  final StringBuffer _buffer = StringBuffer();
+
+  String get text => _buffer.toString();
+
+  @override
+  Encoding encoding = utf8;
+
+  @override
+  String lineTerminator = '\n';
+
+  @override
+  Future<void> get done => Future<void>.value();
+
+  @override
+  void add(List<int> data) => _buffer.write(utf8.decode(data));
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) {}
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) async {
+    await stream.forEach((chunk) => _buffer.write(utf8.decode(chunk)));
+  }
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  void write(Object? object) => _buffer.write(object);
+
+  @override
+  void writeAll(Iterable<dynamic> objects, [String separator = '']) =>
+      _buffer.writeAll(objects, separator);
+
+  @override
+  void writeCharCode(int charCode) => _buffer.writeCharCode(charCode);
+
+  @override
+  void writeln([Object? object = '']) => _buffer.writeln(object);
+
+  @override
+  bool get hasTerminal => false;
+
+  @override
+  int get terminalColumns => throw StdoutException('not a terminal');
+
+  @override
+  int get terminalLines => throw StdoutException('not a terminal');
+
+  @override
+  bool get supportsAnsiEscapes => false;
+
+  @override
+  IOSink get nonBlocking => throw UnsupportedError('not needed in a test');
 }
 
 /// A client that records whether the engine closed it.
