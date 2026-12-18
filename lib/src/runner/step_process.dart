@@ -60,6 +60,11 @@ class StepResult {
 
   /// How many tests the output shows hit their per-test timeout.
   int get timedOutTests => _testFailureScan(output).timeouts;
+
+  /// The `_test.dart` paths named inside timed-out test blocks, sorted and
+  /// deduplicated: the files a retry at a longer timeout should target.
+  List<String> get timedOutTestFiles =>
+      _testFailureScan(output).timedOutTestFiles;
 }
 
 /// The marker `zci coverage` prints when a shortfall is a calibration
@@ -68,11 +73,15 @@ const String _offPlatformMarker = 'zci-off-platform-inconclusive';
 
 /// The failing tests and how many of them timed out, read from a runner log.
 class _TestFailureScan {
-  _TestFailureScan(this.failures, this.timeouts);
+  _TestFailureScan(this.failures, this.timeouts, this.timedOutTestFiles);
 
   final int failures;
   final int timeouts;
+  final List<String> timedOutTestFiles;
 }
+
+/// A `_test.dart` path as a test runner prints it in a failure block.
+final RegExp _testFilePattern = RegExp(r'[A-Za-z0-9_./-]+_test\.dart');
 
 /// A `package:test` failure header.
 ///
@@ -91,6 +100,12 @@ bool _isFailureHeader(String line) =>
 /// The line that closes a GitHub reporter group, failure or not.
 bool _isGroupEnd(String line) => line.trim() == '::endgroup::';
 
+/// A test runner progress line: `00:03 +5 -2: test/x_test.dart: name`.
+///
+/// Inside a failure block these are tests that printed after it, each naming
+/// its own file, so only the block's own header is read for paths.
+final RegExp _progressLine = RegExp(r'^\d\d:\d\d \+\d+');
+
 /// The exception `package:test` prints for a test that outlived its timeout.
 bool _isTimeoutLine(String line) =>
     line.contains('TimeoutException after') ||
@@ -108,6 +123,7 @@ bool _isSuiteSummary(String line) =>
 _TestFailureScan _testFailureScan(List<String> lines) {
   var failures = 0;
   var timeouts = 0;
+  final timedOutFiles = <String>{};
   var index = 0;
   while (index < lines.length) {
     if (!_isFailureHeader(lines[index])) {
@@ -116,23 +132,40 @@ _TestFailureScan _testFailureScan(List<String> lines) {
     }
     failures += 1;
     var timeout = false;
+    // The header names the test file too, so the block starts with it.
+    final block = <String>[lines[index]];
     index += 1;
     while (index < lines.length) {
       final line = lines[index];
-      // A block ends at the next failure, at the suite summary, or at the
-      // GitHub reporter's group end: without the last one an assertion group
-      // would swallow the timeout of the group that follows it.
+      // A block ends at the next failure, at the suite summary, at any
+      // GitHub reporter group header (a passing group starts one too, and
+      // without this its lines would join the timeout block above), or at
+      // the group end: without the last one an assertion group would
+      // swallow the timeout of the group that follows it.
       if (_isFailureHeader(line) ||
           _isSuiteSummary(line) ||
-          _isGroupEnd(line)) {
+          _isGroupEnd(line) ||
+          line.startsWith('::group::')) {
         break;
       }
+      block.add(line);
       if (_isTimeoutLine(line)) timeout = true;
       index += 1;
     }
-    if (timeout) timeouts += 1;
+    if (timeout) {
+      timeouts += 1;
+      for (var i = 0; i < block.length; i++) {
+        final line = block[i];
+        // The header is itself a progress line; every later one is a test
+        // that ran after the block started, not a file that timed out.
+        if (i > 0 && _progressLine.hasMatch(line)) continue;
+        timedOutFiles.addAll(
+          _testFilePattern.allMatches(line).map((match) => match.group(0)!),
+        );
+      }
+    }
   }
-  return _TestFailureScan(failures, timeouts);
+  return _TestFailureScan(failures, timeouts, timedOutFiles.toList()..sort());
 }
 
 /// The calibration explanations [output] carries, in a stable order.
