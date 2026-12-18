@@ -174,6 +174,46 @@ void main() {
       expect(beats, isEmpty);
     });
 
+    test('cpuAdvancing needs both samples to be readable', () {
+      expect(StepHeartbeat(silence: Duration.zero).cpuAdvancing, isNull);
+      expect(
+        StepHeartbeat(
+          silence: Duration.zero,
+          cpuAfter: const Duration(seconds: 1),
+        ).cpuAdvancing,
+        isNull,
+      );
+      expect(
+        StepHeartbeat(
+          silence: Duration.zero,
+          cpuBefore: const Duration(seconds: 1),
+        ).cpuAdvancing,
+        isNull,
+      );
+    });
+
+    test('a tick landing while a sample is in flight is dropped', () async {
+      var inFlight = 0;
+      var maxInFlight = 0;
+      await run(
+        step(
+          heartbeat: const Duration(milliseconds: 50),
+          sampleWindow: const Duration(milliseconds: 300),
+          onHeartbeat: (_) {},
+          cpuSample: (_) async {
+            inFlight += 1;
+            if (inFlight > maxInFlight) maxInFlight = inFlight;
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            inFlight -= 1;
+            return const Duration(seconds: 3);
+          },
+        ),
+        'sleep 0.8',
+      );
+
+      expect(maxInFlight, 1, reason: 'ticks must not stack samples');
+    });
+
     test('no heartbeat is delivered after the step ended', () async {
       final beats = <StepHeartbeat>[];
       await run(

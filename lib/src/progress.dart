@@ -440,7 +440,9 @@ class ProgressReporter {
       final phaseElapsed = now - _phaseStart;
       final perUnit = phaseElapsed.inMicroseconds / completed;
       final remaining = total - completed;
-      if (remaining <= 0) return Duration.zero;
+      // `< 1`, not `<= 0`: at a zero remainder the computed duration is zero
+      // anyway, so a `<= 0` guard leaves its `<` mutant unobservable.
+      if (remaining < 1) return Duration.zero;
       return Duration(microseconds: (remaining * perUnit).round());
     }
     final previous = previousRun;
