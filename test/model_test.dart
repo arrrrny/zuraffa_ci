@@ -199,6 +199,24 @@ void main() {
     expect(job('test').isMutationSweep, isFalse);
   });
 
+  group('normalizeOsName', () {
+    test('folds every spelling of an OS onto one name', () {
+      expect(model.normalizeOsName('macos-14'), 'darwin');
+      expect(model.normalizeOsName('darwin'), 'darwin');
+      expect(model.normalizeOsName('osx'), 'darwin');
+      expect(model.normalizeOsName('ubuntu-latest'), 'linux');
+      expect(model.normalizeOsName('linux'), 'linux');
+      expect(model.normalizeOsName('windows-latest'), 'windows');
+      expect(model.normalizeOsName('win32'), 'windows');
+      expect(model.normalizeOsName('win'), 'windows');
+    });
+
+    test('trims, lower-cases and keeps an unknown kernel name', () {
+      expect(model.normalizeOsName('  MacOS  '), 'darwin');
+      expect(model.normalizeOsName('FreeBSD'), 'freebsd');
+    });
+  });
+
   group('runsOnOs', () {
     test('classifies every OS label the fleet uses', () {
       expect(model.runsOnOs(<String>['macos-14']), 'macos');
