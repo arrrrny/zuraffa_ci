@@ -78,6 +78,25 @@ void main() {
     expect(status.verdict, OperationVerdict.suspectedHang);
   });
 
+  test(
+    'U8c: a shrinking CPU sample (a descendant exited) is not a hang',
+    () async {
+      log.setLastModifiedSync(
+        DateTime.now().subtract(const Duration(minutes: 9)),
+      );
+
+      // The tree sum is not monotonic: a reaped child takes its CPU with it,
+      // so a decrease is inconclusive while the root may still be working.
+      final status = await probe(
+        alive: true,
+        cpu: [const Duration(seconds: 10), const Duration(milliseconds: 1200)],
+      ).probe(pid: 42, log: log.path);
+
+      expect(status.verdict, OperationVerdict.aliveQuiet);
+      expect(status.cpu, const Duration(milliseconds: 1200));
+    },
+  );
+
   test('U8b: an unreadable CPU sample is not a hang', () async {
     log.setLastModifiedSync(
       DateTime.now().subtract(const Duration(minutes: 9)),

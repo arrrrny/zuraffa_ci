@@ -387,6 +387,33 @@ void main() {
       },
     );
 
+    test(
+      'a heartbeat whose CPU sample shrinks (a descendant exited) is quiet',
+      () async {
+        // The tree sum is not monotonic: a child that exits between the two
+        // samples leaves the sum, so a decrease is inconclusive, not a hang.
+        final cpu = <Duration>[
+          const Duration(seconds: 10),
+          const Duration(seconds: 1),
+        ];
+        final future = run(
+          <String>['--status', '/tmp/s.json', '--', 'bash', 'churn.sh'],
+          heartbeat: const Duration(seconds: 1),
+          cpu: (_) async =>
+              cpu.isEmpty ? const Duration(seconds: 1) : cpu.removeAt(0),
+        );
+
+        clock = clock.add(const Duration(seconds: 3));
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+
+        expect(recorder.last['verdict'], 'aliveQuiet');
+        expect(recorder.last['cpuSeconds'], 1);
+
+        await handle.finish(0);
+        await future;
+      },
+    );
+
     test('an unreadable CPU sample is quiet, never a suspected hang', () async {
       final future = run(
         <String>['--status', '/tmp/s.json', '--', 'bash', 'unknown.sh'],

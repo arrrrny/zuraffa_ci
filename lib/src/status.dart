@@ -309,16 +309,13 @@ class StatusProbe {
     final before = cpu;
     await _sleep(sampleWindow);
     final after = await _cpuTime(pid);
-    // A sample that could not be read proves nothing: only a readable,
-    // unchanged CPU time is the shape of a hang.
-    final OperationVerdict verdict;
-    if (before == null || after == null) {
-      verdict = OperationVerdict.aliveQuiet;
-    } else {
-      verdict = after > before
-          ? OperationVerdict.aliveQuiet
-          : OperationVerdict.suspectedHang;
-    }
+    // A sample that could not be read proves nothing, and a tree sum that
+    // shrank is inconclusive too: a descendant exited and was reaped between
+    // the samples, taking its CPU out of the sum while the root kept working.
+    // Only a readable, unchanged CPU time is the shape of a hang.
+    final verdict = before != null && after != null && after == before
+        ? OperationVerdict.suspectedHang
+        : OperationVerdict.aliveQuiet;
 
     return OperationStatus(
       pid: pid,

@@ -506,12 +506,15 @@ Future<int> runCommand(
       publish(verdict: OperationVerdict.aliveProgressing, cpu: after ?? before);
       return;
     }
-    // An unreadable sample proves nothing, and never a hang: only a readable,
-    // unchanged CPU time is that shape.
+    // An unreadable sample proves nothing, and never a hang; a tree sum that
+    // shrank is inconclusive too, since a descendant exiting between the two
+    // samples takes its CPU out of the sum while the root keeps working.
+    // Only a readable, unchanged CPU time is that shape.
     final readable = before != null && after != null;
-    final advancing = readable && after > before;
+    final advanced = readable && after > before;
+    final regressed = readable && after < before;
     publish(
-      verdict: readable && !advancing
+      verdict: readable && !advanced && !regressed
           ? OperationVerdict.suspectedHang
           : OperationVerdict.aliveQuiet,
       cpu: after ?? before,
@@ -519,7 +522,11 @@ Future<int> runCommand(
     err(
       '[run] heartbeat: no output for ${silent.inSeconds}s '
       '(elapsed ${clock().difference(startedAt).inSeconds}s, '
-      '${advancing ? 'cpu advancing' : 'cpu flat'})',
+      '${advanced
+          ? 'cpu advancing'
+          : regressed
+          ? 'cpu dropped (a descendant exited)'
+          : 'cpu flat'})',
     );
   });
 
