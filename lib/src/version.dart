@@ -10,7 +10,7 @@ import 'package:pub_semver/pub_semver.dart';
 ///
 /// Kept in lockstep with `pubspec.yaml` by `test/version_test.dart`: a release
 /// bumps both, and a drift is a red test instead of a silent lie.
-const String engineVersion = '1.2.0';
+const String engineVersion = '1.3.0';
 
 /// The environment variable a caller sets to require a minimum engine.
 ///
