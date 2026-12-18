@@ -53,8 +53,15 @@ zci app-gate                                # the strict v8 app gate, one comman
 zci init --profile app --ref <sha>           # scaffold a gated repository
 zci api-golden check                        # grade api.txt by the contract, not the resolved graph
 zci release-audit                           # every published version must live on its branch
+zci run --status /tmp/zci-run.json --log /tmp/zci-run.log -- dart test -j 2
+zci status --status-file /tmp/zci-run.json    # inspect a zci run status document
 zci version --satisfies '^1.0.0'             # does this engine meet the pin? (0/1)
 ```
+
+For fleet-wide adoption and AI-agent progress tracking rules (`zci run`,
+`zci status`, `zci sweep-progress`, `--progress` / `--progress-file`,
+`zci_engine.sh`, and exit/timeout contracts), see
+[`doc/local-ci-agent-guidelines.md`](doc/local-ci-agent-guidelines.md).
 
 The engine names itself. `zci version` prints its version, every run opens
 with `zci <version>` (the `--json` report carries it as `engine`), and
