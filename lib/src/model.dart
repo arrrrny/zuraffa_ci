@@ -254,6 +254,7 @@ class CiJob {
     this.concurrencyGroup,
     this.secrets,
     this.inheritsSecrets = false,
+    this.unresolvedReusableWorkflow,
   });
 
   final String id;
@@ -322,6 +323,11 @@ class CiJob {
   /// True when the caller wrote `secrets: inherit`, so the callee sees the
   /// run's whole secret set.
   final bool inheritsSecrets;
+
+  /// The job-level `uses:` of a remote reusable workflow whose source could
+  /// not be fetched. The job carries no steps; the plan names it as skipped
+  /// instead of dropping it silently.
+  final String? unresolvedReusableWorkflow;
 
   bool get isParameterised => matrix.isNotEmpty || matrixInclude.isNotEmpty;
 

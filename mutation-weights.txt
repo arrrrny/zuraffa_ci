@@ -38,6 +38,7 @@ lib/src/process.dart 0
 lib/src/progress.dart 87
 lib/src/publish_check.dart 75
 lib/src/report.dart 28
+lib/src/reusable_workflows.dart 51
 lib/src/runner.dart 234
 lib/src/runner/job_state.dart 18
 lib/src/runner/step_process.dart 127

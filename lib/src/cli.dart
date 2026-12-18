@@ -18,6 +18,7 @@ import 'manifest_check.dart';
 import 'plan.dart';
 import 'publish_check.dart';
 import 'report.dart';
+import 'reusable_workflows.dart';
 import 'secrets.dart';
 import 'strings.dart';
 import 'tuning.dart';
@@ -149,7 +150,14 @@ Future<int> runLocalCi(List<String> arguments) async {
       );
     }
 
-    final loader = WorkflowLoader(runRoot);
+    // A generated caller is often only a SHA-pinned reusable call; fetch the
+    // pinned sources first so the plan can expand them instead of finding
+    // every job step-less.
+    final remoteWorkflows = await resolveRemoteReusableWorkflows(
+      repoRoot: runRoot,
+      fetch: fetchReusableWorkflow,
+    );
+    final loader = WorkflowLoader(runRoot, remoteWorkflows: remoteWorkflows);
     final diffOnly = args['diff-only'] as bool;
     final event = args['event'] as String;
     final allWorkflows = loader.loadAll();
@@ -196,15 +204,20 @@ Future<int> runLocalCi(List<String> arguments) async {
     }
 
     final mutationOnly = args['mutation'] as bool;
-    final plans = PlanBuilder(
+    final planBuilder = PlanBuilder(
       includeMutationSweeps: (args['include-mutation'] as bool) || mutationOnly,
       jobFilter: splitAll(args['job'] as List<String>),
       mutationOnly: mutationOnly,
       runOffPlatform: args['run-off-platform'] as bool,
-    ).build(workflows);
+    );
+    final plans = planBuilder.build(workflows);
 
     if (plans.isEmpty) {
-      throw CiConfigError('the plan is empty — check --job / --workflow');
+      final skipped = planBuilder.notes;
+      throw CiConfigError(
+        'the plan is empty — check --job / --workflow'
+        '${skipped.isEmpty ? '' : '\n${skipped.join('\n')}'}',
+      );
     }
 
     final controls = _resolveRunControls(args);

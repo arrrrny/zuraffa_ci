@@ -356,6 +356,15 @@ minimal `permissions:` (contents: read) and SHA-pinned actions:
 trigger, least-privilege permissions, a 40-hex commit pin on every
 third-party action, and the caller expansion into runnable jobs.
 
+A generated caller is often nothing but one pinned call. `local_ci` resolves
+those before planning: every job-level `uses: owner/repo/.github/workflows/
+<file>@<ref>` under `.github/workflows` is fetched at exactly that ref (the raw
+file first; the contents API with a GitHub token for a private repository),
+nested calls are followed, and the called jobs are inlined like a repo-local
+call. A reference that cannot be fetched is kept as a skipped job and named,
+and the empty-plan error lists every skipped job and still points at
+`--job` / `--workflow` for slicing the plan.
+
 ## What it does not do
 
 - It treats `actions/cache` and `Swatinem/rust-cache` as no-ops, and emulates
@@ -371,12 +380,15 @@ third-party action, and the caller expansion into runnable jobs.
   `continue-on-error`. An `if:` outside the supported subset is run and
   recorded as a gap rather than guessed.
 - It runs repo-local composite actions (`uses: ./.github/actions/...`) and
-  repo-local reusable workflows (`uses: ./.github/workflows/...`), with
-  `inputs.*` and `github.action_path` bound. A caller's `strategy.matrix`
-  multiplies the inlined jobs, and its `secrets:` mapping (or
-  `secrets: inherit`) decides what the callee may read: no `secrets:` means
-  none, exactly as on GitHub. Nesting is capped at 5: a cycle or a deeper
-  chain exits `2`. Remote actions and workflows are never fetched.
+  reusable workflows, repo-local (`uses: ./.github/workflows/...`) or remote
+  and pinned (`uses: owner/repo/.github/workflows/<file>@<ref>`), with
+  `inputs.*` and `github.action_path` bound. A remote call is fetched at its
+  pinned ref before the plan is built; an unfetchable one is kept as a skipped
+  job and named in the plan and the empty-plan error. A caller's
+  `strategy.matrix` multiplies the inlined jobs, and its `secrets:` mapping
+  (or `secrets: inherit`) decides what the callee may read: no `secrets:`
+  means none, exactly as on GitHub. Nesting is capped at 5: a cycle or a
+  deeper chain exits `2`. Remote actions are never fetched.
 - A job-level `concurrency.group` is honoured inside one run: two jobs that
   expand to the same group never run at once. Workflow-level `concurrency:`
   is a no-op locally, where there is no competing run to queue against.

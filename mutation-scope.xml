@@ -52,6 +52,7 @@
     <file>lib/src/progress.dart</file>
     <file>lib/src/publish_check.dart</file>
     <file>lib/src/report.dart</file>
+    <file>lib/src/reusable_workflows.dart</file>
     <file>lib/src/runner.dart</file>
     <file>lib/src/runner/job_state.dart</file>
     <file>lib/src/runner/step_process.dart</file>
@@ -159,6 +160,14 @@
          `&&`. The pattern ends before `== null`: the `==` -> `!=` mutant is
          not equivalent (a caller map would flip to {}) and the suite kills it. -->
     <regex pattern="final callerSecrets = inheritsSecrets \|\| callerSecretsNode" />
+
+    <!-- ==== reusable_workflows.dart ==== -->
+
+    <!-- ReusableWorkflowRef.parse: `at == 0` means the string starts with
+         '@', so the target is empty and the segment-count check below returns
+         null either way: `<` and `<=` are observationally identical. The
+         pattern spans the whole guard so it proves this one comparison. -->
+    <regex pattern="if \(at &lt;= 0 \|\| at == uses\.length - 1\) return null;" />
 
     <!-- ==== workspace.dart ==== -->
 

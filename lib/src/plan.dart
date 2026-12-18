@@ -114,11 +114,21 @@ class PlanBuilder {
   /// that consumes their reports. Implies the sweeps are in scope.
   final bool mutationOnly;
 
+  final List<String> _notes = <String>[];
+
+  /// Every note the last [build] produced, each prefixed with its workflow
+  /// file: what was skipped and why, ready for an empty-plan error.
+  List<String> get notes => List<String>.unmodifiable(_notes);
+
   List<WorkflowPlan> build(List<CiWorkflow> workflows) {
-    return workflows
-        .map(buildForWorkflow)
-        .where((plan) => plan.jobs.isNotEmpty)
-        .toList();
+    _notes.clear();
+    final plans = <WorkflowPlan>[];
+    for (final workflow in workflows) {
+      final plan = buildForWorkflow(workflow);
+      _notes.addAll(plan.notes.map((note) => '${workflow.file}: $note'));
+      if (plan.jobs.isNotEmpty) plans.add(plan);
+    }
+    return plans;
   }
 
   WorkflowPlan buildForWorkflow(CiWorkflow workflow) {
@@ -126,6 +136,13 @@ class PlanBuilder {
     final selected = <String, CiJob>{};
 
     for (final job in workflow.jobs.values) {
+      final unresolved = job.unresolvedReusableWorkflow;
+      if (unresolved != null) {
+        notes.add(
+          '${job.id}: skipped (reusable workflow $unresolved was not fetched)',
+        );
+        continue;
+      }
       if (mutationOnly &&
           !job.id.toLowerCase().replaceAll('_', '-').contains('mutation')) {
         notes.add('${job.id}: skipped (not a mutation job)');

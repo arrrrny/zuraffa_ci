@@ -9,13 +9,22 @@ import 'package:yaml/yaml.dart';
 import 'strings.dart';
 
 import 'model.dart';
+import 'reusable_workflows.dart';
 
 /// Loads the workflows under [repoRoot]/.github/workflows that a pull request
 /// triggers.
 class WorkflowLoader {
-  WorkflowLoader(this.repoRoot);
+  WorkflowLoader(
+    this.repoRoot, {
+    this.remoteWorkflows = const <String, String>{},
+  });
 
   final String repoRoot;
+
+  /// Pinned reusable workflows, keyed by `owner/repo/path@ref`, resolved
+  /// before parsing (see `reusable_workflows.dart`). A remote call absent here
+  /// is kept as an unresolved job the plan names.
+  final Map<String, String> remoteWorkflows;
 
   Directory get workflowDir =>
       Directory(p.join(repoRoot, '.github', 'workflows'));
@@ -56,8 +65,27 @@ class WorkflowLoader {
     File file, {
     required int depth,
     required List<String> stack,
+  }) => _parseSource(
+    file.readAsStringSync(),
+    fileLabel: p.basename(file.path),
+    origin: file.path,
+    depth: depth,
+    stack: stack,
+  );
+
+  /// Parses workflow [source].
+  ///
+  /// [origin] names it in messages, [fileLabel] is the short name a
+  /// [CiWorkflow] carries, and [stack] holds the identities of the callers
+  /// already being inlined.
+  CiWorkflow? _parseSource(
+    String source, {
+    required String fileLabel,
+    required String origin,
+    required int depth,
+    required List<String> stack,
   }) {
-    final Object? document = loadYaml(file.readAsStringSync());
+    final Object? document = loadYaml(source);
     final root = _asMap(document);
     if (root == null) return null;
 
@@ -73,117 +101,38 @@ class WorkflowLoader {
       final jobMap = _asMap(entry.value);
       if (jobMap == null) continue;
       final uses = jobMap['uses']?.toString();
-      if (uses != null && uses.startsWith('./')) {
-        if (!uses.startsWith('./.github/workflows/')) {
-          throw CiConfigError(
-            'a local job uses: is only supported for .github/workflows: $uses',
+      if (uses != null) {
+        final remote = uses.startsWith('./')
+            ? null
+            : ReusableWorkflowRef.parse(uses);
+        if (uses.startsWith('./') || remote != null) {
+          final callee = _parseCalledWorkflow(
+            uses: uses,
+            remote: remote,
+            depth: depth,
+            stack: stack,
           );
-        }
-        final calleePath = p.normalize(p.join(repoRoot, uses.substring(2)));
-        if (!p.isWithin(p.normalize(repoRoot), calleePath)) {
-          throw CiConfigError(
-            'reusable workflow escapes the repository: $uses',
-          );
-        }
-        if (!File(calleePath).existsSync()) {
-          throw CiConfigError('reusable workflow not found: $uses');
-        }
-        if (stack.contains(calleePath)) {
-          throw CiConfigError(
-            'reusable workflow cycle: ${<String>[...stack, calleePath].join(' -> ')}',
-          );
-        }
-        // `depth` counts inlined callers already on the stack; five is the
-        // ceiling. Written as `> 4` so the bound is an exclusive comparison
-        // with no equivalent-mutant twin.
-        if (depth > 4) {
-          throw CiConfigError(
-            'reusable workflow nesting exceeds 5: ${<String>[...stack, calleePath].join(' -> ')}',
-          );
-        }
-        final callee = _parseFile(
-          File(calleePath),
-          depth: depth + 1,
-          stack: <String>[...stack, calleePath],
-        );
-        if (callee == null) {
-          throw CiConfigError('reusable workflow has no jobs: $uses');
-        }
-        final callerInputs = _parseEnv(jobMap['with']);
-        // A caller job's own attributes gate the whole reusable call, so they
-        // must survive the inline: dropping them would let callee jobs start
-        // before the caller's `needs`, or run when its `if:` is false.
-        final callerNeeds = _parseNeeds(jobMap['needs']);
-        final callerIf = jobMap['if']?.toString();
-        final callerEnv = _parseEnv(jobMap['env']);
-        final callerAdvisory = _parseContinueOnError(
-          jobMap['continue-on-error'],
-        );
-        // `secrets: inherit` passes the caller's whole set; a map passes
-        // exactly the named ones; no `secrets:` passes none, as on GitHub.
-        final callerSecretsNode = jobMap['secrets'];
-        final inheritsSecrets = callerSecretsNode?.toString() == 'inherit';
-        final callerSecrets = inheritsSecrets || callerSecretsNode == null
-            ? const <String, String>{}
-            : _parseEnv(callerSecretsNode);
-        final callerCombinations = _callerMatrixCombinations(
-          jobMap,
-          file,
-          jobId,
-        );
-        final ids = <String>[];
-        for (final combination in callerCombinations) {
-          // A caller matrix multiplies the inlined jobs: each combination is
-          // its own copy, with `with:` / `env:` / `if:` expanded against it and
-          // a suffix keeping the ids apart.
-          final suffix = combination.isEmpty
-              ? ''
-              : '__${_combinationSlug(combination)}';
-          final expandedInputs = <String, String>{
-            for (final entry in callerInputs.entries)
-              entry.key: expandMatrixValues(entry.value, combination),
-          };
-          final expandedEnv = <String, String>{
-            for (final entry in callerEnv.entries)
-              entry.key: expandMatrixValues(entry.value, combination),
-          };
-          final expandedIf = callerIf == null
-              ? null
-              : expandMatrixValues(callerIf, combination);
-          final expandedSecrets = <String, String>{
-            for (final entry in callerSecrets.entries)
-              entry.key: expandMatrixValues(entry.value, combination),
-          };
-          for (final calleeJob in callee.jobs.entries) {
-            final inlinedId = '$jobId${suffix}__${calleeJob.key}';
-            ids.add(inlinedId);
-            jobs[inlinedId] = _inlinedJob(
-              calleeJob.value,
-              id: inlinedId,
-              needs: <String>[
-                ...callerNeeds,
-                ...calleeJob.value.needs.map(
-                  (need) => '$jobId${suffix}__$need',
-                ),
-              ],
-              ifCondition: _andConditions(
-                expandedIf,
-                calleeJob.value.ifCondition,
-              ),
-              continueOnError: _orConditions(
-                callerAdvisory,
-                calleeJob.value.continueOnError,
-              ),
-              inputs: expandedInputs,
-              workflowEnv: callee.env,
-              callerEnv: expandedEnv,
-              callerSecrets: expandedSecrets,
-              inheritsSecrets: inheritsSecrets,
+          if (callee == null) {
+            // The pinned source could not be fetched: keep the job so the
+            // plan names the workflow it skipped instead of dropping it.
+            jobs[jobId] = _parseJob(
+              jobId,
+              jobMap,
+              defaults,
+              unresolvedReusableWorkflow: uses,
             );
+            continue;
           }
+          _expandCall(
+            jobId: jobId,
+            jobMap: jobMap,
+            callee: callee,
+            callerOrigin: origin,
+            jobs: jobs,
+            expansions: expansions,
+          );
+          continue;
         }
-        expansions[jobId] = ids;
-        continue;
       }
       jobs[jobId] = _parseJob(jobId, jobMap, defaults);
     }
@@ -209,7 +158,7 @@ class WorkflowLoader {
     }
 
     return CiWorkflow(
-      file: p.basename(file.path),
+      file: fileLabel,
       name: root['name']?.toString(),
       triggers: _parseTriggers(root),
       jobs: jobs,
@@ -219,11 +168,167 @@ class WorkflowLoader {
     );
   }
 
+  /// Parses the reusable workflow [uses] names.
+  ///
+  /// [remote] is the parsed remote reference, or null for a repo-local
+  /// `./.github/workflows/...` call. Returns null only when a remote workflow
+  /// was not fetched: a local workflow that cannot be read, a cycle and a
+  /// chain deeper than five are configuration errors.
+  CiWorkflow? _parseCalledWorkflow({
+    required String uses,
+    required ReusableWorkflowRef? remote,
+    required int depth,
+    required List<String> stack,
+  }) {
+    if (remote == null) {
+      if (!uses.startsWith('./.github/workflows/')) {
+        throw CiConfigError(
+          'a local job uses: is only supported for .github/workflows: $uses',
+        );
+      }
+      final calleePath = p.normalize(p.join(repoRoot, uses.substring(2)));
+      if (!p.isWithin(p.normalize(repoRoot), calleePath)) {
+        throw CiConfigError('reusable workflow escapes the repository: $uses');
+      }
+      if (!File(calleePath).existsSync()) {
+        throw CiConfigError('reusable workflow not found: $uses');
+      }
+      if (stack.contains(calleePath)) {
+        throw CiConfigError(
+          'reusable workflow cycle: ${<String>[...stack, calleePath].join(' -> ')}',
+        );
+      }
+      // `depth` counts inlined callers already on the stack; five is the
+      // ceiling. Written as `> 4` so the bound is an exclusive comparison
+      // with no equivalent-mutant twin.
+      if (depth > 4) {
+        throw CiConfigError(
+          'reusable workflow nesting exceeds 5: ${<String>[...stack, calleePath].join(' -> ')}',
+        );
+      }
+      final callee = _parseFile(
+        File(calleePath),
+        depth: depth + 1,
+        stack: <String>[...stack, calleePath],
+      );
+      if (callee == null) {
+        throw CiConfigError('reusable workflow has no jobs: $uses');
+      }
+      return callee;
+    }
+
+    final key = remote.key;
+    final source = remoteWorkflows[key];
+    if (source == null) return null;
+    final identity = 'remote:$key';
+    if (stack.contains(identity)) {
+      throw CiConfigError(
+        'reusable workflow cycle: ${<String>[...stack, identity].join(' -> ')}',
+      );
+    }
+    if (depth > 4) {
+      throw CiConfigError(
+        'reusable workflow nesting exceeds 5: ${<String>[...stack, identity].join(' -> ')}',
+      );
+    }
+    final callee = _parseSource(
+      source,
+      fileLabel: p.basename(remote.path),
+      origin: key,
+      depth: depth + 1,
+      stack: <String>[...stack, identity],
+    );
+    if (callee == null) {
+      throw CiConfigError('reusable workflow has no jobs: $uses');
+    }
+    return callee;
+  }
+
+  /// Inlines [callee]'s jobs under the caller [jobId], honouring the caller's
+  /// `with:`, `secrets:`, `env:`, `if:`, `needs:` and `strategy.matrix`.
+  void _expandCall({
+    required String jobId,
+    required Map<Object?, Object?> jobMap,
+    required CiWorkflow callee,
+    required String callerOrigin,
+    required Map<String, CiJob> jobs,
+    required Map<String, List<String>> expansions,
+  }) {
+    final callerInputs = _parseEnv(jobMap['with']);
+    // A caller job's own attributes gate the whole reusable call, so they
+    // must survive the inline: dropping them would let callee jobs start
+    // before the caller's `needs`, or run when its `if:` is false.
+    final callerNeeds = _parseNeeds(jobMap['needs']);
+    final callerIf = jobMap['if']?.toString();
+    final callerEnv = _parseEnv(jobMap['env']);
+    final callerAdvisory = _parseContinueOnError(jobMap['continue-on-error']);
+    // `secrets: inherit` passes the caller's whole set; a map passes
+    // exactly the named ones; no `secrets:` passes none, as on GitHub.
+    final callerSecretsNode = jobMap['secrets'];
+    final inheritsSecrets = callerSecretsNode?.toString() == 'inherit';
+    final callerSecrets = inheritsSecrets || callerSecretsNode == null
+        ? const <String, String>{}
+        : _parseEnv(callerSecretsNode);
+    final callerCombinations = _callerMatrixCombinations(
+      jobMap,
+      callerOrigin,
+      jobId,
+    );
+    final ids = <String>[];
+    for (final combination in callerCombinations) {
+      // A caller matrix multiplies the inlined jobs: each combination is
+      // its own copy, with `with:` / `env:` / `if:` expanded against it and
+      // a suffix keeping the ids apart.
+      final suffix = combination.isEmpty
+          ? ''
+          : '__${_combinationSlug(combination)}';
+      final expandedInputs = <String, String>{
+        for (final entry in callerInputs.entries)
+          entry.key: expandMatrixValues(entry.value, combination),
+      };
+      final expandedEnv = <String, String>{
+        for (final entry in callerEnv.entries)
+          entry.key: expandMatrixValues(entry.value, combination),
+      };
+      final expandedIf = callerIf == null
+          ? null
+          : expandMatrixValues(callerIf, combination);
+      final expandedSecrets = <String, String>{
+        for (final entry in callerSecrets.entries)
+          entry.key: expandMatrixValues(entry.value, combination),
+      };
+      for (final calleeJob in callee.jobs.entries) {
+        final inlinedId = '$jobId${suffix}__${calleeJob.key}';
+        ids.add(inlinedId);
+        jobs[inlinedId] = _inlinedJob(
+          calleeJob.value,
+          id: inlinedId,
+          needs: <String>[
+            ...callerNeeds,
+            ...calleeJob.value.needs.map((need) => '$jobId${suffix}__$need'),
+          ],
+          ifCondition: _andConditions(expandedIf, calleeJob.value.ifCondition),
+          continueOnError: _orConditions(
+            callerAdvisory,
+            calleeJob.value.continueOnError,
+          ),
+          inputs: expandedInputs,
+          workflowEnv: callee.env,
+          callerEnv: expandedEnv,
+          callerSecrets: expandedSecrets,
+          inheritsSecrets: inheritsSecrets,
+        );
+      }
+    }
+    expansions[jobId] = ids;
+  }
+
   CiJob _parseJob(
     String id,
     Map<Object?, Object?> jobMap,
-    ({String? workingDirectory, String? shell}) workflowDefaults,
-  ) {
+    ({String? workingDirectory, String? shell}) workflowDefaults, {
+    String? unresolvedReusableWorkflow,
+  }) {
     final matrix = <String, List<String>>{};
     final matrixInclude = <Map<String, String>>[];
     final matrixExclude = <Map<String, String>>[];
@@ -277,6 +382,7 @@ class WorkflowLoader {
       services: _parseEnv(jobMap['services']),
       concurrencyGroup: _parseConcurrencyGroup(jobMap['concurrency']),
       timeoutMinutes: timeout is num ? timeout.toInt() : null,
+      unresolvedReusableWorkflow: unresolvedReusableWorkflow,
     );
   }
 
@@ -304,7 +410,7 @@ class WorkflowLoader {
   /// rather than silently running a wrong slice.
   static List<Map<String, String>> _callerMatrixCombinations(
     Map<Object?, Object?> jobMap,
-    File file,
+    String origin,
     String jobId,
   ) {
     final matrixNode = _asMap(_asMap(jobMap['strategy'])?['matrix']);
@@ -327,7 +433,7 @@ class WorkflowLoader {
       final values = _asList(entry.value);
       if (values == null) {
         stderr.writeln(
-          '[zuraffa_ci] GAP-REUSABLE-CALLER-STRATEGY: ${file.path} job '
+          '[zuraffa_ci] GAP-REUSABLE-CALLER-STRATEGY: $origin job '
           '$jobId: matrix.$key is not a list; running one combination',
         );
         return const <Map<String, String>>[<String, String>{}];
@@ -343,7 +449,7 @@ class WorkflowLoader {
       for (final value in combination.values) {
         if (value.contains(r'${{')) {
           stderr.writeln(
-            '[zuraffa_ci] GAP-REUSABLE-CALLER-STRATEGY: ${file.path} job '
+            '[zuraffa_ci] GAP-REUSABLE-CALLER-STRATEGY: $origin job '
             '$jobId: an expression matrix value is not expanded before the '
             'run; running one combination',
           );
