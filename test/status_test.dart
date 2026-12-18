@@ -1,0 +1,161 @@
+/// Tests for `status.dart` — the `zci status` subcommand.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/status.dart';
+
+void main() {
+  late Directory dir;
+  late File log;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('status_test');
+    log = File(p.join(dir.path, 'step.log'))..writeAsStringSync('running\n');
+  });
+
+  tearDown(() {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+
+  StatusProbe probe({
+    required bool alive,
+    required List<Duration> cpu,
+    DateTime Function()? now,
+    Duration heartbeat = const Duration(minutes: 2),
+  }) {
+    final samples = List<Duration>.of(cpu);
+    return StatusProbe(
+      now: now ?? DateTime.now,
+      isAlive: (_) => alive,
+      cpuTime: (_) async => samples.isEmpty ? Duration.zero : samples.removeAt(0),
+      sleep: (_) async {},
+      heartbeat: heartbeat,
+    );
+  }
+
+  test('U6: alive pid with a fresh log is alive-progressing', () async {
+    final status = await probe(
+      alive: true,
+      cpu: [const Duration(seconds: 1)],
+    ).probe(pid: 42, phase: 'test', log: log.path);
+
+    expect(status.verdict, OperationVerdict.aliveProgressing);
+    expect(status.alive, isTrue);
+    expect(status.phase, 'test');
+    expect(status.lastOutputAge!.inSeconds, lessThan(5));
+  });
+
+  test('U7: alive, silent log, advancing CPU is alive-quiet', () async {
+    log.setLastModifiedSync(DateTime.now().subtract(const Duration(minutes: 6)));
+
+    final status = await probe(
+      alive: true,
+      cpu: [const Duration(seconds: 30), const Duration(seconds: 44)],
+    ).probe(pid: 42, phase: 'suite', log: log.path);
+
+    expect(status.verdict, OperationVerdict.aliveQuiet);
+    expect(status.lastOutputAge!.inMinutes, greaterThanOrEqualTo(5));
+    expect(status.cpu!.inSeconds, 44);
+  });
+
+  test('U8: alive, silent log, no CPU advancing is suspected-hang', () async {
+    log.setLastModifiedSync(DateTime.now().subtract(const Duration(minutes: 9)));
+
+    final status = await probe(
+      alive: true,
+      cpu: [const Duration(seconds: 12), const Duration(seconds: 12)],
+    ).probe(pid: 42, log: log.path);
+
+    expect(status.verdict, OperationVerdict.suspectedHang);
+  });
+
+  test('U9: a dead pid is done or failed by its recorded exit code', () async {
+    final done = await probe(alive: false, cpu: const [])
+        .probe(pid: 42, log: log.path, exitCode: 0);
+    final failed = await probe(alive: false, cpu: const [])
+        .probe(pid: 42, log: log.path, exitCode: 3);
+    final unknown = await probe(alive: false, cpu: const [])
+        .probe(pid: 42, log: log.path);
+
+    expect(done.verdict, OperationVerdict.done);
+    expect(done.exitCode, 0);
+    expect(failed.verdict, OperationVerdict.failed);
+    expect(failed.exitCode, 3);
+    expect(unknown.verdict, OperationVerdict.unknown);
+  });
+
+  test('U10: --json carries alive, phase, elapsed, cpu, age, counts, verdict', () async {
+    final status = await probe(
+      alive: true,
+      cpu: [const Duration(seconds: 5)],
+    ).probe(
+      pid: 42,
+      phase: 'test',
+      log: log.path,
+      done: 12,
+      total: 30,
+      etaSeconds: 90,
+    );
+
+    final json = status.toJson();
+
+    expect(json['pid'], 42);
+    expect(json['alive'], isTrue);
+    expect(json['phase'], 'test');
+    expect(json['verdict'], 'aliveProgressing');
+    expect(json['cpuSeconds'], 5);
+    expect(json.containsKey('elapsedSeconds'), isTrue);
+    expect(json.containsKey('lastOutputAgeSeconds'), isTrue);
+    expect(json['done'], 12);
+    expect(json['total'], 30);
+    expect(json['etaSeconds'], 90);
+    expect(jsonEncode(json), isA<String>());
+  });
+
+  test('A2: one run() answers alive, how far and how long', () async {
+    final lines = <String>[];
+    final probeUnderTest = probe(
+      alive: true,
+      cpu: [const Duration(seconds: 9)],
+    );
+    final code = await probeUnderTest.run(<String>[
+      '--pid',
+      '42',
+      '--phase',
+      'suite',
+      '--log',
+      log.path,
+      '--done',
+      '4',
+      '--total',
+      '10',
+    ], emit: lines.add);
+
+    expect(code, 0);
+    final text = lines.join('\n');
+    expect(text, contains('alive'));
+    expect(text, contains('suite'));
+    expect(text, contains('4/10'));
+  });
+
+  test('a missing log file reports a null age rather than crashing', () async {
+    final status = await probe(
+      alive: true,
+      cpu: [const Duration(seconds: 1), const Duration(seconds: 3)],
+    ).probe(pid: 42, log: p.join(dir.path, 'absent.log'));
+
+    expect(status.lastOutputAge, isNull);
+    expect(status.verdict, OperationVerdict.aliveQuiet);
+  });
+
+  test('parseDuration reads the shapes the CLI accepts', () {
+    expect(parseSeconds('90'), 90);
+    expect(parseSeconds('2m'), 120);
+    expect(parseSeconds('1h30m'), 5400);
+    expect(parseSeconds('nonsense'), isNull);
+  });
+}

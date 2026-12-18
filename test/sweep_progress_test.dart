@@ -1,0 +1,225 @@
+/// Tests for `sweep_progress.dart` — the `zci sweep-progress` subcommand.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/sweep_progress.dart';
+
+/// A mutation-test progress line, with the CR separators the tool emits.
+String liveLog(int cur, int max, {String eta = '~1h 2m 3s'}) =>
+    'lib/src/a.dart : 20 mutations\r'
+    'File [==>   ]  40% Total [=====>    ]  40% ($cur/$max) $eta \r';
+
+/// A finished mutation-test log: the last line carries no `(cur/max)` pair.
+String finishedLog(int total) =>
+    'lib/src/a.dart : 20 mutations\r'
+    'File [==>   ]  40% Total [=====>    ]  40% (1/$total) ~1h\r'
+    'OK: 0/20 (0.00%) mutations were not detected!\r'
+    'File [===================] 100% Total [===================] 100% ($total) ~0s  \r'
+    'Total tests: $total\r'
+    'Undetected Mutations: 1 (1.00%)\r';
+
+String reportMarkdown({int mutations = 571, int undetected = 2}) => '''
+# Mutation report
+
+| Key           | Value                     |
+| ------------- | ------------------------- |
+| Mutations     | $mutations                       |
+| Timeouts      | 1                         |
+| Undetected    | $undetected                         |
+| Undetected%   | 0.35%                     |
+''';
+
+void main() {
+  late Directory dir;
+
+  setUp(() => dir = Directory.systemTemp.createTempSync('sweep_progress_test'));
+
+  tearDown(() {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+
+  void writeShard(int n, String log) =>
+      File(p.join(dir.path, 'shard-$n.log')).writeAsStringSync(log);
+
+  void writeReport(int n, {int mutations = 571, int undetected = 2}) => File(
+    p.join(dir.path, 'shard-out-$n', 'mutation-test-report.md'),
+  )
+    ..createSync(recursive: true)
+    ..writeAsStringSync(
+      reportMarkdown(mutations: mutations, undetected: undetected),
+    );
+
+  test('U1: a live shard reports its counter and ETA', () {
+    writeShard(0, liveLog(563, 956));
+
+    final shards = SweepProgress(measureDir: dir.path).shards();
+
+    expect(shards, hasLength(1));
+    expect(shards.single.state, ShardState.live);
+    expect(shards.single.done, 563);
+    expect(shards.single.total, 956);
+    expect(shards.single.eta, '~1h 2m 3s');
+  });
+
+  test('U2: a finished shard reports DONE, its total and its undetected count', () {
+    writeShard(2, finishedLog(571));
+    writeReport(2);
+
+    final shard = SweepProgress(measureDir: dir.path).shards().single;
+
+    expect(shard.state, ShardState.finished);
+    expect(shard.done, 571);
+    expect(shard.total, 571);
+    expect(shard.undetected, 2);
+  });
+
+  test('U3: completing a shard never lowers the aggregate', () {
+    writeShard(0, liveLog(563, 956));
+    writeShard(2, liveLog(530, 571));
+    final before = SweepProgress(measureDir: dir.path).aggregate();
+
+    // shard 2 finishes: its log loses the live counter, its report appears.
+    writeShard(2, finishedLog(571));
+    writeReport(2);
+    final after = SweepProgress(measureDir: dir.path).aggregate();
+
+    expect(before.done, 563 + 530);
+    expect(after.done, 563 + 571);
+    expect(after.done, greaterThanOrEqualTo(before.done));
+    expect(after.total, before.total, reason: 'the denominator is the plan');
+  });
+
+  test('U4: a quiet shard reports how long its log has been silent', () {
+    writeShard(0, liveLog(10, 100));
+    final written = DateTime.now().subtract(const Duration(minutes: 6));
+    File(p.join(dir.path, 'shard-0.log')).setLastModifiedSync(written);
+
+    final shard = SweepProgress(
+      measureDir: dir.path,
+      now: () => DateTime.now(),
+      heartbeat: const Duration(minutes: 2),
+    ).shards().single;
+
+    expect(shard.logQuiet, isNotNull);
+    expect(shard.logQuiet!.inMinutes, greaterThanOrEqualTo(5));
+    expect(shard.isQuiet, isTrue);
+  });
+
+  test('U5: --json carries the per-shard and aggregate fields', () {
+    writeShard(0, liveLog(10, 100));
+    writeShard(2, finishedLog(20));
+    writeReport(2, mutations: 20, undetected: 1);
+
+    final json = SweepProgress(measureDir: dir.path).toJson();
+
+    expect(json['measureDir'], dir.path);
+    final shards = json['shards']! as List<Object?>;
+    expect(shards, hasLength(2));
+    final first = shards.first! as Map<String, Object?>;
+    expect(first['shard'], 0);
+    expect(first['state'], 'live');
+    expect(first['done'], 10);
+    expect(first['total'], 100);
+    expect(first.containsKey('etaSeconds'), isTrue);
+    final agg = json['aggregate']! as Map<String, Object?>;
+    expect(agg['done'], 30);
+    expect(agg['total'], 120);
+    expect(agg['undetected'], 1);
+  });
+
+  test('A1: run() prints a monotonic total and names each shard state', () async {
+    writeShard(0, liveLog(10, 100));
+    writeShard(2, finishedLog(20));
+    writeReport(2, mutations: 20, undetected: 1);
+    final lines = <String>[];
+
+    final code = await SweepProgress(
+      measureDir: dir.path,
+      emit: lines.add,
+    ).run(<String>[]);
+
+    expect(code, 0);
+    final text = lines.join('\n');
+    expect(text, contains('shard 0'));
+    expect(text, contains('10/100'));
+    expect(text, contains('shard 2'));
+    expect(text, contains('DONE'));
+    expect(text, contains('PROGRESS 30/120'));
+  });
+
+  test('an empty measure directory is reported, not crashed on', () {
+    final sweep = SweepProgress(measureDir: dir.path);
+
+    expect(sweep.shards(), isEmpty);
+    expect(sweep.aggregate().done, 0);
+    expect(sweep.toJson()['measureDir'], dir.path);
+  });
+
+  test('a CR-less log and a truncated report still parse', () {
+    writeShard(
+      1,
+      'File [==>] 40% Total [==>] 40% (7/9) ~3m\n',
+    );
+    File(p.join(dir.path, 'shard-out-1', 'mutation-test-report.md'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('| Mutations     | 9 |\n');
+
+    final shard = SweepProgress(measureDir: dir.path).shards().single;
+
+    expect(shard.done, 7);
+    expect(shard.total, 9);
+  });
+
+  test('the JSON document is stable for the same inputs', () {
+    writeShard(0, liveLog(10, 100));
+
+    final first = jsonEncode(SweepProgress(measureDir: dir.path).toJson());
+    final second = jsonEncode(SweepProgress(measureDir: dir.path).toJson());
+
+    expect(second, first);
+  });
+
+  group('the command', () {
+    test('a missing measure directory is a usage error', () async {
+      final lines = <String>[];
+
+      final code = await runSweepProgressCommand(<String>[], emit: lines.add);
+
+      expect(code, 2);
+      expect(lines.single, contains('usage'));
+    });
+
+    test('the positional directory is the sweep it reports', () async {
+      File(p.join(dir.path, 'shard-0.log')).writeAsStringSync(
+        'Total [(7/9)] ~1s\n',
+      );
+      final lines = <String>[];
+
+      final code = await runSweepProgressCommand(
+        <String>[dir.path, '--json'],
+        emit: lines.add,
+      );
+
+      expect(code, 0);
+      expect(lines.single, contains('"done":7'));
+    });
+
+    test('a directory that is not a sweep reports zero, not a crash', () async {
+      final lines = <String>[];
+      final empty = Directory.systemTemp.createTempSync('sweep_empty');
+      addTearDown(() => empty.deleteSync(recursive: true));
+
+      final code = await runSweepProgressCommand(
+        <String>[empty.path],
+        emit: lines.add,
+      );
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('PROGRESS 0/0'));
+    });
+  });
+}

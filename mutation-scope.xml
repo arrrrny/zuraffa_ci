@@ -60,7 +60,11 @@
     <file>lib/src/script_guard.dart</file>
     <file>lib/src/secrets.dart</file>
     <file>lib/src/sha256.dart</file>
+    <file>lib/src/status.dart</file>
     <file>lib/src/strings.dart</file>
+    <file>lib/src/sweep_progress.dart</file>
+    <file>lib/src/train_plan.dart</file>
+    <file>lib/src/train_runner.dart</file>
     <file>lib/src/tuning.dart</file>
     <file>lib/src/version.dart</file>
     <file>lib/src/workflow_loader.dart</file>

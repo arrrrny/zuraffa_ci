@@ -21,7 +21,10 @@ import 'release_audit.dart';
 import 'report.dart';
 import 'reusable_workflows.dart';
 import 'secrets.dart';
+import 'status.dart';
 import 'strings.dart';
+import 'sweep_progress.dart';
+import 'train_runner.dart';
 import 'tuning.dart';
 import 'version.dart';
 import 'workspace.dart';
@@ -83,6 +86,12 @@ Future<int> runLocalCi(List<String> arguments) async {
         return ZciInit(root: root).run(arguments.sublist(1));
       case 'api-golden':
         return ApiGoldenCommand(root: root).run(arguments.sublist(1));
+      case 'sweep-progress':
+        return runSweepProgressCommand(arguments.sublist(1));
+      case 'status':
+        return StatusProbe().run(arguments.sublist(1));
+      case 'train':
+        return runTrainCommand(arguments.sublist(1));
     }
   }
 
