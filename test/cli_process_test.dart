@@ -580,4 +580,162 @@ jobs:
     expect(result.stdout, contains('pr.yaml (1 job run(s))'));
     expect(result.stdout, contains('  - guard'));
   });
+
+  group('workflow progress', () {
+    /// Durations differ between two runs of the same workflow; every other
+    /// byte of the report must not.
+    String scrub(String text) =>
+        text.replaceAll(RegExp(r'\d+(?:\.\d+)?(?:ms|s)\b'), '<t>');
+
+    test('--progress and --progress-file are accepted by the gate', () async {
+      final repo = gitRepo();
+      addTearDown(() => repo.deleteSync(recursive: true));
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--dry-run',
+        '--progress',
+        'json',
+        '--progress-file',
+        p.join(repo.path, 'status.json'),
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+    });
+
+    test('an unknown --progress value is a usage error', () async {
+      final repo = gitRepo();
+      addTearDown(() => repo.deleteSync(recursive: true));
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--progress',
+        'loud',
+        '--dry-run',
+      ]);
+      expect(result.exitCode, 2);
+      expect(result.stderr, contains('--progress'));
+    });
+
+    test('--progress json streams JSON events and snapshots the run', () async {
+      final repo = gitRepo();
+      addTearDown(() => repo.deleteSync(recursive: true));
+      final snapshot = p.join(repo.path, 'status.json');
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--quiet',
+        '--progress',
+        'json',
+        '--progress-file',
+        snapshot,
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+
+      final lines = (result.stderr as String)
+          .split('\n')
+          .where((line) => line.trim().isNotEmpty)
+          .toList();
+      expect(lines, isNotEmpty);
+      final events = <Map<String, Object?>>[
+        for (final line in lines) jsonDecode(line) as Map<String, Object?>,
+      ];
+      expect(events.map((event) => event['operation']).toSet(), <String>{
+        'local_ci',
+      });
+      expect(events.any((event) => event['phase'] == 'plan'), isTrue);
+      expect(
+        events.any(
+          (event) =>
+              event['event'] == 'progress' &&
+              '${event['detail'] ?? ''}'.contains('step'),
+        ),
+        isTrue,
+        reason: 'the active step reaches the stream',
+      );
+
+      final last =
+          jsonDecode(File(snapshot).readAsStringSync()) as Map<String, Object?>;
+      expect(last['event'], 'end');
+      expect(last['outcome'], 'pass');
+      expect(last['exitCode'], 0);
+    });
+
+    test('--progress none leaves stderr empty and stdout unchanged', () async {
+      final repo = gitRepo();
+      addTearDown(() => repo.deleteSync(recursive: true));
+      final snapshot = p.join(repo.path, 'status.json');
+      final none = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--progress',
+        'none',
+      ]);
+      final plain = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--progress',
+        'plain',
+        '--progress-file',
+        snapshot,
+      ]);
+
+      expect(none.exitCode, 0);
+      expect(none.stderr, isEmpty);
+      expect(plain.stderr, isNotEmpty);
+      expect(
+        scrub(none.stdout as String),
+        scrub(plain.stdout as String),
+        reason: 'progress never touches stdout',
+      );
+      expect(File(snapshot).existsSync(), isTrue);
+    });
+
+    test('a failed run snapshots a failing terminal event', () async {
+      final repo = gitRepo(
+        workflow:
+            '''
+on: [pull_request]
+jobs:
+  guard:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: exit 1
+''',
+      );
+      addTearDown(() => repo.deleteSync(recursive: true));
+      final snapshot = p.join(repo.path, 'status.json');
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--quiet',
+        '--progress',
+        'json',
+        '--progress-file',
+        snapshot,
+      ]);
+
+      expect(result.exitCode, 1);
+      final last =
+          jsonDecode(File(snapshot).readAsStringSync()) as Map<String, Object?>;
+      expect(last['event'], 'end');
+      expect(last['outcome'], 'fail');
+      expect(last['exitCode'], 1);
+    });
+
+    test('--json on stdout stays one document', () async {
+      final repo = gitRepo();
+      addTearDown(() => repo.deleteSync(recursive: true));
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--quiet',
+        '--json',
+        '--progress',
+        'json',
+      ]);
+
+      expect(result.exitCode, 0);
+      expect(jsonDecode(result.stdout as String), isA<Map<String, Object?>>());
+    });
+  });
 }

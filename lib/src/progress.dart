@@ -319,11 +319,13 @@ class ProgressReporter {
     );
   }
 
-  void update(int completed, {int? total, String? detail}) {
+  void update(int completed, {int? total, String? detail, bool force = false}) {
     _completed = completed;
     if (total != null) _total = total;
     final now = _clock();
-    if (now - _lastEmit < minInterval) return;
+    // A step transition is worth a line of its own even inside the window:
+    // the throttle exists for counter noise, not for state changes.
+    if (!force && now - _lastEmit < minInterval) return;
     _lastEmit = now;
     _deliver(
       ProgressEvent(
@@ -353,11 +355,13 @@ class ProgressReporter {
   ///
   /// [detail] repeats the latest known counters and [cpu] the measured
   /// process tree's CPU time, so a silent compile or test stretch still says
-  /// what it is doing, not only that it is doing something.
-  void tick({String? detail, Duration? cpu}) {
+  /// what it is doing, not only that it is doing something. [silence]
+  /// overrides how long it has been quiet: a step's own last-output stamp is
+  /// finer than this reporter's last-emitted event.
+  void tick({String? detail, Duration? cpu, Duration? silence}) {
     final now = _clock();
-    final silence = now - _lastEmit;
-    if (silence < heartbeatInterval) return;
+    final quiet = silence ?? now - _lastEmit;
+    if (quiet < heartbeatInterval) return;
     _lastEmit = now;
     _deliver(
       ProgressEvent(
@@ -369,7 +373,7 @@ class ProgressReporter {
         unit: _unit,
         elapsed: now,
         phaseElapsed: now - _phaseStart,
-        silence: silence,
+        silence: quiet,
         cpu: cpu,
         detail: detail,
       ),

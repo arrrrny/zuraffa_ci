@@ -408,6 +408,23 @@ void main() {
         '(elapsed 31.0s)',
       );
     });
+
+    test('the plain heartbeat carries the CPU evidence when present', () {
+      final event = ProgressEvent(
+        kind: ProgressKind.progress,
+        operation: 'local_ci',
+        phase: 'job 1/1: guard',
+        elapsed: const Duration(seconds: 31),
+        silence: const Duration(seconds: 31),
+        detail: 'aliveQuiet (cpu 4000ms, advancing)',
+      );
+
+      expect(
+        renderPlain(event),
+        '[local_ci] heartbeat: still running, no output for 31.0s '
+        '(elapsed 31.0s) - aliveQuiet (cpu 4000ms, advancing)',
+      );
+    });
   });
 
   group('ProgressHistory', () {

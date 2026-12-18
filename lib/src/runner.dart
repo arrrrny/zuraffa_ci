@@ -15,6 +15,7 @@ import 'paths.dart';
 import 'plan.dart';
 import 'runner/job_state.dart' as job_state;
 import 'runner/step_process.dart';
+import 'run_progress.dart';
 import 'secrets.dart';
 import 'workspace.dart';
 
@@ -142,7 +143,12 @@ class LocalCiRunner {
     SecretMasker? masker,
     this.allowClean = false,
     this.testConcurrency,
+    this.progress,
   }) : masker = masker ?? SecretMasker(secrets.values);
+
+  /// Receives job and step progress, when the caller asked for it. Null keeps
+  /// the run byte-identical to a run without progress.
+  final RunProgress? progress;
 
   /// When true, a `flutter clean` / `pub cache clean` line runs as written.
   /// Off by default: the cache is the host's, and wiping it only slows the
@@ -280,6 +286,7 @@ class LocalCiRunner {
     final runningGroups = <String, int>{};
 
     void start(PlannedJob planned, String? group) {
+      progress?.jobStarted(planned.label, steps: planned.job.steps.length);
       if (group != null) {
         runningGroups[group] = (runningGroups[group] ?? 0) + 1;
       }
@@ -307,10 +314,18 @@ class LocalCiRunner {
           ).then(
             (result) {
               completed.add(result);
+              progress?.jobSettled(
+                outcome: result.status == 'SKIPPED'
+                    ? 'skipped'
+                    : result.failed
+                    ? 'failed'
+                    : 'done',
+              );
               release();
             },
             onError: (Object error, StackTrace stack) {
               failures.add((error, stack));
+              progress?.jobSettled(outcome: 'failed');
               release();
             },
           );
@@ -331,6 +346,7 @@ class LocalCiRunner {
             if (needsFailed && !_runsDespiteFailedNeeds(planned)) {
               _emit('  ${planned.label}: SKIP (a `needs` job failed)');
               _skipped.add(planned.job.id);
+              progress?.jobSettled(outcome: 'skipped');
               pending.remove(planned);
               remaining[planned.job.id] = remaining[planned.job.id]! - 1;
               continue;
@@ -908,6 +924,7 @@ class LocalCiRunner {
       }
 
       final result = await _runStep(
+        job: planned.label,
         name: step.name,
         script: script,
         cwd: cwd,
@@ -1112,6 +1129,7 @@ class LocalCiRunner {
   }
 
   Future<StepResult> _runStep({
+    required String job,
     required String name,
     required String script,
     required String cwd,
@@ -1120,25 +1138,43 @@ class LocalCiRunner {
     bool advisory = false,
     int? timeout,
     int? testTimeout,
-  }) =>
-      StepProcess(
-        runnerTemp: runnerTemp,
-        masker: masker,
-        emit: _emit,
-        verbose: verbose,
-        allowClean: allowClean,
-        testConcurrency: testConcurrency,
-        testTimeout: testTimeout == null ? null : '${testTimeout}s',
-        idleTimeoutSeconds: idleTimeoutSeconds,
-      ).run(
-        name: name,
-        script: script,
-        cwd: cwd,
-        env: env,
-        shell: shell,
-        advisory: advisory,
-        timeout: timeout,
-      );
+  }) async {
+    progress?.stepStarted(job, name);
+    final result =
+        await StepProcess(
+          runnerTemp: runnerTemp,
+          masker: masker,
+          emit: _emit,
+          verbose: verbose,
+          allowClean: allowClean,
+          testConcurrency: testConcurrency,
+          testTimeout: testTimeout == null ? null : '${testTimeout}s',
+          idleTimeoutSeconds: idleTimeoutSeconds,
+          // Progress reads the same stream the recorded output does, but splits
+          // its records on `\r` too: a test runner's counters arrive that way.
+          onRecord: progress?.record,
+          heartbeatInterval: progress?.heartbeatInterval,
+          heartbeatSampleWindow:
+              progress?.heartbeatSampleWindow ?? const Duration(seconds: 1),
+          onHeartbeat: progress == null
+              ? null
+              : (beat) => progress!.heartbeat(
+                  silence: beat.silence,
+                  cpuBefore: beat.cpuBefore,
+                  cpuAfter: beat.cpuAfter,
+                ),
+        ).run(
+          name: name,
+          script: script,
+          cwd: cwd,
+          env: env,
+          shell: shell,
+          advisory: advisory,
+          timeout: timeout,
+        );
+    progress?.stepFinished(job, name, passed: result.passed);
+    return result;
+  }
 
   /// The process group of [processId], or null when `ps` cannot say.
   static int? processGroupId(int processId) => processGroupOf(processId);

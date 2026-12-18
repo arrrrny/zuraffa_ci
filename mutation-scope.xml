@@ -55,6 +55,7 @@
     <file>lib/src/release_audit.dart</file>
     <file>lib/src/report.dart</file>
     <file>lib/src/reusable_workflows.dart</file>
+    <file>lib/src/run_progress.dart</file>
     <file>lib/src/runner.dart</file>
     <file>lib/src/runner/job_state.dart</file>
     <file>lib/src/runner/step_process.dart</file>
