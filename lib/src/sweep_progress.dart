@@ -31,6 +31,12 @@ enum ShardState {
 
   /// The shard is up but has neither a counter nor a report yet.
   starting,
+
+  /// Nothing is sweeping this shard: it has no report, and no `mutation_test`
+  /// process owns its output directory. A shard that died mid-sweep looks
+  /// exactly like a slow one from the log alone — the log simply stops — so
+  /// the caller reads the process table and says so.
+  stalled,
 }
 
 /// One shard's progress.
@@ -43,6 +49,7 @@ class ShardProgress {
     this.undetected,
     this.eta,
     this.logQuiet,
+    this.runnerAlive,
   });
 
   /// The shard number, from its file names.
@@ -66,8 +73,17 @@ class ShardProgress {
   /// How long the log has been silent, for a live shard.
   final Duration? logQuiet;
 
+  /// Whether a `mutation_test` process owns this shard, when anyone asked.
+  ///
+  /// Null means the question was not asked, which is why the default sweep
+  /// never calls a shard stalled: a probe that did not run cannot testify.
+  final bool? runnerAlive;
+
   /// Whether this shard's log is silent long enough to explain a frozen counter.
   bool get isQuiet => state == ShardState.live && logQuiet != null;
+
+  /// Whether this shard got somewhere but is not being swept any more.
+  bool get isStalled => state == ShardState.stalled;
 
   /// The wire form of one shard.
   Map<String, Object?> toJson() => <String, Object?>{
@@ -79,6 +95,7 @@ class ShardProgress {
     'eta': eta,
     'etaSeconds': etaSeconds,
     'logQuietSeconds': logQuiet?.inSeconds,
+    'runnerAlive': runnerAlive,
   };
 
   /// [eta] as seconds, or null when it cannot be read.
@@ -87,7 +104,12 @@ class ShardProgress {
 
 /// The sweep's totals.
 class SweepTotals {
-  SweepTotals({this.done = 0, this.total = 0, this.undetected = 0});
+  SweepTotals({
+    this.done = 0,
+    this.total = 0,
+    this.undetected = 0,
+    this.uncounted = 0,
+  });
 
   /// Mutants graded across every shard.
   final int done;
@@ -98,11 +120,22 @@ class SweepTotals {
   /// Mutants not killed across the finished shards.
   final int undetected;
 
+  /// Shards whose mass is unknown, so they sit in neither side of the ratio.
+  ///
+  /// A sweep with a shard still to start therefore reads `/` a smaller total
+  /// than the run will end on, and the caller has to say so: `PROGRESS
+  /// 1952/1952` while a whole shard is unstarted is a false report of success.
+  final int uncounted;
+
+  /// Whether the totals leave at least one shard out of the ratio.
+  bool get isPartial => uncounted > 0;
+
   /// The wire form of the totals.
   Map<String, Object?> toJson() => <String, Object?>{
     'done': done,
     'total': total,
     'undetected': undetected,
+    'uncounted': uncounted,
   };
 }
 
@@ -113,6 +146,7 @@ class SweepProgress {
     DateTime Function()? now,
     void Function(String)? emit,
     this.heartbeat = const Duration(minutes: 2),
+    this.runnerAlive,
   }) : now = now ?? DateTime.now,
        emit = emit ?? stdout.writeln;
 
@@ -127,6 +161,12 @@ class SweepProgress {
 
   /// How long a silent log must be before the shard is called quiet.
   final Duration heartbeat;
+
+  /// Whether a `mutation_test` process is sweeping shard N, when asked.
+  ///
+  /// Null means nobody asked, and a shard is never called stalled on evidence
+  /// nobody collected. `runSweepProgressCommand` supplies [sweepRunnerAlive].
+  final bool Function(int shard)? runnerAlive;
 
   /// Every shard in [measureDir], ordered by shard number.
   List<ShardProgress> shards() {
@@ -159,12 +199,21 @@ class SweepProgress {
     var done = 0;
     var total = 0;
     var undetected = 0;
+    var uncounted = 0;
     for (final shard in shards) {
       done += shard.done ?? 0;
       total += shard.total ?? 0;
       undetected += shard.undetected ?? 0;
+      if (shard.total == null && shard.state != ShardState.finished) {
+        uncounted += 1;
+      }
     }
-    return SweepTotals(done: done, total: total, undetected: undetected);
+    return SweepTotals(
+      done: done,
+      total: total,
+      undetected: undetected,
+      uncounted: uncounted,
+    );
   }
 
   /// The machine-readable document `--json` prints.
@@ -212,7 +261,26 @@ class SweepProgress {
         continue;
       }
       if (shard.state == ShardState.starting) {
-        emit('shard ${shard.shard}  ?/?  STARTING');
+        final counter = shard.total == null
+            ? '?/?'
+            : '${shard.done ?? 0}/${shard.total}';
+        emit('shard ${shard.shard}  $counter  STARTING');
+        continue;
+      }
+      if (shard.state == ShardState.stalled) {
+        // A shard that died mid-sweep looks identical to a slow one from its
+        // log alone: the log simply stops. The process table is what tells
+        // them apart, and the difference matters — one needs patience, the
+        // other needs a rerun, and `mutation_test` keeps nothing it proved, so
+        // the shard resumes from zero.
+        final counter = shard.total == null
+            ? '?/?'
+            : '${shard.done ?? '?'}/${shard.total}';
+        emit(
+          'shard ${shard.shard}  $counter  '
+          'NOT RUNNING — no mutation_test process for '
+          'shard-out-${shard.shard}/ (rerun to resume)',
+        );
         continue;
       }
       final quietNote = shard.isQuiet
@@ -223,7 +291,10 @@ class SweepProgress {
         'eta ${shard.eta ?? '?'}$quietNote',
       );
     }
-    emit('PROGRESS ${totals.done}/${totals.total}');
+    final partial = totals.isPartial
+        ? ' (partial: ${totals.uncounted} shard(s) not counted)'
+        : '';
+    emit('PROGRESS ${totals.done}/${totals.total}$partial');
     if (totals.undetected > 0) {
       emit('UNDETECTED ${totals.undetected}');
     }
@@ -253,7 +324,19 @@ class SweepProgress {
       final total = report?.mutations ?? _logTotalTests(lines);
       final undetected = report?.undetected;
       if (report == null && lastTotal == null) {
-        return ShardProgress(shard: number, state: ShardState.starting);
+        // The engine announces its mass before it grades anything
+        // (`Found 956 mutations in 33 source files!`). Taking that as the
+        // denominator is what keeps a just-restarted shard in the ratio: with
+        // no counter and no announcement there is nothing to divide by, and a
+        // sweep whose last shard is still starting would read as complete.
+        final announced = _announcedMutations(lines);
+        return ShardProgress(
+          shard: number,
+          state: _stateFor(number, ShardState.starting),
+          done: announced == null ? null : 0,
+          total: announced,
+          runnerAlive: _probeRunner(number),
+        );
       }
       return ShardProgress(
         shard: number,
@@ -267,13 +350,26 @@ class SweepProgress {
     final quiet = now().difference(log.lastModifiedSync());
     return ShardProgress(
       shard: number,
-      state: ShardState.live,
+      state: _stateFor(number, ShardState.live),
       done: int.parse(counter.group(1)!),
       total: int.parse(counter.group(2)!),
       eta: _etaAfter(lastTotal!),
       logQuiet: quiet > heartbeat ? quiet : null,
+      runnerAlive: _probeRunner(number),
     );
   }
+
+  /// [fallback] unless the caller probed the process table and found nobody.
+  ShardState _stateFor(int number, ShardState fallback) {
+    final alive = _probeRunner(number);
+    if (alive == false) {
+      return ShardState.stalled;
+    }
+    return fallback;
+  }
+
+  /// Whether a runner owns this shard, or null when nobody asked.
+  bool? _probeRunner(int number) => runnerAlive?.call(number);
 
   /// The written report of shard [number], when it exists.
   _ShardReport? _readReport(int number) {
@@ -288,6 +384,17 @@ class SweepProgress {
       mutations: _tableValue(text, 'Mutations'),
       undetected: _tableValue(text, 'Undetected'),
     );
+  }
+
+  /// The `Found N mutations in M source files!` the engine prints at start.
+  int? _announcedMutations(List<String> lines) {
+    for (final line in lines) {
+      final match = RegExp(r'Found (\d+) mutations').firstMatch(line);
+      if (match != null) {
+        return int.parse(match.group(1)!);
+      }
+    }
+    return null;
   }
 
   /// The `Total tests:` count a finished log ends on, when the report is absent.
@@ -346,6 +453,34 @@ int? parseEta(String eta) {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
+/// Whether a `mutation_test` process is sweeping [measureDir]'s shard [shard].
+///
+/// The engine is spawned as `mutation_test -f all -o` followed by
+/// `<measure dir>/shard-out-N` and the config path, so the shard's own output
+/// directory appears in its command line.
+/// That is the one signal that separates "a slow mutant" from "the runner is
+/// gone" — the log is silent in both cases, and a four-hour silence reads as
+/// `inside a long mutant` when nothing checks.
+///
+/// A probe that cannot run (no `ps`, a permission error, a non-zero exit)
+/// answers `true`: an unproven stall is declared as liveness, never the other
+/// way round, because a false stall costs a rerun of work that is still going.
+bool sweepRunnerAlive(String measureDir, int shard) {
+  final outDir = p.join(measureDir, 'shard-out-$shard');
+  try {
+    final result = Process.runSync('ps', <String>['-axo', 'command=']);
+    if (result.exitCode != 0) {
+      return true;
+    }
+    final listing = result.stdout.toString();
+    return listing
+        .split('\n')
+        .any((line) => line.contains('mutation_test') && line.contains(outDir));
+  } on ProcessException {
+    return true;
+  }
+}
+
 /// Runs `zci sweep-progress <measure-dir> [--json]`.
 ///
 /// The directory is the one positional argument; everything else is a flag. A
@@ -371,6 +506,7 @@ Future<int> runSweepProgressCommand(
     measureDir: positional.first,
     now: now,
     emit: write,
+    runnerAlive: (shard) => sweepRunnerAlive(positional.first, shard),
   );
   return sweep.run(rest);
 }
