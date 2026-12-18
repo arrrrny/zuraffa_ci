@@ -31,6 +31,9 @@ class FakeIo implements TrainIo {
   /// repo → whether the remote accepts the tag push.
   Map<String, bool> tagPushes = <String, bool>{};
 
+  /// repo → whether moving a tag the remote already carries succeeds.
+  Map<String, bool> forceTagPushes = <String, bool>{};
+
   /// `repo/script` → exit code.
   Map<String, int> scripts = <String, int>{};
 
@@ -72,6 +75,12 @@ class FakeIo implements TrainIo {
   @override
   Future<void> writeTag(String repo, String tag) async {
     calls.add('tag:$repo:$tag');
+  }
+
+  @override
+  Future<bool> forcePushTag(String repo, String tag) async {
+    calls.add('force-tag:$repo:$tag');
+    return forceTagPushes[repo] ?? false;
   }
 
   @override
@@ -776,6 +785,48 @@ dependencies:
 
       expect(code, 1);
     });
+  });
+
+  group('U18 tag convergence', () {
+    test('a rejected tag push is repaired by moving the tag onto the release '
+        'commit', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.51\n',
+      });
+      final io = FakeIo()
+        ..tagPushes['/ws/zuraffa_core'] = false
+        ..tagsOnRemote['/ws/zuraffa_core'] = true
+        ..forceTagPushes['/ws/zuraffa_core'] = true;
+      final registry = FakeRegistry();
+
+      final summary = await runner(fs, io, registry).run();
+
+      expect(summary.failed, 0);
+      expect(summary.records.single.outcome, StopOutcome.ok);
+      expect(summary.records.single.detail, contains('tag moved'));
+      expect(io.calls, contains('force-tag:/ws/zuraffa_core:v8.0.0-dev.51'));
+    });
+
+    test(
+      'a tag that cannot be moved onto the release commit fails the repo',
+      () async {
+        final fs = fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.51\n',
+        });
+        final io = FakeIo()
+          ..tagPushes['/ws/zuraffa_core'] = false
+          ..tagsOnRemote['/ws/zuraffa_core'] = true
+          ..forceTagPushes['/ws/zuraffa_core'] = false;
+        final registry = FakeRegistry();
+
+        final summary = await runner(fs, io, registry).run();
+
+        expect(summary.failed, 1);
+        expect(summary.records.single.detail, contains('rejected'));
+      },
+    );
   });
 
   group('the real io', () {

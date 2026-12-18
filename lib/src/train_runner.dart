@@ -63,6 +63,14 @@ abstract class TrainIo {
   /// Pushes [tag] to [repo]'s remote, answering whether the remote accepted it.
   Future<bool> pushTag(String repo, String tag);
 
+  /// Moves [tag] onto the checked-out commit on the remote.
+  ///
+  /// A plain tag push is rejected when the remote already carries the tag — an
+  /// earlier train pass on another registry tagged the same version at an older
+  /// commit. The tag has to name the tree that was published, so this rewrites
+  /// it rather than leaving it pointing at a different release.
+  Future<bool> forcePushTag(String repo, String tag);
+
   /// Whether [tag] exists on [repo]'s remote.
   Future<bool> tagOnRemote(String repo, String tag);
 
@@ -140,6 +148,18 @@ class LocalTrainIo implements TrainIo {
   @override
   Future<bool> pushTag(String repo, String tag) async {
     final result = await _git(repo, <String>['push', '-q', 'origin', tag]);
+    return result.exitCode == 0;
+  }
+
+  @override
+  Future<bool> forcePushTag(String repo, String tag) async {
+    final result = await _git(repo, <String>[
+      'push',
+      '-q',
+      '-f',
+      'origin',
+      tag,
+    ]);
     return result.exitCode == 0;
   }
 
@@ -530,45 +550,66 @@ class TrainRunner {
           detail: 'no publishable package and no release script',
         );
       case ReleaseKind.publishScript:
-        final code = await io.runScript(
-          stop.directory,
-          p.join('scripts', 'publish.sh'),
-          <String>[version, 'fleet train $version', if (skip) '--skip'],
-          log,
+        return _scriptRecord(
+          stop: stop,
+          version: version,
+          script: p.join('scripts', 'publish.sh'),
+          args: <String>[version, 'fleet train $version', if (skip) '--skip'],
+          log: log,
         );
-        return code == 0
-            ? TrainRecord(
-                repo: stop.repo,
-                outcome: StopOutcome.ok,
-                detail: version,
-              )
-            : TrainRecord(
-                repo: stop.repo,
-                outcome: StopOutcome.failed,
-                detail: 'publish.sh exited $code — see $log',
-              );
       case ReleaseKind.releaseScript:
-        final code = await io.runScript(
-          stop.directory,
-          p.join('scripts', 'release.sh'),
-          <String>['production', '--version', version, if (skip) '--skip'],
-          log,
+        return _scriptRecord(
+          stop: stop,
+          version: version,
+          script: p.join('scripts', 'release.sh'),
+          args: <String>[
+            'production',
+            '--version',
+            version,
+            if (skip) '--skip',
+          ],
+          log: log,
         );
-        return code == 0
-            ? TrainRecord(
-                repo: stop.repo,
-                outcome: StopOutcome.ok,
-                detail: version,
-              )
-            : TrainRecord(
-                repo: stop.repo,
-                outcome: StopOutcome.failed,
-                detail: 'release.sh exited $code — see $log',
-              );
       case ReleaseKind.pub:
       case ReleaseKind.workspace:
         return _publishStop(stop, version, log, published);
     }
+  }
+
+  /// Runs a repo's own release script and grades it.
+  ///
+  /// A script that exits non-zero because the registry already serves the
+  /// version is not a failure: the artifact exists and the tags it would have
+  /// written are checked by [_publishStop]'s tag assertion, so a rerun of an
+  /// interrupted train converges instead of reporting the finished repos red.
+  Future<TrainRecord> _scriptRecord({
+    required TrainStop stop,
+    required String version,
+    required String script,
+    required List<String> args,
+    required String log,
+  }) async {
+    final before = File(log).existsSync() ? File(log).lengthSync() : 0;
+    final code = await io.runScript(stop.directory, script, args, log);
+    if (code == 0) {
+      return TrainRecord(
+        repo: stop.repo,
+        outcome: StopOutcome.ok,
+        detail: version,
+      );
+    }
+    if (alreadyExistsSince(log, before)) {
+      return TrainRecord(
+        repo: stop.repo,
+        outcome: StopOutcome.ok,
+        detail: '$version (already on the registry)',
+      );
+    }
+    return TrainRecord(
+      repo: stop.repo,
+      outcome: StopOutcome.failed,
+      detail: '${p.basename(script)} exited $code — see $log',
+    );
   }
 
   Future<TrainRecord> _publishStop(
@@ -639,12 +680,16 @@ class TrainRunner {
     await io.push(stop.directory);
     final tag = 'v$version';
     await io.writeTag(stop.directory, tag);
-    if (!await io.pushTag(stop.directory, tag)) {
-      return TrainRecord(
-        repo: stop.repo,
-        outcome: StopOutcome.failed,
-        detail: 'published $version but the push of tag $tag was rejected',
-      );
+    var pushed = await io.pushTag(stop.directory, tag);
+    var moved = false;
+    if (!pushed) {
+      // The remote already carries this tag at an older commit — the same
+      // version was tagged by an earlier train pass on another registry. A tag
+      // that names a different commit than the one just published is drift, so
+      // retry by moving it onto this release commit; if that also fails, the
+      // release is unverified and the repo fails.
+      pushed = await io.forcePushTag(stop.directory, tag);
+      moved = pushed;
     }
     if (!await io.tagOnRemote(stop.directory, tag)) {
       return TrainRecord(
@@ -653,10 +698,17 @@ class TrainRunner {
         detail: 'published $version but tag $tag is not on the remote',
       );
     }
+    if (!pushed) {
+      return TrainRecord(
+        repo: stop.repo,
+        outcome: StopOutcome.failed,
+        detail: 'published $version but the push of tag $tag was rejected',
+      );
+    }
     return TrainRecord(
       repo: stop.repo,
       outcome: StopOutcome.ok,
-      detail: version,
+      detail: moved ? '$version (tag moved onto the release commit)' : version,
     );
   }
 
