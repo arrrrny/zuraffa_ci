@@ -76,10 +76,7 @@ void main() {
 
     test('records end at whichever of \\r or \\n comes first', () async {
       final records = <String>[];
-      await run(
-        step(onRecord: records.add),
-        r"printf 'a\nb\rc\r\nd'",
-      );
+      await run(step(onRecord: records.add), r"printf 'a\nb\rc\r\nd'");
 
       expect(records, <String>['a', 'b', 'c', 'd']);
     });
@@ -145,6 +142,22 @@ void main() {
 
       expect(beats, isNotEmpty);
       expect(beats.last.cpuAdvancing, isNull);
+    });
+
+    test('a throwing sample is never an unhandled error', () async {
+      final beats = <StepHeartbeat>[];
+      final result = await run(
+        step(
+          heartbeat: const Duration(milliseconds: 100),
+          onHeartbeat: beats.add,
+          cpuSample: (_) async =>
+              throw ProcessException('ps', const <String>[]),
+        ),
+        'sleep 0.35',
+      );
+
+      expect(result.exitCode, 0);
+      expect(beats, isEmpty);
     });
 
     test('output resets the silence, so a busy step does not beat', () async {

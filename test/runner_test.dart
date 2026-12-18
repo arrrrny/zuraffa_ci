@@ -743,12 +743,14 @@ jobs:
       bool Function(String command)? hasExecutable,
       bool keepGoing = false,
       int? testTimeoutSeconds,
+      RunProgress? progress,
     }) => LocalCiRunner(
       repoRoot: semanticsRepo.path,
       runnerTemp: semanticsTemp,
       verbose: false,
       keepGoing: keepGoing,
       testTimeoutSeconds: testTimeoutSeconds,
+      progress: progress,
       hasExecutable: hasExecutable ?? (_) => true,
     );
 
@@ -787,6 +789,29 @@ jobs:
         );
       },
     );
+
+    test('progress settles a skipped job as skipped', () async {
+      final events = <ProgressEvent>[];
+      final progress = RunProgress(emit: events.add)..start(jobs: 1);
+
+      await semanticsRunner(
+        progress: progress,
+      ).runPlan(semanticsPlan('skipped'));
+
+      expect(events.last.detail, contains('settled: skipped'));
+    });
+
+    test('progress settles an advisory failure as failed', () async {
+      final events = <ProgressEvent>[];
+      final progress = RunProgress(emit: events.add)..start(jobs: 1);
+
+      final results = await semanticsRunner(
+        progress: progress,
+      ).runPlan(semanticsPlan('advisory_job'));
+
+      expect(results.single.blocking, isFalse);
+      expect(events.last.detail, contains('settled: failed'));
+    });
 
     test(
       'continue-on-error on a step keeps the job running and passing',

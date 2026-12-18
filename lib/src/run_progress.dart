@@ -19,11 +19,16 @@ class RunProgress {
     this.heartbeatInterval = const Duration(seconds: 30),
     this.heartbeatSampleWindow = const Duration(seconds: 1),
   }) {
-    final snapshot = snapshotPath == null ? null : SnapshotSink(snapshotPath);
+    var snapshot = snapshotPath == null ? null : SnapshotSink(snapshotPath);
     if (snapshotPath != null) {
       // The reader polls this path; SnapshotSink renames into it, so a missing
-      // parent directory would swallow every write.
-      File(snapshotPath).parent.createSync(recursive: true);
+      // parent directory would swallow every write. A document that cannot be
+      // written is a lost report, never a reason to crash the gate.
+      try {
+        File(snapshotPath).parent.createSync(recursive: true);
+      } on FileSystemException {
+        snapshot = null;
+      }
     }
     _reporter = ProgressReporter(
       operation: 'local_ci',
@@ -55,6 +60,11 @@ class RunProgress {
   int _jobsSettled = 0;
   int _stepsDone = 0;
 
+  /// The job the phase line currently names. Jobs interleave under
+  /// `--parallel`, so a step event is only counted into the phase when it
+  /// belongs to this job.
+  String? _phaseJob;
+
   /// Counters the `dart test` / `flutter test` reporters write, `\r`-ended.
   static final RegExp _testCounters = RegExp(r'\+(\d+)(?:\s+-(\d+))?');
 
@@ -69,6 +79,7 @@ class RunProgress {
   void jobStarted(String label, {int steps = 0}) {
     _jobsStarted += 1;
     _stepsDone = 0;
+    _phaseJob = label;
     _reporter.phase(
       'job $_jobsStarted/$_jobsTotal: $label',
       unit: 'steps',
@@ -76,13 +87,15 @@ class RunProgress {
     );
   }
 
-  /// One step of the active job began.
-  void stepStarted(String name) {
+  /// One step of [job] began.
+  void stepStarted(String job, String name) {
+    if (job != _phaseJob) return;
     _reporter.update(_stepsDone, detail: 'step: $name', force: true);
   }
 
-  /// One step settled, passing or not.
-  void stepFinished(String name, {required bool passed}) {
+  /// One step of [job] settled, passing or not.
+  void stepFinished(String job, String name, {required bool passed}) {
+    if (job != _phaseJob) return;
     _stepsDone += 1;
     _reporter.update(
       _stepsDone,

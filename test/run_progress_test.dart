@@ -60,7 +60,7 @@ void main() {
 
       run.jobStarted('analyze', steps: 2);
       clock.advance(const Duration(seconds: 1));
-      run.stepFinished('format', passed: true);
+      run.stepFinished('analyze', 'format', passed: true);
 
       run.jobStarted('test', steps: 1);
 
@@ -71,21 +71,42 @@ void main() {
       expect(second.unit, 'steps');
     });
 
+    test('interleaved jobs keep their step counters apart', () {
+      final run = progress()..start(jobs: 2);
+      run.jobStarted('analyze', steps: 2);
+      run.jobStarted('test', steps: 1);
+
+      // analyze settles a step while test owns the phase line: its count
+      // must not land in test's phase.
+      run.stepFinished('analyze', 'format', passed: true);
+      expect(events.last.phase, 'job 2/2: test');
+      expect(events.last.completed, 0);
+
+      final before = events.length;
+      run.stepStarted('analyze', 'lint');
+      expect(events, hasLength(before), reason: 'not test\'s step to show');
+
+      run.stepFinished('test', 'suite', passed: true);
+      expect(events.last.phase, 'job 2/2: test');
+      expect(events.last.completed, 1);
+      expect(events.last.total, 1);
+    });
+
     test('a step transition is written even inside the throttle window', () {
       final run = progress()..start(jobs: 1);
       run.jobStarted('guard', steps: 2);
 
-      run.stepStarted('first');
+      run.stepStarted('guard', 'first');
       final started = events.last;
       expect(started.detail, 'step: first');
       expect(started.completed, 0);
 
-      run.stepFinished('first', passed: true);
+      run.stepFinished('guard', 'first', passed: true);
       final finished = events.last;
       expect(finished.detail, 'step: first (pass)');
       expect(finished.completed, 1);
 
-      run.stepFinished('second', passed: false);
+      run.stepFinished('guard', 'second', passed: false);
       expect(events.last.detail, 'step: second (fail)');
       expect(events.last.completed, 2);
     });
@@ -224,7 +245,7 @@ void main() {
       () {
         final run = progress()..start(jobs: 1);
         run.jobStarted('guard', steps: 1);
-        run.stepStarted('echo');
+        run.stepStarted('guard', 'echo');
 
         final mid = snapshotDocument();
         expect(mid['phase'], 'job 1/1: guard');
@@ -252,6 +273,21 @@ void main() {
         ..end(0);
 
       expect(File(snapshot).existsSync(), isTrue);
+    });
+
+    test('an unwritable snapshot path is a report, not a crash', () {
+      final blocker = File(p.join(dir.path, 'blocker'))
+        ..writeAsStringSync('not a directory');
+      snapshot = p.join(blocker.path, 'status.json');
+
+      final run = progress();
+      expect(() => run.start(jobs: 1), returnsNormally);
+      expect(() => run.end(0), returnsNormally);
+
+      expect(events, isNotEmpty);
+      expect(events.last.kind, ProgressKind.end);
+      expect(events.last.exitCode, 0);
+      expect(blocker.readAsStringSync(), 'not a directory');
     });
 
     test('a throwing sink never changes the run', () {

@@ -483,6 +483,9 @@ class StepProcess {
                 cpuAfter: after,
               ),
             );
+          } catch (_) {
+            // An unreadable sample proves nothing; a heartbeat is evidence,
+            // never a verdict, so it must not decide the run either.
           } finally {
             sampling = false;
           }

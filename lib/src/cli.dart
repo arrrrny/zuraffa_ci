@@ -159,6 +159,7 @@ Future<int> runLocalCi(List<String> arguments) async {
   cleanup.register(removeTemp);
   String runRoot = repoRoot;
   RunProgress? runProgress;
+  var progressEnded = false;
 
   try {
     final mergeWith = args['merge-with'] as String?;
@@ -379,12 +380,18 @@ Future<int> runLocalCi(List<String> arguments) async {
       code = 3;
     }
     runProgress?.end(code);
+    progressEnded = true;
     return code;
   } on CiConfigError catch (error) {
     runProgress?.end(2, outcome: 'error');
+    progressEnded = true;
     stderr.writeln('local_ci: $error');
     return 2;
   } finally {
+    // An exception the gate did not decide (a pump error, a git failure) never
+    // reached the ends above: the snapshot must still go terminal, or a reader
+    // polling --progress-file waits forever on a run that is over.
+    if (!progressEnded) runProgress?.end(2, outcome: 'error');
     if (mergeWorktree != null && !keepWorktree) {
       await _git(repoRoot, <String>[
         'worktree',

@@ -541,8 +541,8 @@ package:zuraffa_ci/zuraffa_ci.dart:
     jobStarted (method: void Function(String, {int steps = 0}))
     record (method: void Function(String))
     start (method: void Function({required int jobs}))
-    stepFinished (method: void Function(String, {required bool passed}))
-    stepStarted (method: void Function(String))
+    stepFinished (method: void Function(String, String, {required bool passed}))
+    stepStarted (method: void Function(String, String))
   SecretMasker (class extends Object):
     representations (static method: List<String> Function(String))
     new (constructor: SecretMasker Function(Iterable<String>))

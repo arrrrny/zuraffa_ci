@@ -315,7 +315,11 @@ class LocalCiRunner {
             (result) {
               completed.add(result);
               progress?.jobSettled(
-                outcome: result.blocking ? 'failed' : 'done',
+                outcome: result.status == 'SKIPPED'
+                    ? 'skipped'
+                    : result.failed
+                    ? 'failed'
+                    : 'done',
               );
               release();
             },
@@ -920,6 +924,7 @@ class LocalCiRunner {
       }
 
       final result = await _runStep(
+        job: planned.label,
         name: step.name,
         script: script,
         cwd: cwd,
@@ -1124,6 +1129,7 @@ class LocalCiRunner {
   }
 
   Future<StepResult> _runStep({
+    required String job,
     required String name,
     required String script,
     required String cwd,
@@ -1133,7 +1139,7 @@ class LocalCiRunner {
     int? timeout,
     int? testTimeout,
   }) async {
-    progress?.stepStarted(name);
+    progress?.stepStarted(job, name);
     final result =
         await StepProcess(
           runnerTemp: runnerTemp,
@@ -1166,7 +1172,7 @@ class LocalCiRunner {
           advisory: advisory,
           timeout: timeout,
         );
-    progress?.stepFinished(name, passed: result.passed);
+    progress?.stepFinished(job, name, passed: result.passed);
     return result;
   }
 
