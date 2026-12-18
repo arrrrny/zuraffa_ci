@@ -78,6 +78,25 @@ void main() {
     expect(status.verdict, OperationVerdict.suspectedHang);
   });
 
+  test(
+    'U8c: a shrinking CPU sample (a descendant exited) is not a hang',
+    () async {
+      log.setLastModifiedSync(
+        DateTime.now().subtract(const Duration(minutes: 9)),
+      );
+
+      // The tree sum is not monotonic: a reaped child takes its CPU with it,
+      // so a decrease is inconclusive while the root may still be working.
+      final status = await probe(
+        alive: true,
+        cpu: [const Duration(seconds: 10), const Duration(milliseconds: 1200)],
+      ).probe(pid: 42, log: log.path);
+
+      expect(status.verdict, OperationVerdict.aliveQuiet);
+      expect(status.cpu, const Duration(milliseconds: 1200));
+    },
+  );
+
   test('U8b: an unreadable CPU sample is not a hang', () async {
     log.setLastModifiedSync(
       DateTime.now().subtract(const Duration(minutes: 9)),
@@ -217,6 +236,264 @@ void main() {
 
       final failed = await probe.probe(pid: 999999, exitCode: 3);
       expect(failed.verdict, OperationVerdict.failed);
+    });
+  });
+
+  group('process-tree CPU', () {
+    test('parses ps rows and sums the pid with its live descendants', () {
+      const table = '''
+  100 1 Ss 00:10
+  101 100 Sl 00:20
+  102 101 R+ 00:05
+  103 100 Z 00:30
+  200 1 S 01:00
+''';
+      final samples = parseProcessTable(table);
+
+      expect(samples, hasLength(5));
+      expect(samples.first.pid, 100);
+      expect(samples.first.parentPid, 1);
+      expect(samples.first.state, 'Ss');
+      expect(samples.first.cpu, const Duration(seconds: 10));
+      // 100 + 101 + 102; the zombie 103 and the unrelated 200 are not counted.
+      expect(processTreeCpuTime(samples, 100), const Duration(seconds: 35));
+      expect(processTreeCpuTime(samples, 101), const Duration(seconds: 25));
+      // A zombie has no CPU of its own to report.
+      expect(processTreeCpuTime(samples, 103), isNull);
+      // A pid that is not in the table is gone.
+      expect(processTreeCpuTime(samples, 999), isNull);
+    });
+
+    test('skips malformed rows and unreadable times, never inventing zero', () {
+      const table = '''
+garbage
+  100 1 S 00:10
+  101 100 R ??
+  102 101 S 00:02
+''';
+      final samples = parseProcessTable(table);
+
+      expect(samples, hasLength(3));
+      expect(processTreeCpuTime(samples, 100), const Duration(seconds: 12));
+      // The unreadable row itself is skipped, its readable child still counts.
+      expect(processTreeCpuTime(samples, 101), const Duration(seconds: 2));
+      // Nothing in this tree has a readable time: no evidence, not zero.
+      final unreadable = parseProcessTable('''
+  300 1 S ??
+  301 300 R ??
+''');
+      expect(processTreeCpuTime(unreadable, 300), isNull);
+    });
+
+    test('walks a cyclic table once', () {
+      final table = <ProcessSample>[
+        ProcessSample(
+          pid: 1,
+          parentPid: 2,
+          state: 'S',
+          cpu: const Duration(seconds: 1),
+        ),
+        ProcessSample(
+          pid: 2,
+          parentPid: 1,
+          state: 'S',
+          cpu: const Duration(seconds: 2),
+        ),
+      ];
+
+      expect(processTreeCpuTime(table, 1), const Duration(seconds: 3));
+    });
+
+    test('samples a live tree from ps, and a dead pid is null', () async {
+      expect(await sampleProcessTreeCpu(pid), isNotNull);
+      expect(await sampleProcessTreeCpu(999999), isNull);
+    });
+  });
+
+  group('a ProgressEvent snapshot from --progress-file', () {
+    late Directory dir;
+
+    setUp(() => dir = Directory.systemTemp.createTempSync('zci_progress_doc'));
+    tearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+
+    File write(Map<String, Object?> event) =>
+        File(p.join(dir.path, 'progress.json'))
+          ..writeAsStringSync(jsonEncode(event));
+
+    test(
+      'renders operation, phase, counts, elapsed, silence and ETA',
+      () async {
+        final file = write(<String, Object?>{
+          'event': 'progress',
+          'operation': 'coverage',
+          'phase': 'running the suite',
+          'completed': 12,
+          'total': 30,
+          'elapsedMs': 42000,
+          'etaMs': 60000,
+          'silenceMs': 3000,
+        });
+        final lines = <String>[];
+
+        final code = await StatusProbe().run(<String>[
+          '--status-file',
+          file.path,
+        ], emit: lines.add);
+
+        expect(code, 0);
+        final text = lines.single;
+        expect(text, contains('alive'));
+        expect(text, contains('coverage'));
+        expect(text, contains('running the suite'));
+        expect(text, contains('12/30'));
+        expect(text, contains('elapsed 42s'));
+        expect(text, contains('last output 3s ago'));
+        expect(text, contains('eta 1m'));
+        // A snapshot with no CPU reading never claims progress it cannot see.
+        expect(text, contains('aliveQuiet'));
+      },
+    );
+
+    test('a start event is alive and progressing', () async {
+      final file = write(<String, Object?>{
+        'event': 'start',
+        'operation': 'coverage',
+        'phase': 'prepare',
+        'elapsedMs': 0,
+      });
+      final lines = <String>[];
+
+      expect(
+        await StatusProbe().run(<String>[
+          '--status-file',
+          file.path,
+          '--json',
+        ], emit: lines.add),
+        0,
+      );
+      final document = jsonDecode(lines.single) as Map<String, Object?>;
+      expect(document['alive'], isTrue);
+      expect(document['verdict'], 'aliveProgressing');
+      expect(document['elapsedSeconds'], 0);
+    });
+
+    test(
+      '--json normalizes a ProgressEvent into the status vocabulary',
+      () async {
+        final file = write(<String, Object?>{
+          'event': 'end',
+          'operation': 'coverage',
+          'phase': 'measuring',
+          'elapsedMs': 90000,
+          'phaseElapsedMs': 5000,
+          'outcome': 'pass',
+          'exitCode': 0,
+          'detail': 'suite 80s, measuring 10s',
+        });
+        final lines = <String>[];
+
+        final code = await StatusProbe().run(<String>[
+          '--status-file',
+          file.path,
+          '--json',
+        ], emit: lines.add);
+
+        expect(code, 0);
+        final document = jsonDecode(lines.single) as Map<String, Object?>;
+        expect(document['event'], 'end');
+        expect(document['operation'], 'coverage');
+        expect(document['phase'], 'measuring');
+        expect(document['alive'], isFalse);
+        expect(document['verdict'], 'done');
+        expect(document['exitCode'], 0);
+        expect(document['outcome'], 'pass');
+        expect(document['elapsedSeconds'], 90);
+        expect(document['phaseElapsedSeconds'], 5);
+        expect(document['detail'], 'suite 80s, measuring 10s');
+        expect(document.containsKey('elapsedMs'), isFalse);
+      },
+    );
+
+    test('an end event without an exit code reads its outcome', () async {
+      for (final (outcome, verdict) in <(String?, String)>[
+        ('pass', 'done'),
+        ('fail', 'failed'),
+        (null, 'unknown'),
+      ]) {
+        final file = write(<String, Object?>{
+          'event': 'end',
+          'operation': 'coverage',
+          'phase': 'done',
+          'elapsedMs': 1000,
+          'outcome': ?outcome,
+        });
+        final lines = <String>[];
+
+        expect(
+          await StatusProbe().run(<String>[
+            '--status-file',
+            file.path,
+            '--json',
+          ], emit: lines.add),
+          0,
+        );
+        expect(
+          (jsonDecode(lines.single) as Map<String, Object?>)['verdict'],
+          verdict,
+          reason: '$outcome',
+        );
+      }
+    });
+
+    test(
+      'a non-zero exit code is failed even when the outcome says pass',
+      () async {
+        final file = write(<String, Object?>{
+          'event': 'end',
+          'operation': 'coverage',
+          'phase': 'done',
+          'elapsedMs': 1000,
+          'outcome': 'pass',
+          'exitCode': 3,
+        });
+        final lines = <String>[];
+
+        await StatusProbe().run(<String>[
+          '--status-file',
+          file.path,
+          '--json',
+        ], emit: lines.add);
+
+        expect(
+          (jsonDecode(lines.single) as Map<String, Object?>)['verdict'],
+          'failed',
+        );
+      },
+    );
+
+    test('a zci run document is left unchanged', () {
+      final document = <String, Object?>{
+        'alive': true,
+        'verdict': 'aliveQuiet',
+        'phase': 'test',
+      };
+
+      expect(isProgressEventDocument(document), isFalse);
+      expect(normalizeStatusDocument(document), same(document));
+      // The event name and the millisecond field are both required.
+      expect(
+        isProgressEventDocument(<String, Object?>{
+          'event': 'heartbeat',
+          'elapsedMs': 1,
+        }),
+        isFalse,
+      );
+      expect(
+        isProgressEventDocument(<String, Object?>{'event': 'progress'}),
+        isFalse,
+      );
     });
   });
 

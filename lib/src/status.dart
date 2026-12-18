@@ -131,22 +131,96 @@ class OperationStatus {
 /// these field names never needs a second parser.
 String renderStatusDocument(Map<String, Object?> document) {
   final alive = document['alive'] == true;
+  final operation = document['operation'];
   final elapsed = document['elapsedSeconds'];
   final cpu = document['cpuSeconds'];
   final age = document['lastOutputAgeSeconds'];
   final done = document['done'];
   final total = document['total'];
+  final eta = document['etaSeconds'];
   final parts = <String>[
     alive ? 'alive' : 'not running',
+    if (operation is String) operation,
     '${document['phase'] ?? (alive ? 'running' : 'finished')}',
     if (done != null) '$done/${total ?? '?'}',
     if (elapsed is int) 'elapsed ${renderSeconds(elapsed)}',
     if (cpu is int) 'cpu ${renderSeconds(cpu)}',
     if (age is int) 'last output ${renderSeconds(age)} ago',
+    if (eta is int) 'eta ${renderSeconds(eta)}',
     '${document['verdict'] ?? 'unknown'}',
     if (document['timedOut'] == true) 'timed out',
   ];
   return parts.join('  ');
+}
+
+/// Whether [document] is a `ProgressEvent` snapshot written by a
+/// `--progress-file`, rather than a `zci run` status document.
+bool isProgressEventDocument(Map<String, Object?> document) {
+  final event = document['event'];
+  return event is String &&
+      const <String>{'start', 'progress', 'end'}.contains(event) &&
+      document.containsKey('elapsedMs');
+}
+
+/// [document] in the status vocabulary: a `ProgressEvent` is rewritten into
+/// it, a status document passes through untouched.
+Map<String, Object?> normalizeStatusDocument(Map<String, Object?> document) =>
+    isProgressEventDocument(document)
+    ? _progressEventAsStatus(document)
+    : document;
+
+int? _intField(Object? value) => value is num ? value.toInt() : null;
+
+String _endedVerdict(int? exitCode, String? outcome) {
+  if (exitCode != null) {
+    return exitCode == 0 ? 'done' : 'failed';
+  }
+  if (outcome == 'pass') {
+    return 'done';
+  }
+  return outcome == null ? 'unknown' : 'failed';
+}
+
+/// A `ProgressEvent` in the field names `zci run` and `zci status --pid` use:
+/// milliseconds become seconds, and the event's kind decides alive/verdict.
+Map<String, Object?> _progressEventAsStatus(Map<String, Object?> event) {
+  final kind = event['event'] as String;
+  final ended = kind == 'end';
+  final exitCode = _intField(event['exitCode']);
+  final outcome = event['outcome'];
+  final silence = _intField(event['silenceMs']);
+  final status = <String, Object?>{
+    'event': kind,
+    if (event['operation'] is String) 'operation': event['operation'],
+    if (event['phase'] is String) 'phase': event['phase'],
+    'alive': !ended,
+    // Without a CPU sample a hang can never be proven, so a live snapshot is
+    // at worst quiet; a silent heartbeat is exactly that.
+    'verdict': ended
+        ? _endedVerdict(exitCode, outcome is String ? outcome : null)
+        : (silence == null ? 'aliveProgressing' : 'aliveQuiet'),
+  };
+  const seconds = <String, String>{
+    'elapsedMs': 'elapsedSeconds',
+    'phaseElapsedMs': 'phaseElapsedSeconds',
+    'silenceMs': 'lastOutputAgeSeconds',
+    'etaMs': 'etaSeconds',
+  };
+  seconds.forEach((from, to) {
+    final milliseconds = _intField(event[from]);
+    if (milliseconds != null) {
+      status[to] = milliseconds ~/ 1000;
+    }
+  });
+  final completed = _intField(event['completed']);
+  final total = _intField(event['total']);
+  if (completed != null) status['done'] = completed;
+  if (total != null) status['total'] = total;
+  if (exitCode != null) status['exitCode'] = exitCode;
+  for (final field in <String>['unit', 'outcome', 'detail']) {
+    if (event[field] != null) status[field] = event[field];
+  }
+  return status;
 }
 
 /// Probes a running step and answers the three questions.
@@ -161,7 +235,7 @@ class StatusProbe {
     this.sampleWindow = const Duration(seconds: 1),
   }) : now = now ?? DateTime.now,
        _isAlive = isAlive ?? _processAlive,
-       _cpuTime = cpuTime ?? _processCpuTime,
+       _cpuTime = cpuTime ?? sampleProcessTreeCpu,
        _elapsedTime = elapsedTime ?? _processElapsed,
        _sleep = sleep ?? Future<void>.delayed;
 
@@ -235,16 +309,13 @@ class StatusProbe {
     final before = cpu;
     await _sleep(sampleWindow);
     final after = await _cpuTime(pid);
-    // A sample that could not be read proves nothing: only a readable,
-    // unchanged CPU time is the shape of a hang.
-    final OperationVerdict verdict;
-    if (before == null || after == null) {
-      verdict = OperationVerdict.aliveQuiet;
-    } else {
-      verdict = after > before
-          ? OperationVerdict.aliveQuiet
-          : OperationVerdict.suspectedHang;
-    }
+    // A sample that could not be read proves nothing, and a tree sum that
+    // shrank is inconclusive too: a descendant exited and was reaped between
+    // the samples, taking its CPU out of the sum while the root kept working.
+    // Only a readable, unchanged CPU time is the shape of a hang.
+    final verdict = before != null && after != null && after == before
+        ? OperationVerdict.suspectedHang
+        : OperationVerdict.aliveQuiet;
 
     return OperationStatus(
       pid: pid,
@@ -272,7 +343,9 @@ class StatusProbe {
       ..addOption('exit-code', help: 'The exit code, once the step has ended.')
       ..addOption(
         'status-file',
-        help: 'Print a status document `zci run` wrote, instead of probing.',
+        help:
+            'Print a status document `zci run` wrote, or a normalized '
+            'ProgressEvent snapshot, instead of probing.',
       )
       ..addFlag('json', negatable: false, help: 'Print the snapshot as JSON.')
       ..addFlag('help', abbr: 'h', negatable: false);
@@ -310,10 +383,11 @@ class StatusProbe {
         stderr.writeln('status: $statusFile is not a status document');
         return 2;
       }
+      final document = normalizeStatusDocument(decoded);
       out(
         args['json'] as bool
-            ? jsonEncode(decoded)
-            : renderStatusDocument(decoded),
+            ? jsonEncode(document)
+            : renderStatusDocument(document),
       );
       return 0;
     }
@@ -372,15 +446,6 @@ class StatusProbe {
 bool _processAlive(int pid) {
   final result = Process.runSync('kill', <String>['-0', '$pid']);
   return result.exitCode == 0;
-}
-
-/// The CPU time a live process has consumed, from `ps`.
-Future<Duration?> _processCpuTime(int pid) async {
-  final result = await Process.run('ps', <String>['-o', 'time=', '-p', '$pid']);
-  if (result.exitCode != 0) {
-    return null;
-  }
-  return parseCpuTime('${result.stdout}'.trim());
 }
 
 /// The wall time a live process has been running, from `ps -o etime=`.
@@ -458,6 +523,110 @@ Duration? parseCpuTime(String value) {
     seconds = seconds * 60 + parsed;
   }
   return Duration(days: days, milliseconds: (seconds * 1000).round());
+}
+
+/// One row of the process table: a process, its parent, its state and the CPU
+/// time it has consumed.
+class ProcessSample {
+  const ProcessSample({
+    required this.pid,
+    required this.parentPid,
+    required this.state,
+    required this.cpu,
+  });
+
+  /// The process id.
+  final int pid;
+
+  /// The parent process id.
+  final int parentPid;
+
+  /// `ps` state flags, e.g. `Ss`, `R+`, `Z`.
+  final String state;
+
+  /// The CPU time `ps` reported, or null when it did not parse.
+  final Duration? cpu;
+
+  /// Whether this row is a zombie: exited and not yet reaped.
+  bool get isZombie => state.startsWith('Z');
+}
+
+/// Parses `ps -A -o pid=,ppid=,stat=,time=` output.
+List<ProcessSample> parseProcessTable(String output) {
+  final samples = <ProcessSample>[];
+  for (final line in output.split('\n')) {
+    final fields = line.trim().split(RegExp(r'\s+'));
+    if (fields.length < 4) {
+      continue;
+    }
+    final pid = int.tryParse(fields[0]);
+    final parent = int.tryParse(fields[1]);
+    if (pid == null || parent == null) {
+      continue;
+    }
+    samples.add(
+      ProcessSample(
+        pid: pid,
+        parentPid: parent,
+        state: fields[2],
+        cpu: parseCpuTime(fields[3]),
+      ),
+    );
+  }
+  return samples;
+}
+
+/// The CPU time [pid] and every live descendant of it have consumed.
+///
+/// Descendants are walked through [ProcessSample.parentPid]; zombies carry no
+/// work of their own and are skipped. Null means no evidence: [pid] is not in
+/// the table (it is gone), or nothing in its tree had a readable time.
+Duration? processTreeCpuTime(List<ProcessSample> table, int pid) {
+  ProcessSample? root;
+  final children = <int, List<ProcessSample>>{};
+  for (final sample in table) {
+    if (sample.pid == pid) {
+      root = sample;
+    }
+    children.putIfAbsent(sample.parentPid, () => <ProcessSample>[]).add(sample);
+  }
+  if (root == null) {
+    return null;
+  }
+  var total = Duration.zero;
+  var readable = false;
+  final seen = <int>{};
+  final pending = <ProcessSample>[root];
+  while (pending.isNotEmpty) {
+    final sample = pending.removeLast();
+    if (!seen.add(sample.pid)) {
+      continue;
+    }
+    final cpu = sample.cpu;
+    if (!sample.isZombie && cpu != null) {
+      total += cpu;
+      readable = true;
+    }
+    pending.addAll(children[sample.pid] ?? const <ProcessSample>[]);
+  }
+  return readable ? total : null;
+}
+
+/// Samples the process table and sums [pid] plus its descendants' CPU time.
+///
+/// A wrapper shell waiting on its child sits at zero CPU itself, so a
+/// direct-pid sample calls a healthy compile or test run a hang; the tree is
+/// the unit that actually burns it.
+Future<Duration?> sampleProcessTreeCpu(int pid) async {
+  final result = await Process.run('ps', <String>[
+    '-A',
+    '-o',
+    'pid=,ppid=,stat=,time=',
+  ]);
+  if (result.exitCode != 0) {
+    return null;
+  }
+  return processTreeCpuTime(parseProcessTable('${result.stdout}'), pid);
 }
 
 /// Renders seconds as `1h 2m 3s` / `4m 5s` / `6s`.

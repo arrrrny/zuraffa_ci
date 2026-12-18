@@ -491,9 +491,9 @@ Future<int> runCommand(
       return;
     }
     final silentAt = lastOutputAt;
-    final before = await (cpuTime ?? _processCpuTime)(handle.pid);
+    final before = await (cpuTime ?? sampleProcessTreeCpu)(handle.pid);
     await Future<void>.delayed(sampleWindow);
-    final after = await (cpuTime ?? _processCpuTime)(handle.pid);
+    final after = await (cpuTime ?? sampleProcessTreeCpu)(handle.pid);
     if (finished) {
       // The run ended while this tick was sampling: the terminal document is
       // the truth, and a heartbeat must never overwrite it with a stale one.
@@ -506,12 +506,15 @@ Future<int> runCommand(
       publish(verdict: OperationVerdict.aliveProgressing, cpu: after ?? before);
       return;
     }
-    // An unreadable sample proves nothing, and never a hang: only a readable,
-    // unchanged CPU time is that shape.
+    // An unreadable sample proves nothing, and never a hang; a tree sum that
+    // shrank is inconclusive too, since a descendant exiting between the two
+    // samples takes its CPU out of the sum while the root keeps working.
+    // Only a readable, unchanged CPU time is that shape.
     final readable = before != null && after != null;
-    final advancing = readable && after > before;
+    final advanced = readable && after > before;
+    final regressed = readable && after < before;
     publish(
-      verdict: readable && !advancing
+      verdict: readable && !advanced && !regressed
           ? OperationVerdict.suspectedHang
           : OperationVerdict.aliveQuiet,
       cpu: after ?? before,
@@ -519,7 +522,11 @@ Future<int> runCommand(
     err(
       '[run] heartbeat: no output for ${silent.inSeconds}s '
       '(elapsed ${clock().difference(startedAt).inSeconds}s, '
-      '${advancing ? 'cpu advancing' : 'cpu flat'})',
+      '${advanced
+          ? 'cpu advancing'
+          : regressed
+          ? 'cpu dropped (a descendant exited)'
+          : 'cpu flat'})',
     );
   });
 
@@ -567,7 +574,7 @@ Future<int> runCommand(
     verdict: verdict,
     exitCode: shellExitCode,
     timedOut: timedOut,
-    cpu: await (cpuTime ?? _processCpuTime)(handle.pid),
+    cpu: await (cpuTime ?? sampleProcessTreeCpu)(handle.pid),
   );
   if (wantsJson && statusPath != null) {
     final document = readStatusFile(statusPath);
@@ -611,15 +618,6 @@ int? _positiveInt(String? raw, {required int fallback}) {
   }
   final value = int.tryParse(raw);
   return value == null || value < 1 ? null : value;
-}
-
-/// A live process' CPU time, from `ps`.
-Future<Duration?> _processCpuTime(int pid) async {
-  final result = await Process.run('ps', <String>['-o', 'time=', '-p', '$pid']);
-  if (result.exitCode != 0) {
-    return null;
-  }
-  return parseCpuTime((result.stdout as String).trim());
 }
 
 /// The log path a run wrote, for the human line.
