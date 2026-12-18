@@ -9,6 +9,16 @@
   inlining its jobs exactly as a repo-local call. An unfetchable reference is
   kept as a skipped job named in the plan and in the empty-plan error, which
   still points at `--job` / `--workflow` (issue #101).
+- **`zci run` and `zci status --pid` see descendant CPU, not just the
+  wrapper's**: the CPU sample sums the probed pid and every live non-zombie
+  descendant, so a wrapper shell waiting on an active `dartvm` /
+  `flutter_tester` child reads `aliveQuiet` instead of a false
+  `suspectedHang`; a silent tree with no additional CPU still reads
+  `suspectedHang` (issue #109).
+- **`zci status --status-file` reads `ProgressEvent` snapshots**: a
+  `--progress-file` document from `coverage`, `workspace`, `app-gate`,
+  `publish-check` or `janitor` is normalized into the status vocabulary for
+  both the human line and `--json` (issue #109).
 
 ## [1.2.0] - 2026-12-17
 
