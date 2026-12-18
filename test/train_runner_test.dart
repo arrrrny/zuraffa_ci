@@ -777,6 +777,59 @@ dependencies:
       expect(code, 1);
     });
   });
+
+  group('the real io', () {
+    test('a script\'s stdout and stderr both reach one log, and the sink is '
+        'closed once', () async {
+      final dir = Directory.systemTemp.createTempSync('train_io');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final script = File(p.join(dir.path, 'noisy.sh'))
+        ..writeAsStringSync(
+          '#!/bin/bash\n'
+          'echo out-line\n'
+          'echo err-line >&2\n'
+          'exit 7\n',
+        );
+      File(
+        p.join(dir.path, 'noisy.sh'),
+      ).writeAsStringSync(script.readAsStringSync());
+      Process.runSync('chmod', <String>['+x', script.path]);
+      final log = p.join(dir.path, 'run.log');
+
+      // Before the fix, `stdout.pipe(sink)` closed the sink, the stderr pipe
+      // threw and the finally-flush threw `FileSystemException: File closed`
+      // — which killed a 31-repo train after its first publish.
+      final code = await LocalTrainIo().runScript(
+        dir.path,
+        'noisy.sh',
+        const <String>[],
+        log,
+      );
+
+      expect(code, 7);
+      final text = File(log).readAsStringSync();
+      expect(text, contains('out-line'));
+      expect(text, contains('err-line'));
+    });
+
+    test('a second run appends instead of truncating the shared log', () async {
+      final dir = Directory.systemTemp.createTempSync('train_io_append');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final script = File(p.join(dir.path, 'once.sh'))
+        ..writeAsStringSync('#!/bin/bash\necho once\n');
+      Process.runSync('chmod', <String>['+x', script.path]);
+      final log = p.join(dir.path, 'run.log');
+      final io = LocalTrainIo();
+
+      await io.runScript(dir.path, 'once.sh', const <String>[], log);
+      await io.runScript(dir.path, 'once.sh', const <String>[], log);
+
+      expect(File(log).readAsStringSync().trim().split('\n'), <String>[
+        'once',
+        'once',
+      ]);
+    });
+  });
 }
 
 /// The in-memory filesystem the plan tests also use.

@@ -170,8 +170,14 @@ class LocalTrainIo implements TrainIo {
         workingDirectory: repo,
         environment: registry.isEmpty ? null : registry,
       );
-      await process.stdout.pipe(sink);
-      await process.stderr.pipe(sink);
+      // `pipe` CLOSES its consumer when the source ends, and the sink is
+      // shared by both streams and the finally below — that is what threw
+      // `FileSystemException: File closed` after the first repo published
+      // and killed a 31-repo train. `forEach` drains without closing.
+      await Future.wait(<Future<void>>[
+        process.stdout.forEach(sink.add),
+        process.stderr.forEach(sink.add),
+      ]);
       return await process.exitCode;
     } finally {
       await sink.flush();
@@ -193,8 +199,10 @@ class LocalTrainIo implements TrainIo {
           workingDirectory: dir,
           environment: registry.isEmpty ? null : registry,
         );
-        await process.stdout.pipe(sink);
-        await process.stderr.pipe(sink);
+        await Future.wait(<Future<void>>[
+          process.stdout.forEach(sink.add),
+          process.stderr.forEach(sink.add),
+        ]);
         return process.exitCode;
       }
 
