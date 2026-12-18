@@ -124,7 +124,9 @@ Subcommands (zci <command> --help for each):
   train [--version <v>] [--version-for <repo>=<v>]... [--only a,b]
         [--root <dir>]... [--registry <url>] [--log-dir <path>]
         [--skip] [--dry-run] [--resume] [--list]
-          the fleet release train: discovery, tiers, versions, publish, tags''';
+          the fleet release train: discovery, tiers, versions, publish, tags
+  release-audit [--root <path>] [--branch <name>] [--only <prefixes>]
+                [--skip <prefixes>] [--no-fetch] [--json]''';
 
 const String _workspaceHelp = r'''Usage: zci workspace <operation> [options]
        zci workspace <scripts.yaml task> [-- <forwarded args>]

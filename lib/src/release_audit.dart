@@ -24,6 +24,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
 import 'process.dart';
 
@@ -125,10 +126,8 @@ class ReleaseAudit {
     http.Client? client,
     GitStep? git,
     void Function(String)? emit,
-    this.registries = const <String>[
-      'https://pub.zuzu.dev',
-      'https://pub.dev',
-    ],
+    this.registries = const <String>['https://pub.zuzu.dev', 'https://pub.dev'],
+    this.registryTimeout = const Duration(seconds: 10),
   }) : client = client ?? http.Client(),
        _ownsClient = client == null,
        git = git ?? ((path, args) => processRun('git', args, path)),
@@ -149,13 +148,22 @@ class ReleaseAudit {
   /// The registries a version may live on, in lookup order.
   final List<String> registries;
 
+  /// How long one registry listing may take before it counts as unreadable.
+  final Duration registryTimeout;
+
   final bool _ownsClient;
 
   /// Parses and runs `release-audit`.
   Future<int> run(List<String> arguments) async {
     final parser = ArgParser()
-      ..addOption('root', help: 'Directory holding the checkouts. Default: cwd.')
-      ..addOption('branch', help: 'The branch a clone gets. Default: per repo.')
+      ..addOption(
+        'root',
+        help: 'Directory holding the checkouts. Default: cwd.',
+      )
+      ..addOption(
+        'branch',
+        help: "The branch a clone gets. Default: each repo's origin/HEAD.",
+      )
       ..addOption('only', help: 'Comma-separated repo name prefixes.')
       ..addOption(
         'skip',
@@ -179,6 +187,10 @@ class ReleaseAudit {
     }
 
     final base = (args['root'] as String?) ?? root;
+    if (!Directory(base).existsSync()) {
+      stderr.writeln('release-audit: no such directory: $base');
+      return 2;
+    }
     final only = splitPrefixes(args['only'] as String?);
     final skip = splitPrefixes(args['skip'] as String?);
     final branchOption = args['branch'] as String?;
@@ -269,9 +281,7 @@ class ReleaseAudit {
       await git(path, <String>['fetch', '-q', '--tags', 'origin']);
     }
 
-    final branchName =
-        branch ??
-        await _text(path, <String>['rev-parse', '--abbrev-ref', 'HEAD']);
+    final branchName = branch ?? await _defaultBranch(path);
     if (branchName.isEmpty) {
       return ReleaseFinding(
         repo: repo,
@@ -315,9 +325,13 @@ class ReleaseAudit {
     );
 
     final onRegistries = <String>[];
+    final unreadable = <String>[];
     for (final registry in registries) {
-      if (await _listsVersion(registry, name, version)) {
+      final lists = await _listsVersion(registry, name, version);
+      if (lists == true) {
         onRegistries.add(registry);
+      } else if (lists == null) {
+        unreadable.add(registry);
       }
     }
 
@@ -340,7 +354,10 @@ class ReleaseAudit {
 
     final ReleaseVerdict verdict;
     String? detail;
-    if (onRegistries.isEmpty) {
+    if (onRegistries.isEmpty && unreadable.isNotEmpty) {
+      verdict = ReleaseVerdict.unreadable;
+      detail = 'could not ask ${unreadable.join(', ')} about $name $version';
+    } else if (onRegistries.isEmpty) {
       verdict = ReleaseVerdict.unpublished;
       detail = '$name $version is on no audited registry';
     } else if (!onBranch) {
@@ -376,9 +393,7 @@ class ReleaseAudit {
         'AHEAD/BEHIND VERDICT',
       );
     for (final f in findings) {
-      final where = f.registries
-          .map((r) => Uri.parse(r).host.replaceAll('pub.', ''))
-          .join(',');
+      final where = f.registries.map(registryLabel).join(',');
       buffer.writeln(
         '${f.repo.padRight(30)} ${f.branch.padRight(8)} '
         '${(f.version ?? '-').padRight(15)} '
@@ -400,7 +415,10 @@ class ReleaseAudit {
   ///
   /// A federated repository has no publishable root pubspec; its version lives on
   /// the first `packages/*/pubspec.yaml` that is not `publish_to: none`.
-  Future<(String, String)?> _branchPackage(String path, String remoteRef) async {
+  Future<(String, String)?> _branchPackage(
+    String path,
+    String remoteRef,
+  ) async {
     final rootPubspec = await _remoteFile(path, remoteRef, 'pubspec.yaml');
     if (rootPubspec != null && !unpublishable(rootPubspec)) {
       final name = pubspecField(rootPubspec, 'name');
@@ -450,27 +468,64 @@ class ReleaseAudit {
   }
 
   /// Whether [registry] lists `name@version`.
-  Future<bool> _listsVersion(
+  ///
+  /// `true`/`false` when the registry answered (a `404`, or a `200` listing
+  /// without the version, means "not listed"); `null` when it could not be
+  /// asked at all, so an outage is never read as "not published".
+  Future<bool?> _listsVersion(
     String registry,
     String name,
     String version,
   ) async {
     try {
-      final response = await client.get(
-        Uri.parse('$registry/api/packages/$name'),
-      );
-      if (response.statusCode != 200) {
+      final response = await client
+          .get(Uri.parse('$registry/api/packages/$name'))
+          .timeout(registryTimeout);
+      if (response.statusCode == 404) {
         return false;
       }
-      final body = jsonDecode(response.body) as Map<String, Object?>;
-      final versions = (body['versions'] as List<Object?>? ?? const <Object?>[])
-          .whereType<Map<String, Object?>>()
-          .map((entry) => entry['version'])
-          .whereType<String>();
+      if (response.statusCode != 200) {
+        return null;
+      }
+      final body = jsonDecode(response.body);
+      final versions = _listedVersions(body);
+      if (versions == null) {
+        return null;
+      }
       return versions.contains(version);
     } on Object {
-      return false;
+      return null;
     }
+  }
+
+  /// The versions a package-listing body carries, or null when it is no listing.
+  List<String>? _listedVersions(Object? body) {
+    if (body is! Map<String, Object?>) {
+      return null;
+    }
+    final versions = body['versions'];
+    if (versions is! List<Object?>) {
+      return const <String>[];
+    }
+    return versions
+        .whereType<Map<String, Object?>>()
+        .map((entry) => entry['version'])
+        .whereType<String>()
+        .toList();
+  }
+
+  /// The branch a clone gets: `origin/HEAD`, else the checked-out branch.
+  Future<String> _defaultBranch(String path) async {
+    final remote = await _text(path, <String>[
+      'rev-parse',
+      '--abbrev-ref',
+      'origin/HEAD',
+    ]);
+    const prefix = 'origin/';
+    if (remote.startsWith(prefix)) {
+      return remote.substring(prefix.length);
+    }
+    return _text(path, <String>['rev-parse', '--abbrev-ref', 'HEAD']);
   }
 
   /// Runs git and returns its trimmed stdout, or `''` when it fails.
@@ -480,7 +535,7 @@ class ReleaseAudit {
       return '';
     }
     final out = result.stdout;
-    return (out is String ? out : '$out').trim();
+    return '$out'.trim();
   }
 }
 
@@ -507,14 +562,30 @@ bool isMemberPubspec(String path) {
 
 /// Whether a pubspec opts out of publication.
 bool unpublishable(String pubspec) =>
-    pubspec.split('\n').any((line) => line.trim() == 'publish_to: none');
+    pubspecField(pubspec, 'publish_to') == 'none';
 
 /// A `field: value` from a pubspec body.
 String? pubspecField(String pubspec, String field) {
-  for (final line in pubspec.split('\n')) {
-    if (line.startsWith('$field: ')) {
-      return line.substring(field.length + 2).trim();
-    }
-  }
-  return null;
+  final value = _pubspecMap(pubspec)?[field];
+  return value == null ? null : '$value';
 }
+
+/// The pubspec parsed as YAML, or null when it is absent or not a map.
+Map<Object?, Object?>? _pubspecMap(String pubspec) {
+  try {
+    final parsed = loadYaml(pubspec);
+    return parsed is Map ? parsed : null;
+  } on YamlException {
+    return null;
+  }
+}
+
+/// The short registry label the report's table shows.
+String registryLabel(String registry) {
+  final host = Uri.parse(registry).host;
+  return _registryLabels[host] ?? host;
+}
+
+const Map<String, String> _registryLabels = <String, String>{
+  'pub.zuzu.dev': 'zuzu.dev',
+};
