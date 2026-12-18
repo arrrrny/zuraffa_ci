@@ -21,6 +21,13 @@ void main() {
       expect(parseKeyValues('A<<END\ntail\n'), <String, String>{'A': 'tail'});
     });
 
+    test('a heredoc after another line resumes after its delimiter', () {
+      expect(
+        parseKeyValues('A=1\nB<<EOF\nline 1\nline 2\nEOF\nC=2\n'),
+        <String, String>{'A': '1', 'B': 'line 1\nline 2', 'C': '2'},
+      );
+    });
+
     test('ignores a line with no key before the equals sign', () {
       expect(parseKeyValues('=no key\nA=1\n'), <String, String>{'A': '1'});
     });

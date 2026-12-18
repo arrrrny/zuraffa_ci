@@ -118,6 +118,13 @@ description: A demo package.
         .toList();
     expect(progress, isNotEmpty);
     expect(
+      progress.any(
+        (line) => line.contains('wait: demo') && line.contains('1.0.0'),
+      ),
+      isTrue,
+      reason: 'the wait opens with the phase it is in:\n${output()}',
+    );
+    expect(
       progress.any((line) => line.contains('waiting for demo 1.0.0')),
       isTrue,
       reason: output(),
