@@ -99,6 +99,12 @@ bool _isFailureHeader(String line) =>
 /// The line that closes a GitHub reporter group, failure or not.
 bool _isGroupEnd(String line) => line.trim() == '::endgroup::';
 
+/// A test runner progress line: `00:03 +5 -2: test/x_test.dart: name`.
+///
+/// Inside a failure block these are tests that printed after it, each naming
+/// its own file, so only the block's own header is read for paths.
+final RegExp _progressLine = RegExp(r'^\d\d:\d\d \+\d+');
+
 /// The exception `package:test` prints for a test that outlived its timeout.
 bool _isTimeoutLine(String line) =>
     line.contains('TimeoutException after') ||
@@ -130,12 +136,15 @@ _TestFailureScan _testFailureScan(List<String> lines) {
     index += 1;
     while (index < lines.length) {
       final line = lines[index];
-      // A block ends at the next failure, at the suite summary, or at the
-      // GitHub reporter's group end: without the last one an assertion group
-      // would swallow the timeout of the group that follows it.
+      // A block ends at the next failure, at the suite summary, at any
+      // GitHub reporter group header (a passing group starts one too, and
+      // without this its lines would join the timeout block above), or at
+      // the group end: without the last one an assertion group would
+      // swallow the timeout of the group that follows it.
       if (_isFailureHeader(line) ||
           _isSuiteSummary(line) ||
-          _isGroupEnd(line)) {
+          _isGroupEnd(line) ||
+          line.startsWith('::group::')) {
         break;
       }
       block.add(line);
@@ -144,7 +153,11 @@ _TestFailureScan _testFailureScan(List<String> lines) {
     }
     if (timeout) {
       timeouts += 1;
-      for (final line in block) {
+      for (var i = 0; i < block.length; i++) {
+        final line = block[i];
+        // The header is itself a progress line; every later one is a test
+        // that ran after the block started, not a file that timed out.
+        if (i > 0 && _progressLine.hasMatch(line)) continue;
         timedOutFiles.addAll(
           _testFilePattern.allMatches(line).map((match) => match.group(0)!),
         );

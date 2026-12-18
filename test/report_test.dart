@@ -379,6 +379,49 @@ void main() {
       expect(step['timedOutTests'], 1);
       expect(step['timedOutTestFiles'], <String>['test/x_test.dart']);
     });
+
+    test('a passing test after a timeout does not name a timed-out file', () {
+      final step = stepJson(
+        StepResult(
+          name: 'dart test',
+          seconds: 60,
+          exitCode: 1,
+          output: <String>[
+            '00:02 +0 -2: test/b_test.dart: also slow [E]',
+            '  TimeoutException after 0:00:30.000000: Test timed out after 30 seconds.',
+            '00:03 +5 -2: test/other_test.dart: passes fine',
+            '00:04 +5 -3: test/c_test.dart: asserts [E]',
+            '  Expected: <1>',
+            '00:05 +5 -3: Some tests failed.',
+          ],
+        ),
+      );
+
+      expect(step['timedOutTests'], 1);
+      expect(step['timedOutTestFiles'], <String>['test/b_test.dart']);
+    });
+
+    test('a passing reporter group does not join a timeout block', () {
+      final step = stepJson(
+        StepResult(
+          name: 'dart test',
+          seconds: 90,
+          exitCode: 1,
+          output: <String>[
+            '::group::❌ test/x_test.dart: slow (failed)',
+            'TimeoutException after 0:01:30.000000: Test timed out after 1 minutes, 30 seconds.',
+            'dart:isolate  _RawReceivePort._handleMessage',
+            'test/x_test.dart 42:7  main.<anonymous closure>',
+            '::group::✅ test/other_test.dart: passes fine',
+            'ran test/other_test.dart without a timeout',
+            '::endgroup::',
+          ],
+        ),
+      );
+
+      expect(step['timedOutTests'], 1);
+      expect(step['timedOutTestFiles'], <String>['test/x_test.dart']);
+    });
   });
 
   group('renderPlan / renderScopeNotice', () {
