@@ -1,0 +1,673 @@
+/// Tests for `command_progress.dart` — `zci run`.
+///
+/// Every case drives a fake [RunHandle]: a real spawn would make the heartbeat
+/// and the timeout untestable, which are the two behaviours that exist for an
+/// agent watching a long command.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/command_progress.dart';
+
+/// A process the test controls: its output, its exit and its signals.
+class FakeHandle implements RunHandle {
+  FakeHandle({this.pid = 42});
+
+  final _out = StreamController<List<int>>();
+  final _err = StreamController<List<int>>();
+  final _exit = Completer<int>();
+
+  @override
+  final int pid;
+
+  var terminated = 0;
+  var killed = 0;
+
+  @override
+  Stream<List<int>> get stdout => _out.stream;
+
+  @override
+  Stream<List<int>> get stderr => _err.stream;
+
+  @override
+  Future<int> get exitCode => _exit.future;
+
+  @override
+  void terminate() => terminated++;
+
+  @override
+  void kill() => killed++;
+
+  /// Emits [text] on stdout and settles to let the listener run.
+  Future<void> say(String text) async {
+    _out.add(utf8.encode(text));
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  /// Emits [text] on stderr and settles.
+  Future<void> warn(String text) async {
+    _err.add(utf8.encode(text));
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  /// Finishes the process.
+  Future<void> finish(int code) async {
+    await _out.close();
+    await _err.close();
+    _exit.complete(code);
+  }
+}
+
+/// The documents a run wrote, newest last.
+class Recorder {
+  final List<Map<String, Object?>> documents = <Map<String, Object?>>[];
+
+  void write(String path, String document) {
+    documents.add(jsonDecode(document) as Map<String, Object?>);
+  }
+
+  Map<String, Object?> get last => documents.last;
+}
+
+void main() {
+  group('profile detection', () {
+    test('names the commands the fleet runs', () {
+      expect(
+        profileFor(<String>['dart', 'test', '-j', '2']),
+        CommandProfile.dartTest,
+      );
+      expect(
+        profileFor(<String>['flutter', 'test']),
+        CommandProfile.flutterTest,
+      );
+      expect(
+        profileFor(<String>['dart', 'analyze', '--fatal-infos']),
+        CommandProfile.dartAnalyze,
+      );
+      expect(
+        profileFor(<String>['flutter', 'analyze']),
+        CommandProfile.flutterAnalyze,
+      );
+      expect(
+        profileFor(<String>['dart', 'run', 'build_runner', 'build']),
+        CommandProfile.buildRunner,
+      );
+      expect(profileFor(<String>['dart', 'pub', 'get']), CommandProfile.pub);
+      expect(
+        profileFor(<String>['bash', 'scripts/ci.sh']),
+        CommandProfile.generic,
+      );
+    });
+
+    test('a flag-first command is still recognised', () {
+      expect(
+        profileFor(<String>['dart', '--enable-asserts', 'test']),
+        CommandProfile.dartTest,
+      );
+    });
+  });
+
+  group('the counter', () {
+    test('advances dart test counters on carriage returns alone', () {
+      final counter = CommandCounter(CommandProfile.dartTest)
+        ..feed(utf8.encode('00:01 +1: first test\r00:02 +2 -1: second\r'));
+
+      expect(counter.completed, 2);
+      expect(counter.failed, 1);
+      expect(counter.records, 2);
+      expect(counter.phase, 'test');
+    });
+
+    test('a partial record still counts bytes and keeps the last text', () {
+      final counter = CommandCounter(CommandProfile.dartTest)
+        ..feed(utf8.encode('+7: running'));
+
+      expect(counter.bytes, 11);
+      expect(counter.completed, 7);
+      expect(counter.records, 0, reason: 'no record has ended yet');
+    });
+
+    test('reads the terminal verdict of each profile', () {
+      final tests = CommandCounter(CommandProfile.dartTest)
+        ..feed(utf8.encode('All tests passed!\n'));
+      expect(tests.succeeded, isTrue);
+      expect(tests.phase, 'done');
+
+      final failing = CommandCounter(CommandProfile.dartTest)
+        ..feed(utf8.encode('Some tests failed.\n'));
+      expect(failing.succeeded, isFalse);
+      expect(failing.phase, 'failed');
+
+      final analyze = CommandCounter(CommandProfile.dartAnalyze)
+        ..feed(utf8.encode('Analyzing...\nNo issues found!\n'));
+      expect(analyze.succeeded, isTrue);
+      expect(analyze.phase, 'done');
+
+      final issues = CommandCounter(CommandProfile.dartAnalyze)
+        ..feed(utf8.encode('3 issues found.\n'));
+      expect(issues.succeeded, isFalse);
+
+      final build = CommandCounter(CommandProfile.buildRunner)
+        ..feed(utf8.encode('[INFO] Generating\nSucceeded after 1m 3s\n'));
+      expect(build.succeeded, isTrue);
+      expect(build.phase, 'done');
+
+      final pub = CommandCounter(CommandProfile.pub)
+        ..feed(utf8.encode('Resolving dependencies...\nGot dependencies!\n'));
+      expect(pub.succeeded, isTrue);
+    });
+
+    test('a multi-byte character split across chunks decodes once', () {
+      final counter = CommandCounter(CommandProfile.generic);
+      // One byte per chunk: every multi-byte character is split.
+      for (final byte in utf8.encode('héllo ✓')) {
+        counter.feed(<int>[byte]);
+      }
+
+      expect(counter.last, 'héllo ✓');
+    });
+
+    test('an incomplete tail is decoded as malformed at the flush', () {
+      final counter = CommandCounter(CommandProfile.generic)
+        ..feed(<int>[0x78, 0xE2]); // 'x' plus the first byte of '✓'
+
+      expect(counter.last, 'x');
+      expect(counter.records, 0);
+      counter.flush();
+      expect(counter.records, 1);
+      expect(counter.last, startsWith('x'));
+      expect(counter.last, contains('\uFFFD'));
+    });
+
+    test('a malformed byte is replaced, never held', () {
+      final counter = CommandCounter(CommandProfile.generic)
+        ..feed(<int>[0xFF, 0x41]);
+
+      expect(counter.last, contains('A'));
+      expect(counter.last, contains('\uFFFD'));
+    });
+
+    test('a generic command reports bytes and nothing it does not know', () {
+      final counter = CommandCounter(CommandProfile.generic)
+        ..feed(utf8.encode('building\ndone\n'));
+
+      expect(counter.completed, isNull);
+      expect(counter.phase, isNull);
+      expect(counter.records, 2);
+      expect(counter.last, 'done');
+    });
+  });
+
+  group('a run', () {
+    late Recorder recorder;
+    late FakeHandle handle;
+    late List<String> errors;
+    late DateTime clock;
+
+    setUp(() {
+      recorder = Recorder();
+      handle = FakeHandle();
+      errors = <String>[];
+      clock = DateTime.utc(2026, 12, 18, 9);
+    });
+
+    Future<int> run(
+      List<String> arguments, {
+      Duration heartbeat = const Duration(seconds: 15),
+      Future<Duration?> Function(int pid)? cpu,
+      Future<RunHandle> Function(
+        List<String> command, {
+        String? workingDirectory,
+      })?
+      spawn,
+      List<String>? logs,
+    }) {
+      return runCommand(
+        arguments,
+        emit: (_) {},
+        emitError: errors.add,
+        spawn: spawn ?? (command, {workingDirectory}) async => handle,
+        now: () => clock,
+        heartbeat: heartbeat,
+        sampleWindow: Duration.zero,
+        writeStatus: recorder.write,
+        cpuTime: cpu ?? (_) async => const Duration(seconds: 2),
+      );
+    }
+
+    test('a command with no argv after -- is a usage error', () async {
+      expect(await run(<String>[]), 2);
+      expect(errors.join('\n'), contains('a command is required'));
+    });
+
+    test('a malformed number is a usage error', () async {
+      expect(
+        await run(<String>['--heartbeat-seconds', 'soon', '--', 'echo']),
+        2,
+      );
+    });
+
+    test('--help prints the usage', () async {
+      final lines = <String>[];
+      final code = await runCommand(
+        <String>['--help'],
+        emit: lines.add,
+        emitError: (_) {},
+      );
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('--status'));
+    });
+
+    test(
+      'a finished command leaves a done document with its exit code',
+      () async {
+        final future = run(<String>[
+          '--status',
+          '/tmp/s.json',
+          '--',
+          'dart',
+          'test',
+          'test/a_test.dart',
+        ]);
+
+        await handle.say('00:01 +1: one\r00:02 +2: two\r');
+        await handle.finish(0);
+        final code = await future;
+
+        expect(code, 0);
+        expect(recorder.last['verdict'], 'done');
+        expect(recorder.last['exitCode'], 0);
+        expect(recorder.last['alive'], isFalse);
+        expect(recorder.last['profile'], 'dartTest');
+        expect(recorder.last['done'], 2);
+        expect(recorder.last['command'], 'dart test test/a_test.dart');
+      },
+    );
+
+    test(
+      'a failing command leaves a failed document, and returns its code',
+      () async {
+        final future = run(<String>['--status', '/tmp/s.json', '--', 'bash']);
+        await handle.say('Some tests failed.\n');
+        await handle.finish(3);
+
+        expect(await future, 3);
+        expect(recorder.last['verdict'], 'failed');
+        expect(recorder.last['exitCode'], 3);
+      },
+    );
+
+    test('the document is published before the command ends', () async {
+      final future = run(<String>[
+        '--status',
+        '/tmp/s.json',
+        '--',
+        'dart',
+        'test',
+      ]);
+      await handle.say('00:01 +4: four\r');
+
+      // The reader sees progress while the process is still running.
+      expect(recorder.last['alive'], isTrue);
+      expect(recorder.last['verdict'], 'aliveProgressing');
+      expect(recorder.last['done'], 4);
+
+      await handle.finish(0);
+      await future;
+    });
+
+    test(
+      'a command that cannot start is a 127 document with the reason',
+      () async {
+        final code = await run(
+          <String>['--status', '/tmp/s.json', '--', 'not-a-command'],
+          spawn: (command, {workingDirectory}) async => throw ProcessException(
+            'not-a-command',
+            command,
+            'No such file',
+            2,
+          ),
+        );
+
+        expect(code, 127);
+        expect(recorder.last['exitCode'], 127);
+        expect(recorder.last['verdict'], 'unknown');
+        expect(recorder.last['detail'], contains('No such file'));
+      },
+    );
+
+    test(
+      'a heartbeat over a silent, CPU-advancing command says alive-quiet',
+      () async {
+        final cpu = <Duration>[
+          const Duration(seconds: 1),
+          const Duration(seconds: 5),
+        ];
+        final future = run(
+          <String>['--status', '/tmp/s.json', '--', 'bash', 'slow.sh'],
+          heartbeat: const Duration(seconds: 1),
+          cpu: (_) async =>
+              cpu.isEmpty ? const Duration(seconds: 5) : cpu.removeAt(0),
+        );
+
+        clock = clock.add(const Duration(seconds: 3));
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+
+        expect(recorder.last['verdict'], 'aliveQuiet');
+        expect(recorder.last['cpuSeconds'], 5);
+        expect(errors.join('\n'), contains('heartbeat'));
+
+        await handle.finish(0);
+        await future;
+      },
+    );
+
+    test(
+      'a heartbeat over a silent, CPU-flat command says suspected-hang',
+      () async {
+        final future = run(
+          <String>['--status', '/tmp/s.json', '--', 'bash', 'stuck.sh'],
+          heartbeat: const Duration(seconds: 1),
+          cpu: (_) async => const Duration(seconds: 7),
+        );
+
+        clock = clock.add(const Duration(seconds: 3));
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+
+        expect(recorder.last['verdict'], 'suspectedHang');
+
+        handle.terminate();
+        await handle.finish(0);
+        await future;
+      },
+    );
+
+    test('an unreadable CPU sample is quiet, never a suspected hang', () async {
+      final future = run(
+        <String>['--status', '/tmp/s.json', '--', 'bash', 'unknown.sh'],
+        heartbeat: const Duration(seconds: 1),
+        cpu: (_) async => null,
+      );
+
+      clock = clock.add(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+
+      expect(recorder.last['verdict'], 'aliveQuiet');
+
+      await handle.finish(0);
+      await future;
+    });
+
+    test(
+      'a heartbeat never overwrites progress that arrived while sampling',
+      () async {
+        // The sample window is where a hang verdict used to be decided: a
+        // command that printed during it was then labelled suspected-hang.
+        final future = run(
+          <String>['--status', '/tmp/s.json', '--', 'bash', 'stepwise.sh'],
+          heartbeat: const Duration(seconds: 1),
+          cpu: (_) async => const Duration(seconds: 3),
+        );
+
+        clock = clock.add(const Duration(seconds: 2));
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        // Output arrives *after* the heartbeat fired and while it samples.
+        await handle.say('step 2\n');
+
+        expect(
+          recorder.last['verdict'],
+          isNot('suspectedHang'),
+          reason: 'output arrived during the sample: the process is working',
+        );
+
+        await handle.finish(0);
+        await future;
+      },
+    );
+
+    test(
+      '--max-seconds asks politely, then kills, and records the timeout',
+      () async {
+        final future = run(<String>[
+          '--status',
+          '/tmp/s.json',
+          '--max-seconds',
+          '1',
+          '--kill-after',
+          '1',
+          '--',
+          'sleep',
+          '30',
+        ]);
+
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        expect(handle.terminated, 1, reason: 'SIGTERM first');
+
+        await handle.finish(143);
+        expect(await future, 143);
+        expect(recorder.last['timedOut'], isTrue);
+        expect(recorder.last['verdict'], 'failed');
+      },
+    );
+
+    test('the log receives the bytes the command wrote', () async {
+      final dir = Directory.systemTemp.createTempSync('zci_run_log');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final log = p.join(dir.path, 'step.log');
+
+      final future = run(<String>[
+        '--status',
+        p.join(dir.path, 's.json'),
+        '--log',
+        log,
+        '--',
+        'dart',
+        'test',
+      ]);
+
+      await handle.say('00:01 +1: one\r');
+      await handle.finish(0);
+      await future;
+
+      expect(File(log).readAsStringSync(), contains('+1: one'));
+    });
+
+    test('a signalled command reports its shell exit code', () async {
+      final future = run(<String>[
+        '--status',
+        '/tmp/s.json',
+        '--',
+        'sleep',
+        '30',
+      ]);
+
+      await handle.finish(-15);
+
+      expect(await future, 143);
+      expect(recorder.last['exitCode'], 143);
+      expect(recorder.last['verdict'], 'failed');
+    });
+
+    test(
+      'a heartbeat sampling when the command finishes never overwrites it',
+      () async {
+        final gate = Completer<void>();
+        var samples = 0;
+        final future = run(
+          <String>['--status', '/tmp/s.json', '--', 'bash', 'slow.sh'],
+          heartbeat: const Duration(seconds: 1),
+          cpu: (_) async {
+            samples++;
+            if (samples == 1) {
+              await gate.future;
+              return const Duration(seconds: 1);
+            }
+            return const Duration(seconds: 5);
+          },
+        );
+
+        clock = clock.add(const Duration(seconds: 3));
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        // The run ends while the heartbeat tick is still sampling.
+        await handle.finish(0);
+        await future;
+        gate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(recorder.last['verdict'], 'done');
+        expect(recorder.last['exitCode'], 0);
+      },
+    );
+
+    test('--log creates the directory it writes into', () async {
+      final dir = Directory.systemTemp.createTempSync('zci_run_logdir');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final log = p.join(dir.path, 'nested', 'deeper', 'step.log');
+
+      final future = run(<String>[
+        '--status',
+        p.join(dir.path, 's.json'),
+        '--log',
+        log,
+        '--',
+        'dart',
+        'test',
+      ]);
+
+      await handle.say('00:01 +1: one\r');
+      await handle.finish(0);
+      await future;
+
+      expect(File(log).readAsStringSync(), contains('+1: one'));
+    });
+
+    test(
+      'a log that cannot be written fails the document and stops the command',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('zci_run_logfail');
+        addTearDown(() => dir.deleteSync(recursive: true));
+
+        final future = run(<String>[
+          '--status',
+          p.join(dir.path, 's.json'),
+          // A directory: every append to it is a FileSystemException.
+          '--log',
+          dir.path,
+          '--',
+          'dart',
+          'test',
+        ]);
+
+        await handle.say('00:01 +1: one\r');
+
+        expect(
+          handle.terminated,
+          1,
+          reason: 'the command is stopped, never orphaned',
+        );
+        expect(recorder.last['verdict'], 'failed');
+        expect(recorder.last['alive'], isFalse);
+        expect(recorder.last['detail'], isNotNull);
+
+        await handle.finish(0);
+        await future;
+      },
+    );
+
+    test(
+      'a log path under a regular file disables the log, not the run',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('zci_run_badlog');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final blocker = File(p.join(dir.path, 'blocker'))
+          ..writeAsStringSync('x');
+        final log = p.join(blocker.path, 'step.log');
+
+        final future = run(<String>[
+          '--status',
+          p.join(dir.path, 's.json'),
+          '--log',
+          log,
+          '--',
+          'dart',
+          'test',
+        ]);
+        await handle.say('00:01 +1: one\r');
+        await handle.finish(0);
+
+        expect(await future, 0);
+        expect(
+          handle.terminated,
+          0,
+          reason: 'the log is disabled; the command keeps running',
+        );
+        expect(errors.join('\n'), contains('cannot write the log'));
+        expect(File(log).existsSync(), isFalse);
+      },
+    );
+
+    test('a status write that fails is reported, never thrown', () async {
+      final future = runCommand(
+        <String>['--status', '/tmp/s.json', '--', 'true'],
+        emit: (_) {},
+        emitError: errors.add,
+        spawn: (command, {workingDirectory}) async => handle,
+        writeStatus: (path, document) =>
+            throw const FileSystemException('denied', '/tmp/s.json'),
+        cpuTime: (_) async => Duration.zero,
+      );
+
+      await handle.finish(0);
+
+      expect(await future, 0);
+      expect(errors.join('\n'), contains('status'));
+    });
+
+    test('--json prints the final document', () async {
+      final dir = Directory.systemTemp.createTempSync('zci_run_json');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final status = p.join(dir.path, 's.json');
+      final lines = <String>[];
+
+      final future = runCommand(
+        <String>['--status', status, '--json', '--', 'true'],
+        emit: lines.add,
+        emitError: (_) {},
+        spawn: (command, {workingDirectory}) async => handle,
+        now: () => clock,
+        writeStatus: (path, document) {
+          // The real writer, so --json reads back what was written.
+          File(path).writeAsStringSync(document);
+          recorder.write(path, document);
+        },
+        cpuTime: (_) async => Duration.zero,
+      );
+
+      await handle.finish(0);
+      await future;
+
+      expect(lines.join('\n'), contains('"verdict":"done"'));
+    });
+  });
+
+  group('reading a status document', () {
+    test(
+      'a missing or unparseable document is null, never an empty success',
+      () {
+        final dir = Directory.systemTemp.createTempSync('zci_status_read');
+        addTearDown(() => dir.deleteSync(recursive: true));
+
+        expect(readStatusFile(p.join(dir.path, 'absent.json')), isNull);
+
+        final broken = File(p.join(dir.path, 'broken.json'))
+          ..writeAsStringSync('{not json');
+        expect(readStatusFile(broken.path), isNull);
+      },
+    );
+  });
+}

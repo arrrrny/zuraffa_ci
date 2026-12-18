@@ -121,6 +121,10 @@ Subcommands (zci <command> --help for each):
          [--exit-code <n>] [--json]
           alive / phase / elapsed / cpu / last-output age / eta, and a verdict
           that tells alive-quiet apart from suspected-hang
+  run [--status <path>] [--log <path>] [--profile <name>] [--quiet] [--json]
+      [--heartbeat-seconds <n>] [--max-seconds <n>] [--kill-after <n>] -- <cmd…>
+          run any command and keep one status document current, so a reader can
+          tell alive from hung without a log tail
   train [--version <v>] [--version-for <repo>=<v>]... [--only a,b]
         [--root <dir>]... [--registry <url>] [--log-dir <path>]
         [--skip] [--dry-run] [--resume] [--list]

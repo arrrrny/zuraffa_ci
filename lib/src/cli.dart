@@ -21,6 +21,7 @@ import 'release_audit.dart';
 import 'report.dart';
 import 'reusable_workflows.dart';
 import 'secrets.dart';
+import 'command_progress.dart';
 import 'status.dart';
 import 'strings.dart';
 import 'sweep_progress.dart';
@@ -90,6 +91,8 @@ Future<int> runLocalCi(List<String> arguments) async {
         return runSweepProgressCommand(arguments.sublist(1));
       case 'status':
         return StatusProbe().run(arguments.sublist(1));
+      case 'run':
+        return runCommand(arguments.sublist(1));
       case 'train':
         return runTrainCommand(arguments.sublist(1));
     }

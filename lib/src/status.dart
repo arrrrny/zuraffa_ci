@@ -124,6 +124,31 @@ class OperationStatus {
   }
 }
 
+/// Renders a status document `zci run` wrote, in this command's own vocabulary.
+///
+/// One document, two producers (`zci run` while a command runs, `zci status
+/// --pid` for a step zci does not own) and one reader: an agent that knows
+/// these field names never needs a second parser.
+String renderStatusDocument(Map<String, Object?> document) {
+  final alive = document['alive'] == true;
+  final elapsed = document['elapsedSeconds'];
+  final cpu = document['cpuSeconds'];
+  final age = document['lastOutputAgeSeconds'];
+  final done = document['done'];
+  final total = document['total'];
+  final parts = <String>[
+    alive ? 'alive' : 'not running',
+    '${document['phase'] ?? (alive ? 'running' : 'finished')}',
+    if (done != null) '$done/${total ?? '?'}',
+    if (elapsed is int) 'elapsed ${renderSeconds(elapsed)}',
+    if (cpu is int) 'cpu ${renderSeconds(cpu)}',
+    if (age is int) 'last output ${renderSeconds(age)} ago',
+    '${document['verdict'] ?? 'unknown'}',
+    if (document['timedOut'] == true) 'timed out',
+  ];
+  return parts.join('  ');
+}
+
 /// Probes a running step and answers the three questions.
 class StatusProbe {
   StatusProbe({
@@ -245,6 +270,10 @@ class StatusProbe {
       ..addOption('done', help: 'Units of work finished.')
       ..addOption('total', help: 'Units of work planned.')
       ..addOption('exit-code', help: 'The exit code, once the step has ended.')
+      ..addOption(
+        'status-file',
+        help: 'Print a status document `zci run` wrote, instead of probing.',
+      )
       ..addFlag('json', negatable: false, help: 'Print the snapshot as JSON.')
       ..addFlag('help', abbr: 'h', negatable: false);
 
@@ -258,6 +287,34 @@ class StatusProbe {
     }
     if (args['help'] as bool) {
       out(parser.usage);
+      return 0;
+    }
+
+    final statusFile = args['status-file'] as String?;
+    if (statusFile != null) {
+      final file = File(statusFile);
+      if (!file.existsSync()) {
+        stderr.writeln('status: no such document: $statusFile');
+        return 2;
+      }
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(file.readAsStringSync());
+      } on FormatException catch (error) {
+        stderr.writeln(
+          'status: $statusFile is not a document: ${error.message}',
+        );
+        return 2;
+      }
+      if (decoded is! Map<String, Object?>) {
+        stderr.writeln('status: $statusFile is not a status document');
+        return 2;
+      }
+      out(
+        args['json'] as bool
+            ? jsonEncode(decoded)
+            : renderStatusDocument(decoded),
+      );
       return 0;
     }
 

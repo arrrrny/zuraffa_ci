@@ -24,6 +24,7 @@
     <file>lib/src/cli/options.dart</file>
     <file>lib/src/cli/settings.dart</file>
     <file>lib/src/coverage/bootstrap.dart</file>
+    <file>lib/src/command_progress.dart</file>
     <file>lib/src/coverage/command.dart</file>
     <file>lib/src/coverage/exemptions.dart</file>
     <file>lib/src/coverage/lcov.dart</file>
