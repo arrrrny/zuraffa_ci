@@ -1,4 +1,33 @@
-## [Unreleased]
+## [1.4.0] - 2026-12-18
+
+### Added
+
+- **`zci run` tracks any long command**: it runs the command under a status
+  document (`--status`) and a per-write flushed log (`--log`), writes a
+  heartbeat while the child is silent, and prints the final document
+  (`--json`); `zci status` reads the document back.
+- **`zci status` answers what a long step is doing in one call**: alive,
+  phase, elapsed, CPU, last-output age, ETA and a verdict
+  (`alive-progressing`, `alive-quiet`, `suspected-hang`, `done`, `failed`)
+  from a probed pid or a status document.
+- **`zci sweep-progress` reads a sharded mutation sweep**: a live shard's log
+  carries `Total [(cur/max)]`, while a finished shard's numbers live in
+  `shard-out-<n>/mutation-test-report.md`; reading only the live shape made a
+  finished shard vanish from both sides of the total, so the report is the
+  authority and the total only grows.
+- **`zci train` releases the fleet**: discovery and dependency tiers,
+  release-kind classification, one version across a federated repo's
+  members, registry dedupe, a resolvability wait, workspace publish rounds
+  where "already exists" is success, tag assertion and a resumable summary.
+- **`zci release-audit` joins the registry to the branch**: a published
+  version must be reachable from its repository's default branch -- 1.3.0
+  shipped from a release commit that sat on no remote branch while the
+  registry gate passed.
+- **`--progress` / `--progress-file`** on `coverage`, `workspace`, `app-gate`,
+  `publish-check` and `janitor`: one JSON `ProgressEvent` per line (start,
+  progress, end) with `completed`/`total`, elapsed and `etaMs`, rewritten
+  atomically so a poller never sees a partial document; `\r` records are read
+  as they arrive and CPU heartbeats keep a silent step observable.
 
 ### Fixed
 
