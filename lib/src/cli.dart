@@ -17,6 +17,7 @@ import 'janitor/command.dart';
 import 'manifest_check.dart';
 import 'plan.dart';
 import 'publish_check.dart';
+import 'release_audit.dart';
 import 'report.dart';
 import 'reusable_workflows.dart';
 import 'secrets.dart';
@@ -65,6 +66,13 @@ Future<int> runLocalCi(List<String> arguments) async {
         return PublishCheck(root: root).run(arguments.sublist(1));
       case 'janitor':
         return JanitorCommand().run(arguments.sublist(1));
+      case 'release-audit':
+        final audit = ReleaseAudit(root: root);
+        try {
+          return await audit.run(arguments.sublist(1));
+        } finally {
+          audit.close();
+        }
       case 'coverage':
         return CoverageCommand(root: root).run(arguments.sublist(1));
       case 'hooks':
