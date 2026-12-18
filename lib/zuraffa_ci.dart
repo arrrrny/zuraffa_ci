@@ -52,6 +52,7 @@ export 'src/hooks/command.dart' show HookDefinition, HooksCommand;
 export 'src/model.dart'
     show CiConfigError, CiJob, CiStep, CiWorkflow, UnsupportedExpression;
 export 'src/plan.dart' show PlanBuilder, PlannedJob, WorkflowPlan;
+export 'src/progress.dart' show ProgressEvent, ProgressKind;
 export 'src/report.dart'
     show
         formatSeconds,
@@ -59,6 +60,7 @@ export 'src/report.dart'
         renderPlan,
         renderResults,
         renderScopeNotice;
+export 'src/run_progress.dart' show RunProgress;
 export 'src/runner.dart' show JobResult, LocalCiRunner, StepResult;
 export 'src/secrets.dart' show SecretMasker, resolveSecrets;
 export 'src/version.dart' show engineVersionLine, packageName, packageVersion;

@@ -150,9 +150,11 @@ String renderPlain(ProgressEvent event) {
       return '$head summary: $outcome$exit after $took$detail';
     case ProgressKind.progress:
       if (event.silence != null) {
+        final detail = event.detail == null ? '' : ' - ${event.detail}';
         return '$head heartbeat: still running, no output for '
             '${formatSeconds(event.silence!.inMilliseconds / 1000)} '
-            '(elapsed ${formatSeconds(event.elapsed.inMilliseconds / 1000)})';
+            '(elapsed ${formatSeconds(event.elapsed.inMilliseconds / 1000)})'
+            '$detail';
       }
       final unit = event.unit ?? 'unit';
       final completed = event.completed;
@@ -238,11 +240,13 @@ class ProgressReporter {
     );
   }
 
-  void update(int completed, {int? total, String? detail}) {
+  void update(int completed, {int? total, String? detail, bool force = false}) {
     _completed = completed;
     if (total != null) _total = total;
     final now = _clock();
-    if (now - _lastEmit < minInterval) return;
+    // A step transition is worth a line of its own even inside the window:
+    // the throttle exists for counter noise, not for state changes.
+    if (!force && now - _lastEmit < minInterval) return;
     _lastEmit = now;
     _deliver(
       ProgressEvent(
@@ -269,10 +273,14 @@ class ProgressReporter {
   }
 
   /// Proves the operation is alive when it has said nothing for a while.
-  void tick() {
+  ///
+  /// [silence] overrides how long it has been quiet: a step's own last-output
+  /// stamp is finer than this reporter's last-emitted event. [detail] carries
+  /// the evidence (CPU advancing or flat) the plain rendering prints.
+  void tick({String? detail, Duration? silence}) {
     final now = _clock();
-    final silence = now - _lastEmit;
-    if (silence < heartbeatInterval) return;
+    final quiet = silence ?? now - _lastEmit;
+    if (quiet < heartbeatInterval) return;
     _lastEmit = now;
     _deliver(
       ProgressEvent(
@@ -284,7 +292,8 @@ class ProgressReporter {
         unit: _unit,
         elapsed: now,
         phaseElapsed: now - _phaseStart,
-        silence: silence,
+        silence: quiet,
+        detail: detail,
       ),
     );
   }
