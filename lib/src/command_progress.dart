@@ -77,7 +77,11 @@ CommandProfile profileFor(List<String> command) {
 /// them with `\r`, and a parser that waits for `\n` reports nothing at all
 /// until the suite finishes — the defect this command exists to remove.
 class CommandCounter {
-  CommandCounter(this.profile);
+  CommandCounter(this.profile) {
+    _decoder = const Utf8Decoder(
+      allowMalformed: true,
+    ).startChunkedConversion(_TextSink(_read));
+  }
 
   /// How this command's output is read.
   final CommandProfile profile;
@@ -101,10 +105,23 @@ class CommandCounter {
 
   final StringBuffer _pending = StringBuffer();
 
+  /// Decodes the chunks as one stream: a multi-byte character split across
+  /// two reads is one character, never two replacement marks.
+  late final ByteConversionSink _decoder;
+
   /// Reads [chunk] as it arrives, ending a record at `\r` or `\n`.
   void feed(List<int> chunk) {
     bytes += chunk.length;
-    final text = utf8.decode(chunk, allowMalformed: true);
+    _decoder.add(chunk);
+  }
+
+  /// Closes the last record at end of stream.
+  void flush() {
+    _decoder.close();
+    _endRecord();
+  }
+
+  void _read(String text) {
     for (final rune in text.split('')) {
       if (rune == '\n' || rune == '\r') {
         _endRecord();
@@ -119,9 +136,6 @@ class CommandCounter {
       _observe(_pending.toString(), complete: false);
     }
   }
-
-  /// Closes the last record at end of stream.
-  void flush() => _endRecord();
 
   void _endRecord() {
     final record = _pending.toString();
@@ -187,6 +201,19 @@ class CommandCounter {
       // Nothing to read: the caller's liveness verdict comes from CPU.
     }
   }
+}
+
+/// Hands the decoder's text to [CommandCounter._read], piece by piece.
+class _TextSink implements Sink<String> {
+  _TextSink(this._onText);
+
+  final void Function(String text) _onText;
+
+  @override
+  void add(String data) => _onText(data);
+
+  @override
+  void close() {}
 }
 
 /// One running command, as the wrapper needs to see it.
@@ -346,6 +373,7 @@ Future<int> runCommand(
   var processPid = 0;
   var lastOutputAt = startedAt;
   var alive = true;
+  var finished = false;
 
   void publish({
     required OperationVerdict verdict,
@@ -359,28 +387,44 @@ Future<int> runCommand(
     }
     final elapsed = clock().difference(startedAt);
     final silent = clock().difference(lastOutputAt);
-    sink(
-      statusPath,
-      jsonEncode(<String, Object?>{
-        'command': command.join(' '),
-        'profile': profile.name,
-        'pid': processPid,
-        'alive': alive,
-        'verdict': verdict.name,
-        'phase': counter.phase,
-        'elapsedSeconds': elapsed.inSeconds,
-        'cpuSeconds': cpu?.inSeconds,
-        'lastOutputAgeSeconds': silent.inSeconds,
-        'done': counter.completed,
-        'total': null,
-        'failed': counter.failed,
-        'etaSeconds': null,
-        'exitCode': exitCode,
-        'timedOut': timedOut,
-        'logPath': logPath,
-        'detail': ?detail,
-      }),
-    );
+    try {
+      sink(
+        statusPath,
+        jsonEncode(<String, Object?>{
+          'command': command.join(' '),
+          'profile': profile.name,
+          'pid': processPid,
+          'alive': alive,
+          'verdict': verdict.name,
+          'phase': counter.phase,
+          'elapsedSeconds': elapsed.inSeconds,
+          'cpuSeconds': cpu?.inSeconds,
+          'lastOutputAgeSeconds': silent.inSeconds,
+          'done': counter.completed,
+          'total': null,
+          'failed': counter.failed,
+          'etaSeconds': null,
+          'exitCode': exitCode,
+          'timedOut': timedOut,
+          'logPath': logPath,
+          'detail': ?detail,
+        }),
+      );
+    } on FileSystemException catch (error) {
+      // A document that cannot be written is a report, never a crash: the
+      // command this wrapper watches must not be orphaned by a broken sink.
+      err('[run] status: ${error.message}: ${error.path}');
+    }
+  }
+
+  var logFile = logPath == null ? null : File(logPath);
+  try {
+    logFile?.parent.createSync(recursive: true);
+  } on FileSystemException catch (error) {
+    // A log that cannot even be opened disables logging; it never kills the
+    // wrapper and leaves the command running unwatched.
+    err('run: cannot write the log: ${error.message}: ${error.path}');
+    logFile = null;
   }
 
   final RunHandle handle;
@@ -403,23 +447,33 @@ Future<int> runCommand(
   }
   processPid = handle.pid;
 
-  final logFile = logPath == null ? null : File(logPath);
-
   void observe(List<int> chunk) {
     counter.feed(chunk);
     lastOutputAt = clock();
-    if (logFile != null) {
+    try {
       // Appended and flushed per write: a `tail -f` on the log must see what
       // arrived, which is exactly what the buffered-log workaround could not
       // do. Bytes, not text, so a multi-byte character split across two chunks
       // is written exactly once.
-      logFile.writeAsBytesSync(chunk, mode: FileMode.append, flush: true);
-    }
-    if (!quiet) {
-      final text = utf8.decode(chunk, allowMalformed: true).trimRight();
-      if (text.isNotEmpty) {
-        err(text);
+      logFile?.writeAsBytesSync(chunk, mode: FileMode.append, flush: true);
+      if (!quiet) {
+        final text = utf8.decode(chunk, allowMalformed: true).trimRight();
+        if (text.isNotEmpty) {
+          err(text);
+        }
       }
+    } on FileSystemException catch (error) {
+      // A write that escapes the listener kills the wrapper and leaves the
+      // command running unwatched: publish the failure, stop the command, and
+      // let the run settle with its own exit code instead.
+      alive = false;
+      err('run: ${error.message}: ${error.path}');
+      handle.terminate();
+      publish(
+        verdict: OperationVerdict.failed,
+        detail: '${error.message}: ${error.path}',
+      );
+      return;
     }
     publish(verdict: OperationVerdict.aliveProgressing);
   }
@@ -440,6 +494,11 @@ Future<int> runCommand(
     final before = await (cpuTime ?? _processCpuTime)(handle.pid);
     await Future<void>.delayed(sampleWindow);
     final after = await (cpuTime ?? _processCpuTime)(handle.pid);
+    if (finished) {
+      // The run ended while this tick was sampling: the terminal document is
+      // the truth, and a heartbeat must never overwrite it with a stale one.
+      return;
+    }
     if (lastOutputAt != silentAt) {
       // Output arrived while the CPU was being sampled: the process is
       // working, and a verdict computed from the earlier silence would
@@ -497,12 +556,16 @@ Future<int> runCommand(
   counter.flush();
   alive = false;
 
+  finished = true;
+  // On POSIX a signalled child exits with `-signal`; the shell reports
+  // `128 + signal` (SIGTERM → 143), and that is the code this returns.
+  final shellExitCode = exitCode < 0 ? 128 - exitCode : exitCode;
   final verdict = timedOut
       ? OperationVerdict.failed
       : (exitCode == 0 ? OperationVerdict.done : OperationVerdict.failed);
   publish(
     verdict: verdict,
-    exitCode: exitCode,
+    exitCode: shellExitCode,
     timedOut: timedOut,
     cpu: await (cpuTime ?? _processCpuTime)(handle.pid),
   );
@@ -512,7 +575,7 @@ Future<int> runCommand(
       out(document);
     }
   }
-  return exitCode;
+  return shellExitCode;
 }
 
 /// Writes [document] to [path] by rename, so a reader sees one whole document.

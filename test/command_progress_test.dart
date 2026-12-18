@@ -161,6 +161,36 @@ void main() {
       expect(pub.succeeded, isTrue);
     });
 
+    test('a multi-byte character split across chunks decodes once', () {
+      final counter = CommandCounter(CommandProfile.generic);
+      // One byte per chunk: every multi-byte character is split.
+      for (final byte in utf8.encode('héllo ✓')) {
+        counter.feed(<int>[byte]);
+      }
+
+      expect(counter.last, 'héllo ✓');
+    });
+
+    test('an incomplete tail is decoded as malformed at the flush', () {
+      final counter = CommandCounter(CommandProfile.generic)
+        ..feed(<int>[0x78, 0xE2]); // 'x' plus the first byte of '✓'
+
+      expect(counter.last, 'x');
+      expect(counter.records, 0);
+      counter.flush();
+      expect(counter.records, 1);
+      expect(counter.last, startsWith('x'));
+      expect(counter.last, contains('\uFFFD'));
+    });
+
+    test('a malformed byte is replaced, never held', () {
+      final counter = CommandCounter(CommandProfile.generic)
+        ..feed(<int>[0xFF, 0x41]);
+
+      expect(counter.last, contains('A'));
+      expect(counter.last, contains('\uFFFD'));
+    });
+
     test('a generic command reports bytes and nothing it does not know', () {
       final counter = CommandCounter(CommandProfile.generic)
         ..feed(utf8.encode('building\ndone\n'));
@@ -445,6 +475,157 @@ void main() {
       await future;
 
       expect(File(log).readAsStringSync(), contains('+1: one'));
+    });
+
+    test('a signalled command reports its shell exit code', () async {
+      final future = run(<String>[
+        '--status',
+        '/tmp/s.json',
+        '--',
+        'sleep',
+        '30',
+      ]);
+
+      await handle.finish(-15);
+
+      expect(await future, 143);
+      expect(recorder.last['exitCode'], 143);
+      expect(recorder.last['verdict'], 'failed');
+    });
+
+    test(
+      'a heartbeat sampling when the command finishes never overwrites it',
+      () async {
+        final gate = Completer<void>();
+        var samples = 0;
+        final future = run(
+          <String>['--status', '/tmp/s.json', '--', 'bash', 'slow.sh'],
+          heartbeat: const Duration(seconds: 1),
+          cpu: (_) async {
+            samples++;
+            if (samples == 1) {
+              await gate.future;
+              return const Duration(seconds: 1);
+            }
+            return const Duration(seconds: 5);
+          },
+        );
+
+        clock = clock.add(const Duration(seconds: 3));
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        // The run ends while the heartbeat tick is still sampling.
+        await handle.finish(0);
+        await future;
+        gate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(recorder.last['verdict'], 'done');
+        expect(recorder.last['exitCode'], 0);
+      },
+    );
+
+    test('--log creates the directory it writes into', () async {
+      final dir = Directory.systemTemp.createTempSync('zci_run_logdir');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final log = p.join(dir.path, 'nested', 'deeper', 'step.log');
+
+      final future = run(<String>[
+        '--status',
+        p.join(dir.path, 's.json'),
+        '--log',
+        log,
+        '--',
+        'dart',
+        'test',
+      ]);
+
+      await handle.say('00:01 +1: one\r');
+      await handle.finish(0);
+      await future;
+
+      expect(File(log).readAsStringSync(), contains('+1: one'));
+    });
+
+    test(
+      'a log that cannot be written fails the document and stops the command',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('zci_run_logfail');
+        addTearDown(() => dir.deleteSync(recursive: true));
+
+        final future = run(<String>[
+          '--status',
+          p.join(dir.path, 's.json'),
+          // A directory: every append to it is a FileSystemException.
+          '--log',
+          dir.path,
+          '--',
+          'dart',
+          'test',
+        ]);
+
+        await handle.say('00:01 +1: one\r');
+
+        expect(
+          handle.terminated,
+          1,
+          reason: 'the command is stopped, never orphaned',
+        );
+        expect(recorder.last['verdict'], 'failed');
+        expect(recorder.last['alive'], isFalse);
+        expect(recorder.last['detail'], isNotNull);
+
+        await handle.finish(0);
+        await future;
+      },
+    );
+
+    test(
+      'a log path under a regular file disables the log, not the run',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('zci_run_badlog');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final blocker = File(p.join(dir.path, 'blocker'))
+          ..writeAsStringSync('x');
+        final log = p.join(blocker.path, 'step.log');
+
+        final future = run(<String>[
+          '--status',
+          p.join(dir.path, 's.json'),
+          '--log',
+          log,
+          '--',
+          'dart',
+          'test',
+        ]);
+        await handle.say('00:01 +1: one\r');
+        await handle.finish(0);
+
+        expect(await future, 0);
+        expect(
+          handle.terminated,
+          0,
+          reason: 'the log is disabled; the command keeps running',
+        );
+        expect(errors.join('\n'), contains('cannot write the log'));
+        expect(File(log).existsSync(), isFalse);
+      },
+    );
+
+    test('a status write that fails is reported, never thrown', () async {
+      final future = runCommand(
+        <String>['--status', '/tmp/s.json', '--', 'true'],
+        emit: (_) {},
+        emitError: errors.add,
+        spawn: (command, {workingDirectory}) async => handle,
+        writeStatus: (path, document) =>
+            throw const FileSystemException('denied', '/tmp/s.json'),
+        cpuTime: (_) async => Duration.zero,
+      );
+
+      await handle.finish(0);
+
+      expect(await future, 0);
+      expect(errors.join('\n'), contains('status'));
     });
 
     test('--json prints the final document', () async {
