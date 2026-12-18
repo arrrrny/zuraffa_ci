@@ -4,6 +4,8 @@
 /// tests below describe a fleet in memory and never touch the disk.
 library;
 
+import 'dart:io';
+
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/src/train_plan.dart';
@@ -353,6 +355,35 @@ dependencies:
       // the fleet-wide constraint bump is the job of the repo that owns them.
       expect(content, contains('zuraffa_core: ^8.0.0-dev.49'));
       expect(content, contains('http: ^1.2.0'));
+    });
+  });
+
+  group('LocalTrainFs', () {
+    test('answers existence, contents, listings and executability from disk',
+        () {
+      final dir = Directory.systemTemp.createTempSync('plan_fs');
+      addTearDown(() => dir.deleteSync(recursive: true));
+
+      final spec = File(p.join(dir.path, 'pubspec.yaml'))
+        ..writeAsStringSync('name: example\n');
+      final script = File(p.join(dir.path, 'run.sh'))..writeAsStringSync('#!');
+      Process.runSync('chmod', <String>['+x', script.path]);
+
+      const fs = LocalTrainFs();
+
+      expect(fs.fileExists(spec.path), isTrue);
+      expect(fs.fileExists(p.join(dir.path, 'absent')), isFalse);
+      expect(fs.readFile(spec.path), 'name: example\n');
+      expect(fs.directoryExists(dir.path), isTrue);
+      expect(fs.directoryExists(p.join(dir.path, 'absent')), isFalse);
+      expect(
+        fs.listDirectory(dir.path),
+        containsAll(<String>['pubspec.yaml', 'run.sh']),
+      );
+      expect(fs.listDirectory(p.join(dir.path, 'absent')), isEmpty);
+      expect(fs.isExecutable(script.path), isTrue);
+      expect(fs.isExecutable(spec.path), isFalse);
+      expect(fs.isExecutable(p.join(dir.path, 'absent')), isFalse);
     });
   });
 }

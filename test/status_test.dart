@@ -158,4 +158,34 @@ void main() {
     expect(parseSeconds('1h30m'), 5400);
     expect(parseSeconds('nonsense'), isNull);
   });
+
+  group('the default probes', () {
+    test('read a live pid and a dead one from the process table', () async {
+      final probe = StatusProbe(
+        heartbeat: Duration.zero,
+        sampleWindow: Duration.zero,
+      );
+
+      final live = await probe.probe(pid: pid);
+      expect(live.alive, isTrue);
+      expect(live.cpu, isNotNull);
+      expect(live.elapsed, isNotNull);
+
+      final dead = await probe.probe(pid: 999999);
+      expect(dead.alive, isFalse);
+      expect(dead.cpu, isNull);
+      expect(dead.verdict, OperationVerdict.unknown);
+      expect(dead.render(), contains('not running'));
+    });
+
+    test('a dead pid with an exit code is done or failed', () async {
+      final probe = StatusProbe(sampleWindow: Duration.zero);
+
+      final done = await probe.probe(pid: 999999, exitCode: 0);
+      expect(done.verdict, OperationVerdict.done);
+
+      final failed = await probe.probe(pid: 999999, exitCode: 3);
+      expect(failed.verdict, OperationVerdict.failed);
+    });
+  });
 }

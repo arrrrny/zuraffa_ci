@@ -151,6 +151,12 @@ class LocalTrainIo implements TrainIo {
       await process.stdout.pipe(sink);
       await process.stderr.pipe(sink);
       return await process.exitCode;
+    } on ProcessException catch (error) {
+      // A missing or unexecutable release script is a failed step, not a crash:
+      // 127 is the shell's "command not found", and the train reports it as the
+      // repo's exit code instead of dying on an unhandled exception.
+      sink.writeln('runScript: ${error.message}: ${p.join(repo, script)}');
+      return 127;
     } finally {
       await sink.flush();
       await sink.close();

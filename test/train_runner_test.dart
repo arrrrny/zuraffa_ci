@@ -7,6 +7,8 @@ library;
 
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/src/train_plan.dart';
@@ -567,6 +569,116 @@ dependencies:
       );
 
       expect(code, 1);
+    });
+  });
+  group('HostedTrainRegistry', () {
+    HostedTrainRegistry over(MockClient client) =>
+        HostedTrainRegistry(base: 'https://pub.example', client: client);
+
+    test('reads the version list a registry serves', () async {
+      final registry = over(
+        MockClient((request) async {
+          expect(request.url.path, '/api/packages/zuraffa_core');
+          return http.Response(
+            '{"versions":[{"version":"1.0.0"},{"version":"2.0.0"}]}',
+            200,
+          );
+        }),
+      );
+
+      expect(
+        await registry.versions('zuraffa_core'),
+        <String>{'1.0.0', '2.0.0'},
+      );
+    });
+
+    test('a missing package, a wrong shape and a bad body all read as empty',
+        () async {
+      final notFound = over(MockClient((_) async => http.Response('{}', 404)));
+      expect(await notFound.versions('x'), isEmpty);
+
+      final notAMap = over(MockClient((_) async => http.Response('[]', 200)));
+      expect(await notAMap.versions('x'), isEmpty);
+
+      final versionsNotAList = over(
+        MockClient((_) async => http.Response('{"versions":{}}', 200)),
+      );
+      expect(await versionsNotAList.versions('x'), isEmpty);
+
+      final entriesNotMaps = over(
+        MockClient((_) async => http.Response('{"versions":["1.0.0"]}', 200)),
+      );
+      expect(await entriesNotMaps.versions('x'), isEmpty);
+
+      final badJson = over(MockClient((_) async => http.Response('not json', 200)));
+      expect(await badJson.versions('x'), isEmpty);
+    });
+
+    test('a registry that cannot be reached answers nothing', () async {
+      final unreachable = over(
+        MockClient((_) async => throw const SocketException('down')),
+      );
+
+      expect(await unreachable.versions('x'), isEmpty);
+    });
+  });
+  group('LocalTrainIo', () {
+    test('drives a real checkout, its commit, its tag and its remote', () async {
+      final root = Directory.systemTemp.createTempSync('train_io');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final remote = p.join(root.path, 'remote.git');
+      final repo = p.join(root.path, 'repo');
+
+      void git(List<String> args) {
+        final result = Process.runSync('git', <String>['-C', repo, ...args]);
+        if (result.exitCode != 0) {
+          throw StateError('git ${args.join(' ')}: ${result.stderr}');
+        }
+      }
+
+      Process.runSync('git', <String>['init', '--bare', '-q', remote]);
+      Directory(repo).createSync();
+      git(<String>['init', '-q', '-b', 'master']);
+      git(<String>['config', 'user.email', 'test@example.com']);
+      git(<String>['config', 'user.name', 'test']);
+      File(p.join(repo, 'pubspec.yaml')).writeAsStringSync('name: x\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'init']);
+      git(<String>['remote', 'add', 'origin', remote]);
+      git(<String>['push', '-q', '-u', 'origin', 'master']);
+
+      const io = LocalTrainIo();
+
+      expect(await io.branch(repo), 'master');
+      expect(await io.dirtyPaths(repo), isEmpty);
+      expect(await io.pull(repo, 'master'), isTrue);
+
+      File(p.join(repo, 'notes.txt')).writeAsStringSync('wip\n');
+      expect((await io.dirtyPaths(repo)).join(' '), contains('notes.txt'));
+
+      await io.writeFile(
+        p.join(repo, 'pubspec.yaml'),
+        'name: x\nversion: 1.0.0\n',
+      );
+      await io.commit(repo, 'chore(release): 1.0.0');
+      // `commit -a` stages the tracked bump and leaves the untracked note alone.
+      expect(
+        (await io.dirtyPaths(repo)).join(' '),
+        isNot(contains('pubspec.yaml')),
+      );
+
+      final script = p.join(repo, 'run.sh');
+      File(script).writeAsStringSync('#!/bin/sh\nexit 0\n');
+      Process.runSync('chmod', <String>['+x', script]);
+      final log = p.join(root.path, 'step.log');
+      expect(await io.runScript(repo, 'run.sh', <String>[], log), 0);
+      expect(await io.runScript(repo, 'absent.sh', <String>[], log), isNot(0));
+
+      await io.push(repo);
+      await io.writeTag(repo, 'v1.0.0');
+      expect(await io.tagOnRemote(repo, 'v1.0.0'), isFalse);
+      git(<String>['push', '-q', 'origin', 'v1.0.0']);
+      expect(await io.tagOnRemote(repo, 'v1.0.0'), isTrue);
     });
   });
 }
