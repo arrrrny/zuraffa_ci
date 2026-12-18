@@ -114,7 +114,9 @@ Subcommands (zci <command> --help for each):
   init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
        [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]
   api-golden check [--package-path <path>] [--normalize|--strict]
-             write [--package-path <path>]''';
+             write [--package-path <path>]
+  release-audit [--root <path>] [--branch <name>] [--only <prefixes>]
+                [--skip <prefixes>] [--no-fetch] [--json]''';
 
 const String _workspaceHelp = r'''Usage: zci workspace <operation> [options]
        zci workspace <scripts.yaml task> [-- <forwarded args>]
