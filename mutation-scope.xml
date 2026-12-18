@@ -95,6 +95,15 @@
          empty needle set, or over the empty string), so the `&&` variant
          changes no observable output (test/secrets_test.dart pins both). -->
     <regex pattern="if \(_needles\.isEmpty \|\| input\.isEmpty\) return input;" />
+    <!-- The line-needle branch below re-adds what `representations` already
+         yields: it splits the value the same way (dropping only trim-empty
+         lines) and `_build` keeps every shape of length >= 4, so any line with
+         `line.trim().length >= 4` is already a needle with the same insertion
+         order. Negating the `contains('\n')` guard, or narrowing/loosening the
+         comparison, therefore leaves the needle set identical. Two anchored
+         patterns, one per statement, so nothing else is masked. -->
+    <regex pattern="if \(secret\.contains\('\\n'\)\) \{\n" />
+    <regex pattern="if \(line\.trim\(\)\.length >= 4\) needles\.add\(line\);" />
     <!-- `_tail`'s bound: with `<=` every branch returns the same list. When
          the input fits, the guard returns it; the else-branch's
          `sublist(length - count)` is `sublist(0)` for exactly `count` items
