@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -221,6 +222,61 @@ void main() {
       expect(etaLabel(const Duration(minutes: 1, seconds: 32)), 'ETA 1m32s');
     });
 
+    test('ETA is zero once the phase has run past its total', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 4);
+      clock.advance(const Duration(seconds: 8));
+      reporter.update(6);
+
+      expect(events.last.completed, 6);
+      expect(events.last.eta, Duration.zero);
+    });
+
+    test('ETA for one unit left is the per-unit time, never zero', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 5);
+      clock.advance(const Duration(seconds: 10));
+      reporter.update(4);
+
+      expect(events.last.eta, const Duration(milliseconds: 2500));
+    });
+
+    test('ETA for several units left counts every remaining unit', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 5);
+      clock.advance(const Duration(seconds: 9));
+      reporter.update(3);
+
+      expect(events.last.eta, const Duration(seconds: 6));
+    });
+
     test('a phase starts with the previous run as its ETA', () {
       final clock = FakeClock();
       final events = <ProgressEvent>[];
@@ -313,6 +369,18 @@ void main() {
         renderPlain(end),
         '[coverage] summary: pass (exit 0) after 3m02s - '
         'prepare 2.0s, suite 2m45s',
+      );
+
+      final failed = ProgressEvent(
+        kind: ProgressKind.end,
+        operation: 'coverage',
+        phase: 'measure',
+        elapsed: const Duration(seconds: 2),
+        exitCode: 2,
+      );
+      expect(
+        renderPlain(failed),
+        '[coverage] summary: fail (exit 2) after 2.0s',
       );
     });
   });
@@ -425,6 +493,37 @@ void main() {
         '(elapsed 31.0s) - aliveQuiet (cpu 4000ms, advancing)',
       );
     });
+
+    test('the default heartbeat interval is 30 seconds', () {
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: () => Duration.zero,
+        emit: (_) {},
+      );
+
+      expect(reporter.heartbeatInterval, const Duration(seconds: 30));
+    });
+
+    test('a heartbeat measures silence and phase from the last emit', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+        heartbeatInterval: const Duration(seconds: 30),
+      );
+
+      reporter.start();
+      clock.advance(const Duration(seconds: 60));
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(seconds: 31));
+      reporter.tick();
+
+      expect(events.last.silence, const Duration(seconds: 31));
+      expect(events.last.phaseElapsed, const Duration(seconds: 31));
+    });
   });
 
   group('ProgressHistory', () {
@@ -516,6 +615,24 @@ void main() {
       expect(events.last.detail, 'prepare 4.0s, suite 30.0s, measure 2.0s');
       expect(renderPlain(events.last), contains(' - prepare 4.0s'));
     });
+
+    test('the end event defaults its outcome from a non-zero exit code', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+      );
+
+      reporter.start();
+      clock.advance(const Duration(seconds: 1));
+      reporter.end(exitCode: 3);
+
+      expect(events.last.outcome, 'fail');
+      expect(events.last.exitCode, 3);
+    });
   });
 
   group('processTreeCpuTime', () {
@@ -596,6 +713,37 @@ void main() {
         expect(inside(checkout.path, historyPath), isFalse);
       },
     );
+
+    test('the user cache follows HOME when XDG_CACHE_HOME is unset', () async {
+      final dir = Directory.systemTemp.createTempSync('zci_cache_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final script = File(p.join(dir.path, 'main.dart'))
+        ..writeAsStringSync(
+          "import 'package:zuraffa_ci/src/progress.dart';\n"
+          "void main() => print(defaultUserCacheDir().path);\n",
+        );
+      final resolved = await Isolate.resolvePackageUri(
+        Uri.parse('package:zuraffa_ci/zuraffa_ci.dart'),
+      );
+      final root = Directory(resolved!.toFilePath()).parent.parent.path;
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        <String>[
+          '--packages=${p.join(root, '.dart_tool', 'package_config.json')}',
+          script.path,
+        ],
+        // A fully controlled environment: no XDG_CACHE_HOME, so the HOME
+        // branch is the one under test.
+        environment: <String, String>{'HOME': '/tmp/zci-fake-home'},
+        includeParentEnvironment: false,
+      );
+
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(
+        '${result.stdout}'.trim(),
+        p.join('/tmp/zci-fake-home', '.cache', 'zuraffa_ci'),
+      );
+    });
 
     test('a history key names the operation and the package path', () {
       expect(progressHistoryKey('coverage', '/tmp/pkg/'), 'coverage:/tmp/pkg');
