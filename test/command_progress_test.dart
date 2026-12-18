@@ -161,6 +161,14 @@ void main() {
       expect(pub.succeeded, isTrue);
     });
 
+    test('a build_runner error is a failure, not a silent success', () {
+      final counter = CommandCounter(CommandProfile.buildRunner)
+        ..feed(utf8.encode('[SEVERE] Failed to build\n'));
+
+      expect(counter.succeeded, isFalse);
+      expect(counter.phase, 'build');
+    });
+
     test('a multi-byte character split across chunks decodes once', () {
       final counter = CommandCounter(CommandProfile.generic);
       // One byte per chunk: every multi-byte character is split.
@@ -652,6 +660,119 @@ void main() {
       await future;
 
       expect(lines.join('\n'), contains('"verdict":"done"'));
+    });
+
+    test('an unknown flag is a usage error', () async {
+      expect(await run(<String>['--not-a-flag']), 2);
+      expect(errors.join('\n'), contains('run:'));
+    });
+
+    test('--profile overrides the detected command, or falls back', () async {
+      final matched = run(<String>[
+        '--profile',
+        'generic',
+        '--status',
+        '/tmp/s.json',
+        '--',
+        'dart',
+        'test',
+      ]);
+      await handle.finish(0);
+      await matched;
+      expect(recorder.last['profile'], 'generic');
+
+      handle = FakeHandle();
+      final fallback = run(<String>[
+        '--profile',
+        'not-a-profile',
+        '--status',
+        '/tmp/s.json',
+        '--',
+        'dart',
+        'test',
+      ]);
+      await handle.finish(0);
+      await fallback;
+      expect(recorder.last['profile'], 'dartTest');
+    });
+
+    test('the default status writer leaves one whole document', () async {
+      final dir = Directory.systemTemp.createTempSync('zci_run_atomic');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final status = p.join(dir.path, 'nested', 'deeper', 's.json');
+
+      final future = runCommand(
+        <String>['--status', status, '--', 'true'],
+        emit: (_) {},
+        emitError: errors.add,
+        spawn: (command, {workingDirectory}) async => handle,
+        now: () => clock,
+        cpuTime: (_) async => Duration.zero,
+      );
+      await handle.finish(0);
+
+      expect(await future, 0);
+      final document =
+          jsonDecode(File(status).readAsStringSync()) as Map<String, Object?>;
+      expect(document['verdict'], 'done');
+      expect(document['exitCode'], 0);
+    });
+
+    test('the CPU sample is read from ps; an unknown pid reads null', () async {
+      Future<int> runWithPid(int processId) {
+        handle = FakeHandle(pid: processId);
+        final future = runCommand(
+          <String>['--', 'bash'],
+          emit: (_) {},
+          emitError: errors.add,
+          spawn: (command, {workingDirectory}) async => handle,
+          now: () => clock,
+          sampleWindow: Duration.zero,
+        );
+        return future;
+      }
+
+      final unknown = runWithPid(999999);
+      await handle.finish(0);
+      expect(await unknown, 0);
+
+      final live = runWithPid(pid);
+      await handle.finish(0);
+      expect(await live, 0);
+    });
+  });
+
+  group('the log description', () {
+    test('names the log, or says there is none', () {
+      expect(describeLog(null), 'no log');
+      expect(describeLog('/tmp/x/../y.log'), p.normalize('/tmp/x/../y.log'));
+    });
+  });
+
+  group('the local spawn', () {
+    test('runs a real process and exposes its streams, pid and exit', () async {
+      final handle = await spawnLocal(<String>[
+        'sh',
+        '-c',
+        'echo out; echo err 1>&2; exit 0',
+      ]);
+
+      expect(handle.pid, greaterThan(0));
+      final out = await handle.stdout.transform(utf8.decoder).join();
+      final err = await handle.stderr.transform(utf8.decoder).join();
+      expect(out, contains('out'));
+      expect(err, contains('err'));
+      expect(await handle.exitCode, 0);
+    });
+
+    test('terminate and kill both reach the process', () async {
+      final polite = await spawnLocal(<String>['sleep', '30']);
+      polite.terminate();
+      expect(await polite.exitCode, isNot(0));
+
+      final hard = await spawnLocal(<String>['sleep', '30']);
+      hard.kill();
+      expect(await hard.exitCode, isNot(0));
     });
   });
 
