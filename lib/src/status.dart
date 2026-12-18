@@ -428,25 +428,36 @@ Duration? parseElapsed(String value) {
   return Duration(days: days, hours: hours, minutes: minutes, seconds: seconds);
 }
 
-/// `ps` CPU time (`hh:mm:ss`, `mm:ss.ss`, `ss.ss`) as a [Duration].
+/// `ps` CPU time (`[[dd-]hh:]mm:ss`, `mm:ss.ss`, `ss.ss`) as a [Duration].
 Duration? parseCpuTime(String value) {
   final trimmed = value.trim();
   if (trimmed.isEmpty) {
     return null;
   }
-  final parts = trimmed.split(':');
+  var rest = trimmed;
+  var days = 0;
+  final dash = rest.indexOf('-');
+  if (dash > 0) {
+    final parsedDays = int.tryParse(rest.substring(0, dash));
+    if (parsedDays == null) {
+      return null;
+    }
+    days = parsedDays;
+    rest = rest.substring(dash + 1);
+  }
+  final parts = rest.split(':');
   if (parts.length > 3) {
     return null;
   }
   var seconds = 0.0;
   for (final part in parts) {
-    final value = double.tryParse(part);
-    if (value == null) {
+    final parsed = double.tryParse(part);
+    if (parsed == null) {
       return null;
     }
-    seconds = seconds * 60 + value;
+    seconds = seconds * 60 + parsed;
   }
-  return Duration(milliseconds: (seconds * 1000).round());
+  return Duration(days: days, milliseconds: (seconds * 1000).round());
 }
 
 /// Renders seconds as `1h 2m 3s` / `4m 5s` / `6s`.

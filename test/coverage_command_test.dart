@@ -2223,6 +2223,22 @@ dev_dependencies:
       },
     );
 
+    test('a below-min run records nothing', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_history_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+      final harness = Harness(cacheDir: cache);
+
+      expect(await harness.run(root, <String>['--min', '100']), 1);
+
+      expect(
+        File(p.join(cache.path, 'progress-history.json')).existsSync(),
+        isFalse,
+        reason: 'a red verdict is not an ETA predictor',
+      );
+    });
+
     test('a recorded run feeds the ETA fallback', () async {
       final root = fixturePackage();
       addTearDown(() => root.deleteSync(recursive: true));

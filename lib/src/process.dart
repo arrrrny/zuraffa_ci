@@ -44,6 +44,7 @@ Future<ProcessResult> processRun(
       const Utf8Decoder(allowMalformed: true),
     )) {
       collected.write(chunk);
+      if (onLine == null) continue;
       for (final rune in chunk.runes) {
         final character = String.fromCharCode(rune);
         if (character == '\n' && lastWasCarriageReturn) {
@@ -51,7 +52,7 @@ Future<ProcessResult> processRun(
           continue;
         }
         if (character == '\r' || character == '\n') {
-          onLine?.call(pending.toString());
+          onLine(pending.toString());
           pending.clear();
           lastWasCarriageReturn = character == '\r';
           continue;

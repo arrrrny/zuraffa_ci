@@ -553,6 +553,16 @@ void main() {
         Duration.zero,
       );
     });
+
+    test('a day-prefixed ps time is counted, never silently zero', () async {
+      const table = '100 1 00:00:10\n200 100 1-02:03:04\n';
+      final cpu = await processTreeCpuTime(
+        100,
+        runProcess: (arguments) async => ProcessResult(1, 0, table, ''),
+      );
+
+      expect(cpu, const Duration(days: 1, hours: 2, minutes: 3, seconds: 4));
+    });
   });
 
   group('history location', () {

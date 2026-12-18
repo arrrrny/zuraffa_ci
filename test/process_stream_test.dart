@@ -68,6 +68,15 @@ void main() {
       expect(lines, <String>['é done']);
     });
 
+    test('without a sink the output is still collected verbatim', () async {
+      final result = await processRun('bash', <String>[
+        '-c',
+        "printf 'one\\rtwo\\n'",
+      ], Directory.current.path);
+
+      expect(result.stdout, 'one\rtwo\n');
+    });
+
     test('a child that reads stdin sees EOF instead of blocking', () async {
       final result = await processRun('bash', <String>[
         '-c',

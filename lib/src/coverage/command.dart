@@ -712,7 +712,7 @@ class CoverageCommand {
       // Only a run that did the whole planned work predicts the next one:
       // the history is the ETA fallback, so a red or aborted run must not
       // shorten it.
-      history.record(historyKey, clock());
+      if (measured == 0) history.record(historyKey, clock());
       return finish(measured);
     } on LcovFormatException catch (error) {
       _report('coverage: FAIL — $error');

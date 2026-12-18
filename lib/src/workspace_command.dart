@@ -346,7 +346,7 @@ class WorkspaceCommand {
     _history = ProgressHistory(
       p.join(_makeCacheDir().path, progressHistoryFile),
     );
-    _historyKey = progressHistoryKey('workspace', root);
+    _historyKey = progressHistoryKey('workspace:$operation', root);
     if (progressMode != 'none') {
       final sinks = <void Function(ProgressEvent)>[
         if (progressMode == 'json')

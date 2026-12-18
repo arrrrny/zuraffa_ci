@@ -854,11 +854,16 @@ pub:
         );
         write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
         final historyFile = File(p.join(cache.path, 'progress-history.json'));
-        final key = progressHistoryKey('workspace', root.path);
+        final key = progressHistoryKey('workspace:format', root.path);
+        final otherKey = progressHistoryKey('workspace:test', root.path);
         historyFile.writeAsStringSync(
           jsonEncode(<String, Object?>{
             key: <String, Object?>{
               'durationMs': 1800000,
+              'recordedAt': '2026-12-18T00:00:00.000Z',
+            },
+            otherKey: <String, Object?>{
+              'durationMs': 5400000,
               'recordedAt': '2026-12-18T00:00:00.000Z',
             },
           }),
@@ -882,6 +887,11 @@ pub:
           (entries[key] as Map<String, Object?>)['durationMs'],
           isNot(1800000),
           reason: 'the completed run replaced the seeded entry',
+        );
+        expect(
+          (entries[otherKey] as Map<String, Object?>)['durationMs'],
+          5400000,
+          reason: 'another sub-operation never reads or replaces this entry',
         );
       },
     );
