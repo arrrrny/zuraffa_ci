@@ -527,6 +527,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     seconds (getter: double)
     skippedReason (getter: String?)
     timedOut (getter: bool)
+    timedOutTestFiles (getter: List<String>)
     timedOutTests (getter: int)
   TransportFailure (class extends Object implements Exception):
     new (constructor: TransportFailure Function(GitHubRequest, Object))

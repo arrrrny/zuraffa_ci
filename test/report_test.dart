@@ -270,6 +270,115 @@ void main() {
         reason: 'the CLI exits 3 when every job is off-platform',
       );
     });
+
+    Map<String, Object?> stepJson(StepResult step) {
+      final decoded =
+          jsonDecode(
+                renderJson(
+                  repoRoot: '/repo',
+                  results: <JobResult>[
+                    JobResult(
+                      workflowFile: 'ci.yaml',
+                      jobId: 'test',
+                      matrix: const <String, String>{},
+                      notes: const <String>[],
+                      seconds: step.seconds,
+                      steps: <StepResult>[step],
+                    ),
+                  ],
+                  plans: <WorkflowPlan>[],
+                ),
+              )
+              as Map<String, Object?>;
+      final job =
+          (decoded['jobs'] as List<Object?>).single as Map<String, Object?>;
+      return (job['steps'] as List<Object?>).single as Map<String, Object?>;
+    }
+
+    test('a clean step carries its flags as false and no test files', () {
+      final step = stepJson(
+        StepResult(name: 'dart test', seconds: 4, exitCode: 0),
+      );
+
+      expect(step['timedOut'], isFalse);
+      expect(step['hung'], isFalse);
+      expect(step['timedOutTests'], 0);
+      expect(step, isNot(contains('timedOutTestFiles')));
+    });
+
+    test('a step killed by the step timeout is flagged, not just failed', () {
+      final step = stepJson(
+        StepResult(
+          name: 'dart test',
+          seconds: 45,
+          exitCode: 124,
+          timedOut: true,
+        ),
+      );
+
+      expect(step['timedOut'], isTrue);
+      expect(step['hung'], isFalse);
+    });
+
+    test('a step killed by the idle watchdog is flagged hung', () {
+      final step = stepJson(
+        StepResult(name: 'dart test', seconds: 900, exitCode: 137, hung: true),
+      );
+
+      expect(step['hung'], isTrue);
+      expect(step['timedOut'], isFalse);
+    });
+
+    test('the expanded reporter names every timed-out test file', () {
+      final step = stepJson(
+        StepResult(
+          name: 'dart test',
+          seconds: 60,
+          exitCode: 1,
+          output: <String>[
+            // b before a: the result is sorted, not encounter order.
+            '00:02 +0 -2: test/b_test.dart: also slow [E]',
+            '  TimeoutException after 0:00:30.000000: Test timed out after 30 seconds.',
+            '00:01 +0 -1: test/a_test.dart: slow [E]',
+            '  TimeoutException after 0:00:30.000000: Test timed out after 30 seconds.',
+            '00:03 +1 -2: test/c_test.dart: asserts [E]',
+            '  Expected: <1>',
+            '    Actual: <2>',
+            '00:04 +1 -2: Some tests failed.',
+          ],
+        ),
+      );
+
+      expect(step['timedOutTests'], 2);
+      expect(step['timedOutTestFiles'], <String>[
+        'test/a_test.dart',
+        'test/b_test.dart',
+      ]);
+    });
+
+    test('the GitHub reporter group names its timed-out file once', () {
+      final step = stepJson(
+        StepResult(
+          name: 'dart test',
+          seconds: 90,
+          exitCode: 1,
+          output: <String>[
+            '::group::❌ test/x_test.dart: slow (failed)',
+            'TimeoutException after 0:01:30.000000: Test timed out after 1 minutes, 30 seconds.',
+            'dart:isolate  _RawReceivePort._handleMessage',
+            'test/x_test.dart 42:7  main.<anonymous closure>',
+            '::endgroup::',
+            '::group::❌ test/x_test.dart: asserts (failed)',
+            'Expected: <1>',
+            '  Actual: <2>',
+            '::endgroup::',
+          ],
+        ),
+      );
+
+      expect(step['timedOutTests'], 1);
+      expect(step['timedOutTestFiles'], <String>['test/x_test.dart']);
+    });
   });
 
   group('renderPlan / renderScopeNotice', () {

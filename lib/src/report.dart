@@ -97,6 +97,16 @@ String renderJson({
                     'name': mask(step.name),
                     'seconds': step.seconds,
                     'exitCode': step.exitCode,
+                    // Failure classification an agent would otherwise have to
+                    // grep out of the log: a timeout is not an assertion, and
+                    // a hung step is not a slow one.
+                    'timedOut': step.timedOut,
+                    'hung': step.hung,
+                    'timedOutTests': step.timedOutTests,
+                    if (step.timedOutTestFiles.isNotEmpty)
+                      'timedOutTestFiles': step.timedOutTestFiles
+                          .map(mask)
+                          .toList(),
                     if (step.skippedReason != null)
                       'skipped': mask(step.skippedReason!),
                   },

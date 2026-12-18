@@ -59,6 +59,11 @@ class StepResult {
 
   /// How many tests the output shows hit their per-test timeout.
   int get timedOutTests => _testFailureScan(output).timeouts;
+
+  /// The `_test.dart` paths named inside timed-out test blocks, sorted and
+  /// deduplicated: the files a retry at a longer timeout should target.
+  List<String> get timedOutTestFiles =>
+      _testFailureScan(output).timedOutTestFiles;
 }
 
 /// The marker `zci coverage` prints when a shortfall is a calibration
@@ -67,11 +72,15 @@ const String _offPlatformMarker = 'zci-off-platform-inconclusive';
 
 /// The failing tests and how many of them timed out, read from a runner log.
 class _TestFailureScan {
-  _TestFailureScan(this.failures, this.timeouts);
+  _TestFailureScan(this.failures, this.timeouts, this.timedOutTestFiles);
 
   final int failures;
   final int timeouts;
+  final List<String> timedOutTestFiles;
 }
+
+/// A `_test.dart` path as a test runner prints it in a failure block.
+final RegExp _testFilePattern = RegExp(r'[A-Za-z0-9_./-]+_test\.dart');
 
 /// A `package:test` failure header.
 ///
@@ -107,6 +116,7 @@ bool _isSuiteSummary(String line) =>
 _TestFailureScan _testFailureScan(List<String> lines) {
   var failures = 0;
   var timeouts = 0;
+  final timedOutFiles = <String>{};
   var index = 0;
   while (index < lines.length) {
     if (!_isFailureHeader(lines[index])) {
@@ -115,6 +125,8 @@ _TestFailureScan _testFailureScan(List<String> lines) {
     }
     failures += 1;
     var timeout = false;
+    // The header names the test file too, so the block starts with it.
+    final block = <String>[lines[index]];
     index += 1;
     while (index < lines.length) {
       final line = lines[index];
@@ -126,12 +138,20 @@ _TestFailureScan _testFailureScan(List<String> lines) {
           _isGroupEnd(line)) {
         break;
       }
+      block.add(line);
       if (_isTimeoutLine(line)) timeout = true;
       index += 1;
     }
-    if (timeout) timeouts += 1;
+    if (timeout) {
+      timeouts += 1;
+      for (final line in block) {
+        timedOutFiles.addAll(
+          _testFilePattern.allMatches(line).map((match) => match.group(0)!),
+        );
+      }
+    }
   }
-  return _TestFailureScan(failures, timeouts);
+  return _TestFailureScan(failures, timeouts, timedOutFiles.toList()..sort());
 }
 
 /// The calibration explanations [output] carries, in a stable order.

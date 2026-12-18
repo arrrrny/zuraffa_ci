@@ -109,6 +109,31 @@ void main() {
         CommandProfile.dartTest,
       );
     });
+
+    test('recognises the local CI gate and the script it wraps', () {
+      expect(profileFor(<String>['zci']), CommandProfile.localCi);
+      expect(
+        profileFor(<String>['zci', 'run', '--', 'dart', 'test']),
+        CommandProfile.localCi,
+      );
+      expect(
+        profileFor(<String>['/usr/local/bin/zci', 'coverage']),
+        CommandProfile.localCi,
+      );
+      expect(
+        profileFor(<String>['local_ci', '--json']),
+        CommandProfile.localCi,
+      );
+      expect(profileFor(<String>['./local_ci']), CommandProfile.localCi);
+      expect(
+        profileFor(<String>['./scripts/local_ci.sh']),
+        CommandProfile.localCi,
+      );
+      expect(
+        profileFor(<String>['bash', 'scripts/local_ci.sh', '--job', 'test']),
+        CommandProfile.localCi,
+      );
+    });
   });
 
   group('the counter', () {
@@ -199,6 +224,64 @@ void main() {
       expect(counter.phase, isNull);
       expect(counter.records, 2);
       expect(counter.last, 'done');
+    });
+
+    test('follows the local CI job and step lines', () {
+      final counter = CommandCounter(CommandProfile.localCi)
+        ..feed(
+          utf8.encode(
+            '▶ ci.yml :: analyze  \n'
+            '  ✓ Format (0.4s)\n'
+            '  ✗ Analyze (exit 1, 2.1s)\n'
+            '▶ ci.yml :: test\n'
+            '  ✓ Unit tests (3.0s)\n',
+          ),
+        );
+
+      expect(
+        counter.phase,
+        'ci.yml :: test',
+        reason: 'the active job, trimmed',
+      );
+      expect(counter.completed, 2, reason: 'one count per ✓ step');
+      expect(counter.failed, 1, reason: 'one count per ✗ step');
+      expect(counter.succeeded, isFalse);
+    });
+
+    test('a partial local CI line is not counted twice', () {
+      final counter = CommandCounter(CommandProfile.localCi)
+        ..feed(utf8.encode('  ✓ Unit te'));
+
+      expect(counter.completed, isNull, reason: 'the line has not ended');
+
+      counter.feed(utf8.encode('sts (3.0s)\n'));
+      expect(counter.completed, 1);
+    });
+
+    test('the local CI total line settles the run', () {
+      final green = CommandCounter(CommandProfile.localCi)
+        ..feed(
+          utf8.encode(
+            '▶ ci.yml :: test\n'
+            '  ✓ Unit tests (3.0s)\n'
+            'local CI total: 3.0s\n',
+          ),
+        );
+
+      expect(green.phase, 'done');
+      expect(green.succeeded, isTrue);
+
+      final red = CommandCounter(CommandProfile.localCi)
+        ..feed(
+          utf8.encode(
+            '▶ ci.yml :: test\n'
+            '  ✗ Unit tests (exit 1, 3.0s)\n'
+            'local CI total: 3.0s\n',
+          ),
+        );
+
+      expect(red.phase, 'done');
+      expect(red.succeeded, isFalse);
     });
   });
 

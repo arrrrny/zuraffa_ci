@@ -38,6 +38,10 @@ enum CommandProfile {
   /// `dart pub get` / `flutter pub get`: resolution lines.
   pub,
 
+  /// `zci` / `local_ci` / a `…/local_ci.sh` wrapper: `▶ workflow :: job`,
+  /// `  ✓ step (1.2s)`, `  ✗ step (exit 1, 1.2s)` and the total line.
+  localCi,
+
   /// Anything else: bytes and silence, which still answer alive/hung.
   generic,
 }
@@ -48,6 +52,15 @@ CommandProfile profileFor(List<String> command) {
     for (final word in command)
       if (!word.startsWith('-')) word,
   ];
+  if (words.isNotEmpty) {
+    final first = p.basename(words.first);
+    if (first == 'zci' || first == 'local_ci') {
+      return CommandProfile.localCi;
+    }
+  }
+  if (words.any((word) => p.basename(word) == 'local_ci.sh')) {
+    return CommandProfile.localCi;
+  }
   if (words.length >= 3 && words[1] == 'run') {
     // `dart run build_runner build`
     if (words[2].startsWith('build_runner')) {
@@ -194,6 +207,29 @@ class CommandCounter {
           succeeded = true;
         }
         phase ??= 'resolve';
+      case CommandProfile.localCi:
+        // Counted lines are events, not cumulative counters: a partial record
+        // would count the same step twice when its line completes.
+        if (!complete) {
+          return;
+        }
+        final job = RegExp(r'^▶\s+(.+)$').firstMatch(record);
+        if (job != null) {
+          phase = job.group(1)!.trim();
+        }
+        final step = RegExp(r'^\s*([✓✗])\s').firstMatch(record);
+        if (step != null) {
+          if (step.group(1) == '✓') {
+            completed = (completed ?? 0) + 1;
+          } else {
+            failed = (failed ?? 0) + 1;
+            succeeded = false;
+          }
+        }
+        if (record.startsWith('local CI total:')) {
+          phase = 'done';
+          succeeded = (failed ?? 0) == 0;
+        }
       case CommandProfile.generic:
         if (!complete) {
           return;
