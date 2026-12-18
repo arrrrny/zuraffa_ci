@@ -220,6 +220,148 @@ void main() {
     expect(shard.total, 9);
   });
 
+  group('a shard nobody is sweeping', () {
+    test(
+      'a silent live log with no runner is stalled, not a long mutant',
+      () async {
+        writeShard(0, liveLog(748, 956));
+        File(p.join(dir.path, 'shard-0.log')).setLastModifiedSync(
+          DateTime.now().subtract(const Duration(hours: 4)),
+        );
+        final lines = <String>[];
+
+        final shard = SweepProgress(
+          measureDir: dir.path,
+          runnerAlive: (_) => false,
+        ).shards().single;
+
+        expect(shard.state, ShardState.stalled);
+        expect(shard.done, 748);
+        expect(shard.total, 956);
+
+        await SweepProgress(
+          measureDir: dir.path,
+          runnerAlive: (_) => false,
+          emit: lines.add,
+        ).run(<String>[]);
+        final text = lines.join('\n');
+        expect(text, contains('748/956'));
+        expect(text, contains('NOT RUNNING'));
+        expect(text, contains('rerun to resume'));
+        expect(text, isNot(contains('inside a long mutant')));
+      },
+    );
+
+    test('a shard that never started and has no runner is not STARTING', () {
+      writeShard(0, '');
+
+      final shard = SweepProgress(
+        measureDir: dir.path,
+        runnerAlive: (_) => false,
+      ).shards().single;
+
+      expect(shard.state, ShardState.stalled);
+      expect(shard.total, isNull);
+    });
+
+    test('a silent live log WITH a runner stays a long mutant', () async {
+      writeShard(0, liveLog(748, 956));
+      File(
+        p.join(dir.path, 'shard-0.log'),
+      ).setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 4)));
+      final lines = <String>[];
+
+      await SweepProgress(
+        measureDir: dir.path,
+        runnerAlive: (_) => true,
+        emit: lines.add,
+      ).run(<String>[]);
+
+      expect(lines.join('\n'), contains('inside a long mutant'));
+    });
+
+    test('nobody asked is never a stall', () {
+      writeShard(0, liveLog(748, 956));
+
+      final shard = SweepProgress(measureDir: dir.path).shards().single;
+
+      expect(shard.state, ShardState.live);
+      expect(shard.runnerAlive, isNull);
+    });
+
+    test(
+      'a stalled shard keeps its mass on the underived side of PROGRESS',
+      () {
+        writeShard(0, '');
+        writeShard(1, finishedLog(571));
+        writeReport(1, mutations: 571, undetected: 2);
+
+        final totals = SweepProgress(
+          measureDir: dir.path,
+          runnerAlive: (_) => false,
+        ).aggregate();
+
+        expect(totals.uncounted, 1);
+        expect(totals.isPartial, isTrue);
+      },
+    );
+
+    test('the probe answers false for a shard nothing is sweeping', () {
+      final absent = Directory.systemTemp.createTempSync('sweep_probe');
+      addTearDown(() => absent.deleteSync(recursive: true));
+
+      expect(sweepRunnerAlive(absent.path, 424242), isFalse);
+    });
+  });
+
+  test('a partial sweep says so instead of reading as complete', () async {
+    writeShard(0, '');
+    writeShard(1, finishedLog(571));
+    writeReport(1, mutations: 571, undetected: 2);
+    final lines = <String>[];
+
+    await SweepProgress(
+      measureDir: dir.path,
+      runnerAlive: (_) => false,
+      emit: lines.add,
+    ).run(<String>[]);
+
+    final text = lines.join('\n');
+    expect(text, contains('PROGRESS 571/571'));
+    expect(text, contains('partial: 1 shard(s) not counted'));
+  });
+
+  test('a restarted shard keeps its announced mass on the denominator', () {
+    writeShard(
+      0,
+      'Found 956 mutations in 33 source files!\n'
+      'lib/durable.dart : 33 mutations\n',
+    );
+    writeShard(1, finishedLog(571));
+    writeReport(1, mutations: 571, undetected: 2);
+
+    final sweep = SweepProgress(measureDir: dir.path, runnerAlive: (_) => true);
+    final shard = sweep.shards().first;
+
+    expect(shard.state, ShardState.starting);
+    expect(shard.done, 0);
+    expect(shard.total, 956);
+
+    final totals = sweep.aggregate();
+    expect(totals.total, 1527);
+    expect(totals.uncounted, 0);
+    expect(totals.isPartial, isFalse);
+  });
+
+  test('the engine announcement alone is not a finished shard', () {
+    writeShard(0, 'Found 956 mutations in 33 source files!\n');
+
+    final shard = SweepProgress(measureDir: dir.path).shards().single;
+
+    expect(shard.state, isNot(ShardState.finished));
+    expect(shard.done, 0);
+  });
+
   test('the JSON document is stable for the same inputs', () {
     writeShard(0, liveLog(10, 100));
 
