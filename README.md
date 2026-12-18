@@ -69,6 +69,40 @@ inconclusive (every matching job was off-platform, or an off-platform run's
 only failures were calibration: a coverage floor for another OS or a per-test
 timeout), `4` a step was killed by the wrapper's idle watchdog.
 
+## `zci sweep-progress`, `status` and `train`
+
+Three operational tools, one shape: injected seams, `--json` where a report is
+read, and an exit code from the repository's own convention.
+
+```bash
+zci sweep-progress ~/sweep-logs/measure/zuraffa_core/mutation-scope
+zci status --pid $(pgrep -f "dart test") --phase suite --log step.log --json
+zci train --version 8.0.0-dev.51 --skip --dry-run
+zci train --list
+```
+
+`zci sweep-progress` reads a sharded `mutation_test` sweep: a **live** shard's log
+carries `Total [(cur/max)]`, a **finished** shard's numbers live in
+`shard-out-<n>/mutation-test-report.md` (its log ends on `(571) ~0s`, with no
+counter at all). Reading only the live shape made a finished shard vanish from
+both sides of the total — `2101/2908` read `1696/2337` the moment a shard
+completed. The report is the authority, so the total only grows.
+
+`zci status` answers the question an operator asks a long step, in one call:
+alive, phase, elapsed, cpu, last-output age, ETA, and a verdict —
+`alive-progressing` (output inside the heartbeat), `alive-quiet` (silent, CPU
+still advancing), `suspected-hang` (silent, no CPU), `done`, `failed`. A missing
+log is a null age, never evidence of progress.
+
+`zci train` releases the fleet: discovery and dependency tiers, release-kind
+classification, one version across a federated repo's members (with their
+intra-repo constraints), registry dedupe, a resolvability wait so a dependent
+publish does not fail on a stale solve, workspace publish rounds where "already
+exists" is success, tag assertion on the remote, and a resumable summary. It
+never touches an own-line repo (`zorphy`), the tooling (`zuraffa_ci`,
+`zuraffa_mutation_gate`), a private package, an editor extension or a scratch
+checkout, and every one of those is printed with its reason.
+
 ## Development gate
 
 This repository is gated by itself: `.github/workflows/ci.yml` runs the
