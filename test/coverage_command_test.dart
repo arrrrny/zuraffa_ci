@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/progress.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
 import 'help_texts.dart';
@@ -110,6 +111,8 @@ class Harness {
       .substring('--coverage='.length);
 
   Future<int> run(Directory root, List<String> arguments) {
+    final cache =
+        cacheDir ?? Directory.systemTemp.createTempSync('zci_cov_cache_');
     Future<ProcessResult> recorded(
       String executable,
       List<String> argv,
@@ -186,7 +189,7 @@ class Harness {
       offPlatformOs: offPlatformOs,
       clock: clock,
       heartbeatInterval: heartbeatInterval ?? const Duration(seconds: 30),
-      makeCacheDir: cacheDir == null ? null : () => cacheDir!,
+      makeCacheDir: () => cache,
       runProcess: recorded,
       streamProcess: suiteLines == null
           ? null
@@ -199,7 +202,9 @@ class Harness {
       report: report.add,
       emit: emitted.add,
       makeWorkdir: () => Directory.systemTemp.createTempSync('zci_cov_test_'),
-    ).run(arguments);
+    ).run(arguments).whenComplete(() {
+      if (cacheDir == null) cache.deleteSync(recursive: true);
+    });
   }
 }
 
@@ -2183,6 +2188,136 @@ dev_dependencies:
         isTrue,
         reason: harness.report.join('\n'),
       );
+    });
+
+    test(
+      'a measured run records its duration in the user-cache history',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_history_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        var elapsed = Duration.zero;
+        final harness = Harness(
+          clock: () => elapsed += const Duration(minutes: 1),
+          cacheDir: cache,
+        );
+
+        expect(await harness.run(root, <String>['--min', '50']), 0);
+
+        final historyFile = File(p.join(cache.path, 'progress-history.json'));
+        expect(historyFile.existsSync(), isTrue);
+        final entries =
+            jsonDecode(historyFile.readAsStringSync()) as Map<String, Object?>;
+        final key = progressHistoryKey('coverage', root.path);
+        expect(entries.keys, contains(key));
+        expect(
+          (entries[key] as Map<String, Object?>)['durationMs'],
+          isA<int>(),
+        );
+        expect(
+          File(p.join(root.path, 'progress-history.json')).existsSync(),
+          isFalse,
+          reason: 'the measured checkout is never written to',
+        );
+      },
+    );
+
+    test('a below-min run records nothing', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_history_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+      final harness = Harness(cacheDir: cache);
+
+      expect(await harness.run(root, <String>['--min', '100']), 1);
+
+      expect(
+        File(p.join(cache.path, 'progress-history.json')).existsSync(),
+        isFalse,
+        reason: 'a red verdict is not an ETA predictor',
+      );
+    });
+
+    test('a recorded run feeds the ETA fallback', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_history_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+      final key = progressHistoryKey('coverage', root.path);
+      File(p.join(cache.path, 'progress-history.json')).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          key: <String, Object?>{
+            'durationMs': 1800000,
+            'recordedAt': '2026-12-18T00:00:00.000Z',
+          },
+        }),
+      );
+      var elapsed = Duration.zero;
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        cacheDir: cache,
+        suiteLines: <String>['00:02 +1: test/a_test.dart: first'],
+      );
+
+      expect(await harness.run(root, <String>['--min', '50']), 0);
+
+      final updates = harness.report
+          .where(
+            (line) =>
+                line.startsWith('[coverage] suite:') && line.contains('passed'),
+          )
+          .toList();
+      expect(updates, isNotEmpty);
+      expect(updates.first, contains('ETA '));
+      expect(updates.first, isNot(contains('ETA unknown')));
+    });
+
+    test('a red suite records nothing', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_history_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+      final harness = Harness(
+        suiteExit: 1,
+        suiteOutput: '00:02 +0 -1: test/a_test.dart: fails [E]\n',
+        cacheDir: cache,
+      );
+
+      expect(await harness.run(root, <String>['--min', '50']), 3);
+      expect(
+        File(p.join(cache.path, 'progress-history.json')).existsSync(),
+        isFalse,
+      );
+    });
+
+    test('a heartbeat repeats the latest test counters', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      var elapsed = Duration.zero;
+      final gate = Completer<void>();
+      final harness = Harness(
+        clock: () => elapsed += const Duration(minutes: 1),
+        suiteGate: gate,
+        heartbeatInterval: const Duration(milliseconds: 10),
+        suiteLines: <String>['00:02 +3 -1 ~2: test/a_test.dart: passes'],
+      );
+
+      final running = harness.run(root, <String>['--min', '50']);
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      bool carriesCounters() => harness.report.any(
+        (line) =>
+            line.startsWith('[coverage] heartbeat:') &&
+            line.contains('3 passed, 1 failed, 2 skipped') &&
+            line.contains('test/a_test.dart'),
+      );
+      while (!carriesCounters() && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      gate.complete();
+
+      expect(await running, 0);
+      expect(carriesCounters(), isTrue, reason: harness.report.join('\n'));
     });
 
     test('an unexpected exception still emits the terminal event', () async {

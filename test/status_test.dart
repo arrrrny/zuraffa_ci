@@ -296,4 +296,22 @@ void main() {
       );
     });
   });
+
+  group('parseCpuTime', () {
+    test('reads every ps time shape, including the day prefix', () {
+      expect(parseCpuTime('05'), const Duration(seconds: 5));
+      expect(parseCpuTime('01:02'), const Duration(minutes: 1, seconds: 2));
+      expect(
+        parseCpuTime('02:03:04'),
+        const Duration(hours: 2, minutes: 3, seconds: 4),
+      );
+      expect(
+        parseCpuTime('1-02:03:04'),
+        const Duration(days: 1, hours: 2, minutes: 3, seconds: 4),
+      );
+      expect(parseCpuTime(''), isNull);
+      expect(parseCpuTime('1-02:03:04:05'), isNull);
+      expect(parseCpuTime('x-02:03'), isNull);
+    });
+  });
 }

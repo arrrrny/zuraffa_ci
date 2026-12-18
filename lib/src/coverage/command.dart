@@ -72,7 +72,7 @@ class CoverageCommand {
        _makeWorkdir =
            makeWorkdir ??
            (() => Directory.systemTemp.createTempSync('zci_coverage_')),
-       _makeCacheDir = makeCacheDir ?? _defaultCoverageCache,
+       _makeCacheDir = makeCacheDir ?? defaultUserCacheDir,
        _report = report ?? stderr.writeln,
        _emit = emit ?? stdout.writeln,
        hostOs = normalizeOsName(hostOs ?? Platform.operatingSystem),
@@ -121,7 +121,9 @@ class CoverageCommand {
 
   final Directory Function() _makeWorkdir;
 
-  /// Where the opt-in reuse cache lives; tests point it at a temp directory.
+  /// Where the user cache lives: the opt-in reuse cache and the run history.
+  /// Tests point it at a temporary directory, so nothing writes into the
+  /// measured checkout or the real cache.
   final Directory Function() _makeCacheDir;
   final void Function(String line) _report;
   final void Function(String document) _emit;
@@ -363,6 +365,9 @@ class CoverageCommand {
 
     final stopwatch = Stopwatch()..start();
     final clock = this.clock ?? () => stopwatch.elapsed;
+    final cacheDir = _makeCacheDir();
+    final history = ProgressHistory(p.join(cacheDir.path, progressHistoryFile));
+    final historyKey = progressHistoryKey('coverage', root);
     ProgressReporter? progress;
     final progressMode = args['progress'] as String;
     final snapshotPath = args['progress-file'] as String?;
@@ -378,6 +383,7 @@ class CoverageCommand {
         operation: 'coverage',
         clock: clock,
         heartbeatInterval: heartbeatInterval,
+        previousRun: history.durationFor(historyKey),
         emit: (event) {
           for (final sink in sinks) {
             sink(event);
@@ -480,7 +486,8 @@ class CoverageCommand {
       final cacheEntry = (args['reuse-coverage'] as bool)
           ? Directory(
               p.join(
-                _makeCacheDir().path,
+                cacheDir.path,
+                'coverage-cache',
                 _coverageReuseKey(
                   root: root,
                   libDir: libDir,
@@ -511,6 +518,7 @@ class CoverageCommand {
       var failedTests = 0;
       var skippedTests = 0;
       String? currentTestFile;
+      String? suiteDetail;
       final seenTestFiles = <String>{};
       void onSuiteLine(String line) {
         final parsed = _parseTestLine(line);
@@ -523,20 +531,31 @@ class CoverageCommand {
           currentTestFile = file;
           seenTestFiles.add(file);
         }
+        // The counters ride on every advance, not only when a new test file
+        // appears: a suite that runs many tests inside one file still shows
+        // +N -M ~K moving, and the file denominator stays the one completed
+        // count (completed never exceeds total).
+        suiteDetail =
+            '$passedTests passed, $failedTests failed, $skippedTests skipped'
+            '${currentTestFile == null ? '' : ': $currentTestFile'}';
         progress?.update(
           seenTestFiles.isEmpty ? 0 : seenTestFiles.length - 1,
           total: testFileCount,
-          detail:
-              '$passedTests passed, $failedTests failed, $skippedTests skipped'
-              '${currentTestFile == null ? '' : ': $currentTestFile'}',
+          detail: suiteDetail,
         );
       }
 
       // A silent compile is the case the heartbeat exists for: while the
-      // suite runs, a periodic tick proves the operation is still alive.
+      // suite runs, a periodic tick proves the operation is still alive and
+      // repeats the latest counters and the tree's CPU time when readable.
+      var suiteRunning = true;
       final heartbeat = progress == null
           ? null
-          : Timer.periodic(heartbeatInterval, (_) => progress!.tick());
+          : Timer.periodic(heartbeatInterval, (_) async {
+              final cpu = await processTreeCpuTime(pid);
+              if (!suiteRunning) return;
+              progress!.tick(detail: suiteDetail, cpu: cpu);
+            });
       final ProcessResult suite;
       try {
         suite = usesFlutter
@@ -581,6 +600,7 @@ class CoverageCommand {
                 onLine: progress == null ? null : onSuiteLine,
               );
       } finally {
+        suiteRunning = false;
         heartbeat?.cancel();
       }
       if (suite.exitCode != 0) {
@@ -688,7 +708,12 @@ class CoverageCommand {
       }
 
       progress?.phase('measure');
-      return finish(measureAndReport(file));
+      final measured = measureAndReport(file);
+      // Only a run that did the whole planned work predicts the next one:
+      // the history is the ETA fallback, so a red or aborted run must not
+      // shorten it.
+      if (measured == 0) history.record(historyKey, clock());
+      return finish(measured);
     } on LcovFormatException catch (error) {
       _report('coverage: FAIL — $error');
       return finish(1);
@@ -916,23 +941,6 @@ int _countTestFiles(Directory directory) {
   } on FileSystemException {
     return 0;
   }
-}
-
-/// The user cache the opt-in coverage reuse writes into.
-///
-/// Never inside the measured package: the gate must not write into a tree it
-/// does not own.
-Directory _defaultCoverageCache() {
-  final environment = Platform.environment;
-  final base = Platform.isWindows
-      ? environment['LOCALAPPDATA']
-      : environment['XDG_CACHE_HOME'] ??
-            (environment['HOME'] == null
-                ? null
-                : p.join(environment['HOME']!, '.cache'));
-  return Directory(
-    p.join(base ?? Directory.systemTemp.path, 'zuraffa_ci', 'coverage-cache'),
-  );
 }
 
 /// A content hash of everything that can change a coverage measurement.

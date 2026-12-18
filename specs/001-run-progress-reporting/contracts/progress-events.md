@@ -35,7 +35,7 @@ Every adopting command accepts:
 
 ```text
 [<operation>] <phase>: <completed>[/<total>] <unit> - <elapsed> elapsed, <rate>, ETA <eta>|<unknown>[, <detail>]
-[<operation>] heartbeat: still running, no output for <silence> (elapsed <elapsed>)
+[<operation>] heartbeat: still running, no output for <silence> (elapsed <elapsed>[, cpu <cpu>])[ - <detail>]
 [<operation>] summary: <outcome> (exit <code>) after <duration> - <phase> <duration>, ...
 ```
 
@@ -43,7 +43,7 @@ Examples:
 
 ```text
 [coverage] suite: 34/50 test files - 1m12s elapsed, 0.47 files/s, ETA 1m52s
-[coverage] heartbeat: still running, no output for 45s (elapsed 2m30s)
+[coverage] heartbeat: still running, no output for 45s (elapsed 2m30s, cpu 1m12s) - 34 passed, 0 failed, 2 skipped: test/a_test.dart
 [coverage] summary: pass (exit 0) after 3m02s - prepare 2s, suite 2m45s, format 12s, measure 3s
 ```
 
@@ -72,6 +72,7 @@ Field table:
 | `elapsedMs` | int    | always  | Monotonic elapsed milliseconds |
 | `phaseElapsedMs` | int | optional | Elapsed milliseconds in the current phase; the denominator of the rate and the ETA |
 | `silenceMs` | int    | heartbeat only | Milliseconds with no output on a heartbeat event |
+| `cpuMs`     | int    | heartbeat only | CPU time the measured process tree consumed; omitted when unreadable |
 | `etaMs`     | int    | optional | Omitted when unknown |
 | `detail`    | string | optional | Free text |
 | `outcome`   | string | end only | `pass`, `fail`, `inconclusive`, `interrupted` |

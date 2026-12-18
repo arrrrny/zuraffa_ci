@@ -86,14 +86,20 @@ class WorkspaceCommand {
   WorkspaceCommand({
     required this.root,
     ProcessStep? runProcess,
+    Directory Function()? makeCacheDir,
     void Function(String)? emit,
     void Function(String)? emitError,
   }) : runProcess = runProcess ?? processRun,
+       _makeCacheDir = makeCacheDir ?? defaultUserCacheDir,
        emit = emit ?? stdout.writeln,
        emitError = emitError ?? stderr.writeln;
 
   /// The workspace root every package path is resolved against.
   final String root;
+
+  /// Where the user cache lives (the run history); tests point it at a
+  /// temporary directory.
+  final Directory Function() _makeCacheDir;
 
   /// How commands are executed; tests substitute a recorder.
   final ProcessStep runProcess;
@@ -108,6 +114,11 @@ class WorkspaceCommand {
   ProgressReporter? _progress;
   int _progressDone = 0;
   int _progressTotal = 0;
+
+  /// The completed-run history behind the fallback ETA, and its key.
+  ProgressHistory? _history;
+  String? _historyKey;
+  Duration Function() _elapsed = () => Duration.zero;
 
   static const List<String> operations = <String>[
     'format',
@@ -330,8 +341,13 @@ class WorkspaceCommand {
 
     final progressMode = args['progress'] as String;
     final snapshotPath = args['progress-file'] as String?;
+    final stopwatch = Stopwatch()..start();
+    _elapsed = () => stopwatch.elapsed;
+    _history = ProgressHistory(
+      p.join(_makeCacheDir().path, progressHistoryFile),
+    );
+    _historyKey = progressHistoryKey('workspace:$operation', root);
     if (progressMode != 'none') {
-      final stopwatch = Stopwatch()..start();
       final sinks = <void Function(ProgressEvent)>[
         if (progressMode == 'json')
           (event) => emitError(event.toJsonLine())
@@ -341,7 +357,8 @@ class WorkspaceCommand {
       ];
       _progress = ProgressReporter(
         operation: 'workspace',
-        clock: () => stopwatch.elapsed,
+        clock: _elapsed,
+        previousRun: _history!.durationFor(_historyKey!),
         emit: (event) {
           for (final sink in sinks) {
             sink(event);
@@ -505,6 +522,9 @@ class WorkspaceCommand {
 
   int _endProgress(int code) {
     _progress?.end(exitCode: code);
+    // Only a run that finished every step predicts the next one's ETA: a
+    // halted run's shorter duration would pull the fallback down.
+    if (code == 0) _history?.record(_historyKey!, _elapsed());
     return code;
   }
 

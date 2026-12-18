@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/progress.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
 void write(String root, String relative, String content) {
@@ -12,6 +14,7 @@ void write(String root, String relative, String content) {
 
 void main() {
   late Directory root;
+  late Directory cache;
   late List<List<String>> calls;
   late List<String> lines;
   late List<String> errors;
@@ -29,21 +32,29 @@ void main() {
     return ProcessResult(calls.length, 0, '', '');
   }
 
-  WorkspaceCommand command({ProcessStep? runProcess}) => WorkspaceCommand(
+  WorkspaceCommand command({
+    ProcessStep? runProcess,
+    Directory Function()? makeCacheDir,
+  }) => WorkspaceCommand(
     root: root.path,
     runProcess: runProcess ?? fakeRun,
     emit: lines.add,
     emitError: errors.add,
+    makeCacheDir: makeCacheDir ?? () => cache,
   );
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('zuraffa_ci_wscmd_');
+    cache = Directory.systemTemp.createTempSync('zuraffa_ci_wscmd_cache_');
     calls = <List<String>>[];
     lines = <String>[];
     errors = <String>[];
   });
 
-  tearDown(() => root.deleteSync(recursive: true));
+  tearDown(() {
+    root.deleteSync(recursive: true);
+    cache.deleteSync(recursive: true);
+  });
 
   void seedWorkspace() {
     // Root package: a Pub Workspace listing two members, plus a federated
@@ -831,6 +842,78 @@ pub:
         reason: progress.join('\n'),
       );
       expect(progress.last, startsWith('[workspace] summary:'));
+    });
+
+    test(
+      'records its duration and feeds the previous run into the first ETA',
+      () async {
+        write(
+          root.path,
+          'pubspec.yaml',
+          'name: root\nworkspace:\n  - packages/a\n',
+        );
+        write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
+        final historyFile = File(p.join(cache.path, 'progress-history.json'));
+        final key = progressHistoryKey('workspace:format', root.path);
+        final otherKey = progressHistoryKey('workspace:test', root.path);
+        historyFile.writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            key: <String, Object?>{
+              'durationMs': 1800000,
+              'recordedAt': '2026-12-18T00:00:00.000Z',
+            },
+            otherKey: <String, Object?>{
+              'durationMs': 5400000,
+              'recordedAt': '2026-12-18T00:00:00.000Z',
+            },
+          }),
+        );
+
+        expect(await command().run(<String>['format']), 0);
+
+        final progress = errors
+            .where((line) => line.startsWith('[workspace]'))
+            .toList();
+        expect(
+          progress.any(
+            (line) => line.contains('ETA ') && !line.contains('ETA unknown'),
+          ),
+          isTrue,
+          reason: progress.join('\n'),
+        );
+        final entries =
+            jsonDecode(historyFile.readAsStringSync()) as Map<String, Object?>;
+        expect(
+          (entries[key] as Map<String, Object?>)['durationMs'],
+          isNot(1800000),
+          reason: 'the completed run replaced the seeded entry',
+        );
+        expect(
+          (entries[otherKey] as Map<String, Object?>)['durationMs'],
+          5400000,
+          reason: 'another sub-operation never reads or replaces this entry',
+        );
+      },
+    );
+
+    test('a failed run records nothing', () async {
+      write(
+        root.path,
+        'pubspec.yaml',
+        'name: root\nworkspace:\n  - packages/a\n',
+      );
+      write(root.path, 'packages/a/pubspec.yaml', 'name: a\n');
+      Future<ProcessResult> failing(
+        String executable,
+        List<String> arguments,
+        String directory,
+      ) async => ProcessResult(0, 1, 'bad', '');
+
+      expect(await command(runProcess: failing).run(<String>['format']), 1);
+      expect(
+        File(p.join(cache.path, 'progress-history.json')).existsSync(),
+        isFalse,
+      );
     });
   });
 }

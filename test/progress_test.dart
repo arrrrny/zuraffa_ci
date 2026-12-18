@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/paths.dart';
 import 'package:zuraffa_ci/src/progress.dart';
 
 /// A clock the test moves by hand, so throttling and ETA are deterministic.
@@ -218,6 +219,59 @@ void main() {
       expect(events.last.eta, isNull);
       expect(etaLabel(events.last.eta), 'ETA unknown');
       expect(etaLabel(const Duration(minutes: 1, seconds: 32)), 'ETA 1m32s');
+    });
+
+    test('a phase starts with the previous run as its ETA', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: Duration.zero,
+        previousRun: const Duration(minutes: 2),
+      );
+
+      reporter.start();
+      clock.advance(const Duration(seconds: 30));
+      reporter.phase('suite', unit: 'tests', total: 10);
+
+      expect(events.last.eta, const Duration(seconds: 90));
+      expect(renderPlain(events.last), contains('ETA 1m30s'));
+    });
+
+    test('a heartbeat carries the live detail and the sampled CPU', () {
+      final clock = FakeClock();
+      final events = <ProgressEvent>[];
+      final reporter = ProgressReporter(
+        operation: 'coverage',
+        clock: clock.now,
+        emit: events.add,
+        minInterval: const Duration(seconds: 5),
+        heartbeatInterval: const Duration(seconds: 30),
+      );
+
+      reporter.start();
+      reporter.phase('suite', unit: 'tests', total: 10);
+      clock.advance(const Duration(seconds: 31));
+      reporter.tick(
+        detail: '3 passed, 1 failed, 2 skipped: test/a_test.dart',
+        cpu: const Duration(seconds: 12, milliseconds: 500),
+      );
+
+      expect(events.last.silence, const Duration(seconds: 31));
+      expect(
+        events.last.detail,
+        '3 passed, 1 failed, 2 skipped: test/a_test.dart',
+      );
+      expect(events.last.cpu, const Duration(seconds: 12, milliseconds: 500));
+      expect(
+        renderPlain(events.last),
+        '[coverage] heartbeat: still running, no output for 31.0s '
+        '(elapsed 31.0s, cpu 12.5s) - '
+        '3 passed, 1 failed, 2 skipped: test/a_test.dart',
+      );
+      expect(jsonDecode(events.last.toJsonLine())['cpuMs'], 12500);
     });
 
     test('the plain renderer prints the documented grammar', () {
@@ -461,6 +515,94 @@ void main() {
 
       expect(events.last.detail, 'prepare 4.0s, suite 30.0s, measure 2.0s');
       expect(renderPlain(events.last), contains(' - prepare 4.0s'));
+    });
+  });
+
+  group('processTreeCpuTime', () {
+    test(
+      'sums the CPU of every descendant of the root, and only those',
+      () async {
+        // 100 is the root: its own 10s is the caller's, not the tree's.
+        const table =
+            '1 0 00:00:01\n'
+            '100 1 00:00:10\n'
+            '200 100 00:00:05\n'
+            '300 200 00:01:02\n'
+            '400 999 00:00:07\n';
+        final cpu = await processTreeCpuTime(
+          100,
+          runProcess: (arguments) async {
+            expect(arguments, <String>['-eo', 'pid=,ppid=,time=']);
+            return ProcessResult(1, 0, table, '');
+          },
+        );
+
+        expect(cpu, const Duration(minutes: 1, seconds: 7));
+      },
+    );
+
+    test('an unreadable table answers null, never a guess', () async {
+      expect(
+        await processTreeCpuTime(
+          1,
+          runProcess: (arguments) async =>
+              ProcessResult(1, 1, '', 'ps: illegal option'),
+        ),
+        isNull,
+      );
+      expect(
+        await processTreeCpuTime(
+          1,
+          runProcess: (arguments) async =>
+              throw ProcessException('ps', arguments),
+        ),
+        isNull,
+      );
+    });
+
+    test('a readable table with no descendants is zero', () async {
+      expect(
+        await processTreeCpuTime(
+          1,
+          runProcess: (arguments) async =>
+              ProcessResult(1, 0, '1 0 00:00:01\n', ''),
+        ),
+        Duration.zero,
+      );
+    });
+
+    test('a day-prefixed ps time is counted, never silently zero', () async {
+      const table = '100 1 00:00:10\n200 100 1-02:03:04\n';
+      final cpu = await processTreeCpuTime(
+        100,
+        runProcess: (arguments) async => ProcessResult(1, 0, table, ''),
+      );
+
+      expect(cpu, const Duration(days: 1, hours: 2, minutes: 3, seconds: 4));
+    });
+  });
+
+  group('history location', () {
+    test(
+      'the default history lives in the user cache, never in a checkout',
+      () {
+        final cache = defaultUserCacheDir();
+        expect(p.basename(cache.path), 'zuraffa_ci');
+        final historyPath = p.join(cache.path, progressHistoryFile);
+        expect(historyPath, endsWith('progress-history.json'));
+
+        final checkout = Directory.systemTemp.createTempSync('zci_checkout_');
+        addTearDown(() => checkout.deleteSync(recursive: true));
+        expect(inside(checkout.path, historyPath), isFalse);
+      },
+    );
+
+    test('a history key names the operation and the package path', () {
+      expect(progressHistoryKey('coverage', '/tmp/pkg/'), 'coverage:/tmp/pkg');
+      expect(
+        progressHistoryKey('workspace', '/tmp/pkg'),
+        isNot(progressHistoryKey('app-gate', '/tmp/pkg')),
+      );
     });
   });
 }
