@@ -38,7 +38,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   AppGate (class extends Object):
     stepIds (static const getter: List<String> = ['format', 'analyze', 'manifest', 'audit', 'tdd', 'xray-020', 'coverage', 'xray-e2e', 'matrix', 'mutation'])
     testConcurrency (static const getter: int = 2)
-    new (constructor: AppGate Function({void Function(String)? emit, void Function(String)? emitError, required String root, Future<int> Function(List<String>)? runCoverage, Future<int> Function(List<String>)? runManifest, Future<ProcessResult> Function(String, List<String>, String)? runProcess}))
+    new (constructor: AppGate Function({void Function(String)? emit, void Function(String)? emitError, Directory Function()? makeCacheDir, required String root, Future<int> Function(List<String>)? runCoverage, Future<int> Function(List<String>)? runManifest, Future<ProcessResult> Function(String, List<String>, String)? runProcess}))
     emit (getter: void Function(String))
     emitError (getter: void Function(String))
     root (getter: String)
@@ -567,7 +567,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   WorkspaceCommand (class extends Object):
     federatedSuffixes (static const getter: List<String> = ['_platform_interface', '_android', '_ios', '_macos', '_windows', '_linux', '_web'])
     operations (static const getter: List<String> = ['format', 'analyze', 'test', 'all', 'pub-get', 'pub-upgrade'])
-    new (constructor: WorkspaceCommand Function({void Function(String)? emit, void Function(String)? emitError, required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess}))
+    new (constructor: WorkspaceCommand Function({void Function(String)? emit, void Function(String)? emitError, Directory Function()? makeCacheDir, required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess}))
     emit (getter: void Function(String))
     emitError (getter: void Function(String))
     root (getter: String)

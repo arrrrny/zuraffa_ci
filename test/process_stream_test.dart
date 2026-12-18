@@ -38,6 +38,36 @@ void main() {
       },
     );
 
+    test(r'\r-delimited records reach the sink as they arrive', () async {
+      final lines = <String>[];
+      final result = await processRun(
+        'bash',
+        <String>['-c', "printf 'one\\rtwo\\r\\nthree\\n'; printf 'tail'"],
+        Directory.current.path,
+        onLine: lines.add,
+      );
+
+      expect(lines, <String>['one', 'two', 'three', 'tail']);
+      expect(result.stdout, 'one\rtwo\r\nthree\ntail');
+    });
+
+    test('a multi-byte character split across reads is not mangled', () async {
+      final lines = <String>[];
+      // The first two bytes of "é" (U+00E9) arrive in their own read, the last
+      // one after a pause: the decoder must hold the partial sequence.
+      await processRun(
+        'bash',
+        <String>[
+          '-c',
+          "printf '\\303'; sleep 0.2; printf '\\251 done\\r'; sleep 0.2",
+        ],
+        Directory.current.path,
+        onLine: lines.add,
+      );
+
+      expect(lines, <String>['é done']);
+    });
+
     test('a child that reads stdin sees EOF instead of blocking', () async {
       final result = await processRun('bash', <String>[
         '-c',

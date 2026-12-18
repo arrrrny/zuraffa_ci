@@ -51,11 +51,13 @@ class AppGate {
   AppGate({
     required this.root,
     ProcessStep? runProcess,
+    Directory Function()? makeCacheDir,
     void Function(String)? emit,
     void Function(String)? emitError,
     Future<int> Function(List<String> arguments)? runManifest,
     Future<int> Function(List<String> arguments)? runCoverage,
   }) : runProcess = runProcess ?? processRun,
+       _makeCacheDir = makeCacheDir ?? defaultUserCacheDir,
        emit = emit ?? stdout.writeln,
        emitError = emitError ?? stderr.writeln {
     this.runManifest = runManifest ?? _manifestGate;
@@ -64,6 +66,10 @@ class AppGate {
 
   /// The app's package root every command runs in.
   final String root;
+
+  /// Where the user cache lives (the run history); tests point it at a
+  /// temporary directory.
+  final Directory Function() _makeCacheDir;
 
   /// How an external command is executed; tests substitute a recorder.
   final ProcessStep runProcess;
@@ -275,9 +281,13 @@ class AppGate {
 
     final progressMode = args['progress'] as String;
     final snapshotPath = args['progress-file'] as String?;
+    final stopwatch = Stopwatch()..start();
+    final history = ProgressHistory(
+      p.join(_makeCacheDir().path, progressHistoryFile),
+    );
+    final historyKey = progressHistoryKey('app-gate', root);
     ProgressReporter? progress;
     if (progressMode != 'none') {
-      final stopwatch = Stopwatch()..start();
       final sinks = <void Function(ProgressEvent)>[
         if (progressMode == 'json')
           (event) => emitError(event.toJsonLine())
@@ -288,6 +298,7 @@ class AppGate {
       progress = ProgressReporter(
         operation: 'app-gate',
         clock: () => stopwatch.elapsed,
+        previousRun: history.durationFor(historyKey),
         emit: (event) {
           for (final sink in sinks) {
             sink(event);
@@ -312,6 +323,8 @@ class AppGate {
     }
     emit('app-gate: OK (${steps.length} step(s))');
     progress?.end(exitCode: 0);
+    // Only a full pass through the chain predicts the next run's ETA.
+    history.record(historyKey, stopwatch.elapsed);
     return 0;
   }
 
