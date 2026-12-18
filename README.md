@@ -52,6 +52,7 @@ zci hooks install                            # pre-commit and pre-push
 zci app-gate                                # the strict v8 app gate, one command
 zci init --profile app --ref <sha>           # scaffold a gated repository
 zci api-golden check                        # grade api.txt by the contract, not the resolved graph
+zci release-audit                           # every published version must live on its branch
 zci version --satisfies '^1.0.0'             # does this engine meet the pin? (0/1)
 ```
 
@@ -373,6 +374,37 @@ the generation path here runs no type-exposure validation to waive.
 
 Exit codes: `0` the golden matches, `1` the golden differs or `api_summary`
 failed, `2` usage.
+
+## `zci release-audit`
+
+A release is not finished when the registry has the artifact: the version must
+also live on the branch a clone gets. `zuraffa_ci` 1.3.0 shipped from a release
+commit that sat on no remote branch, and the registry gate could not see it.
+`release-audit` joins the three facts that only mean something together:
+
+| fact | source |
+| --- | --- |
+| the version the branch claims | `origin/<branch>:pubspec.yaml`, or a federated repo's first publishable `packages/*` member |
+| whether any registry has it | `/api/packages/<name>` on pub.zuzu.dev and pub.dev |
+| whether the release commit is on the branch | `git merge-base --is-ancestor v<version> origin/<branch>` (or `HEAD` when untagged) |
+
+```bash
+zci release-audit                      # every zuraffa*/zorphy* checkout under the cwd
+zci release-audit --root ~/Developer   # the fleet root
+zci release-audit --only zuraffa --skip zuraffa_old --json
+zci release-audit --branch master --no-fetch
+```
+
+The audited branch is each repository's `origin/HEAD` (the branch a clone
+gets), or `--branch`. Verdicts: `ok`, `offBranch` (the registry has the
+version, but the release commit is on no remote branch), `unpublished`,
+`notAPackage` and `unreadable`. A registry that cannot be asked (transport
+error, timeout, non-404 failure) is `unreadable`, never a false
+`unpublished`.
+
+Exit codes: `0` every audited version is on its branch, `1` a real
+disagreement, `2` configuration or usage error (including a `--root` that
+does not exist).
 
 ## Reusable workflows
 

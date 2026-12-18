@@ -60,6 +60,9 @@ abstract class TrainIo {
   /// Writes the local tag [tag] in [repo].
   Future<void> writeTag(String repo, String tag);
 
+  /// Pushes [tag] to [repo]'s remote, answering whether the remote accepted it.
+  Future<bool> pushTag(String repo, String tag);
+
   /// Whether [tag] exists on [repo]'s remote.
   Future<bool> tagOnRemote(String repo, String tag);
 
@@ -90,7 +93,11 @@ class LocalTrainIo implements TrainIo {
 
   @override
   Future<String> branch(String repo) async {
-    final result = await _git(repo, <String>['rev-parse', '--abbrev-ref', 'HEAD']);
+    final result = await _git(repo, <String>[
+      'rev-parse',
+      '--abbrev-ref',
+      'HEAD',
+    ]);
     return (result.stdout as String).trim();
   }
 
@@ -105,15 +112,19 @@ class LocalTrainIo implements TrainIo {
 
   @override
   Future<bool> pull(String repo, String branch) async {
-    final result =
-        await _git(repo, <String>['pull', '-q', '--ff-only', 'origin', branch]);
+    final result = await _git(repo, <String>[
+      'pull',
+      '-q',
+      '--ff-only',
+      'origin',
+      branch,
+    ]);
     return result.exitCode == 0;
   }
 
   @override
   Future<void> commit(String repo, String message) async {
-    await _git(repo, <String>['-c', 'user.name=ARRRRNY', '-c',
-      'user.email=ahmettok@gmail.com', 'commit', '-qam', message]);
+    await _git(repo, <String>['commit', '-qam', message]);
   }
 
   @override
@@ -127,8 +138,19 @@ class LocalTrainIo implements TrainIo {
   }
 
   @override
+  Future<bool> pushTag(String repo, String tag) async {
+    final result = await _git(repo, <String>['push', '-q', 'origin', tag]);
+    return result.exitCode == 0;
+  }
+
+  @override
   Future<bool> tagOnRemote(String repo, String tag) async {
-    final result = await _git(repo, <String>['ls-remote', '--tags', 'origin', tag]);
+    final result = await _git(repo, <String>[
+      'ls-remote',
+      '--tags',
+      'origin',
+      tag,
+    ]);
     final out = (result.stdout as String).trim();
     return result.exitCode == 0 && out.isNotEmpty;
   }
@@ -165,6 +187,9 @@ class LocalTrainIo implements TrainIo {
 
   @override
   Future<PublishAttempt> publish(String dir, String log) async {
+    // The log is shared by every package and round of the run, so only the
+    // bytes this attempt appends may decide `alreadyExists`.
+    final before = File(log).existsSync() ? File(log).lengthSync() : 0;
     final sink = File(log).openWrite(mode: FileMode.append);
     try {
       Future<int> run(List<String> command) async {
@@ -185,10 +210,9 @@ class LocalTrainIo implements TrainIo {
         return const PublishAttempt(exitCode: 0);
       }
       await sink.flush();
-      final tail = File(log).readAsStringSync();
       return PublishAttempt(
         exitCode: code,
-        alreadyExists: tail.contains('already exists'),
+        alreadyExists: alreadyExistsSince(log, before),
       );
     } finally {
       await sink.flush();
@@ -202,6 +226,20 @@ class LocalTrainIo implements TrainIo {
   }
 }
 
+/// Whether [log] gained a registry "already exists" answer after byte [from].
+///
+/// The publish log is shared across every package and round of a run, so an
+/// answer from an earlier attempt is not this attempt's answer.
+bool alreadyExistsSince(String log, int from) {
+  final bytes = File(log).readAsBytesSync();
+  if (bytes.length <= from) {
+    return false;
+  }
+  return utf8
+      .decode(bytes.sublist(from), allowMalformed: true)
+      .contains('already exists');
+}
+
 /// The versions a registry serves for a package.
 abstract class TrainRegistry {
   /// Every published version of [package].
@@ -211,7 +249,7 @@ abstract class TrainRegistry {
 /// A registry read over HTTP.
 class HostedTrainRegistry implements TrainRegistry {
   HostedTrainRegistry({required this.base, http.Client? client})
-      : _client = client ?? http.Client();
+    : _client = client ?? http.Client();
 
   /// The registry base URL, for example `https://pub.zuzu.dev`.
   final String base;
@@ -283,7 +321,8 @@ class TrainSummary {
       records.where((r) => r.outcome == StopOutcome.skipped).length;
 
   /// Repos that failed.
-  int get failed => records.where((r) => r.outcome == StopOutcome.failed).length;
+  int get failed =>
+      records.where((r) => r.outcome == StopOutcome.failed).length;
 }
 
 /// How long the train waits between registry polls, and how many polls.
@@ -307,9 +346,9 @@ class TrainRunner {
     void Function(String line)? emit,
     this.resolveAttempts = 20,
     this.maxRounds = 8,
-  })  : _now = now ?? DateTime.now,
-        _pause = pause ?? ((duration) => Future<void>.delayed(duration)),
-        _emit = emit ?? stdout.writeln;
+  }) : _now = now ?? DateTime.now,
+       _pause = pause ?? ((duration) => Future<void>.delayed(duration)),
+       _emit = emit ?? stdout.writeln;
 
   /// The filesystem the fleet is discovered on.
   final TrainFs fs;
@@ -355,10 +394,7 @@ class TrainRunner {
   ///
   /// [summaryText] is a previous summary to honour when [resume] is set; when
   /// it is absent the one in [logDir] is read.
-  Future<TrainSummary> run({
-    String? fleetVersion,
-    String? summaryText,
-  }) async {
+  Future<TrainSummary> run({String? fleetVersion, String? summaryText}) async {
     final plan = TrainPlan.discover(roots: roots, fs: fs);
     final targets = <String, TrainTarget>{
       for (final target in planVersions(
@@ -368,7 +404,8 @@ class TrainRunner {
       ))
         target.stop.repo: target,
     };
-    final alreadyDone = resume ? _alreadyOk(summaryText) : const <String>{};
+    final previousSummary = summaryText ?? _readSummaryFile();
+    final alreadyDone = resume ? _alreadyOk(previousSummary) : const <String>{};
     final selected = plan.selected(only: only);
 
     for (final left in plan.left) {
@@ -400,13 +437,11 @@ class TrainRunner {
       final target = targets[stop.repo]!;
       final record = await _visit(stop, target, alreadyDone, published);
       records.add(record);
-      _emit(
-        '   ${record.outcome.name}: ${record.detail}',
-      );
+      _emit('   ${record.outcome.name}: ${record.detail}');
     }
 
     final summary = TrainSummary(records);
-    final text = _renderSummary(records);
+    final text = _renderSummary(records, previousSummary);
     await io.writeFile(p.join(logDir, 'summary.tsv'), text);
     _emit(
       'train summary: ok=${summary.ok} failed=${summary.failed} '
@@ -439,7 +474,7 @@ class TrainRunner {
     }
 
     final dirty = await io.dirtyPaths(stop.directory);
-    final dirt = _foreignDirt(dirty);
+    final dirt = _foreignDirt(dirty, _versionPaths(stop));
     if (dirt.isNotEmpty) {
       return TrainRecord(
         repo: stop.repo,
@@ -475,11 +510,7 @@ class TrainRunner {
       );
     }
 
-    final rewrites = versionRewrites(
-      stop: stop,
-      version: version,
-      fs: fs,
-    );
+    final rewrites = versionRewrites(stop: stop, version: version, fs: fs);
     for (final entry in rewrites.entries) {
       await io.writeFile(entry.key, entry.value);
     }
@@ -505,7 +536,10 @@ class TrainRunner {
         );
         return code == 0
             ? TrainRecord(
-                repo: stop.repo, outcome: StopOutcome.ok, detail: version)
+                repo: stop.repo,
+                outcome: StopOutcome.ok,
+                detail: version,
+              )
             : TrainRecord(
                 repo: stop.repo,
                 outcome: StopOutcome.failed,
@@ -515,17 +549,15 @@ class TrainRunner {
         final code = await io.runScript(
           stop.directory,
           p.join('scripts', 'release.sh'),
-          <String>[
-            'production',
-            '--version',
-            version,
-            if (skip) '--skip',
-          ],
+          <String>['production', '--version', version, if (skip) '--skip'],
           log,
         );
         return code == 0
             ? TrainRecord(
-                repo: stop.repo, outcome: StopOutcome.ok, detail: version)
+                repo: stop.repo,
+                outcome: StopOutcome.ok,
+                detail: version,
+              )
             : TrainRecord(
                 repo: stop.repo,
                 outcome: StopOutcome.failed,
@@ -546,6 +578,7 @@ class TrainRunner {
     var pending = List<TrainPackage>.of(stop.packages);
     var round = 0;
     var publishedHere = 0;
+    final unresolvedWaits = <String>[];
 
     while (pending.isNotEmpty && round < maxRounds) {
       round++;
@@ -555,12 +588,19 @@ class TrainRunner {
           _emit('   already on the registry: ${package.name} $version');
           continue;
         }
-        await _awaitDependencies(package, version, published);
+        final unresolved = await _awaitDependencies(
+          package,
+          version,
+          published,
+        );
         final attempt = await io.publish(package.directory, log);
         if (attempt.succeeded) {
           published[package.name] = version;
           publishedHere++;
           continue;
+        }
+        if (unresolved != null) {
+          unresolvedWaits.add(unresolved);
         }
         left.add(package);
       }
@@ -575,8 +615,11 @@ class TrainRunner {
       return TrainRecord(
         repo: stop.repo,
         outcome: StopOutcome.failed,
-        detail: '${pending.length} package(s) still unpublishable '
-            '(${pending.map((package) => package.name).join(', ')}) — see $log',
+        detail:
+            '${pending.length} package(s) still unpublishable '
+            '(${pending.map((package) => package.name).join(', ')})'
+            '${unresolvedWaits.isEmpty ? '' : '; unresolved dependency '
+                      '${unresolvedWaits.join(', ')}'} — see $log',
       );
     }
 
@@ -584,7 +627,8 @@ class TrainRunner {
       return TrainRecord(
         repo: stop.repo,
         outcome: StopOutcome.skipped,
-        detail: 'already on the registry: ${stop.head?.name ?? stop.repo} '
+        detail:
+            'already on the registry: ${stop.head?.name ?? stop.repo} '
             '$version',
       );
     }
@@ -593,6 +637,13 @@ class TrainRunner {
     await io.push(stop.directory);
     final tag = 'v$version';
     await io.writeTag(stop.directory, tag);
+    if (!await io.pushTag(stop.directory, tag)) {
+      return TrainRecord(
+        repo: stop.repo,
+        outcome: StopOutcome.failed,
+        detail: 'published $version but the push of tag $tag was rejected',
+      );
+    }
     if (!await io.tagOnRemote(stop.directory, tag)) {
       return TrainRecord(
         repo: stop.repo,
@@ -600,33 +651,45 @@ class TrainRunner {
         detail: 'published $version but tag $tag is not on the remote',
       );
     }
-    return TrainRecord(repo: stop.repo, outcome: StopOutcome.ok, detail: version);
+    return TrainRecord(
+      repo: stop.repo,
+      outcome: StopOutcome.ok,
+      detail: version,
+    );
   }
 
   /// Waits until [package]'s version resolves, so a dependent publish does not
-  /// fail on a stale solve.
-  Future<void> _awaitDependencies(
+  /// fail on a stale solve. Answers the dependency it gave up on, if any.
+  Future<String?> _awaitDependencies(
     TrainPackage package,
     String version,
     Map<String, String> published,
   ) async {
     final spec = p.join(package.directory, 'pubspec.yaml');
     if (!fs.fileExists(spec)) {
-      return;
+      return null;
     }
     final dependencies = _dependencyNames(fs.readFile(spec));
+    final unresolved = <String>[];
     for (final entry in published.entries) {
       if (!dependencies.contains(entry.key)) {
         continue;
       }
+      var resolved = false;
       for (var poll = 0; poll < resolveAttempts; poll++) {
         if (await _isPublished(entry.key, entry.value)) {
+          resolved = true;
           break;
         }
         _emit('   waiting for ${entry.key} ${entry.value} to resolve');
         await _pause(const Duration(seconds: 15));
       }
+      if (!resolved) {
+        unresolved.add('${entry.key} ${entry.value}');
+        _emit('   gave up waiting for ${entry.key} ${entry.value}');
+      }
     }
+    return unresolved.isEmpty ? null : unresolved.join(', ');
   }
 
   Future<bool> _isPublished(String package, String version) async {
@@ -635,12 +698,11 @@ class TrainRunner {
   }
 
   Set<String> _alreadyOk(String? summaryText) {
-    final text = summaryText ?? _readSummaryFile();
-    if (text == null) {
+    if (summaryText == null) {
       return <String>{};
     }
     return <String>{
-      for (final line in const LineSplitter().convert(text))
+      for (final line in const LineSplitter().convert(summaryText))
         if (line.split('\t').length >= 3 && line.split('\t')[2] == 'ok')
           line.split('\t')[1],
     };
@@ -651,25 +713,67 @@ class TrainRunner {
     return fs.fileExists(path) ? fs.readFile(path) : null;
   }
 
-  String _renderSummary(List<TrainRecord> records) {
+  /// This run's rows over the previous summary's.
+  ///
+  /// A repo skipped because the summary already had it ok keeps that ok row:
+  /// overwriting it with `skipped` is what made the next `--resume` revisit it.
+  String _renderSummary(List<TrainRecord> records, String? previous) {
     final stamp = '${_now().toUtc().toIso8601String().split('.').first}Z';
+    final rows = <String, String>{};
+    for (final line in const LineSplitter().convert(previous ?? '')) {
+      final fields = line.split('\t');
+      if (fields.length >= 3) {
+        rows.putIfAbsent(fields[1], () => line);
+      }
+    }
+    for (final record in records) {
+      final prior = rows[record.repo]?.split('\t');
+      final priorOk = prior != null && prior.length >= 3 && prior[2] == 'ok';
+      if (record.outcome == StopOutcome.skipped && priorOk) {
+        continue;
+      }
+      rows[record.repo] =
+          '$stamp\t${record.repo}\t${record.outcome.name}\t${record.detail}';
+    }
     return <String>[
-      for (final record in records)
-        '$stamp\t${record.repo}\t${record.outcome.name}\t${record.detail}',
-      if (records.isNotEmpty) '',
+      for (final row in rows.values) row,
+      if (rows.isNotEmpty) '',
     ].join('\n');
   }
 }
 
 /// The tracked paths of [lines] that are neither the train's own version files
 /// nor build output it ignores.
-List<String> _foreignDirt(List<String> lines) => <String>[
+List<String> _foreignDirt(List<String> lines, Set<String> versionPaths) =>
+    <String>[
       for (final line in lines)
         if (!line.startsWith('??') &&
             !_isIgnored(_porcelainPath(line)) &&
-            !_isVersionFile(_porcelainPath(line)))
+            !versionPaths.contains(_porcelainPath(line)))
           _porcelainPath(line),
     ];
+
+/// The repo-relative paths the train's own version writes can touch: the
+/// specs it rewrites, the lock and changelog beside them, and the version
+/// constants of every member.
+Set<String> _versionPaths(TrainStop stop) {
+  final paths = <String>{};
+  for (final directory in <String>[
+    stop.directory,
+    for (final package in stop.packages) package.directory,
+  ]) {
+    for (final name in <String>[
+      'pubspec.yaml',
+      'pubspec.lock',
+      'CHANGELOG.md',
+      p.join('lib', 'src', 'version.dart'),
+      p.join('lib', 'version.dart'),
+    ]) {
+      paths.add(p.relative(p.join(directory, name), from: stop.directory));
+    }
+  }
+  return paths;
+}
 
 /// Build output: present in every checkout that has been resolved, and never
 /// uncommitted work.
@@ -678,15 +782,6 @@ bool _isIgnored(String path) => p.split(path).contains('.dart_tool');
 /// The path part of a porcelain line (` M path`, `M  path`).
 String _porcelainPath(String line) =>
     line.length > 3 ? line.substring(3).trim() : line.trim();
-
-/// Whether [path] is one of the files the train writes.
-bool _isVersionFile(String path) {
-  final name = p.basename(path);
-  return name == 'pubspec.yaml' ||
-      name == 'pubspec.lock' ||
-      name == 'CHANGELOG.md' ||
-      name == 'version.dart';
-}
 
 /// The direct dependencies a pubspec declares.
 Set<String> _dependencyNames(String pubspec) {
@@ -727,7 +822,8 @@ Future<int> runTrainCommand(
   DateTime Function()? now,
   Pause? pause,
 }) async {
-  final void Function(String line) write = emit ?? (line) => stdout.writeln(line);
+  final void Function(String line) write =
+      emit ?? (line) => stdout.writeln(line);
   final parser = ArgParser()
     ..addOption('version', help: 'The fleet target version, e.g. 8.0.0-dev.51.')
     ..addMultiOption(
@@ -736,13 +832,22 @@ Future<int> runTrainCommand(
     )
     ..addMultiOption(
       'root',
-      help: 'Directory holding the checkouts. Default: ~/Developer, ~/releases.',
+      help:
+          'Directory holding the checkouts. Default: ~/Developer, ~/releases.',
     )
     ..addOption('log-dir', help: 'Where logs and the summary live.')
     ..addOption('registry', help: 'The registry the train dedupes against.')
     ..addOption('only', help: 'Comma-separated repo name prefixes.')
-    ..addFlag('skip', negatable: false, help: 'Forward --skip to each repo path.')
-    ..addFlag('dry-run', negatable: false, help: 'Print the plan, change nothing.')
+    ..addFlag(
+      'skip',
+      negatable: false,
+      help: 'Forward --skip to each repo path.',
+    )
+    ..addFlag(
+      'dry-run',
+      negatable: false,
+      help: 'Print the plan, change nothing.',
+    )
     ..addFlag('resume', negatable: false, help: 'Skip the repos already ok.')
     ..addFlag('list', negatable: false, help: 'List the fleet and its kinds.')
     ..addFlag('help', abbr: 'h', negatable: false);
@@ -764,10 +869,12 @@ Future<int> runTrainCommand(
   final roots = (args['root'] as List<String>).isNotEmpty
       ? args['root'] as List<String>
       : <String>[p.join(home, 'Developer'), p.join(home, 'releases')];
-  final logDir = (args['log-dir'] as String?) ??
+  final logDir =
+      (args['log-dir'] as String?) ??
       environment['FLEET_LOG_DIR'] ??
       p.join(home, 'sweep-logs', 'fleet-train');
-  final base = (args['registry'] as String?) ??
+  final base =
+      (args['registry'] as String?) ??
       environment['PUB_REGISTRY'] ??
       'https://pub.zuzu.dev';
 
@@ -775,8 +882,10 @@ Future<int> runTrainCommand(
   for (final pair in args['version-for'] as List<String>) {
     final split = pair.indexOf('=');
     if (split <= 0) {
-      stderr.writeln('train: --version-for expects <repo>=<version>, '
-          'got "$pair"');
+      stderr.writeln(
+        'train: --version-for expects <repo>=<version>, '
+        'got "$pair"',
+      );
       return 2;
     }
     versionFor[pair.substring(0, split)] = pair.substring(split + 1);
@@ -786,11 +895,15 @@ Future<int> runTrainCommand(
   final plan = TrainPlan.discover(roots: roots, fs: resolvedFs);
 
   if (args['list'] as bool) {
-    write('${'TIER'.padRight(5)}${'REPO'.padRight(32)}'
-        '${'KIND'.padRight(14)}VERSION');
+    write(
+      '${'TIER'.padRight(5)}${'REPO'.padRight(32)}'
+      '${'KIND'.padRight(14)}VERSION',
+    );
     for (final stop in plan.stops) {
-      write('${'${stop.tier}'.padRight(5)}${stop.repo.padRight(32)}'
-          '${stop.kind.name.padRight(14)}${stop.version ?? 'none'}');
+      write(
+        '${'${stop.tier}'.padRight(5)}${stop.repo.padRight(32)}'
+        '${stop.kind.name.padRight(14)}${stop.version ?? 'none'}',
+      );
     }
     for (final left in plan.left) {
       write('left out: ${left.repo} — ${left.reason}');
@@ -800,17 +913,15 @@ Future<int> runTrainCommand(
 
   final train = TrainRunner(
     fs: resolvedFs,
-    io: io ??
-        LocalTrainIo(
-          registry: <String, String>{'PUB_HOSTED_URL': base},
-        ),
+    io: io ?? LocalTrainIo(registry: <String, String>{'PUB_HOSTED_URL': base}),
     registry: registry ?? HostedTrainRegistry(base: base),
     roots: roots,
     logDir: logDir,
     versionFor: versionFor,
     resume: args['resume'] as bool,
     dryRun: args['dry-run'] as bool,
-    only: (args['only'] as String?)
+    only:
+        (args['only'] as String?)
             ?.split(',')
             .map((name) => name.trim())
             .where((name) => name.isNotEmpty)
@@ -822,7 +933,9 @@ Future<int> runTrainCommand(
     emit: write,
   );
 
-  Directory(logDir).createSync(recursive: true);
+  if (!(args['dry-run'] as bool)) {
+    Directory(logDir).createSync(recursive: true);
+  }
   final summary = await train.run(fleetVersion: args['version'] as String?);
   return summary.failed == 0 ? 0 : 1;
 }

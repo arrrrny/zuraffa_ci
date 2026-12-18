@@ -12,7 +12,11 @@ import 'package:zuraffa_ci/src/train_plan.dart';
 
 /// A filesystem answered from a map of path → contents.
 class FakeFs implements TrainFs {
-  FakeFs(this.files, {this.executables = const <String>{}, this.dirs = const <String>{}});
+  FakeFs(
+    this.files, {
+    this.executables = const <String>{},
+    this.dirs = const <String>{},
+  });
 
   final Map<String, String> files;
   final Set<String> executables;
@@ -23,8 +27,7 @@ class FakeFs implements TrainFs {
 
   @override
   bool directoryExists(String path) =>
-      dirs.contains(path) ||
-      files.keys.any((key) => key.startsWith('$path/'));
+      dirs.contains(path) || files.keys.any((key) => key.startsWith('$path/'));
 
   @override
   String readFile(String path) {
@@ -54,22 +57,25 @@ class FakeFs implements TrainFs {
 void main() {
   group('U11 discovery', () {
     test('finds a root-pubspec repo and a packages/*-only repo', () {
-      final fs = FakeFs(<String, String>{
-        '/ws/zuraffa_core/.git/HEAD': 'ref: refs/heads/master\n',
-        '/ws/zuraffa_core/pubspec.yaml':
-            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
-        '/ws/zuraffa_core/scripts/publish.sh': '#!/bin/bash\n# --skip\n',
-        '/ws/zuraffa_wasm/.git/HEAD': 'ref: refs/heads/master\n',
-        '/ws/zuraffa_wasm/packages/zuraffa_wasm/pubspec.yaml':
-            'name: zuraffa_wasm\nversion: 0.1.0\n',
-      }, executables: <String>{'/ws/zuraffa_core/scripts/publish.sh'});
+      final fs = FakeFs(
+        <String, String>{
+          '/ws/zuraffa_core/.git/HEAD': 'ref: refs/heads/master\n',
+          '/ws/zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+          '/ws/zuraffa_core/scripts/publish.sh': '#!/bin/bash\n# --skip\n',
+          '/ws/zuraffa_wasm/.git/HEAD': 'ref: refs/heads/master\n',
+          '/ws/zuraffa_wasm/packages/zuraffa_wasm/pubspec.yaml':
+              'name: zuraffa_wasm\nversion: 0.1.0\n',
+        },
+        executables: <String>{'/ws/zuraffa_core/scripts/publish.sh'},
+      );
 
       final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
 
-      expect(
-        plan.stops.map((stop) => stop.repo),
-        <String>['zuraffa_core', 'zuraffa_wasm'],
-      );
+      expect(plan.stops.map((stop) => stop.repo), <String>[
+        'zuraffa_core',
+        'zuraffa_wasm',
+      ]);
       final wasm = plan.stops.last;
       expect(wasm.packages.single.name, 'zuraffa_wasm');
       expect(wasm.packages.single.version, '0.1.0');
@@ -84,7 +90,8 @@ void main() {
         '/ws/zuraffa_core/pubspec.yaml':
             'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
         '/ws/zuraffa_ui/.git/HEAD': 'ref: refs/heads/master\n',
-        '/ws/zuraffa_ui/pubspec.yaml': 'name: zuraffa_ui\nversion: 8.0.0-dev.50\n',
+        '/ws/zuraffa_ui/pubspec.yaml':
+            'name: zuraffa_ui\nversion: 8.0.0-dev.50\n',
       });
 
       final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
@@ -96,29 +103,59 @@ void main() {
       ]);
     });
 
-    test('leaves out the private, own-line and scratch names, with the reason',
-        () {
-      final fs = FakeFs(<String, String>{
-        '/ws/zorphy/pubspec.yaml': 'name: zorphy\nversion: 3.9.5\n',
-        '/ws/zuraffa_browser/pubspec.yaml': 'name: zuraffa_browser\nversion: 2.0.0\n',
-        '/ws/zuraffa_core-pr7/pubspec.yaml':
-            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
-        '/ws/zuraffa_core/.git/HEAD': 'ref: refs/heads/master\n',
-        '/ws/zuraffa_core/pubspec.yaml':
-            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
-      });
+    test(
+      'leaves out the private, own-line and scratch names, with the reason',
+      () {
+        final fs = FakeFs(<String, String>{
+          '/ws/zorphy/pubspec.yaml': 'name: zorphy\nversion: 3.9.5\n',
+          '/ws/zuraffa_browser/pubspec.yaml':
+              'name: zuraffa_browser\nversion: 2.0.0\n',
+          '/ws/zuraffa_core-pr7/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+          '/ws/zuraffa_core/.git/HEAD': 'ref: refs/heads/master\n',
+          '/ws/zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        });
 
-      final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
+        final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
 
-      expect(plan.stops.map((stop) => stop.repo), <String>['zuraffa_core']);
-      expect(plan.left.map((entry) => entry.repo), containsAll(<String>[
-        'zorphy',
-        'zuraffa_browser',
-        'zuraffa_core-pr7',
-      ]));
-      final zorphy = plan.left.firstWhere((entry) => entry.repo == 'zorphy');
-      expect(zorphy.reason, contains('3.9.x'));
-    });
+        expect(plan.stops.map((stop) => stop.repo), <String>['zuraffa_core']);
+        expect(
+          plan.left.map((entry) => entry.repo),
+          containsAll(<String>[
+            'zorphy',
+            'zuraffa_browser',
+            'zuraffa_core-pr7',
+          ]),
+        );
+        final zorphy = plan.left.firstWhere((entry) => entry.repo == 'zorphy');
+        expect(zorphy.reason, contains('3.9.x'));
+      },
+    );
+
+    test(
+      'a second checkout of the same repo is reported, not silently dropped',
+      () {
+        final fs = FakeFs(<String, String>{
+          '/ws/zuraffa_core/.git/HEAD': 'ref\n',
+          '/ws/zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+          '/releases/zuraffa_core/.git/HEAD': 'ref\n',
+          '/releases/zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.49\n',
+        });
+
+        final plan = TrainPlan.discover(
+          roots: <String>['/ws', '/releases'],
+          fs: fs,
+        );
+
+        expect(plan.stops, hasLength(1));
+        expect(plan.stops.single.directory, '/ws/zuraffa_core');
+        expect(plan.left.single.reason, contains('duplicate'));
+        expect(plan.left.single.reason, contains('/ws/zuraffa_core'));
+      },
+    );
 
     test('a directory without a .git is not a repo', () {
       final fs = FakeFs(<String, String>{
@@ -134,8 +171,11 @@ void main() {
   });
 
   group('U12 release kind', () {
-    TrainStop single(String repoName, Map<String, String> extra,
-        {Set<String>? executables}) {
+    TrainStop single(
+      String repoName,
+      Map<String, String> extra, {
+      Set<String>? executables,
+    }) {
       final root = '/ws/$repoName';
       final fs = FakeFs(<String, String>{
         '$root/.git/HEAD': 'ref\n',
@@ -146,17 +186,26 @@ void main() {
     }
 
     test('a guarded publish script', () {
-      final stop = single('zuraffa_core', <String, String>{
-        'scripts/publish.sh': '#!/bin/bash\n# honours --skip\n',
-      }, executables: <String>{'/ws/zuraffa_core/scripts/publish.sh'});
+      final stop = single(
+        'zuraffa_core',
+        <String, String>{
+          'scripts/publish.sh': '#!/bin/bash\n# honours --skip\n',
+        },
+        executables: <String>{'/ws/zuraffa_core/scripts/publish.sh'},
+      );
 
       expect(stop.kind, ReleaseKind.publishScript);
     });
 
     test('a release script that takes an environment', () {
-      final stop = single('zuraffa_auth', <String, String>{
-        'scripts/release.sh': '#!/bin/bash\nusage: release.sh <environment>\n',
-      }, executables: <String>{'/ws/zuraffa_auth/scripts/release.sh'});
+      final stop = single(
+        'zuraffa_auth',
+        <String, String>{
+          'scripts/release.sh':
+              '#!/bin/bash\nusage: release.sh <environment>\n',
+        },
+        executables: <String>{'/ws/zuraffa_auth/scripts/release.sh'},
+      );
 
       expect(stop.kind, ReleaseKind.releaseScript);
     });
@@ -170,17 +219,19 @@ void main() {
             'name: zuraffa_tesseract_download\nversion: 8.0.0-dev.49\n',
         '/ws/zuraffa_tesseract/packages/zuraffa_tesseract_example/pubspec.yaml':
             'name: zuraffa_tesseract_example\nversion: 8.0.0-dev.49\n'
-                'publish_to: none\n',
+            'publish_to: none\n',
       });
 
-      final stop =
-          TrainPlan.discover(roots: <String>['/ws'], fs: fs).stops.single;
+      final stop = TrainPlan.discover(
+        roots: <String>['/ws'],
+        fs: fs,
+      ).stops.single;
 
       expect(stop.kind, ReleaseKind.workspace);
-      expect(
-        stop.packages.map((package) => package.name),
-        <String>['zuraffa_tesseract', 'zuraffa_tesseract_download'],
-      );
+      expect(stop.packages.map((package) => package.name), <String>[
+        'zuraffa_tesseract',
+        'zuraffa_tesseract_download',
+      ]);
     });
 
     test('a repo with no publishable package and no script is none', () {
@@ -190,8 +241,10 @@ void main() {
             'name: zuraffa_demo\nversion: 0.0.1\npublish_to: none\n',
       });
 
-      final stop =
-          TrainPlan.discover(roots: <String>['/ws'], fs: fs).stops.single;
+      final stop = TrainPlan.discover(
+        roots: <String>['/ws'],
+        fs: fs,
+      ).stops.single;
 
       expect(stop.kind, ReleaseKind.none);
       expect(stop.packages, isEmpty);
@@ -200,43 +253,42 @@ void main() {
 
   group('U13 version plan', () {
     TrainPlan fleet({String version = '8.0.0-dev.50'}) => TrainPlan.discover(
-          roots: <String>['/ws'],
-          fs: FakeFs(<String, String>{
-            for (final repo in <String>[
-              'zuraffa_core',
-              'zuraffa_ui',
-              'zuraffa_wasm',
-              'zuraffa_widgets',
-              'zuraffa_tesseract',
-            ])
-              '/ws/$repo/.git/HEAD': 'ref: refs/heads/master\n',
-            '/ws/zuraffa_core/pubspec.yaml':
-                'name: zuraffa_core\nversion: $version\n',
-            '/ws/zuraffa_ui/pubspec.yaml':
-                'name: zuraffa_ui\nversion: $version\n',
-            '/ws/zuraffa_wasm/packages/zuraffa_wasm/pubspec.yaml':
-                'name: zuraffa_wasm\nversion: $version\n',
-            '/ws/zuraffa_widgets/pubspec.yaml':
-                'name: zuraffa_widgets\nversion: 2.4.1\n',
-            '/ws/zuraffa_tesseract/packages/zuraffa_tesseract/pubspec.yaml':
-                'name: zuraffa_tesseract\nversion: $version\n',
-            '/ws/zuraffa_tesseract/packages/zuraffa_tesseract_ffi/pubspec.yaml':
-                'name: zuraffa_tesseract_ffi\nversion: $version\n',
-          }),
-        );
+      roots: <String>['/ws'],
+      fs: FakeFs(<String, String>{
+        for (final repo in <String>[
+          'zuraffa_core',
+          'zuraffa_ui',
+          'zuraffa_wasm',
+          'zuraffa_widgets',
+          'zuraffa_tesseract',
+        ])
+          '/ws/$repo/.git/HEAD': 'ref: refs/heads/master\n',
+        '/ws/zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: $version\n',
+        '/ws/zuraffa_ui/pubspec.yaml': 'name: zuraffa_ui\nversion: $version\n',
+        '/ws/zuraffa_wasm/packages/zuraffa_wasm/pubspec.yaml':
+            'name: zuraffa_wasm\nversion: $version\n',
+        '/ws/zuraffa_widgets/pubspec.yaml':
+            'name: zuraffa_widgets\nversion: 2.4.1\n',
+        '/ws/zuraffa_tesseract/packages/zuraffa_tesseract/pubspec.yaml':
+            'name: zuraffa_tesseract\nversion: $version\n',
+        '/ws/zuraffa_tesseract/packages/zuraffa_tesseract_ffi/pubspec.yaml':
+            'name: zuraffa_tesseract_ffi\nversion: $version\n',
+      }),
+    );
 
     test('bumps the 8.0.0 line and leaves an own-line package alone', () {
       final targets = planVersions(fleet(), fleetVersion: '8.0.0-dev.51');
 
-      String? targetOf(String repo) => targets
-          .firstWhere((target) => target.stop.repo == repo)
-          .version;
+      String? targetOf(String repo) =>
+          targets.firstWhere((target) => target.stop.repo == repo).version;
 
       expect(targetOf('zuraffa_core'), '8.0.0-dev.51');
       expect(targetOf('zuraffa_ui'), '8.0.0-dev.51');
       expect(targetOf('zuraffa_widgets'), isNull);
-      final widgets = targets
-          .firstWhere((target) => target.stop.repo == 'zuraffa_widgets');
+      final widgets = targets.firstWhere(
+        (target) => target.stop.repo == 'zuraffa_widgets',
+      );
       expect(widgets.reason, contains('own line'));
     });
 
@@ -247,20 +299,24 @@ void main() {
         versionFor: <String, String>{'zuraffa_widgets': '2.5.0'},
       );
 
-      final widgets = targets
-          .firstWhere((target) => target.stop.repo == 'zuraffa_widgets');
+      final widgets = targets.firstWhere(
+        (target) => target.stop.repo == 'zuraffa_widgets',
+      );
       expect(widgets.version, '2.5.0');
       expect(widgets.reason, contains('--version-for'));
     });
 
-    test('a workspace member with no root version still takes the fleet target',
-        () {
-      final targets = planVersions(fleet(), fleetVersion: '8.0.0-dev.51');
+    test(
+      'a workspace member with no root version still takes the fleet target',
+      () {
+        final targets = planVersions(fleet(), fleetVersion: '8.0.0-dev.51');
 
-      final tesseract = targets
-          .firstWhere((target) => target.stop.repo == 'zuraffa_tesseract');
-      expect(tesseract.version, '8.0.0-dev.51');
-    });
+        final tesseract = targets.firstWhere(
+          (target) => target.stop.repo == 'zuraffa_tesseract',
+        );
+        expect(tesseract.version, '8.0.0-dev.51');
+      },
+    );
 
     test('no fleet target means no bump at all', () {
       final targets = planVersions(fleet());
@@ -295,8 +351,10 @@ dependencies:
 ''',
       });
 
-      final stop =
-          TrainPlan.discover(roots: <String>['/ws'], fs: fs).stops.single;
+      final stop = TrainPlan.discover(
+        roots: <String>['/ws'],
+        fs: fs,
+      ).stops.single;
       final rewrites = versionRewrites(
         stop: stop,
         version: '8.0.0-dev.50',
@@ -307,55 +365,71 @@ dependencies:
       );
 
       expect(
-        rewrites[p.join('/ws/zuraffa_tesseract/packages',
-            'zuraffa_tesseract', 'pubspec.yaml')],
+        rewrites[p.join(
+          '/ws/zuraffa_tesseract/packages',
+          'zuraffa_tesseract',
+          'pubspec.yaml',
+        )],
         contains('version: 8.0.0-dev.50'),
       );
       expect(
-        rewrites[p.join('/ws/zuraffa_tesseract/packages',
-            'zuraffa_tesseract', 'pubspec.yaml')],
+        rewrites[p.join(
+          '/ws/zuraffa_tesseract/packages',
+          'zuraffa_tesseract',
+          'pubspec.yaml',
+        )],
         contains('zuraffa_tesseract_ffi: ^8.0.0-dev.50'),
       );
       expect(
-        rewrites[p.join('/ws/zuraffa_tesseract/packages',
-            'zuraffa_tesseract_ffi', 'pubspec.yaml')],
+        rewrites[p.join(
+          '/ws/zuraffa_tesseract/packages',
+          'zuraffa_tesseract_ffi',
+          'pubspec.yaml',
+        )],
         contains('zuraffa_tesseract: ^8.0.0-dev.50'),
       );
       expect(
-        rewrites[p.join('/ws/zuraffa_tesseract/packages', 'zuraffa_tesseract',
-            'lib/src/version.dart')],
+        rewrites[p.join(
+          '/ws/zuraffa_tesseract/packages',
+          'zuraffa_tesseract',
+          'lib/src/version.dart',
+        )],
         contains("version = '8.0.0-dev.50'"),
       );
     });
 
-    test('leaves a foreign constraint, and a caret range on another package',
-        () {
-      final fs = FakeFs(<String, String>{
-        '/ws/zuraffa/.git/HEAD': 'ref: refs/heads/master\n',
-        '/ws/zuraffa/pubspec.yaml': '''
+    test(
+      'leaves a foreign constraint, and a caret range on another package',
+      () {
+        final fs = FakeFs(<String, String>{
+          '/ws/zuraffa/.git/HEAD': 'ref: refs/heads/master\n',
+          '/ws/zuraffa/pubspec.yaml': '''
 name: zuraffa
 version: 8.0.0-dev.49
 dependencies:
   zuraffa_core: ^8.0.0-dev.49
   http: ^1.2.0
 ''',
-      });
+        });
 
-      final stop =
-          TrainPlan.discover(roots: <String>['/ws'], fs: fs).stops.single;
-      final rewrites = versionRewrites(
-        stop: stop,
-        version: '8.0.0-dev.50',
-        fs: fs,
-      );
+        final stop = TrainPlan.discover(
+          roots: <String>['/ws'],
+          fs: fs,
+        ).stops.single;
+        final rewrites = versionRewrites(
+          stop: stop,
+          version: '8.0.0-dev.50',
+          fs: fs,
+        );
 
-      final content = rewrites[p.join('/ws/zuraffa', 'pubspec.yaml')]!;
-      expect(content, contains('version: 8.0.0-dev.50'));
-      // A single-package repo only rewrites its dependencies on its own name;
-      // the fleet-wide constraint bump is the job of the repo that owns them.
-      expect(content, contains('zuraffa_core: ^8.0.0-dev.49'));
-      expect(content, contains('http: ^1.2.0'));
-    });
+        final content = rewrites[p.join('/ws/zuraffa', 'pubspec.yaml')]!;
+        expect(content, contains('version: 8.0.0-dev.50'));
+        // A single-package repo only rewrites its dependencies on its own name;
+        // the fleet-wide constraint bump is the job of the repo that owns them.
+        expect(content, contains('zuraffa_core: ^8.0.0-dev.49'));
+        expect(content, contains('http: ^1.2.0'));
+      },
+    );
   });
 
   group('LocalTrainFs', () {

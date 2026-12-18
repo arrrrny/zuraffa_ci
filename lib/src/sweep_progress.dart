@@ -28,6 +28,9 @@ enum ShardState {
 
   /// The shard finished: its report is on disk and its log has no live counter.
   finished,
+
+  /// The shard is up but has neither a counter nor a report yet.
+  starting,
 }
 
 /// One shard's progress.
@@ -150,11 +153,13 @@ class SweepProgress {
   }
 
   /// The sweep's totals across every shard.
-  SweepTotals aggregate() {
+  SweepTotals aggregate() => _totals(shards());
+
+  SweepTotals _totals(List<ShardProgress> shards) {
     var done = 0;
     var total = 0;
     var undetected = 0;
-    for (final shard in shards()) {
+    for (final shard in shards) {
       done += shard.done ?? 0;
       total += shard.total ?? 0;
       undetected += shard.undetected ?? 0;
@@ -168,7 +173,7 @@ class SweepProgress {
     return <String, Object?>{
       'measureDir': measureDir,
       'shards': <Object?>[for (final shard in shards) shard.toJson()],
-      'aggregate': aggregate().toJson(),
+      'aggregate': _totals(shards).toJson(),
     };
   }
 
@@ -206,6 +211,10 @@ class SweepProgress {
         );
         continue;
       }
+      if (shard.state == ShardState.starting) {
+        emit('shard ${shard.shard}  ?/?  STARTING');
+        continue;
+      }
       final quietNote = shard.isQuiet
           ? '  (log quiet ${shard.logQuiet!.inSeconds}s — inside a long mutant)'
           : '';
@@ -238,18 +247,20 @@ class SweepProgress {
     final report = _readReport(number);
 
     if (counter == null) {
-      // Finished, or a shard that never started counting. The report is the
-      // authority; a missing report means there is nothing to count yet.
-      if (report == null) {
-        return ShardProgress(shard: number, state: ShardState.finished);
+      // No live counter. A report, or any Total line at all, means the shard
+      // got somewhere; with neither it has not started counting yet, and
+      // calling it finished would contribute 0 to both sides.
+      final total = report?.mutations ?? _logTotalTests(lines);
+      final undetected = report?.undetected;
+      if (report == null && lastTotal == null) {
+        return ShardProgress(shard: number, state: ShardState.starting);
       }
-      final total = report.mutations ?? _logTotalTests(lines);
       return ShardProgress(
         shard: number,
         state: ShardState.finished,
         done: total,
         total: total,
-        undetected: report.undetected,
+        undetected: undetected,
       );
     }
 
@@ -346,7 +357,8 @@ Future<int> runSweepProgressCommand(
   DateTime Function()? now,
 }) async {
   final positional = arguments.where((a) => !a.startsWith('-')).toList();
-  final void Function(String line) write = emit ?? (line) => stdout.writeln(line);
+  final void Function(String line) write =
+      emit ?? (line) => stdout.writeln(line);
   if (positional.isEmpty) {
     write('usage: zci sweep-progress <measure-dir> [--json]');
     return 2;
