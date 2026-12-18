@@ -131,6 +131,99 @@ void main() {
       expect(graded, isNotNull, reason: 'the aggregate must declare a count');
       expect(int.parse(graded!.group(1)!), shards.length);
     });
+
+    test('the shard budget keeps every slice under the job cap', () {
+      // The sweep is the one gate that cannot be observed locally: a mutant
+      // costs a full suite run, so a slice over the 350-minute job cap is
+      // killed and uploads no report, and the aggregate goes red as a missing
+      // shard. `--shard-budget` is what divides a heavy file; without it the
+      // heaviest file is an indivisible slice whatever the shard count.
+      final workflow =
+          loadYaml(File('$root/.github/workflows/ci.yml').readAsStringSync())
+              as Map<Object?, Object?>;
+      final jobs = workflow['jobs'] as Map<Object?, Object?>;
+      final mutation = jobs['mutation'] as Map<Object?, Object?>;
+
+      final sweep = (mutation['steps'] as List<Object?>)
+          .cast<Map<Object?, Object?>>()
+          .map((step) => '${step['run'] ?? ''}')
+          .firstWhere((run) => run.contains('--run mutation-scope.xml'));
+      final budgetMatch = RegExp(r'--shard-budget (\d+)').firstMatch(sweep);
+      expect(
+        budgetMatch,
+        isNotNull,
+        reason:
+            'the sweep must cap one shard\'s mutant mass: a file heavier '
+            'than the job cap is otherwise swept by no shard that completes',
+      );
+      final budget = int.parse(budgetMatch!.group(1)!);
+
+      // 100 s/mutant is the high end measured on master (run 49911492332:
+      // 90.5-91.7 s sustained, ~100 s on the slowest shard). The job cap is
+      // 350 minutes; a budget that cannot finish under it is not a budget.
+      const worstPerMutantSeconds = 100;
+      expect(
+        budget * worstPerMutantSeconds,
+        lessThan(350 * 60),
+        reason:
+            'a $budget-mutant shard at $worstPerMutantSeconds s/mutant '
+            'exceeds the 350-minute cap',
+      );
+
+      final weights = MutationWeights.parse(
+        File('$root/mutation-weights.txt').readAsStringSync(),
+      );
+      // The census is what a split reads: a file total without its per-line
+      // rows (or without span rows) makes the plan refuse to divide the file.
+      for (final entry in weights.byPath.entries) {
+        final perLine = weights.linesByPath[entry.key] ?? const <int, int>{};
+        expect(
+          perLine.values.fold<int>(0, (sum, count) => sum + count),
+          entry.value,
+          reason:
+              'the per-line census of ${entry.key} disagrees with its total',
+        );
+        if (perLine.isEmpty) continue;
+        expect(
+          weights.spansByPath[entry.key]?.keys.toSet(),
+          perLine.keys.toSet(),
+          reason: 'every mutant line of ${entry.key} needs its span row',
+        );
+      }
+
+      final matrix =
+          (mutation['strategy'] as Map<Object?, Object?>)['matrix']
+              as Map<Object?, Object?>;
+      final shards = (matrix['shard'] as List<Object?>).length;
+      final scoped = _scopedFiles(File('$root/mutation-scope.xml'));
+      final plan = ShardPlan.partition(
+        files: scoped,
+        count: shards,
+        weights: weights.byPath,
+        lineWeights: weights.linesByPath,
+        lineSpans: weights.spansByPath,
+        budget: budget,
+      );
+      final masses = <int>[
+        for (final units in plan.units)
+          units.fold<int>(0, (sum, unit) => sum + unit.mass),
+      ];
+      expect(
+        masses.where((mass) => mass > budget),
+        isEmpty,
+        reason: 'a shard over the budget is killed at the cap: $masses',
+      );
+      expect(
+        masses.fold<int>(0, (sum, mass) => sum + mass),
+        weights.byPath.values.fold<int>(0, (sum, mass) => sum + mass),
+        reason: 'the slices must together sweep every mutant exactly once',
+      );
+      expect(
+        plan.assigned,
+        scoped,
+        reason: 'the plan must sweep every scoped file exactly once',
+      );
+    });
   });
 }
 

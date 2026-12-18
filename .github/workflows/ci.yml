@@ -69,29 +69,22 @@ jobs:
   #
   # The budget is the sweep's, not a guess: the gate runs the whole test suite
   # once per mutant (no coverage is loaded on purpose). mutation-weights.txt
-  # was re-measured on 2026-12-17 (`--measure-weights`): 3806 mutants across 49
-  # files, 359 more than the committed table carried, so the old partition was
-  # balancing stale mass.
+  # was re-measured on 2026-12-18 (`--measure-weights`, zuraffa_mutation_gate
+  # 0.12.1): 4020 mutants across 50 files, now with the per-line census and
+  # span rows a budget-aware split reads. A stale table balances stale mass.
   #
-  # Sixteen shards no longer fit: in the 2026-12-17 master run (49911492332) a
-  # full shard ran at ~74-100 s/mutant (shard 0: 273 mutants; shard 7: 215
-  # mutants in 5.4 h), so a 231-273 mutant shard needs 4.8-7.6 h against the
-  # 350-minute cap. Eight shards published no report and three (2, 10, 13)
-  # were killed at the cap. At 32 shards the heaviest non-floor slice is 234
-  # mutants (`--emit-shard-plan 1/32`: runner.dart) and only the floor is
-  # heavier: expression.dart, 273 mutants, which the file-level partition can
-  # never split.
+  # `--shard-budget 160` is the cap one slice can finish: the 2026-12-17 master
+  # run (49911492332) measured 90.5-91.7 s/mutant sustained (~100 s on the
+  # slowest shard), so 160 mutants is ~4.4 h at the high end against the
+  # 350-minute job timeout -- ~80 minutes of headroom. Without the budget the
+  # heaviest file is one indivisible slice whatever the shard count:
+  # coverage/command.dart carries 302 mutants (~8.4 h at 100 s), expression.dart
+  # 273, runner.dart 234. A file heavier than the budget is divided into line
+  # ranges from the census and the emitted shard manifest narrows it with a
+  # `<lines>` whitelist; the plan refuses to cut a multi-line mutant.
   #
-  # The floor's residual risk is explicit because it cannot be partitioned
-  # away: at the ~74 s/mutant shard 0 observed it needs ~5.6 h (~337 min) of
-  # the 350-minute cap, ~13 min of headroom, and at the ~90 s/mutant shard 7
-  # sustained it needs ~6.8 h (at the ~100 s/mutant high end, ~7.6 h), past
-  # both the cap and the 6-hour job ceiling. A shard killed at the cap
-  # uploads no report, so the aggregate fails as a missing shard, never as a
-  # survivor; the remedies are re-running that shard and cutting the suite's
-  # per-mutant cost -- no partition can buy the margin back, only splitting
-  # expression.dart or scoping the suite per mutant can. 350 stays under the
-  # 6-hour job ceiling.
+  # A shard killed at the timeout uploads no report, so the aggregate fails as
+  # a missing shard, never as a survivor. 350 stays under the 6-hour ceiling.
   mutation:
     runs-on: ubuntu-latest
     needs: test
@@ -111,6 +104,7 @@ jobs:
           dart run zuraffa_mutation_gate:zmutation_gate
           --run mutation-scope.xml
           --shard ${{ matrix.shard }}/32
+          --shard-budget 160
           --weights mutation-weights.txt
           --out mutation-out/shard-${{ matrix.shard }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
