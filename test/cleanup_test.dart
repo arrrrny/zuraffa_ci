@@ -64,6 +64,45 @@ void main() {
     ]);
 
     expect(result.exitCode, 0, reason: '${result.stderr}');
-    expect(result.stdout, contains('aborts=1'));
+    expect(result.stdout, contains('first=1'));
+  });
+
+  test(
+    'an abort disposes the handlers it ran, so a reinstall takes effect',
+    () async {
+      final result = await Process.run(Platform.resolvedExecutable, <String>[
+        'run',
+        'test/fixtures/cleanup_signal_probe.dart',
+      ]);
+
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout, contains('second=1'));
+    },
+  );
+
+  test('an abort is told the conventional 128 + signal code', () async {
+    final result = await Process.run(Platform.resolvedExecutable, <String>[
+      'run',
+      'test/fixtures/cleanup_signal_probe.dart',
+    ]);
+
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(result.stdout, contains('codes=130'));
+  });
+
+  test('the default abort exits with the signal code', () async {
+    Future<int> exitCode(String signal) async {
+      final result = await Process.run(Platform.resolvedExecutable, <String>[
+        'run',
+        'test/fixtures/cleanup_signal_probe.dart',
+        'exit',
+        signal,
+      ]);
+      expect(result.stdout, isNot(contains('still alive')));
+      return result.exitCode;
+    }
+
+    expect(await exitCode('sigint'), 130);
+    expect(await exitCode('sigterm'), 143);
   });
 }
