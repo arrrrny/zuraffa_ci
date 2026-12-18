@@ -255,6 +255,9 @@ void main() {
   });
 
   test('the abort path escalates from TERM to KILL', () async {
+    // This one runs the real CLI, so the fixture job has to name this host:
+    // a job pinned to another OS is planned as off-platform and no step ever
+    // starts (the in-process tests above force `hostOs: 'linux'` instead).
     final directory = Directory.systemTemp.createTempSync('zuraffa_ci_abort_');
     final tmp = Directory.systemTemp.createTempSync('zuraffa_ci_aborttmp_');
     addTearDown(() {
@@ -278,13 +281,18 @@ void main() {
     final workflows = Directory(p.join(directory.path, '.github', 'workflows'))
       ..createSync(recursive: true);
     final pidFile = p.join(directory.path, 'step.pid');
+    final hostRunner = Platform.isMacOS
+        ? 'macos-latest'
+        : Platform.isWindows
+        ? 'windows-latest'
+        : 'ubuntu-latest';
     File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
 name: abort
 on:
   pull_request:
 jobs:
   slow:
-    runs-on: ubuntu-latest
+    runs-on: $hostRunner
     steps:
       - name: ignore TERM and hold the step open
         run: |
