@@ -37,6 +37,7 @@ lib/src/plan.dart 57
 lib/src/process.dart 5
 lib/src/progress.dart 87
 lib/src/publish_check.dart 76
+lib/src/release_audit.dart 156
 lib/src/report.dart 28
 lib/src/reusable_workflows.dart 51
 lib/src/runner.dart 234
