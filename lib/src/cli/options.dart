@@ -210,5 +210,15 @@ Subcommands (zci <command> --help for each):
        [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]
   api-golden check [--package-path <path>] [--normalize|--strict]
              write [--package-path <path>]
+  sweep-progress <measure-dir> [--json]
+          per-shard and aggregate progress of a parallel mutation sweep
+  status --pid <pid> [--phase <name>] [--log <path>] [--done <n>] [--total <n>]
+         [--exit-code <n>] [--json]
+          alive / phase / elapsed / cpu / last-output age / eta, and a verdict
+          that tells alive-quiet apart from suspected-hang
+  train [--version <v>] [--version-for <repo>=<v>]... [--only a,b]
+        [--root <dir>]... [--registry <url>] [--log-dir <path>]
+        [--skip] [--dry-run] [--resume] [--list]
+          the fleet release train: discovery, tiers, versions, publish, tags
   release-audit [--root <path>] [--branch <name>] [--only <prefixes>]
                 [--skip <prefixes>] [--no-fetch] [--json]''';
