@@ -58,10 +58,7 @@ class LocalTrainFs implements TrainFs {
     if (!dir.existsSync()) {
       return const <String>[];
     }
-    return dir
-        .listSync()
-        .map((entity) => p.basename(entity.path))
-        .toList()
+    return dir.listSync().map((entity) => p.basename(entity.path)).toList()
       ..sort();
   }
 }
@@ -223,9 +220,8 @@ int tierOf(String repo) {
 
 /// A scratch checkout of a repo — `foo-pr7`, `foo-master`, `foo-shard2`,
 /// `foo-fix3` — never a release candidate.
-bool isScratchCheckout(String repo) => RegExp(
-      r'-(pr\d+|master|shard\d*|fix\d+)$',
-    ).hasMatch(repo);
+bool isScratchCheckout(String repo) =>
+    RegExp(r'-(pr\d+|master|shard\d*|fix\d+)$').hasMatch(repo);
 
 /// Why [repo] is out of the train, or null when it is in it.
 String? exclusionReason(String repo) {
@@ -260,16 +256,28 @@ class TrainPlan {
     final stops = <TrainStop>[];
     final left = <TrainLeft>[];
     final seen = <String>{};
+    final kept = <String, String>{};
 
     for (final root in roots) {
       for (final name in fs.listDirectory(root)) {
         if (!name.startsWith('zuraffa') && !name.startsWith('zorphy')) {
           continue;
         }
+        final directory = p.join(root, name);
         if (!seen.add(name)) {
+          final first = kept[name];
+          if (first != null) {
+            left.add(
+              TrainLeft(
+                repo: name,
+                reason:
+                    'duplicate checkout at $directory '
+                    '(already training $first)',
+              ),
+            );
+          }
           continue;
         }
-        final directory = p.join(root, name);
         final reason = exclusionReason(name);
         if (reason != null) {
           left.add(TrainLeft(repo: name, reason: reason));
@@ -284,9 +292,7 @@ class TrainPlan {
           continue;
         }
         if (!fs.directoryExists(p.join(directory, '.git'))) {
-          left.add(
-            TrainLeft(repo: name, reason: 'not a git checkout'),
-          );
+          left.add(TrainLeft(repo: name, reason: 'not a git checkout'));
           continue;
         }
         final packages = <TrainPackage>[
@@ -302,6 +308,7 @@ class TrainPlan {
             packages: packages,
           ),
         );
+        kept[name] = directory;
       }
     }
 

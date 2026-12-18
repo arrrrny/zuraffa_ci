@@ -207,20 +207,27 @@ class StatusProbe {
       );
     }
 
-    final before = cpu ?? Duration.zero;
+    final before = cpu;
     await _sleep(sampleWindow);
-    final after = await _cpuTime(pid) ?? before;
-    final advancing = after > before;
+    final after = await _cpuTime(pid);
+    // A sample that could not be read proves nothing: only a readable,
+    // unchanged CPU time is the shape of a hang.
+    final OperationVerdict verdict;
+    if (before == null || after == null) {
+      verdict = OperationVerdict.aliveQuiet;
+    } else {
+      verdict = after > before
+          ? OperationVerdict.aliveQuiet
+          : OperationVerdict.suspectedHang;
+    }
 
     return OperationStatus(
       pid: pid,
       alive: true,
-      verdict: advancing
-          ? OperationVerdict.aliveQuiet
-          : OperationVerdict.suspectedHang,
+      verdict: verdict,
       phase: phase,
       elapsed: elapsed,
-      cpu: after,
+      cpu: after ?? before,
       lastOutputAge: age,
       done: done,
       total: total,
@@ -321,7 +328,12 @@ Future<Duration?> _processCpuTime(int pid) async {
 
 /// The wall time a live process has been running, from `ps -o etime=`.
 Future<Duration?> _processElapsed(int pid) async {
-  final result = await Process.run('ps', <String>['-o', 'etime=', '-p', '$pid']);
+  final result = await Process.run('ps', <String>[
+    '-o',
+    'etime=',
+    '-p',
+    '$pid',
+  ]);
   if (result.exitCode != 0) {
     return null;
   }
@@ -356,12 +368,7 @@ Duration? parseElapsed(String value) {
   final hours = numbers.length == 3 ? numbers[0] : 0;
   final minutes = numbers[numbers.length - 2];
   final seconds = numbers[numbers.length - 1];
-  return Duration(
-    days: days,
-    hours: hours,
-    minutes: minutes,
-    seconds: seconds,
-  );
+  return Duration(days: days, hours: hours, minutes: minutes, seconds: seconds);
 }
 
 /// `ps` CPU time (`hh:mm:ss`, `mm:ss.ss`, `ss.ss`) as a [Duration].
@@ -397,26 +404,4 @@ String renderSeconds(int seconds) {
     return '${minutes}m ${rest}s';
   }
   return '${rest}s';
-}
-
-/// `90`, `2m`, `1h30m` as seconds, or null when it does not parse.
-int? parseSeconds(String value) {
-  final trimmed = value.trim();
-  final plain = int.tryParse(trimmed);
-  if (plain != null) {
-    return plain;
-  }
-  final match = RegExp(
-    r'^(?:(\d+)h)?(?:\s*(\d+)m)?(?:\s*(\d+)s)?$',
-  ).firstMatch(trimmed);
-  if (match == null) {
-    return null;
-  }
-  final hours = int.tryParse(match.group(1) ?? '');
-  final minutes = int.tryParse(match.group(2) ?? '');
-  final seconds = int.tryParse(match.group(3) ?? '');
-  if (hours == null && minutes == null && seconds == null) {
-    return null;
-  }
-  return (hours ?? 0) * 3600 + (minutes ?? 0) * 60 + (seconds ?? 0);
 }

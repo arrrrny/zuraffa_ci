@@ -23,15 +23,16 @@ void main() {
 
   StatusProbe probe({
     required bool alive,
-    required List<Duration> cpu,
+    required List<Duration?> cpu,
     DateTime Function()? now,
     Duration heartbeat = const Duration(minutes: 2),
   }) {
-    final samples = List<Duration>.of(cpu);
+    final samples = List<Duration?>.of(cpu);
     return StatusProbe(
       now: now ?? DateTime.now,
       isAlive: (_) => alive,
-      cpuTime: (_) async => samples.isEmpty ? Duration.zero : samples.removeAt(0),
+      cpuTime: (_) async =>
+          samples.isEmpty ? Duration.zero : samples.removeAt(0),
       sleep: (_) async {},
       heartbeat: heartbeat,
     );
@@ -50,7 +51,9 @@ void main() {
   });
 
   test('U7: alive, silent log, advancing CPU is alive-quiet', () async {
-    log.setLastModifiedSync(DateTime.now().subtract(const Duration(minutes: 6)));
+    log.setLastModifiedSync(
+      DateTime.now().subtract(const Duration(minutes: 6)),
+    );
 
     final status = await probe(
       alive: true,
@@ -63,7 +66,9 @@ void main() {
   });
 
   test('U8: alive, silent log, no CPU advancing is suspected-hang', () async {
-    log.setLastModifiedSync(DateTime.now().subtract(const Duration(minutes: 9)));
+    log.setLastModifiedSync(
+      DateTime.now().subtract(const Duration(minutes: 9)),
+    );
 
     final status = await probe(
       alive: true,
@@ -73,13 +78,45 @@ void main() {
     expect(status.verdict, OperationVerdict.suspectedHang);
   });
 
+  test('U8b: an unreadable CPU sample is not a hang', () async {
+    log.setLastModifiedSync(
+      DateTime.now().subtract(const Duration(minutes: 9)),
+    );
+
+    final both = await probe(
+      alive: true,
+      cpu: <Duration?>[null, null],
+    ).probe(pid: 42, log: log.path);
+    final second = await probe(
+      alive: true,
+      cpu: <Duration?>[const Duration(seconds: 5), null],
+    ).probe(pid: 42, log: log.path);
+    final first = await probe(
+      alive: true,
+      cpu: <Duration?>[null, const Duration(seconds: 2)],
+    ).probe(pid: 42, log: log.path);
+
+    expect(both.verdict, OperationVerdict.aliveQuiet);
+    expect(both.cpu, isNull);
+    expect(second.verdict, OperationVerdict.aliveQuiet);
+    expect(second.cpu, const Duration(seconds: 5));
+    expect(first.verdict, OperationVerdict.aliveQuiet);
+    expect(first.cpu, const Duration(seconds: 2));
+  });
+
   test('U9: a dead pid is done or failed by its recorded exit code', () async {
-    final done = await probe(alive: false, cpu: const [])
-        .probe(pid: 42, log: log.path, exitCode: 0);
-    final failed = await probe(alive: false, cpu: const [])
-        .probe(pid: 42, log: log.path, exitCode: 3);
-    final unknown = await probe(alive: false, cpu: const [])
-        .probe(pid: 42, log: log.path);
+    final done = await probe(
+      alive: false,
+      cpu: const [],
+    ).probe(pid: 42, log: log.path, exitCode: 0);
+    final failed = await probe(
+      alive: false,
+      cpu: const [],
+    ).probe(pid: 42, log: log.path, exitCode: 3);
+    final unknown = await probe(
+      alive: false,
+      cpu: const [],
+    ).probe(pid: 42, log: log.path);
 
     expect(done.verdict, OperationVerdict.done);
     expect(done.exitCode, 0);
@@ -88,33 +125,34 @@ void main() {
     expect(unknown.verdict, OperationVerdict.unknown);
   });
 
-  test('U10: --json carries alive, phase, elapsed, cpu, age, counts, verdict', () async {
-    final status = await probe(
-      alive: true,
-      cpu: [const Duration(seconds: 5)],
-    ).probe(
-      pid: 42,
-      phase: 'test',
-      log: log.path,
-      done: 12,
-      total: 30,
-      etaSeconds: 90,
-    );
+  test(
+    'U10: --json carries alive, phase, elapsed, cpu, age, counts, verdict',
+    () async {
+      final status = await probe(alive: true, cpu: [const Duration(seconds: 5)])
+          .probe(
+            pid: 42,
+            phase: 'test',
+            log: log.path,
+            done: 12,
+            total: 30,
+            etaSeconds: 90,
+          );
 
-    final json = status.toJson();
+      final json = status.toJson();
 
-    expect(json['pid'], 42);
-    expect(json['alive'], isTrue);
-    expect(json['phase'], 'test');
-    expect(json['verdict'], 'aliveProgressing');
-    expect(json['cpuSeconds'], 5);
-    expect(json.containsKey('elapsedSeconds'), isTrue);
-    expect(json.containsKey('lastOutputAgeSeconds'), isTrue);
-    expect(json['done'], 12);
-    expect(json['total'], 30);
-    expect(json['etaSeconds'], 90);
-    expect(jsonEncode(json), isA<String>());
-  });
+      expect(json['pid'], 42);
+      expect(json['alive'], isTrue);
+      expect(json['phase'], 'test');
+      expect(json['verdict'], 'aliveProgressing');
+      expect(json['cpuSeconds'], 5);
+      expect(json.containsKey('elapsedSeconds'), isTrue);
+      expect(json.containsKey('lastOutputAgeSeconds'), isTrue);
+      expect(json['done'], 12);
+      expect(json['total'], 30);
+      expect(json['etaSeconds'], 90);
+      expect(jsonEncode(json), isA<String>());
+    },
+  );
 
   test('A2: one run() answers alive, how far and how long', () async {
     final lines = <String>[];
@@ -150,12 +188,5 @@ void main() {
 
     expect(status.lastOutputAge, isNull);
     expect(status.verdict, OperationVerdict.aliveQuiet);
-  });
-
-  test('parseDuration reads the shapes the CLI accepts', () {
-    expect(parseSeconds('90'), 90);
-    expect(parseSeconds('2m'), 120);
-    expect(parseSeconds('1h30m'), 5400);
-    expect(parseSeconds('nonsense'), isNull);
   });
 }

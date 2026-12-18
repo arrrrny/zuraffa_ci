@@ -28,11 +28,15 @@ class FakeIo implements TrainIo {
   /// repo → whether `v<version>` is on the remote.
   Map<String, bool> tagsOnRemote = <String, bool>{};
 
+  /// repo → whether the remote accepts the tag push.
+  Map<String, bool> tagPushes = <String, bool>{};
+
   /// `repo/script` → exit code.
   Map<String, int> scripts = <String, int>{};
 
   /// dir → queued publish results, last one repeats.
-  Map<String, List<PublishAttempt>> publishes = <String, List<PublishAttempt>>{};
+  Map<String, List<PublishAttempt>> publishes =
+      <String, List<PublishAttempt>>{};
 
   /// path → what was written.
   final Map<String, String> written = <String, String>{};
@@ -71,6 +75,12 @@ class FakeIo implements TrainIo {
   }
 
   @override
+  Future<bool> pushTag(String repo, String tag) async {
+    calls.add('push-tag:$repo:$tag');
+    return tagPushes[repo] ?? true;
+  }
+
+  @override
   Future<bool> tagOnRemote(String repo, String tag) async {
     calls.add('tag-remote:$repo:$tag');
     return tagsOnRemote[repo] ?? true;
@@ -106,8 +116,11 @@ class FakeIo implements TrainIo {
 
 /// A registry whose answers can lag, to prove the resolvability wait.
 class FakeRegistry implements TrainRegistry {
-  FakeRegistry({Map<String, Set<String>>? data, this.lag = 0, this.pending = const {}})
-      : data = data ?? <String, Set<String>>{};
+  FakeRegistry({
+    Map<String, Set<String>>? data,
+    this.lag = 0,
+    this.pending = const {},
+  }) : data = data ?? <String, Set<String>>{};
 
   final Map<String, Set<String>> data;
 
@@ -129,13 +142,12 @@ class FakeRegistry implements TrainRegistry {
 
 /// The fleet fixture builder: one pubspec per repo, plus a git checkout.
 FakeFs fleet(Map<String, String> pubspecs) => FakeFs(<String, String>{
-      for (final entry in pubspecs.entries)
-        if (entry.key.endsWith('pubspec.yaml'))
-          '/ws/${entry.key}': entry.value,
-      for (final entry in pubspecs.entries)
-        if (entry.key.endsWith('pubspec.yaml'))
-          '/ws/${entry.key.split('/').first}/.git/HEAD': 'ref\n',
-    });
+  for (final entry in pubspecs.entries)
+    if (entry.key.endsWith('pubspec.yaml')) '/ws/${entry.key}': entry.value,
+  for (final entry in pubspecs.entries)
+    if (entry.key.endsWith('pubspec.yaml'))
+      '/ws/${entry.key.split('/').first}/.git/HEAD': 'ref\n',
+});
 
 TrainRunner runner(
   FakeFs fs,
@@ -172,7 +184,8 @@ void main() {
   group('U15 dirt', () {
     test('untracked files and .dart_tool are not dirt', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
       });
       final io = FakeIo()
         ..dirty['/ws/zuraffa_core'] = <String>[
@@ -183,13 +196,21 @@ void main() {
       final summary = await runner(fs, io, FakeRegistry()).run();
 
       expect(summary.records.single.outcome, StopOutcome.ok);
-      expect(io.calls, isNot(contains('commit:/ws/zuraffa_core:'
-          'chore(release): pending version files')));
+      expect(
+        io.calls,
+        isNot(
+          contains(
+            'commit:/ws/zuraffa_core:'
+            'chore(release): pending version files',
+          ),
+        ),
+      );
     });
 
     test('version-only dirt is committed before the bump', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
       });
       final io = FakeIo()
         ..dirty['/ws/zuraffa_core'] = <String>[
@@ -202,13 +223,16 @@ void main() {
       expect(summary.records.single.outcome, StopOutcome.ok);
       expect(
         io.calls,
-        contains('commit:/ws/zuraffa_core:chore(release): pending version files'),
+        contains(
+          'commit:/ws/zuraffa_core:chore(release): pending version files',
+        ),
       );
     });
 
     test('other dirt skips the repo and names it', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
       });
       final io = FakeIo()
         ..dirty['/ws/zuraffa_core'] = <String>[
@@ -224,9 +248,36 @@ void main() {
       expect(io.calls, isNot(contains('pull:/ws/zuraffa_core')));
     });
 
+    test(
+      'a nested fixture pubspec is foreign dirt, not a train version file',
+      () async {
+        final fs = fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        });
+        final io = FakeIo()
+          ..dirty['/ws/zuraffa_core'] = <String>[' M example/pubspec.yaml'];
+
+        final summary = await runner(fs, io, FakeRegistry()).run();
+
+        final record = summary.records.single;
+        expect(record.outcome, StopOutcome.skipped);
+        expect(record.detail, contains('example/pubspec.yaml'));
+        expect(
+          io.calls,
+          isNot(
+            contains(
+              'commit:/ws/zuraffa_core:chore(release): pending version files',
+            ),
+          ),
+        );
+      },
+    );
+
     test('a branch that is not master or main skips the repo', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
       });
       final io = FakeIo()..branches['/ws/zuraffa_core'] = 'feat/x';
 
@@ -238,28 +289,37 @@ void main() {
   });
 
   group('U16 registry dedupe', () {
-    test('a version already on the registry is skipped, not republished',
-        () async {
-      final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
-      });
-      final io = FakeIo();
-      final registry = FakeRegistry(data: <String, Set<String>>{
-        'zuraffa_core': <String>{'8.0.0-dev.50'},
-      });
+    test(
+      'a version already on the registry is skipped, not republished',
+      () async {
+        final fs = fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        });
+        final io = FakeIo();
+        final registry = FakeRegistry(
+          data: <String, Set<String>>{
+            'zuraffa_core': <String>{'8.0.0-dev.50'},
+          },
+        );
 
-      final summary = await runner(fs, io, registry).run();
+        final summary = await runner(fs, io, registry).run();
 
-      expect(summary.records.single.outcome, StopOutcome.skipped);
-      expect(summary.records.single.detail, contains('already on the registry'));
-      expect(io.calls, isNot(contains('publish:/ws/zuraffa_core')));
-    });
+        expect(summary.records.single.outcome, StopOutcome.skipped);
+        expect(
+          summary.records.single.detail,
+          contains('already on the registry'),
+        );
+        expect(io.calls, isNot(contains('publish:/ws/zuraffa_core')));
+      },
+    );
   });
 
   group('U17 resolvability wait', () {
     test('a dependent repo waits until the earlier version resolves', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
         'zuraffa_codegen/pubspec.yaml': '''
 name: zuraffa_codegen
 version: 8.0.0-dev.50
@@ -281,15 +341,52 @@ dependencies:
         pause: (duration) async => pauses.add(duration),
       ).run();
 
-      expect(
-        summary.records.map((record) => record.outcome),
-        <StopOutcome>[StopOutcome.ok, StopOutcome.ok],
-      );
+      expect(summary.records.map((record) => record.outcome), <StopOutcome>[
+        StopOutcome.ok,
+        StopOutcome.ok,
+      ]);
       final corePublish = io.calls.indexOf('publish:/ws/zuraffa_core');
       final codegenPublish = io.calls.indexOf('publish:/ws/zuraffa_codegen');
       expect(corePublish, lessThan(codegenPublish));
       expect(pauses.length, greaterThanOrEqualTo(1));
     });
+
+    test(
+      'a dependency that never resolves is named when the publish fails',
+      () async {
+        final fs = fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+          'zuraffa_codegen/pubspec.yaml': '''
+name: zuraffa_codegen
+version: 8.0.0-dev.50
+dependencies:
+  zuraffa_core: ^8.0.0-dev.50
+''',
+        });
+        final io = FakeIo()
+          ..publishes['/ws/zuraffa_codegen'] = <PublishAttempt>[
+            const PublishAttempt(exitCode: 1),
+          ];
+        final emitted = <String>[];
+
+        final summary = await runner(
+          fs,
+          io,
+          FakeRegistry(),
+          emitted: emitted,
+        ).run();
+
+        final codegen = summary.records.last;
+        expect(codegen.outcome, StopOutcome.failed);
+        expect(codegen.detail, contains('unresolved dependency'));
+        expect(codegen.detail, contains('zuraffa_core 8.0.0-dev.50'));
+        expect(
+          emitted.join('\n'),
+          contains('gave up waiting for zuraffa_core 8.0.0-dev.50'),
+        );
+      },
+    );
   });
 
   group('U18 workspace rounds', () {
@@ -311,9 +408,9 @@ version: 8.0.0-dev.50
         // round that makes progress is retried, a stuck round is not.
         ..publishes['/ws/zuraffa_tesseract/packages/zuraffa_tesseract'] =
             <PublishAttempt>[
-          const PublishAttempt(exitCode: 1),
-          const PublishAttempt(exitCode: 0),
-        ];
+              const PublishAttempt(exitCode: 1),
+              const PublishAttempt(exitCode: 0),
+            ];
 
       final summary = await runner(fs, io, FakeRegistry()).run();
 
@@ -334,8 +431,8 @@ version: 8.0.0-dev.50
       final io = FakeIo()
         ..publishes['/ws/zuraffa_tesseract/packages/zuraffa_tesseract_ffi'] =
             <PublishAttempt>[
-          const PublishAttempt(exitCode: 1, alreadyExists: true),
-        ];
+              const PublishAttempt(exitCode: 1, alreadyExists: true),
+            ];
 
       final summary = await runner(fs, io, FakeRegistry()).run();
 
@@ -349,25 +446,61 @@ version: 8.0.0-dev.50
         'zuraffa_tesseract/packages/zuraffa_tesseract_ffi/pubspec.yaml':
             'name: zuraffa_tesseract_ffi\nversion: 8.0.0-dev.50\n',
       });
-      final registry = FakeRegistry(data: <String, Set<String>>{
-        'zuraffa_tesseract_ffi': <String>{'8.0.0-dev.50'},
-      });
+      final registry = FakeRegistry(
+        data: <String, Set<String>>{
+          'zuraffa_tesseract_ffi': <String>{'8.0.0-dev.50'},
+        },
+      );
 
-      final summary =
-          await runner(fs, FakeIo(), registry).run();
+      final summary = await runner(fs, FakeIo(), registry).run();
 
       expect(summary.records.single.outcome, StopOutcome.ok);
     });
   });
 
   group('U19 tag assertion', () {
+    test('the tag is pushed before the remote assertion', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+      });
+      final io = FakeIo();
+
+      final summary = await runner(fs, io, FakeRegistry()).run();
+
+      expect(summary.records.single.outcome, StopOutcome.ok);
+      final pushed = io.calls.indexOf(
+        'push-tag:/ws/zuraffa_core:v8.0.0-dev.50',
+      );
+      final asserted = io.calls.indexOf(
+        'tag-remote:/ws/zuraffa_core:v8.0.0-dev.50',
+      );
+      expect(pushed, greaterThanOrEqualTo(0));
+      expect(asserted, greaterThan(pushed));
+    });
+
+    test('a rejected tag push fails the repo even when the tag is on the '
+        'remote', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+      });
+      final io = FakeIo()..tagPushes['/ws/zuraffa_core'] = false;
+
+      final summary = await runner(fs, io, FakeRegistry()).run();
+
+      final record = summary.records.single;
+      expect(record.outcome, StopOutcome.failed);
+      expect(record.detail, contains('tag'));
+    });
+
     test('a missing tag fails that repo and only that repo', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
         'zuraffa/pubspec.yaml': 'name: zuraffa\nversion: 8.0.0-dev.50\n',
       });
-      final io = FakeIo()
-        ..tagsOnRemote['/ws/zuraffa_core'] = false;
+      final io = FakeIo()..tagsOnRemote['/ws/zuraffa_core'] = false;
 
       final summary = await runner(fs, io, FakeRegistry()).run();
 
@@ -380,7 +513,8 @@ version: 8.0.0-dev.50
   group('U20 summary and resume', () {
     test('the summary records each repo and is written as TSV', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
         'zuraffa/pubspec.yaml': 'name: zuraffa\nversion: 8.0.0-dev.50\n',
       });
       final io = FakeIo();
@@ -389,24 +523,22 @@ version: 8.0.0-dev.50
 
       expect(summary.ok, 2);
       expect(io.written[p.join('/logs', 'summary.tsv')], isNotNull);
-      final rows = io.written[p.join('/logs', 'summary.tsv')]!.trim().split('\n');
+      final rows = io.written[p.join('/logs', 'summary.tsv')]!.trim().split(
+        '\n',
+      );
       expect(rows.length, 2);
       expect(rows.first, startsWith('2026-12-18T09:00:00Z\t'));
     });
 
     test('--resume skips the repos already ok in the summary', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
         'zuraffa/pubspec.yaml': 'name: zuraffa\nversion: 8.0.0-dev.50\n',
       });
       final io = FakeIo();
 
-      final summary = await runner(
-        fs,
-        io,
-        FakeRegistry(),
-        resume: true,
-      ).run(
+      final summary = await runner(fs, io, FakeRegistry(), resume: true).run(
         summaryText: '2026-12-18T08:00:00Z\tzuraffa_core\tok\t8.0.0-dev.50\n',
       );
 
@@ -415,12 +547,39 @@ version: 8.0.0-dev.50
       expect(summary.records.last.outcome, StopOutcome.ok);
       expect(io.calls, isNot(contains('pull:/ws/zuraffa_core')));
     });
+
+    test('--resume keeps the ok rows it resumed from in the summary', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa/pubspec.yaml': 'name: zuraffa\nversion: 8.0.0-dev.50\n',
+      });
+      final io = FakeIo();
+      const previous = '2026-12-18T08:00:00Z\tzuraffa_core\tok\t8.0.0-dev.50\n';
+
+      await runner(
+        fs,
+        io,
+        FakeRegistry(),
+        resume: true,
+      ).run(summaryText: previous);
+
+      final rows = io.written[p.join('/logs', 'summary.tsv')]!.trim().split(
+        '\n',
+      );
+      expect(
+        rows,
+        contains('2026-12-18T08:00:00Z\tzuraffa_core\tok\t8.0.0-dev.50'),
+      );
+      expect(rows.length, 2);
+    });
   });
 
   group('U21 preview', () {
     test('a dry run writes, commits and publishes nothing', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
       });
       final io = FakeIo();
       final lines = <String>[];
@@ -443,7 +602,8 @@ version: 8.0.0-dev.50
     test('a three-repo train publishes in order, skips the published one and '
         'asserts a tag per repo', () async {
       final fs = fleet(<String, String>{
-        'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
         'zuraffa_codegen/pubspec.yaml': '''
 name: zuraffa_codegen
 version: 8.0.0-dev.50
@@ -453,34 +613,65 @@ dependencies:
         'zuraffa_ui/pubspec.yaml': 'name: zuraffa_ui\nversion: 8.0.0-dev.50\n',
       });
       final io = FakeIo();
-      final registry = FakeRegistry(data: <String, Set<String>>{
-        'zuraffa_ui': <String>{'8.0.0-dev.50'},
-      });
+      final registry = FakeRegistry(
+        data: <String, Set<String>>{
+          'zuraffa_ui': <String>{'8.0.0-dev.50'},
+        },
+      );
       final lines = <String>[];
 
       final summary = await runner(fs, io, registry, emitted: lines).run();
 
-      expect(
-        summary.records.map((record) => record.repo),
-        <String>['zuraffa_core', 'zuraffa_codegen', 'zuraffa_ui'],
-      );
-      expect(
-        summary.records.map((record) => record.outcome),
-        <StopOutcome>[StopOutcome.ok, StopOutcome.ok, StopOutcome.skipped],
-      );
+      expect(summary.records.map((record) => record.repo), <String>[
+        'zuraffa_core',
+        'zuraffa_codegen',
+        'zuraffa_ui',
+      ]);
+      expect(summary.records.map((record) => record.outcome), <StopOutcome>[
+        StopOutcome.ok,
+        StopOutcome.ok,
+        StopOutcome.skipped,
+      ]);
       expect(
         io.calls.where((call) => call.startsWith('tag:')).toList(),
-        <String>['tag:/ws/zuraffa_core:v8.0.0-dev.50', 'tag:/ws/zuraffa_codegen:v8.0.0-dev.50'],
+        <String>[
+          'tag:/ws/zuraffa_core:v8.0.0-dev.50',
+          'tag:/ws/zuraffa_codegen:v8.0.0-dev.50',
+        ],
       );
       expect(lines.join('\n'), contains('ok=2 failed=0 skipped=1'));
     });
   });
 
+  group('U22 publish log', () {
+    test('already-exists is read from this attempt only', () {
+      final dir = Directory.systemTemp.createTempSync('train_publish_log');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final log = File(p.join(dir.path, 'publish.log'))
+        ..writeAsStringSync('Package already exists on the registry\n');
+      final offset = log.lengthSync();
+      log.writeAsStringSync(
+        'Upload failed: stale dependency\n',
+        mode: FileMode.append,
+      );
+
+      expect(alreadyExistsSince(log.path, offset), isFalse);
+
+      log.writeAsStringSync(
+        'Error: package already exists\n',
+        mode: FileMode.append,
+      );
+
+      expect(alreadyExistsSince(log.path, offset), isTrue);
+      expect(alreadyExistsSince(log.path, log.lengthSync()), isFalse);
+    });
+  });
+
   group('the command', () {
     FakeFs oneRepo() => fleet(<String, String>{
-          'zuraffa_core/pubspec.yaml':
-              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
-        });
+      'zuraffa_core/pubspec.yaml':
+          'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+    });
 
     test('a malformed --version-for is a usage error', () async {
       final code = await runTrainCommand(
@@ -551,6 +742,23 @@ dependencies:
       expect(code, 0);
       expect(io.calls, isEmpty);
       expect(lines.join('\n'), contains('would: zuraffa_core -> 8.0.0-dev.51'));
+    });
+
+    test('a dry run does not create the log directory', () async {
+      final dir = Directory.systemTemp.createTempSync('train_cmd');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final logDir = p.join(dir.path, 'logs');
+
+      final code = await runTrainCommand(
+        <String>['--root', '/ws', '--log-dir', logDir, '--dry-run'],
+        fs: oneRepo(),
+        io: FakeIo(),
+        registry: FakeRegistry(),
+        emit: (_) {},
+      );
+
+      expect(code, 0);
+      expect(Directory(logDir).existsSync(), isFalse);
     });
 
     test('a failed repo exits 1', () async {

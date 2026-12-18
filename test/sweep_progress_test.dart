@@ -22,7 +22,8 @@ String finishedLog(int total) =>
     'Total tests: $total\r'
     'Undetected Mutations: 1 (1.00%)\r';
 
-String reportMarkdown({int mutations = 571, int undetected = 2}) => '''
+String reportMarkdown({int mutations = 571, int undetected = 2}) =>
+    '''
 # Mutation report
 
 | Key           | Value                     |
@@ -45,13 +46,12 @@ void main() {
   void writeShard(int n, String log) =>
       File(p.join(dir.path, 'shard-$n.log')).writeAsStringSync(log);
 
-  void writeReport(int n, {int mutations = 571, int undetected = 2}) => File(
-    p.join(dir.path, 'shard-out-$n', 'mutation-test-report.md'),
-  )
-    ..createSync(recursive: true)
-    ..writeAsStringSync(
-      reportMarkdown(mutations: mutations, undetected: undetected),
-    );
+  void writeReport(int n, {int mutations = 571, int undetected = 2}) =>
+      File(p.join(dir.path, 'shard-out-$n', 'mutation-test-report.md'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          reportMarkdown(mutations: mutations, undetected: undetected),
+        );
 
   test('U1: a live shard reports its counter and ETA', () {
     writeShard(0, liveLog(563, 956));
@@ -65,17 +65,63 @@ void main() {
     expect(shards.single.eta, '~1h 2m 3s');
   });
 
-  test('U2: a finished shard reports DONE, its total and its undetected count', () {
+  test(
+    'U6: a shard that has not started counting is starting, not finished',
+    () {
+      writeShard(1, 'Resolving packages...\r');
+
+      final shard = SweepProgress(measureDir: dir.path).shards().single;
+
+      expect(shard.state, ShardState.starting);
+      expect(shard.done, isNull);
+      expect(shard.total, isNull);
+    },
+  );
+
+  test('a finished shard with no report still reports its log total', () {
     writeShard(2, finishedLog(571));
-    writeReport(2);
 
     final shard = SweepProgress(measureDir: dir.path).shards().single;
 
     expect(shard.state, ShardState.finished);
     expect(shard.done, 571);
     expect(shard.total, 571);
-    expect(shard.undetected, 2);
   });
+
+  test('a report beside an empty log is a finished shard', () {
+    writeShard(3, '');
+    writeReport(3, mutations: 10, undetected: 0);
+
+    final shard = SweepProgress(measureDir: dir.path).shards().single;
+
+    expect(shard.state, ShardState.finished);
+    expect(shard.done, 10);
+    expect(shard.undetected, 0);
+  });
+
+  test('the human report names a starting shard', () async {
+    writeShard(1, 'Resolving packages...\r');
+    final lines = <String>[];
+
+    await SweepProgress(measureDir: dir.path, emit: lines.add).run(<String>[]);
+
+    expect(lines.join('\n'), contains('STARTING'));
+  });
+
+  test(
+    'U2: a finished shard reports DONE, its total and its undetected count',
+    () {
+      writeShard(2, finishedLog(571));
+      writeReport(2);
+
+      final shard = SweepProgress(measureDir: dir.path).shards().single;
+
+      expect(shard.state, ShardState.finished);
+      expect(shard.done, 571);
+      expect(shard.total, 571);
+      expect(shard.undetected, 2);
+    },
+  );
 
   test('U3: completing a shard never lowers the aggregate', () {
     writeShard(0, liveLog(563, 956));
@@ -131,25 +177,28 @@ void main() {
     expect(agg['undetected'], 1);
   });
 
-  test('A1: run() prints a monotonic total and names each shard state', () async {
-    writeShard(0, liveLog(10, 100));
-    writeShard(2, finishedLog(20));
-    writeReport(2, mutations: 20, undetected: 1);
-    final lines = <String>[];
+  test(
+    'A1: run() prints a monotonic total and names each shard state',
+    () async {
+      writeShard(0, liveLog(10, 100));
+      writeShard(2, finishedLog(20));
+      writeReport(2, mutations: 20, undetected: 1);
+      final lines = <String>[];
 
-    final code = await SweepProgress(
-      measureDir: dir.path,
-      emit: lines.add,
-    ).run(<String>[]);
+      final code = await SweepProgress(
+        measureDir: dir.path,
+        emit: lines.add,
+      ).run(<String>[]);
 
-    expect(code, 0);
-    final text = lines.join('\n');
-    expect(text, contains('shard 0'));
-    expect(text, contains('10/100'));
-    expect(text, contains('shard 2'));
-    expect(text, contains('DONE'));
-    expect(text, contains('PROGRESS 30/120'));
-  });
+      expect(code, 0);
+      final text = lines.join('\n');
+      expect(text, contains('shard 0'));
+      expect(text, contains('10/100'));
+      expect(text, contains('shard 2'));
+      expect(text, contains('DONE'));
+      expect(text, contains('PROGRESS 30/120'));
+    },
+  );
 
   test('an empty measure directory is reported, not crashed on', () {
     final sweep = SweepProgress(measureDir: dir.path);
@@ -160,10 +209,7 @@ void main() {
   });
 
   test('a CR-less log and a truncated report still parse', () {
-    writeShard(
-      1,
-      'File [==>] 40% Total [==>] 40% (7/9) ~3m\n',
-    );
+    writeShard(1, 'File [==>] 40% Total [==>] 40% (7/9) ~3m\n');
     File(p.join(dir.path, 'shard-out-1', 'mutation-test-report.md'))
       ..createSync(recursive: true)
       ..writeAsStringSync('| Mutations     | 9 |\n');
@@ -194,15 +240,15 @@ void main() {
     });
 
     test('the positional directory is the sweep it reports', () async {
-      File(p.join(dir.path, 'shard-0.log')).writeAsStringSync(
-        'Total [(7/9)] ~1s\n',
-      );
+      File(
+        p.join(dir.path, 'shard-0.log'),
+      ).writeAsStringSync('Total [(7/9)] ~1s\n');
       final lines = <String>[];
 
-      final code = await runSweepProgressCommand(
-        <String>[dir.path, '--json'],
-        emit: lines.add,
-      );
+      final code = await runSweepProgressCommand(<String>[
+        dir.path,
+        '--json',
+      ], emit: lines.add);
 
       expect(code, 0);
       expect(lines.single, contains('"done":7'));
@@ -213,10 +259,9 @@ void main() {
       final empty = Directory.systemTemp.createTempSync('sweep_empty');
       addTearDown(() => empty.deleteSync(recursive: true));
 
-      final code = await runSweepProgressCommand(
-        <String>[empty.path],
-        emit: lines.add,
-      );
+      final code = await runSweepProgressCommand(<String>[
+        empty.path,
+      ], emit: lines.add);
 
       expect(code, 0);
       expect(lines.join('\n'), contains('PROGRESS 0/0'));
