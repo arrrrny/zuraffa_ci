@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import '../cleanup.dart';
 import '../script_guard.dart';
 import '../secrets.dart';
+import '../status.dart' show parseCpuTime;
 
 /// The verdict for one step.
 class StepResult {
@@ -147,6 +148,26 @@ List<String> _calibrationReasons(List<String> output) {
   return reasons;
 }
 
+/// One heartbeat of a silent step: how long it has been quiet, and what the
+/// step's process group CPU did across the sample window.
+class StepHeartbeat {
+  StepHeartbeat({required this.silence, this.cpuBefore, this.cpuAfter});
+
+  /// How long the step has written nothing.
+  final Duration silence;
+
+  /// CPU time of the step's process group before the sample window.
+  final Duration? cpuBefore;
+
+  /// CPU time after it.
+  final Duration? cpuAfter;
+
+  /// True when CPU advanced, false when it was flat, null when unreadable.
+  /// Only a readable, unchanged sample is the shape of a hang.
+  bool? get cpuAdvancing =>
+      cpuBefore == null || cpuAfter == null ? null : cpuAfter! > cpuBefore!;
+}
+
 /// Runs one step's script and returns its verdict.
 ///
 /// Every step runs in its own process group, so a kill reaches the whole tree
@@ -163,6 +184,11 @@ class StepProcess {
     required this.testConcurrency,
     this.testTimeout,
     this.idleTimeoutSeconds,
+    this.onRecord,
+    this.heartbeatInterval,
+    this.onHeartbeat,
+    this.cpuSample,
+    this.heartbeatSampleWindow = const Duration(seconds: 1),
   });
 
   final Directory runnerTemp;
@@ -189,6 +215,24 @@ class StepProcess {
   /// How long a step may go without emitting a byte before the watchdog kills
   /// its process group. `0` disables the idle watchdog.
   final int? idleTimeoutSeconds;
+
+  /// Receives every output record as it arrives, a record ending at `\r` or
+  /// `\n`: test runners write their counters `\r`-ended, so a `\n`-only split
+  /// would show nothing until the suite exits.
+  final void Function(String record)? onRecord;
+
+  /// How often a silent step proves it is alive. Null disables the heartbeat.
+  final Duration? heartbeatInterval;
+
+  /// Receives each heartbeat with the CPU evidence for its verdict.
+  final void Function(StepHeartbeat beat)? onHeartbeat;
+
+  /// Reads the CPU time of a process group. Injectable so a test can decide
+  /// what the heartbeat sees without a real CPU burner.
+  final Future<Duration?> Function(int groupId)? cpuSample;
+
+  /// How long the CPU is sampled for before deciding "advancing".
+  final Duration heartbeatSampleWindow;
 
   /// The idle window when the caller does not choose one.
   static const int defaultIdleTimeoutSeconds = 15 * 60;
@@ -326,16 +370,36 @@ class StepProcess {
         // Line-buffered so a secret split across two stream chunks is still
         // masked as one value, and so a partial line is not recorded twice.
         final buffer = StringBuffer();
+        // The progress records are split independently of the recorded lines:
+        // a `\r` ends a record but must not change what the output keeps.
+        final records = StringBuffer();
         void record(String line) {
           final masked = masker.mask(line);
           lines.add(masked);
           if (verbose) emit('    │ $masked');
         }
 
+        void recordEvents(String text) {
+          if (onRecord == null) return;
+          records.write(text);
+          var pending = records.toString();
+          var end = recordEnd(pending);
+          while (end != -1) {
+            final event = pending.substring(0, end);
+            if (event.isNotEmpty) onRecord!(event);
+            pending = pending.substring(end + 1);
+            end = recordEnd(pending);
+          }
+          records
+            ..clear()
+            ..write(pending);
+        }
+
         await for (final chunk in stream.transform(
           const Utf8Decoder(allowMalformed: true),
         )) {
           activity.reset();
+          recordEvents(chunk);
           buffer.write(chunk);
           var text = buffer.toString();
           var newline = text.indexOf('\n');
@@ -350,6 +414,8 @@ class StepProcess {
         }
         final remainder = buffer.toString();
         if (remainder.isNotEmpty) record(remainder);
+        final trailing = records.toString();
+        if (trailing.isNotEmpty) onRecord?.call(trailing);
       }
 
       final drained = Future.wait(<Future<void>>[
@@ -389,6 +455,43 @@ class StepProcess {
         }
       });
 
+      // A silent compile or a long suite emits nothing for minutes: the
+      // heartbeat samples the step's process group CPU so a reader can tell
+      // alive-quiet (CPU advancing) from a suspected hang (CPU flat) before
+      // the idle watchdog fires. The sample is awaited between ticks, and a
+      // tick that lands while one is still sampling is dropped.
+      final heartbeatWindow = heartbeatInterval;
+      Timer? heartbeat;
+      var sampling = false;
+      if (heartbeatWindow != null && onHeartbeat != null) {
+        heartbeat = Timer.periodic(heartbeatWindow, (_) async {
+          if (finished.isCompleted || sampling) return;
+          final silence = activity.elapsed;
+          if (silence < heartbeatWindow) return;
+          sampling = true;
+          try {
+            final group = stepGroupPid(leader: process.pid, pidFile: pidFile);
+            final sample = cpuSample ?? processGroupCpuTime;
+            final before = await sample(group);
+            await Future<void>.delayed(heartbeatSampleWindow);
+            final after = await sample(group);
+            if (finished.isCompleted) return;
+            onHeartbeat!(
+              StepHeartbeat(
+                silence: silence,
+                cpuBefore: before,
+                cpuAfter: after,
+              ),
+            );
+          } catch (_) {
+            // An unreadable sample proves nothing; a heartbeat is evidence,
+            // never a verdict, so it must not decide the run either.
+          } finally {
+            sampling = false;
+          }
+        });
+      }
+
       // The watchdog is armed before the first await, so it can actually
       // preempt: awaiting the drained stream first would let a hung step run
       // forever and then be "checked" against a bound that had already expired.
@@ -403,6 +506,7 @@ class StepProcess {
         // await above; without the finally the 100ms watchdog timer would keep
         // firing for the rest of the run.
         watchdog.cancel();
+        heartbeat?.cancel();
       }
 
       int exitCode;
@@ -547,4 +651,64 @@ void _signalGroup(int pgid, String signal) {
   } on ProcessException {
     // No bash: the step's own tree is already gone with the runner.
   }
+}
+
+/// The index ending the first record in [text], or -1 when none ended yet.
+///
+/// Both `\r` and `\n` end a record: the expanded test reporters separate their
+/// counters with `\r`, so a `\n`-only split reports nothing until the suite
+/// exits.
+int recordEnd(String text) {
+  final newline = text.indexOf('\n');
+  final carriage = text.indexOf('\r');
+  if (newline == -1) return carriage;
+  if (carriage == -1) return newline;
+  return carriage < newline ? carriage : newline;
+}
+
+/// The process group a step's CPU is sampled from.
+///
+/// Under `setsid` the spawned process is its own group leader. Elsewhere (the
+/// macOS wrapper) the group leader is the child the wrapper recorded in
+/// [pidFile]; a missing or unreadable file falls back to [leader] rather than
+/// sampling nothing.
+int stepGroupPid({required int leader, required File pidFile}) {
+  if (pidFile.existsSync()) {
+    final recorded = int.tryParse(pidFile.readAsStringSync().trim());
+    if (recorded != null) return recorded;
+  }
+  return leader;
+}
+
+/// Sums the CPU time of every `ps -o pgid=,time=` row belonging to [groupId].
+///
+/// Null when no row matched: an absent group proves nothing, and the caller
+/// must not read it as "no CPU burned". A row whose time column does not parse
+/// is skipped, never summed as zero.
+Duration? parseGroupCpuTime(String table, int groupId) {
+  Duration? total;
+  for (final line in table.split('\n')) {
+    final fields = line.trim().split(RegExp(r'\s+'));
+    if (fields.length < 2) continue;
+    if (int.tryParse(fields.first) != groupId) continue;
+    final cpu = parseCpuTime(fields.skip(1).join(' '));
+    if (cpu == null) continue;
+    total = (total ?? Duration.zero) + cpu;
+  }
+  return total;
+}
+
+/// The live CPU time of [groupId]'s processes, read from `ps`.
+///
+/// [run] is injectable so a test can decide what `ps` answers; the default is
+/// the real process table.
+Future<Duration?> processGroupCpuTime(
+  int groupId, {
+  Future<ProcessResult> Function(List<String> arguments)? run,
+}) async {
+  final result = await (run ?? (arguments) => Process.run('ps', arguments))(
+    <String>['-eo', 'pgid=,time='],
+  );
+  if (result.exitCode != 0) return null;
+  return parseGroupCpuTime('${result.stdout}', groupId);
 }

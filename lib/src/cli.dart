@@ -16,10 +16,12 @@ import 'model.dart';
 import 'janitor/command.dart';
 import 'manifest_check.dart';
 import 'plan.dart';
+import 'progress.dart';
 import 'publish_check.dart';
 import 'release_audit.dart';
 import 'report.dart';
 import 'reusable_workflows.dart';
+import 'run_progress.dart';
 import 'secrets.dart';
 import 'command_progress.dart';
 import 'status.dart';
@@ -156,6 +158,8 @@ Future<int> runLocalCi(List<String> arguments) async {
   // the temp directory that holds it.
   cleanup.register(removeTemp);
   String runRoot = repoRoot;
+  RunProgress? runProgress;
+  var progressEnded = false;
 
   try {
     final mergeWith = args['merge-with'] as String?;
@@ -301,6 +305,19 @@ Future<int> runLocalCi(List<String> arguments) async {
       );
     }
 
+    final progressMode = args['progress'] as String;
+    final progressFile = args['progress-file'] as String?;
+    if (progressMode != 'none') {
+      // Progress is diagnostic: it goes to stderr, so --json's document on
+      // stdout stays exactly one document and the exit code is untouched.
+      runProgress = RunProgress(
+        emit: (event) => stderr.writeln(
+          progressMode == 'json' ? event.toJsonLine() : renderPlain(event),
+        ),
+        snapshotPath: progressFile,
+      )..start(jobs: plans.fold(0, (total, plan) => total + plan.jobs.length));
+    }
+
     final runner = LocalCiRunner(
       repoRoot: runRoot,
       runnerTemp: runnerTemp,
@@ -319,6 +336,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       testConcurrency: testConcurrency,
       secrets: secrets,
       masker: masker,
+      progress: runProgress,
       onEvent: quiet ? null : stdout.writeln,
     )..keepWorktrees = args['keep-worktree'] as bool;
 
@@ -342,27 +360,38 @@ Future<int> runLocalCi(List<String> arguments) async {
     } else {
       stdout.write(renderResults(results, masker: masker));
     }
-    if (results.any((result) => result.hung)) return 4;
-    // A real failure is red; a forced off-platform job whose only failures are
-    // calibration is inconclusive (zuraffa_ci#68).
-    if (results.any((result) => result.blocking && !result.calibrationOnly)) {
-      return 1;
-    }
-    // A continue-on-error job is advisory: its real failure exits 0, so its
-    // calibration-only failure must not turn that run into exit 3 either.
-    if (results.any(
+    int code = 0;
+    if (results.any((result) => result.hung)) {
+      code = 4;
+    } else if (results.any(
+      (result) => result.blocking && !result.calibrationOnly,
+    )) {
+      // A real failure is red; a forced off-platform job whose only failures
+      // are calibration is inconclusive (zuraffa_ci#68).
+      code = 1;
+    } else if (results.any(
       (result) => result.calibrationOnly && !result.continueOnError,
     )) {
-      return 3;
+      // A continue-on-error job is advisory: its real failure exits 0, so its
+      // calibration-only failure must not turn that run into exit 3 either.
+      code = 3;
+    } else if (results.isNotEmpty &&
+        results.every((result) => result.offPlatform)) {
+      code = 3;
     }
-    if (results.isNotEmpty && results.every((result) => result.offPlatform)) {
-      return 3;
-    }
-    return 0;
+    runProgress?.end(code);
+    progressEnded = true;
+    return code;
   } on CiConfigError catch (error) {
+    runProgress?.end(2, outcome: 'error');
+    progressEnded = true;
     stderr.writeln('local_ci: $error');
     return 2;
   } finally {
+    // An exception the gate did not decide (a pump error, a git failure) never
+    // reached the ends above: the snapshot must still go terminal, or a reader
+    // polling --progress-file waits forever on a run that is over.
+    if (!progressEnded) runProgress?.end(2, outcome: 'error');
     if (mergeWorktree != null && !keepWorktree) {
       await _git(repoRoot, <String>[
         'worktree',

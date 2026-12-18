@@ -105,6 +105,17 @@ ArgParser _buildParser() {
       help: 'Print the report only, not each step.',
     )
     ..addOption(
+      'progress',
+      allowed: const <String>['auto', 'plain', 'json', 'none'],
+      defaultsTo: 'auto',
+      help: 'Progress rendering on the diagnostic stream.',
+    )
+    ..addOption(
+      'progress-file',
+      valueHelp: 'path',
+      help: 'Also write the latest status snapshot to this path.',
+    )
+    ..addOption(
       'parallel',
       defaultsTo: '1',
       help:

@@ -41,6 +41,7 @@ lib/src/publish_check.dart 76
 lib/src/release_audit.dart 181
 lib/src/report.dart 28
 lib/src/reusable_workflows.dart 52
+lib/src/run_progress.dart 37
 lib/src/runner.dart 234
 lib/src/runner/job_state.dart 18
 lib/src/runner/step_process.dart 129
@@ -57,7 +58,6 @@ lib/src/version.dart 18
 lib/src/workflow_loader.dart 161
 lib/src/workspace.dart 29
 lib/src/workspace_command.dart 196
-
 # mutant-line lib/src/actions.dart 13 1
 # mutant-line lib/src/actions.dart 46 5
 # mutant-line lib/src/actions.dart 52 1
@@ -1757,6 +1757,30 @@ lib/src/workspace_command.dart 196
 # mutant-line lib/src/reusable_workflows.dart 233 4
 # mutant-line lib/src/reusable_workflows.dart 240 1
 # mutant-line lib/src/reusable_workflows.dart 255 1
+# mutant-line lib/src/run_progress.dart 13 1
+# mutant-line lib/src/run_progress.dart 19 1
+# mutant-line lib/src/run_progress.dart 22 1
+# mutant-line lib/src/run_progress.dart 23 2
+# mutant-line lib/src/run_progress.dart 31 1
+# mutant-line lib/src/run_progress.dart 32 1
+# mutant-line lib/src/run_progress.dart 59 5
+# mutant-line lib/src/run_progress.dart 64 1
+# mutant-line lib/src/run_progress.dart 70 1
+# mutant-line lib/src/run_progress.dart 71 1
+# mutant-line lib/src/run_progress.dart 73 1
+# mutant-line lib/src/run_progress.dart 80 1
+# mutant-line lib/src/run_progress.dart 86 2
+# mutant-line lib/src/run_progress.dart 97 2
+# mutant-line lib/src/run_progress.dart 99 1
+# mutant-line lib/src/run_progress.dart 102 2
+# mutant-line lib/src/run_progress.dart 113 4
+# mutant-line lib/src/run_progress.dart 114 1
+# mutant-line lib/src/run_progress.dart 115 1
+# mutant-line lib/src/run_progress.dart 119 2
+# mutant-line lib/src/run_progress.dart 120 1
+# mutant-line lib/src/run_progress.dart 127 2
+# mutant-line lib/src/run_progress.dart 130 1
+# mutant-line lib/src/run_progress.dart 136 1
 # mutant-line lib/src/runner.dart 181 1
 # mutant-line lib/src/runner.dart 182 1
 # mutant-line lib/src/runner.dart 225 3
@@ -2558,7 +2582,6 @@ lib/src/workspace_command.dart 196
 # mutant-line lib/src/workspace_command.dart 620 2
 # mutant-line lib/src/workspace_command.dart 627 2
 # mutant-line lib/src/workspace_command.dart 642 1
-
 # mutant-span lib/src/actions.dart 13 19
 # mutant-span lib/src/actions.dart 46 46
 # mutant-span lib/src/actions.dart 52 52
@@ -4258,6 +4281,30 @@ lib/src/workspace_command.dart 196
 # mutant-span lib/src/reusable_workflows.dart 233 250
 # mutant-span lib/src/reusable_workflows.dart 240 240
 # mutant-span lib/src/reusable_workflows.dart 255 255
+# mutant-span lib/src/run_progress.dart 13 22
+# mutant-span lib/src/run_progress.dart 19 19
+# mutant-span lib/src/run_progress.dart 22 22
+# mutant-span lib/src/run_progress.dart 23 23
+# mutant-span lib/src/run_progress.dart 31 32
+# mutant-span lib/src/run_progress.dart 32 33
+# mutant-span lib/src/run_progress.dart 59 59
+# mutant-span lib/src/run_progress.dart 64 65
+# mutant-span lib/src/run_progress.dart 70 70
+# mutant-span lib/src/run_progress.dart 71 76
+# mutant-span lib/src/run_progress.dart 73 73
+# mutant-span lib/src/run_progress.dart 80 81
+# mutant-span lib/src/run_progress.dart 86 91
+# mutant-span lib/src/run_progress.dart 97 112
+# mutant-span lib/src/run_progress.dart 99 103
+# mutant-span lib/src/run_progress.dart 102 102
+# mutant-span lib/src/run_progress.dart 113 114
+# mutant-span lib/src/run_progress.dart 114 114
+# mutant-span lib/src/run_progress.dart 115 122
+# mutant-span lib/src/run_progress.dart 119 121
+# mutant-span lib/src/run_progress.dart 120 120
+# mutant-span lib/src/run_progress.dart 127 132
+# mutant-span lib/src/run_progress.dart 130 130
+# mutant-span lib/src/run_progress.dart 136 137
 # mutant-span lib/src/runner.dart 181 181
 # mutant-span lib/src/runner.dart 182 182
 # mutant-span lib/src/runner.dart 225 225

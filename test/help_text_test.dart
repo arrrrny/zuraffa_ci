@@ -59,42 +59,45 @@ void main() {
 }
 
 const String _flatHelp =
-    r'''-r, --repo                Repository to gate (defaults to the cwd).
-                          (defaults to ".")
-    --workflow            Restrict to workflow files (repeatable, comma-separated).
--j, --job                 Restrict to job ids (repeatable, comma-separated).
-    --base                Branch the PR targets (supplies github.base_ref).
-                          (defaults to "origin/master")
-    --head                Branch under test (supplies github.head_ref).
-                          (defaults to "HEAD")
-    --diff-only           Grade only the files the diff touches instead of the whole scope a PR run judges. Leaves github.base_ref empty, which is how each workflow picks the pushed-range scope. Combine with --before to name the commit the range starts at.
-    --before              Commit the simulated push started from, for github.event.before. Defaults to the merge base with --base, which is the range a local run judges.
-    --merge-with          Merge this ref into the checkout first, in a throwaway worktree.
-    --event               GitHub event to simulate: pull_request (default) or push.
-                          (defaults to "pull_request")
-    --include-mutation    Also run the mutation sweeps (hours).
-    --mutation            Run only the mutation chain: the scope census, the shards and the grader that consumes their reports.
-    --run-off-platform    Run jobs whose `runs-on:` names another OS instead of reporting them INCONCLUSIVE-OFF-PLATFORM. Each such job runs natively here and every verdict carries the OS it was written for; a step needing that OS's tooling fails honestly.
-    --dry-run             Print the plan and its cost hints, run nothing.
-    --plan                Alias for --dry-run, as the earlier scripts had.
-    --keep-going          Keep running unrelated jobs after one fails.
-    --list                List the workflows and jobs found, run nothing.
-    --json                Print the machine-readable report.
--q, --quiet               Print the report only, not each step.
-    --parallel            How many jobs to run at once. Above 1, each job gets its own worktree so two jobs cannot write the same working files.
-                          (defaults to "1")
-    --jobs                Alias of --parallel: how many jobs to run at once.
-    --test-concurrency    Cap the concurrency of a bare `dart test` / `flutter test` in every step (env LOCAL_CI_TEST_CONCURRENCY). --optimal defaults it to 2, the shared-host cap.
-    --test-timeout        Per-test timeout for a bare `dart test` / `flutter test` in every step (e.g. 90s; env LOCAL_CI_TEST_TIMEOUT). Under --run-off-platform it defaults to 90s: the 30s default is calibrated for one Linux runner.
-    --optimal             Choose --parallel from this machine: one job per core, one core left free, and no more than the memory allows.
-    --timeout             Kill any step still running after this many seconds. A killed step fails the job, naming the timeout.
-    --step-timeout        The hard ceiling for one step (default 45m). Accepts seconds or a duration such as 45m; --timeout is its old spelling.
-    --idle-timeout        Kill a step that emits no output for this long (default 15m, env LOCAL_CI_STEP_IDLE_MINUTES). The run then exits 4, because a silent step is inconclusive, not red.
-    --min-free-mb         Abort with exit 4 before running jobs when the volume has less than this many MB free (default 256, env LOCAL_CI_MIN_FREE_MB; 0 disables the guard).
-    --allow-clean         Run `flutter clean` / `pub cache clean` lines instead of skipping them. Off by default: the cache is the host's.
-    --keep-worktree       Leave the throwaway merge and per-job worktrees on disk.
--v, --version             Print the engine version and exit. Every run names the engine it ran on, because a stale activation fails a caller's gates for reasons the caller cannot see (zuraffa_ci#54).
--h, --help                Show this help.
+    r'''-r, --repo                    Repository to gate (defaults to the cwd).
+                              (defaults to ".")
+    --workflow                Restrict to workflow files (repeatable, comma-separated).
+-j, --job                     Restrict to job ids (repeatable, comma-separated).
+    --base                    Branch the PR targets (supplies github.base_ref).
+                              (defaults to "origin/master")
+    --head                    Branch under test (supplies github.head_ref).
+                              (defaults to "HEAD")
+    --diff-only               Grade only the files the diff touches instead of the whole scope a PR run judges. Leaves github.base_ref empty, which is how each workflow picks the pushed-range scope. Combine with --before to name the commit the range starts at.
+    --before                  Commit the simulated push started from, for github.event.before. Defaults to the merge base with --base, which is the range a local run judges.
+    --merge-with              Merge this ref into the checkout first, in a throwaway worktree.
+    --event                   GitHub event to simulate: pull_request (default) or push.
+                              (defaults to "pull_request")
+    --include-mutation        Also run the mutation sweeps (hours).
+    --mutation                Run only the mutation chain: the scope census, the shards and the grader that consumes their reports.
+    --run-off-platform        Run jobs whose `runs-on:` names another OS instead of reporting them INCONCLUSIVE-OFF-PLATFORM. Each such job runs natively here and every verdict carries the OS it was written for; a step needing that OS's tooling fails honestly.
+    --dry-run                 Print the plan and its cost hints, run nothing.
+    --plan                    Alias for --dry-run, as the earlier scripts had.
+    --keep-going              Keep running unrelated jobs after one fails.
+    --list                    List the workflows and jobs found, run nothing.
+    --json                    Print the machine-readable report.
+-q, --quiet                   Print the report only, not each step.
+    --progress                Progress rendering on the diagnostic stream.
+                              [auto (default), plain, json, none]
+    --progress-file=<path>    Also write the latest status snapshot to this path.
+    --parallel                How many jobs to run at once. Above 1, each job gets its own worktree so two jobs cannot write the same working files.
+                              (defaults to "1")
+    --jobs                    Alias of --parallel: how many jobs to run at once.
+    --test-concurrency        Cap the concurrency of a bare `dart test` / `flutter test` in every step (env LOCAL_CI_TEST_CONCURRENCY). --optimal defaults it to 2, the shared-host cap.
+    --test-timeout            Per-test timeout for a bare `dart test` / `flutter test` in every step (e.g. 90s; env LOCAL_CI_TEST_TIMEOUT). Under --run-off-platform it defaults to 90s: the 30s default is calibrated for one Linux runner.
+    --optimal                 Choose --parallel from this machine: one job per core, one core left free, and no more than the memory allows.
+    --timeout                 Kill any step still running after this many seconds. A killed step fails the job, naming the timeout.
+    --step-timeout            The hard ceiling for one step (default 45m). Accepts seconds or a duration such as 45m; --timeout is its old spelling.
+    --idle-timeout            Kill a step that emits no output for this long (default 15m, env LOCAL_CI_STEP_IDLE_MINUTES). The run then exits 4, because a silent step is inconclusive, not red.
+    --min-free-mb             Abort with exit 4 before running jobs when the volume has less than this many MB free (default 256, env LOCAL_CI_MIN_FREE_MB; 0 disables the guard).
+    --allow-clean             Run `flutter clean` / `pub cache clean` lines instead of skipping them. Off by default: the cache is the host's.
+    --keep-worktree           Leave the throwaway merge and per-job worktrees on disk.
+-v, --version                 Print the engine version and exit. Every run names the engine it ran on, because a stale activation fails a caller's gates for reasons the caller cannot see (zuraffa_ci#54).
+-h, --help                    Show this help.
 Subcommands (zci <command> --help for each):
   version [--satisfies <constraint>]
           print the engine version (also --version)
