@@ -156,6 +156,14 @@ void main() {
       expect(counter.records, 0, reason: 'no record has ended yet');
     });
 
+    test('bytes accumulate across chunks', () {
+      final counter = CommandCounter(CommandProfile.generic)
+        ..feed(utf8.encode('ab'))
+        ..feed(utf8.encode('cde'));
+
+      expect(counter.bytes, 5);
+    });
+
     test('reads the terminal verdict of each profile', () {
       final tests = CommandCounter(CommandProfile.dartTest)
         ..feed(utf8.encode('All tests passed!\n'));
@@ -192,6 +200,35 @@ void main() {
 
       expect(counter.succeeded, isFalse);
       expect(counter.phase, 'build');
+    });
+
+    test('an [ERROR] line alone is a build_runner failure', () {
+      final counter = CommandCounter(CommandProfile.buildRunner)
+        ..feed(utf8.encode('[ERROR] Failed to build\n'));
+
+      expect(counter.succeeded, isFalse);
+    });
+
+    test('a bare Succeeded is a build_runner success', () {
+      final counter = CommandCounter(CommandProfile.buildRunner)
+        ..feed(utf8.encode('Succeeded\n'));
+
+      expect(counter.succeeded, isTrue);
+      expect(counter.phase, 'done');
+    });
+
+    test('the pub profile reads every resolution line', () {
+      for (final line in <String>[
+        'Got dependencies!',
+        'Got 3 packages',
+        'Changed 2 dependencies',
+      ]) {
+        final counter = CommandCounter(CommandProfile.pub)
+          ..feed(utf8.encode('$line\n'));
+
+        expect(counter.succeeded, isTrue, reason: line);
+        expect(counter.phase, 'resolve', reason: line);
+      }
     });
 
     test('a multi-byte character split across chunks decodes once', () {
@@ -333,6 +370,7 @@ void main() {
     test('a command with no argv after -- is a usage error', () async {
       expect(await run(<String>[]), 2);
       expect(errors.join('\n'), contains('a command is required'));
+      expect(errors.join('\n'), contains('--status'));
     });
 
     test('a malformed number is a usage error', () async {
@@ -340,6 +378,35 @@ void main() {
         await run(<String>['--heartbeat-seconds', 'soon', '--', 'echo']),
         2,
       );
+      expect(errors.join('\n'), contains('positive numbers'));
+      expect(
+        errors.join('\n'),
+        contains('--heartbeat-seconds, --max-seconds and --kill-after'),
+      );
+    });
+
+    test('--kill-after defaults to ten seconds, not a negative wait', () async {
+      final future = run(<String>[
+        '--status',
+        '/tmp/s.json',
+        '--max-seconds',
+        '1',
+        '--',
+        'sleep',
+        '30',
+      ]);
+
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      expect(handle.terminated, 1, reason: 'the stop is asked first');
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(
+        handle.killed,
+        0,
+        reason: 'the kill waits its ten-second grace period',
+      );
+
+      await handle.finish(143);
+      expect(await future, 143);
     });
 
     test('--help prints the usage', () async {
@@ -573,6 +640,27 @@ void main() {
       },
     );
 
+    test('output is echoed unless --quiet, and an empty tail is not', () async {
+      final loud = run(<String>['--status', '/tmp/s.json', '--', 'bash']);
+      await handle.say('spoken\n');
+      await handle.finish(0);
+      await loud;
+      expect(errors.join('\n'), contains('spoken'));
+
+      handle = FakeHandle();
+      final quiet = run(<String>[
+        '--status',
+        '/tmp/s.json',
+        '--quiet',
+        '--',
+        'bash',
+      ]);
+      await handle.say('hushed\n');
+      await handle.finish(0);
+      await quiet;
+      expect(errors.join('\n'), isNot(contains('hushed')));
+    });
+
     test('the log receives the bytes the command wrote', () async {
       final dir = Directory.systemTemp.createTempSync('zci_run_log');
       addTearDown(() => dir.deleteSync(recursive: true));
@@ -691,6 +779,7 @@ void main() {
         expect(recorder.last['verdict'], 'failed');
         expect(recorder.last['alive'], isFalse);
         expect(recorder.last['detail'], isNotNull);
+        expect(errors.join('\n'), contains('run:'));
 
         await handle.finish(0);
         await future;
@@ -775,6 +864,7 @@ void main() {
     test('an unknown flag is a usage error', () async {
       expect(await run(<String>['--not-a-flag']), 2);
       expect(errors.join('\n'), contains('run:'));
+      expect(errors.join('\n'), contains('--status'));
     });
 
     test('--profile overrides the detected command, or falls back', () async {
@@ -826,6 +916,28 @@ void main() {
           jsonDecode(File(status).readAsStringSync()) as Map<String, Object?>;
       expect(document['verdict'], 'done');
       expect(document['exitCode'], 0);
+    });
+
+    test('the default heartbeat is fifteen seconds', () async {
+      // No `heartbeat:` argument: the default is 15 s, so nothing ticks inside
+      // this test. A negative default makes Timer.periodic fire flat out, and
+      // each tick writes a heartbeat line.
+      final future = runCommand(
+        <String>['--', 'true'],
+        emit: (_) {},
+        emitError: errors.add,
+        spawn: (command, {workingDirectory}) async => handle,
+        now: () => clock,
+        sampleWindow: Duration.zero,
+        writeStatus: recorder.write,
+        cpuTime: (_) async => Duration.zero,
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await handle.finish(0);
+      await future;
+
+      expect(errors.join('\n'), isNot(contains('heartbeat')));
     });
 
     test('the CPU sample is read from ps; an unknown pid reads null', () async {

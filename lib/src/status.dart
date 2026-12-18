@@ -443,9 +443,17 @@ class StatusProbe {
 }
 
 /// Reads a `--pid` liveness without signalling the process.
+///
+/// `ps -p` rather than `kill -0`: the same answer, but a mutated `-p` makes ps
+/// fail visibly instead of turning into an operand `kill` reads as pid 0, i.e.
+/// "signal the whole process group" — a mutant that kills the very sweep
+/// grading it, so it can never be killed by a test.
 bool _processAlive(int pid) {
-  final result = Process.runSync('kill', <String>['-0', '$pid']);
-  return result.exitCode == 0;
+  final result = Process.runSync('ps', <String>['-p', '$pid', '-o', 'pid=']);
+  if (result.exitCode != 0) {
+    return false;
+  }
+  return '${result.stdout}'.trim().isNotEmpty;
 }
 
 /// The wall time a live process has been running, from `ps -o etime=`.
