@@ -101,6 +101,57 @@ void main() {
       ]);
     });
 
+    test('a dependent in the same tier goes after what it needs', () {
+      // Both are tier 5, and the dependent sorts first by name: publishing it
+      // first cannot resolve, so the edge has to win over the name.
+      final fs = FakeFs(<String, String>{
+        '/ws/zuraffa_purchase/.git/HEAD': 'ref: refs/heads/master\n',
+        '/ws/zuraffa_purchase/pubspec.yaml': '''
+name: zuraffa_purchase_macos
+version: 8.0.0-dev.51
+dependencies:
+  zuraffa_subscriptions: ^8.0.0-dev.51
+''',
+        '/ws/zuraffa_subscriptions/.git/HEAD': 'ref: refs/heads/master\n',
+        '/ws/zuraffa_subscriptions/pubspec.yaml':
+            'name: zuraffa_subscriptions\nversion: 8.0.0-dev.51\n',
+      });
+
+      final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
+
+      expect(plan.stops.map((stop) => stop.repo), <String>[
+        'zuraffa_subscriptions',
+        'zuraffa_purchase',
+      ]);
+    });
+
+    test('a cycle inside a tier still orders every stop', () {
+      final fs = FakeFs(<String, String>{
+        '/ws/zuraffa_auth/.git/HEAD': 'ref: refs/heads/master\n',
+        '/ws/zuraffa_auth/pubspec.yaml': '''
+name: zuraffa_auth
+version: 8.0.0-dev.51
+dependencies:
+  zuraffa_graphql: ^8.0.0-dev.51
+''',
+        '/ws/zuraffa_graphql/.git/HEAD': 'ref: refs/heads/master\n',
+        '/ws/zuraffa_graphql/pubspec.yaml': '''
+name: zuraffa_graphql
+version: 8.0.0-dev.51
+dependencies:
+  zuraffa_auth: ^8.0.0-dev.51
+''',
+      });
+
+      final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
+
+      expect(plan.stops.map((stop) => stop.repo).toSet(), <String>{
+        'zuraffa_auth',
+        'zuraffa_graphql',
+      });
+      expect(plan.stops, hasLength(2));
+    });
+
     test(
       'leaves out the private, own-line and scratch names, with the reason',
       () {

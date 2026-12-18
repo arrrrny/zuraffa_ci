@@ -6,6 +6,7 @@
 /// the version plan can be printed before a single file is written.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -170,6 +171,95 @@ const Map<String, String> trainExclusions = <String, String>{
   'zuraffa-speckit': 'not a published package',
 };
 
+/// Sorts [stops] by tier, and inside a tier by what depends on what.
+///
+/// A tier is not an order: `zuraffa_purchase_macos` runtime-depends on
+/// `zuraffa_subscriptions`, and both sit in tier 5. Sorting that tier
+/// alphabetically publishes the dependent first, which cannot resolve — its
+/// constraint names a version nothing serves yet — and the train reports a
+/// repo red for a publish that is only waiting its turn. Within a tier the
+/// edge wins; name order breaks the remaining ties, so the order stays
+/// deterministic.
+List<TrainStop> _orderWithinTiers(List<TrainStop> stops, TrainFs fs) {
+  final owner = <String, String>{
+    for (final stop in stops)
+      for (final package in stop.packages) package.name: stop.repo,
+  };
+  final deps = <String, Set<String>>{};
+  for (final stop in stops) {
+    final needs = <String>{};
+    for (final package in stop.packages) {
+      final spec = p.join(package.directory, 'pubspec.yaml');
+      if (!fs.fileExists(spec)) continue;
+      for (final dep in _declaredDependencies(fs.readFile(spec))) {
+        final owner_ = owner[dep];
+        if (owner_ != null && owner_ != stop.repo) needs.add(owner_);
+      }
+    }
+    deps[stop.repo] = needs;
+  }
+
+  final byTier = <int, List<TrainStop>>{};
+  for (final stop in stops) {
+    byTier.putIfAbsent(stop.tier, () => <TrainStop>[]).add(stop);
+  }
+
+  final ordered = <TrainStop>[];
+  for (final tier in byTier.keys.toList()..sort()) {
+    final tierStops = byTier[tier]!..sort((a, b) => a.repo.compareTo(b.repo));
+    final placed = <String>{};
+    final queue = <TrainStop>[];
+    // Repeatedly take the stops whose same-tier dependencies are already
+    // placed. A cycle (or a shared mutual dependency) falls back to name order
+    // for what is left, so this can never drop a stop.
+    while (queue.length < tierStops.length) {
+      var progressed = false;
+      for (final stop in tierStops) {
+        if (placed.contains(stop.repo)) continue;
+        final needs = deps[stop.repo] ?? const <String>{};
+        final blocked = needs.any(
+          (dep) =>
+              !placed.contains(dep) &&
+              tierStops.any((candidate) => candidate.repo == dep),
+        );
+        if (blocked) continue;
+        placed.add(stop.repo);
+        queue.add(stop);
+        progressed = true;
+      }
+      if (!progressed) {
+        for (final stop in tierStops) {
+          if (placed.contains(stop.repo)) continue;
+          placed.add(stop.repo);
+          queue.add(stop);
+        }
+      }
+    }
+    ordered.addAll(queue);
+  }
+  return ordered;
+}
+
+/// The package names a pubspec declares under `dependencies`.
+Set<String> _declaredDependencies(String pubspec) {
+  final names = <String>{};
+  var inside = false;
+  for (final line in const LineSplitter().convert(pubspec)) {
+    if (RegExp(r'^dependencies:').hasMatch(line)) {
+      inside = true;
+      continue;
+    }
+    if (RegExp(r'^\S').hasMatch(line)) {
+      inside = false;
+      continue;
+    }
+    if (!inside) continue;
+    final match = RegExp(r'^\s{2}([a-z0-9_]+):').firstMatch(line);
+    if (match != null) names.add(match.group(1)!);
+  }
+  return names;
+}
+
 /// The dependency tier of [repo]: 1 is published first.
 int tierOf(String repo) {
   const tiers = <int, List<String>>{
@@ -312,10 +402,10 @@ class TrainPlan {
       }
     }
 
-    stops.sort((a, b) {
-      final byTier = a.tier.compareTo(b.tier);
-      return byTier != 0 ? byTier : a.repo.compareTo(b.repo);
-    });
+    final ordered = _orderWithinTiers(stops, fs);
+    stops
+      ..clear()
+      ..addAll(ordered);
     left.sort((a, b) => a.repo.compareTo(b.repo));
     return TrainPlan(stops: stops, left: left);
   }
