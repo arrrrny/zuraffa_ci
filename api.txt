@@ -4,9 +4,9 @@ executables:
   local_ci
   zci: local_ci
 package:zuraffa_ci/zuraffa_ci.dart:
-  engineVersionLine (static const getter: String = 'zuraffa_ci 1.3.0')
+  engineVersionLine (static const getter: String = 'zuraffa_ci 1.4.0')
   packageName (static const getter: String = 'zuraffa_ci')
-  packageVersion (static const getter: String = '1.3.0')
+  packageVersion (static const getter: String = '1.4.0')
   apiGoldenDiff (function: List<String> Function(String, String))
   evaluateCondition (function: bool? Function(String, ExpressionContext, {bool cancelled = false, bool failure = false, bool success = true}))
   executeJanitorPlan (function: Future<JanitorOutcome> Function(JanitorPlan, GitHubClient, {void Function(String)? audit, int concurrency = 4, void Function(JanitorFailure)? onFailure}))
@@ -477,8 +477,9 @@ package:zuraffa_ci/zuraffa_ci.dart:
     workflowEnv (getter: Map<String, String>)
     workflowFile (getter: String)
   ProgressEvent (class extends Object):
-    new (constructor: ProgressEvent Function({int? completed, String? detail, required Duration elapsed, Duration? eta, int? exitCode, required ProgressKind kind, required String operation, String? outcome, required String phase, Duration? phaseElapsed, Duration? silence, int? total, String? unit}))
+    new (constructor: ProgressEvent Function({int? completed, Duration? cpu, String? detail, required Duration elapsed, Duration? eta, int? exitCode, required ProgressKind kind, required String operation, String? outcome, required String phase, Duration? phaseElapsed, Duration? silence, int? total, String? unit}))
     completed (getter: int?)
+    cpu (getter: Duration?)
     detail (getter: String?)
     elapsed (getter: Duration)
     eta (getter: Duration?)
