@@ -199,6 +199,18 @@ void main() {
     expect(text, contains('4/10'));
   });
 
+  test('A2b: --json prints the probed snapshot', () async {
+    final lines = <String>[];
+
+    final code = await probe(
+      alive: true,
+      cpu: [Duration.zero],
+    ).run(<String>['--pid', '42', '--json'], emit: lines.add);
+
+    expect(code, 0);
+    expect(jsonDecode(lines.single), containsPair('pid', 42));
+  });
+
   test('a missing log file reports a null age rather than crashing', () async {
     final status = await probe(
       alive: true,
@@ -574,6 +586,190 @@ garbage
     });
   });
 
+  group('the rendered snapshot', () {
+    test('names a count only when both done and total are known', () {
+      final doneOnly = OperationStatus(
+        pid: 1,
+        alive: true,
+        verdict: OperationVerdict.aliveProgressing,
+        done: 3,
+      );
+      final totalOnly = OperationStatus(
+        pid: 1,
+        alive: true,
+        verdict: OperationVerdict.aliveProgressing,
+        total: 9,
+      );
+
+      expect(doneOnly.render(), isNot(contains('3/')));
+      expect(totalOnly.render(), isNot(contains('/9')));
+    });
+
+    test('silence exactly at the heartbeat is still progressing', () async {
+      final fixed = DateTime(2026, 12, 18, 12);
+      log.setLastModifiedSync(fixed.subtract(const Duration(minutes: 2)));
+
+      final status = await StatusProbe(
+        now: () => fixed,
+        isAlive: (_) => true,
+        cpuTime: (_) async => Duration.zero,
+        elapsedTime: (_) async => Duration.zero,
+        sleep: (_) async {},
+        heartbeat: const Duration(minutes: 2),
+      ).probe(pid: 42, log: log.path);
+
+      expect(status.verdict, OperationVerdict.aliveProgressing);
+    });
+  });
+
+  group('rendering a status document', () {
+    test('a document with no alive flag reads not running', () {
+      expect(
+        renderStatusDocument(<String, Object?>{}),
+        startsWith('not running'),
+      );
+      expect(
+        renderStatusDocument(<String, Object?>{
+          'alive': false,
+          'verdict': 'done',
+        }),
+        startsWith('not running'),
+      );
+    });
+
+    test('a timed-out document says so, and a finished one does not', () {
+      expect(
+        renderStatusDocument(<String, Object?>{
+          'alive': false,
+          'timedOut': true,
+        }),
+        contains('timed out'),
+      );
+      expect(
+        renderStatusDocument(<String, Object?>{
+          'alive': false,
+          'timedOut': false,
+        }),
+        isNot(contains('timed out')),
+      );
+    });
+  });
+
+  group('the command line', () {
+    late _CapturedStdout err;
+
+    setUp(() => err = _CapturedStdout());
+    tearDown(() => err.close());
+
+    Future<int> run(List<String> arguments, {List<String>? lines}) =>
+        IOOverrides.runZoned(
+          () => StatusProbe().run(arguments, emit: (lines ?? <String>[]).add),
+          stderr: () => err,
+        );
+
+    test('a malformed argument prints the error and the usage', () async {
+      expect(await run(<String>['--bogus']), 2);
+
+      expect(err.text, contains('status:'));
+      expect(err.text, contains('Could not find an option named "--bogus"'));
+      expect(err.text, contains('--status-file'));
+    });
+
+    test('--help prints the usage', () async {
+      final lines = <String>[];
+
+      expect(await run(<String>['--help'], lines: lines), 0);
+
+      expect(lines.join('\n'), contains('--status-file'));
+    });
+
+    test('a missing status document names it', () async {
+      expect(
+        await run(<String>['--status-file', p.join(dir.path, 'absent.json')]),
+        2,
+      );
+
+      expect(err.text, contains('no such document'));
+    });
+
+    test('an unparseable status document names it', () async {
+      final broken = File(p.join(dir.path, 'broken.json'))
+        ..writeAsStringSync('{not json');
+
+      expect(await run(<String>['--status-file', broken.path]), 2);
+
+      expect(err.text, contains('is not a document'));
+    });
+
+    test('a status file that is not an object names it', () async {
+      final list = File(p.join(dir.path, 'list.json'))
+        ..writeAsStringSync('[1,2]');
+
+      expect(await run(<String>['--status-file', list.path]), 2);
+
+      expect(err.text, contains('is not a status document'));
+    });
+
+    test('a missing --pid is a usage error', () async {
+      expect(await run(<String>[]), 2);
+
+      expect(err.text, contains('--pid is required'));
+      expect(err.text, contains('--status-file'));
+    });
+  });
+
+  group('the ETA', () {
+    StatusProbe etaProbe(Future<Duration?> Function(int pid) elapsed) =>
+        StatusProbe(
+          isAlive: (_) => true,
+          cpuTime: (_) async => Duration.zero,
+          elapsedTime: elapsed,
+          sleep: (_) async {},
+        );
+
+    Future<int?> eta(int done, int total, Duration elapsed) => etaProbe(
+      (_) async => elapsed,
+    ).probe(pid: 42, done: done, total: total).then((s) => s.etaSeconds);
+
+    test('is derived from the throughput when a denominator exists', () async {
+      expect(await eta(2, 10, const Duration(seconds: 10)), 40);
+    });
+
+    test('is null when the denominator cannot be trusted', () async {
+      expect(await eta(0, 10, const Duration(seconds: 10)), isNull);
+      expect(await eta(-1, 10, const Duration(seconds: 10)), isNull);
+      expect(await eta(5, 5, const Duration(seconds: 10)), isNull);
+      expect(await eta(10, 5, const Duration(seconds: 10)), isNull);
+      expect(await eta(2, 10, const Duration(milliseconds: 500)), isNull);
+      expect(await eta(2, 10, const Duration(seconds: -1)), isNull);
+    });
+  });
+
+  group('parseElapsed', () {
+    test('reads [[dd-]hh:]mm:ss, and rejects what is not that', () {
+      expect(parseElapsed('01:02'), const Duration(minutes: 1, seconds: 2));
+      expect(
+        parseElapsed('02:03:04'),
+        const Duration(hours: 2, minutes: 3, seconds: 4),
+      );
+      expect(
+        parseElapsed('1-02:03:04'),
+        const Duration(days: 1, hours: 2, minutes: 3, seconds: 4),
+      );
+      expect(parseElapsed(''), isNull);
+      expect(parseElapsed('1:2:3:4'), isNull);
+      expect(parseElapsed('x:02'), isNull);
+    });
+  });
+
+  group('renderSeconds', () {
+    test('reads hours, minutes and seconds', () {
+      expect(renderSeconds(3661), '1h 1m 1s');
+      expect(renderSeconds(61), '1m 1s');
+      expect(renderSeconds(5), '5s');
+    });
+  });
+
   group('parseCpuTime', () {
     test('reads every ps time shape, including the day prefix', () {
       expect(parseCpuTime('05'), const Duration(seconds: 5));
@@ -591,4 +787,69 @@ garbage
       expect(parseCpuTime('x-02:03'), isNull);
     });
   });
+}
+
+/// A `Stdout` that records what a command writes to it.
+///
+/// `StatusProbe.run` writes its errors straight to the process `stderr`, which
+/// an in-process test cannot see; `IOOverrides.runZoned(stderr: ...)` swaps
+/// this in so the message itself is assertable.
+class _CapturedStdout implements Stdout {
+  final StringBuffer _buffer = StringBuffer();
+
+  String get text => _buffer.toString();
+
+  @override
+  Encoding encoding = utf8;
+
+  @override
+  String lineTerminator = '\n';
+
+  @override
+  Future<void> get done => Future<void>.value();
+
+  @override
+  void add(List<int> data) => _buffer.write(utf8.decode(data));
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) {}
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) async {
+    await stream.forEach((chunk) => _buffer.write(utf8.decode(chunk)));
+  }
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  void write(Object? object) => _buffer.write(object);
+
+  @override
+  void writeAll(Iterable<dynamic> objects, [String separator = '']) =>
+      _buffer.writeAll(objects, separator);
+
+  @override
+  void writeCharCode(int charCode) => _buffer.writeCharCode(charCode);
+
+  @override
+  void writeln([Object? object = '']) => _buffer.writeln(object);
+
+  @override
+  bool get hasTerminal => false;
+
+  @override
+  int get terminalColumns => throw StdoutException('not a terminal');
+
+  @override
+  int get terminalLines => throw StdoutException('not a terminal');
+
+  @override
+  bool get supportsAnsiEscapes => false;
+
+  @override
+  IOSink get nonBlocking => throw UnsupportedError('not needed in a test');
 }

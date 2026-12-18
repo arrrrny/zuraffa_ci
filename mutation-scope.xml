@@ -109,6 +109,26 @@
          loop) and is pinned by the vacuous-pass JSON test. -->
     <regex pattern="final percent = lines == 0 \? 100\.0 : \(covered / lines\) \* 100;\n\s*for \(final line in measurement\.exempted\)" />
 
+    <!-- ==== command_progress.dart ==== -->
+
+    <!-- `_observe`'s generic case ends with this guard: the case body is only
+         the `if`, a Dart switch case does not fall through, and nothing follows
+         the switch, so `if (!complete) return;` and its negation leave the
+         method at exactly the same point. The mutant is observationally
+         identical, so it is excluded rather than tested. The pattern spans the
+         case label and the whole guard so it masks only this one. -->
+    <regex pattern="case CommandProfile\.generic:\n\s*if \(!complete\) \{\n\s*return;\n\s*\}" />
+
+    <!-- `renderSeconds` reads its remainders with `%`, and Dart's `%` is
+         Euclidean: the result is always in `[0, |divisor|)`, so it does not
+         depend on the divisor's sign (`a % b == a % -b` for every a and b,
+         checked for positive, negative and zero operands). The negated-divisor
+         mutants change nothing anyone can read, so they are excluded rather
+         than tested. The `~/ 3600` above them is NOT equivalent (it flips the
+         hours sign), and is pinned by test/status_test.dart. -->
+    <regex pattern="final minutes = \(seconds % 3600\) ~/ 60;" />
+    <regex pattern="final rest = seconds % 60;" />
+
     <!-- ==== runner/step_process.dart ==== -->
 
     <!-- The non-setsid wrapper path is unreachable where the sweep runs.
