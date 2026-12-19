@@ -160,11 +160,11 @@
     <!-- The `target == null` fallbacks are unreachable on a setsid host: the
          step runs in its own session, so its positive group id is never the
          runner's own and `ps` exists there. The first two patterns cover the
-         watchdog's fallback; the third covers the abort path's else
-         (step_process.dart:207-209), which is dead for the same reason. -->
+         watchdog's fallback; the third covers the abort path's else, whose
+         bounded wait is dead for the same reason. -->
     <regex pattern="\} else if \(name == 'KILL'\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
     <regex pattern="process\.kill\(ProcessSignal\.sigkill\);\n\s*\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);" />
-    <regex pattern="\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
+    <regex pattern="\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);\n\s*if \(!waitUntilGone\(\n\s*\(\) =&gt; _processAlive\(process\.pid\),\n\s*grace: abortGracePeriod,\n\s*\)\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);\n\s*\}" />
 
     <!-- Equivalent mutants, proved by running both spellings:
          - bash accepts `+c` exactly like `-c` and `+TERM` exactly like
