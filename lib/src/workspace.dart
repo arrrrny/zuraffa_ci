@@ -1,9 +1,12 @@
 /// The per-job filesystem a run's jobs execute in.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+
+import 'sha256.dart';
 
 /// Where one job's steps run, and where its `$GITHUB_OUTPUT` / `$GITHUB_ENV`
 /// live.
@@ -69,10 +72,12 @@ class JobWorktrees {
     return result.stdout.toString().trim().isNotEmpty;
   }
 
-  /// Creates a worktree for [label], returning the root it gives the job, or
-  /// null when git refused.
-  String? checkout(String label) {
-    final directory = Directory(p.join(runnerTemp.path, 'jobs', slug(label)));
+  /// Creates a worktree for [label] in [workflowFile], returning the root it
+  /// gives the job, or null when git refused.
+  String? checkout(String label, {String workflowFile = ''}) {
+    final directory = Directory(
+      p.join(runnerTemp.path, 'jobs', jobKey(workflowFile, label)),
+    );
     directory.parent.createSync(recursive: true);
     if (directory.existsSync()) {
       Process.runSync('git', <String>[
@@ -129,4 +134,18 @@ class JobWorktrees {
   /// [shard=0]`.
   static String slug(String label) =>
       label.replaceAll(RegExp(r'[^A-Za-z0-9_.-]+'), '-');
+
+  /// The directory key for one planned job: [label]'s slug, scoped by
+  /// [workflowFile] and disambiguated by a digest of the pair.
+  ///
+  /// The slug alone is not unique: `build [target=a/b]` and `build [target=a:b]`
+  /// fold to the same text, and two workflows may both have a `verify` job.
+  /// Keying a directory by the slug alone let the second job `git worktree
+  /// remove --force` a live sibling's checkout. The digest keeps distinct
+  /// planned jobs on distinct paths, while one job keeps the same path across
+  /// runs (a repeated checkout still replaces its own earlier directory).
+  static String jobKey(String workflowFile, String label) {
+    final digest = sha256Hex(utf8.encode('$workflowFile\u0000$label'));
+    return '${slug(label)}-${digest.substring(0, 12)}';
+  }
 }

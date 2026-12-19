@@ -166,6 +166,56 @@ void main() {
       expect(File(p.join(second, 'tracked.txt')).existsSync(), isTrue);
     });
 
+    test('colliding naive slugs never remove a live sibling worktree', () {
+      // `build [target=a/b]` and `build [target=a:b]` both slug to
+      // `build-target-a-b-`: a path built from the slug alone makes the second
+      // checkout `git worktree remove --force` the first job's in-flight tree.
+      final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
+      final first = worktrees.checkout('build [target=a/b]')!;
+      File(p.join(first, 'in-flight.txt')).writeAsStringSync('live');
+
+      final second = worktrees.checkout('build [target=a:b]')!;
+
+      expect(second, isNot(first));
+      expect(
+        File(p.join(first, 'in-flight.txt')).existsSync(),
+        isTrue,
+        reason: 'the second job must not remove the first job\'s worktree',
+      );
+      expect(File(p.join(second, 'tracked.txt')).existsSync(), isTrue);
+    });
+
+    test('the same label in two workflows gets distinct worktrees', () {
+      // `verify` exists in more than one workflow of a run; scoping by label
+      // alone would make the second workflow's checkout remove the first's.
+      final worktrees = JobWorktrees(repoRoot: repo.path, runnerTemp: temp);
+      final first = worktrees.checkout('verify', workflowFile: 'ci.yaml')!;
+      File(p.join(first, 'in-flight.txt')).writeAsStringSync('live');
+
+      final second = worktrees.checkout(
+        'verify',
+        workflowFile: 'mutation.yaml',
+      )!;
+
+      expect(second, isNot(first));
+      expect(File(p.join(first, 'in-flight.txt')).existsSync(), isTrue);
+    });
+
+    test('a job key is deterministic and scoped by workflow', () {
+      // The exact key is a golden: the digest is what keeps colliding slugs
+      // apart, and a job must keep its path across runs.
+      expect(JobWorktrees.jobKey('ci.yaml', 'verify'), 'verify-02ffe3acac66');
+      expect(JobWorktrees.jobKey('', 'test'), 'test-dbebd10e61bc');
+      expect(
+        JobWorktrees.jobKey('ci.yaml', 'build [target=a/b]'),
+        isNot(JobWorktrees.jobKey('ci.yaml', 'build [target=a:b]')),
+      );
+      expect(
+        JobWorktrees.jobKey('ci.yaml', 'verify'),
+        isNot(JobWorktrees.jobKey('mutation.yaml', 'verify')),
+      );
+    });
+
     test('slug keeps every allowed character and folds the rest', () {
       // Every character class in the pattern has a witness: a '+' is folded,
       // and each allowed class ('A', '9', '_', '.', '-') survives.

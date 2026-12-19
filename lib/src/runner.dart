@@ -238,8 +238,21 @@ class LocalCiRunner {
 
   final void Function(String line)? onEvent;
 
-  final Map<String, Map<String, String>> _jobOutputs =
-      <String, Map<String, String>>{};
+  /// Declared job outputs, keyed by `(workflow file, job id)`.
+  ///
+  /// The CLI runs every workflow's plan on this one runner (cli.dart loops
+  /// `runPlan`), so keying by the bare job id merges a `prepare` in one
+  /// workflow with a `prepare` in another: outputs leak into the wrong
+  /// `needs.<id>`.
+  final Map<(String, String), Map<String, String>> _jobOutputs =
+      <(String, String), Map<String, String>>{};
+
+  /// The `needs.<id>.outputs` view one job may read: only jobs of its own
+  /// workflow are visible.
+  Map<String, Map<String, String>> _needsOutputsFor(PlannedJob planned) => {
+    for (final entry in _jobOutputs.entries)
+      if (entry.key.$1 == planned.workflowFile) entry.key.$2: entry.value,
+  };
 
   /// Artifacts staged by this run, so an upload in one job is visible to the
   /// download in the next — the seam the sweeps use to reach their grader.
@@ -262,9 +275,10 @@ class LocalCiRunner {
     // are still unsettled. A job is settled - and its `needs` consumers may
     // start - only when every combination has finished, exactly as GitHub
     // waits for the whole matrix, not its first cell.
-    final remaining = <String, int>{};
+    final remaining = <(String, String), int>{};
     for (final planned in plan.jobs) {
-      remaining[planned.job.id] = (remaining[planned.job.id] ?? 0) + 1;
+      final key = (planned.workflowFile, planned.job.id);
+      remaining[key] = (remaining[key] ?? 0) + 1;
     }
     final pending = <PlannedJob>[...plan.jobs];
     final completed = <JobResult>[];
@@ -309,7 +323,7 @@ class LocalCiRunner {
             worktrees,
             isolate,
             needsFailed: planned.job.needs.any(
-              (need) => _needsUnsatisfied(need, results),
+              (need) => _needsUnsatisfied(planned, need, results),
             ),
           ).then(
             (result) {
@@ -341,19 +355,22 @@ class LocalCiRunner {
           for (final planned in List<PlannedJob>.of(pending)) {
             if (running.length >= parallelism) break;
             final needsFailed = planned.job.needs.any(
-              (need) => _needsUnsatisfied(need, results),
+              (need) => _needsUnsatisfied(planned, need, results),
             );
             if (needsFailed && !_runsDespiteFailedNeeds(planned)) {
               _emit('  ${planned.label}: SKIP (a `needs` job failed)');
-              _skipped.add(planned.job.id);
+              _skipped.add((planned.workflowFile, planned.job.id));
               progress?.jobSettled(outcome: 'skipped');
               pending.remove(planned);
-              remaining[planned.job.id] = remaining[planned.job.id]! - 1;
+              final key = (planned.workflowFile, planned.job.id);
+              remaining[key] = remaining[key]! - 1;
               continue;
             }
             // `remaining` counts pending and running combinations alike, so a
             // need that was filtered out of this run (0) does not block.
-            if (planned.job.needs.any((need) => (remaining[need] ?? 0) > 0)) {
+            if (planned.job.needs.any(
+              (need) => (remaining[(planned.workflowFile, need)] ?? 0) > 0,
+            )) {
               continue;
             }
             final group = _concurrencyGroup(planned);
@@ -374,7 +391,8 @@ class LocalCiRunner {
         while (completed.isNotEmpty) {
           final result = completed.removeAt(0);
           results.add(result);
-          remaining[result.jobId] = remaining[result.jobId]! - 1;
+          final key = (result.workflowFile, result.jobId);
+          remaining[key] = remaining[key]! - 1;
           if (result.blocking && !keepGoing) stopping = true;
         }
         if (failures.isNotEmpty) {
@@ -394,16 +412,23 @@ class LocalCiRunner {
   }
 
   /// Jobs skipped because a `needs` job failed, so their dependents skip too.
-  final Set<String> _skipped = <String>{};
+  /// Keyed like [_jobOutputs]: a skip in one workflow says nothing about a
+  /// same-named job in another.
+  final Set<(String, String)> _skipped = <(String, String)>{};
 
   /// True when [need] did not finish in a state that lets a dependent run by
   /// default: a blocking failure, a job skipped by its own `if:`, or a job
   /// skipped because one of its own needs failed. GitHub skips every job that
   /// needs a skipped job unless the dependent has a conditional.
-  bool _needsUnsatisfied(String need, List<JobResult> results) =>
-      _skipped.contains(need) ||
+  bool _needsUnsatisfied(
+    PlannedJob planned,
+    String need,
+    List<JobResult> results,
+  ) =>
+      _skipped.contains((planned.workflowFile, need)) ||
       results.any(
         (result) =>
+            result.workflowFile == planned.workflowFile &&
             result.jobId == need &&
             (result.blocking || result.status == 'SKIPPED'),
       );
@@ -419,7 +444,7 @@ class LocalCiRunner {
       matrix: planned.matrix,
       env: <String, String>{...planned.workflowEnv, ...planned.job.env},
       secrets: secrets,
-      needsOutputs: _jobOutputs,
+      needsOutputs: _needsOutputsFor(planned),
     );
     return evaluateCondition(
           condition,
@@ -455,13 +480,16 @@ class LocalCiRunner {
         seconds: 0,
       );
     }
-    final key = JobWorktrees.slug(planned.label);
+    final key = JobWorktrees.jobKey(planned.workflowFile, planned.label);
     final temp = Directory(p.join(runnerTemp.path, 'jobs', key))
       ..createSync(recursive: true);
     String root = repoRoot;
     Directory? worktree;
     if (isolate) {
-      final checkout = worktrees.checkout(planned.label);
+      final checkout = worktrees.checkout(
+        planned.label,
+        workflowFile: planned.workflowFile,
+      );
       if (checkout == null) {
         return JobResult(
           workflowFile: planned.workflowFile,
@@ -631,11 +659,10 @@ class LocalCiRunner {
     }
     if (resolved.isEmpty) return;
     // Matrix combinations share one job id; GitHub merges their outputs, a
-    // later combination winning a duplicate name.
-    _jobOutputs[planned.job.id] = <String, String>{
-      ...?_jobOutputs[planned.job.id],
-      ...resolved,
-    };
+    // later combination winning a duplicate name. Workflows do not merge:
+    // the key carries the workflow file.
+    final key = (planned.workflowFile, planned.job.id);
+    _jobOutputs[key] = <String, String>{...?_jobOutputs[key], ...resolved};
   }
 
   /// The maximum composite-action / reusable-workflow nesting depth.
@@ -664,7 +691,7 @@ class LocalCiRunner {
     secrets: _secretsFor(planned),
     inputs: <String, String>{...planned.inputs, ...inputs},
     actionPath: actionPath,
-    needsOutputs: _jobOutputs,
+    needsOutputs: _needsOutputsFor(planned),
     stepsOutputs: state.stepOutputs,
   );
 
@@ -689,7 +716,7 @@ class LocalCiRunner {
       env: <String, String>{...planned.workflowEnv, ...planned.job.env},
       secrets: secrets,
       inputs: planned.inputs,
-      needsOutputs: _jobOutputs,
+      needsOutputs: _needsOutputsFor(planned),
     );
     return <String, String>{
       for (final entry in mapping.entries)
@@ -717,7 +744,7 @@ class LocalCiRunner {
         env: <String, String>{...planned.workflowEnv, ...planned.job.env},
         secrets: _secretsFor(planned),
         inputs: planned.inputs,
-        needsOutputs: _jobOutputs,
+        needsOutputs: _needsOutputsFor(planned),
       ),
     );
   }

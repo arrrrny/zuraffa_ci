@@ -283,8 +283,90 @@ void main() {
       repoRoot: repo.path,
     );
 
-    expect(artifacts.names, <String>[
-      'a_b_c',
-    ], reason: 'only [A-Za-z0-9._-] survives');
+    expect(
+      artifacts.names.single,
+      matches(RegExp(r'^a_b_c-[0-9a-f]+$')),
+      reason: 'only [A-Za-z0-9._-] survives, plus a digest of the real name',
+    );
+    // The digest is only for the directory key: the caller still addresses the
+    // artifact by the name it uploaded under.
+    expect(
+      artifacts.download(
+        repoRoot: repo.path,
+        destination: 'restored',
+        name: 'a+b c',
+      ),
+      <String>['a+b c'],
+    );
+  });
+
+  test('re-uploading one artifact name replaces its contents', () {
+    write('first/a.txt', 'a');
+    write('first/b.txt', 'b');
+    artifacts.upload(
+      name: 'report',
+      paths: <String>['first'],
+      repoRoot: repo.path,
+    );
+
+    write('second/c.txt', 'c');
+    artifacts.upload(
+      name: 'report',
+      paths: <String>['second'],
+      repoRoot: repo.path,
+    );
+
+    final contents = Directory(p.join(store.path, 'report'))
+        .listSync(recursive: true)
+        .whereType<File>()
+        .map(
+          (file) => p.relative(file.path, from: p.join(store.path, 'report')),
+        )
+        .toSet();
+    expect(contents, <String>{
+      'c.txt',
+    }, reason: 'a re-upload replaces the artifact, it does not merge into it');
+    expect(
+      store.listSync().map((entity) => p.basename(entity.path)),
+      <String>['report'],
+      reason: 'the replaced directory is retired and deleted, not left behind',
+    );
+  });
+
+  test('the upload scratch directory is never an artifact', () {
+    write('shard-out/report-0.xml', '<report/>');
+    artifacts.upload(
+      name: 'mutation-shard-0',
+      paths: <String>['shard-out'],
+      repoRoot: repo.path,
+    );
+    // A staging area left behind by a crash mid-upload: hidden from the
+    // listing and from a wildcard download, which would otherwise restore
+    // half-written evidence as an artifact of its own.
+    Directory(p.join(store.path, '.tmp')).createSync();
+
+    expect(artifacts.names, <String>['mutation-shard-0']);
+    expect(
+      artifacts.download(repoRoot: repo.path, destination: 'all', pattern: '*'),
+      <String>['mutation-shard-0'],
+    );
+  });
+
+  test('distinct names that sanitise alike get distinct directories', () {
+    write('one/one.txt', '1');
+    write('two/two.txt', '2');
+    artifacts.upload(name: 'a/b', paths: <String>['one'], repoRoot: repo.path);
+    artifacts.upload(name: 'a_b', paths: <String>['two'], repoRoot: repo.path);
+
+    expect(
+      artifacts.names,
+      hasLength(2),
+      reason: '`a/b` and `a_b` are different artifacts, not one directory',
+    );
+    expect(artifacts.names, contains('a_b'));
+    expect(
+      artifacts.names.where((name) => name.startsWith('a_b-')),
+      hasLength(1),
+    );
   });
 }

@@ -1462,6 +1462,150 @@ jobs:
     );
   });
 
+  group('multi-workflow isolation', () {
+    late Directory repo;
+    late Directory runnerTemp;
+
+    const workflowA = '''
+name: a
+on: [pull_request]
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      from_a: \${{ steps.emit.outputs.from_a }}
+    steps:
+      - name: emit
+        id: emit
+        run: echo "from_a=leaked" >> "\$GITHUB_OUTPUT"
+  broken:
+    runs-on: ubuntu-latest
+    steps:
+      - name: fail
+        run: exit 1
+  gate:
+    needs: broken
+    runs-on: ubuntu-latest
+    steps:
+      - name: never runs
+        run: touch a-gate.txt
+''';
+
+    const workflowB = '''
+name: b
+on: [pull_request]
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      from_b: \${{ steps.emit.outputs.from_b }}
+    steps:
+      - name: emit
+        id: emit
+        run: echo "from_b=fresh" >> "\$GITHUB_OUTPUT"
+  consumer:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: a sibling workflow's output is not visible
+        run: echo "from_a=\${{ needs.prepare.outputs.from_a }}" > b-consumer.txt
+      - name: my own workflow's output is visible
+        run: test "\${{ needs.prepare.outputs.from_b }}" = fresh
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: runs
+        run: touch b-gate.txt
+  after:
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: runs after a same-id skip in another workflow
+        run: touch b-after.txt
+''';
+
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('zuraffa_ci_multi_');
+      runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_multit_');
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'a.yaml')).writeAsStringSync(workflowA);
+      File(p.join(workflows.path, 'b.yaml')).writeAsStringSync(workflowB);
+    });
+
+    tearDown(() {
+      for (final dir in <Directory>[repo, runnerTemp]) {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      }
+    });
+
+    WorkflowPlan planFor(CiWorkflow workflow) => PlanBuilder(
+      includeMutationSweeps: false,
+      hostOs: 'linux',
+    ).buildForWorkflow(workflow);
+
+    test('a job id\'s outputs do not leak across workflows', () async {
+      // The CLI runs every workflow's plan on ONE runner (cli.dart's plan
+      // loop), so `_jobOutputs` outlives a single workflow: keyed by bare job
+      // id, a.yaml's `prepare` output leaks into b.yaml's `needs.prepare`.
+      final workflows = WorkflowLoader(repo.path).loadAll();
+      final a = workflows.firstWhere((workflow) => workflow.file == 'a.yaml');
+      final b = workflows.firstWhere((workflow) => workflow.file == 'b.yaml');
+      final runner = LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: runnerTemp,
+        verbose: false,
+        keepGoing: true,
+      );
+
+      await runner.runPlan(planFor(a));
+      final results = await runner.runPlan(planFor(b));
+
+      final consumer = results.firstWhere(
+        (result) => result.jobId == 'consumer',
+      );
+      // This engine reports an absent `needs` output as an unresolvable
+      // expression (the step is skipped with a gap) rather than GitHub's
+      // empty string: what matters here is that a.yaml's `from_a` is absent.
+      expect(
+        consumer.steps.first.skippedReason,
+        contains('unsupported expression'),
+        reason: 'needs.prepare.outputs.from_a must be empty in b.yaml',
+      );
+      expect(File(p.join(repo.path, 'b-consumer.txt')).existsSync(), isFalse);
+      expect(
+        consumer.steps.last.passed,
+        isTrue,
+        reason: 'b.yaml\'s own needs.prepare.outputs.from_b still resolves',
+      );
+    });
+
+    test('a skipped job id does not skip another workflow\'s child', () async {
+      // `_skipped` is the other half: a.yaml skips its `gate` (its need
+      // failed), and a bare job-id set makes b.yaml's `after` skip too even
+      // though b.yaml's `gate` ran and passed.
+      final workflows = WorkflowLoader(repo.path).loadAll();
+      final a = workflows.firstWhere((workflow) => workflow.file == 'a.yaml');
+      final b = workflows.firstWhere((workflow) => workflow.file == 'b.yaml');
+      final runner = LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: runnerTemp,
+        verbose: false,
+        keepGoing: true,
+      );
+
+      await runner.runPlan(planFor(a));
+      final results = await runner.runPlan(planFor(b));
+
+      expect(
+        results.map((result) => result.jobId),
+        contains('after'),
+        reason: 'a skipped same-id job in a.yaml must not skip b.yaml\'s child',
+      );
+      expect(File(p.join(repo.path, 'b-after.txt')).existsSync(), isTrue);
+    });
+  });
+
   group('per-test timeouts', () {
     test('a test that sleeps past its timeout reads as a timeout, not an '
         'assertion failure', () async {

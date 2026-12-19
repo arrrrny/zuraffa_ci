@@ -8,6 +8,7 @@
 /// same workflow grades the same evidence locally that CI grades.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -15,6 +16,7 @@ import 'package:path/path.dart' as p;
 import 'glob.dart';
 import 'model.dart';
 import 'paths.dart';
+import 'sha256.dart';
 
 /// Holds the artifacts of one local run.
 class LocalArtifactStore {
@@ -55,16 +57,64 @@ class LocalArtifactStore {
       matched.map((file) => p.dirname(file)).toList(),
     );
     final target = Directory(p.join(root.path, _sanitise(name)));
-    for (final file in matched) {
-      final relative = p.isWithin(anchor, file)
-          ? p.relative(file, from: anchor)
-          : p.basename(file);
-      final destination = File(p.join(target.path, relative));
-      destination.parent.createSync(recursive: true);
-      File(file).copySync(destination.path);
+    // Stage beside the target, then swap. Copying file by file straight into
+    // the target merges a re-upload with the previous one, so a file the new
+    // upload no longer contains survives as stale evidence; a staging
+    // directory is also private to this call, so two uploads of one name
+    // cannot interleave their copies.
+    final scratch = _scratchDirectory();
+    final staging = Directory(p.join(scratch.path, 'upload-${_uniqueSuffix()}'))
+      ..createSync(recursive: true);
+    try {
+      for (final file in matched) {
+        final relative = p.isWithin(anchor, file)
+            ? p.relative(file, from: anchor)
+            : p.basename(file);
+        final destination = File(p.join(staging.path, relative));
+        destination.parent.createSync(recursive: true);
+        File(file).copySync(destination.path);
+      }
+      _replace(staging, target, scratch);
+    } finally {
+      if (staging.existsSync()) staging.deleteSync(recursive: true);
+      if (scratch.existsSync() && scratch.listSync().isEmpty) {
+        scratch.deleteSync();
+      }
     }
     return matched.map((file) => p.relative(file, from: repoRoot)).toList();
   }
+
+  /// The directory uploads are staged in and replaced artifacts retired to.
+  /// A dot directory, so [names] and pattern downloads never report it.
+  static const String _scratchName = '.tmp';
+
+  Directory _scratchDirectory() =>
+      Directory(p.join(root.path, _scratchName))..createSync(recursive: true);
+
+  /// Moves [staging] into [target]'s place, replacing whatever it held.
+  ///
+  /// The swap is a rename, so a reader never sees a half-written artifact: the
+  /// old directory is retired first and deleted only after the new one is in
+  /// place.
+  static void _replace(Directory staging, Directory target, Directory scratch) {
+    if (!target.existsSync()) {
+      staging.renameSync(target.path);
+      return;
+    }
+    final retired = Directory(
+      p.join(scratch.path, 'retired-${_uniqueSuffix()}'),
+    );
+    target.renameSync(retired.path);
+    staging.renameSync(target.path);
+    retired.deleteSync(recursive: true);
+  }
+
+  static int _sequence = 0;
+
+  /// A name no concurrent upload can share: the process id separates
+  /// processes, the counter separates calls inside one.
+  static String _uniqueSuffix() =>
+      '$pid-${DateTime.now().microsecondsSinceEpoch}-${_sequence++}';
 
   /// Restores artifacts into [destination].
   ///
@@ -101,6 +151,7 @@ class LocalArtifactStore {
     final restored = <String>[];
     for (final entry in root.listSync().whereType<Directory>()) {
       final artifact = p.basename(entry.path);
+      if (artifact == _scratchName) continue;
       if (!matcher.hasMatch(artifact)) continue;
       _copyTree(entry, Directory(p.join(target, artifact)));
       restored.add(artifact);
@@ -115,6 +166,7 @@ class LocalArtifactStore {
         .listSync()
         .whereType<Directory>()
         .map((d) => p.basename(d.path))
+        .where((name) => name != _scratchName)
         .toList()
       ..sort();
   }
@@ -190,6 +242,15 @@ class LocalArtifactStore {
     return common.isEmpty ? p.separator : common.join(p.separator);
   }
 
-  static String _sanitise(String name) =>
-      name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+  /// The directory key for an artifact [name].
+  ///
+  /// Distinct names can fold to the same safe text (`a/b` and `a_b`), so a
+  /// name that had to change carries a digest of the original: two artifacts
+  /// never share one directory, and one name always maps to the same one.
+  static String _sanitise(String name) {
+    final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    if (safe == name) return safe;
+    final digest = sha256Hex(utf8.encode(name)).substring(0, 12);
+    return '$safe-$digest';
+  }
 }
