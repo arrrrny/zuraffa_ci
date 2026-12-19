@@ -484,6 +484,12 @@ class _StepExecutor {
   }) async {
     final progress = runner.progress;
     progress?.stepStarted(jobLabel, name);
+    // The CPU-activity feed protects the idle watchdog, not the progress
+    // display: arm it whenever the watchdog is (0 disables it), so a run with
+    // `--progress none` still survives a silent CPU-busy step (#131).
+    final heartbeatInterval = runner.idleTimeoutSeconds == 0
+        ? progress?.heartbeatInterval
+        : progress?.heartbeatInterval ?? const Duration(seconds: 30);
     final result =
         await StepProcess(
           runnerTemp: runner.runnerTemp,
@@ -497,7 +503,7 @@ class _StepExecutor {
           // Progress reads the same stream the recorded output does, but splits
           // its records on `\r` too: a test runner's counters arrive that way.
           onRecord: progress?.record,
-          heartbeatInterval: progress?.heartbeatInterval,
+          heartbeatInterval: heartbeatInterval,
           heartbeatSampleWindow:
               progress?.heartbeatSampleWindow ?? const Duration(seconds: 1),
           onHeartbeat: progress == null

@@ -339,7 +339,9 @@ List<String> _calibrationReasons(List<String> output) {
 class StepHeartbeat {
   StepHeartbeat({required this.silence, this.cpuBefore, this.cpuAfter});
 
-  /// How long the step has written nothing.
+  /// How long the step has been quiet: no output and no advancing CPU
+  /// evidence. An advancing sample restarts the clock, so a long busy suite
+  /// reads as at most one heartbeat interval, not true output silence.
   final Duration silence;
 
   /// CPU time of the step's process group before the sample window.
@@ -398,8 +400,8 @@ class StepProcess {
   /// (e.g. `90s`). Null leaves the runner's own default.
   final String? testTimeout;
 
-  /// How long a step may go without emitting a byte before the watchdog kills
-  /// its process group. `0` disables the idle watchdog.
+  /// How long a step may go without emitting a byte or advancing its process
+  /// group's CPU before the watchdog kills it. `0` disables the idle watchdog.
   final int? idleTimeoutSeconds;
 
   /// Receives every output record as it arrives, a record ending at `\r` or
@@ -677,12 +679,16 @@ class StepProcess {
       // A silent compile or a long suite emits nothing for minutes: the
       // heartbeat samples the step's process group CPU so a reader can tell
       // alive-quiet (CPU advancing) from a suspected hang (CPU flat) before
-      // the idle watchdog fires. The sample is awaited between ticks, and a
-      // tick that lands while one is still sampling is dropped.
+      // the idle watchdog fires, and an advancing sample restarts the idle
+      // window so the watchdog never kills a working step. The evidence
+      // protects the watchdog, not the display, so the timer is armed by the
+      // interval alone and [onHeartbeat] is an optional consumer. The sample
+      // is awaited between ticks, and a tick that lands while one is still
+      // sampling is dropped.
       final heartbeatWindow = heartbeatInterval;
       Timer? heartbeat;
       var sampling = false;
-      if (heartbeatWindow != null && onHeartbeat != null) {
+      if (heartbeatWindow != null) {
         heartbeat = Timer.periodic(heartbeatWindow, (_) async {
           if (finished.isCompleted || sampling) return;
           final silence = activity.elapsed;
@@ -695,13 +701,17 @@ class StepProcess {
             await Future<void>.delayed(heartbeatSampleWindow);
             final after = await sample(group);
             if (finished.isCompleted) return;
-            onHeartbeat!(
-              StepHeartbeat(
-                silence: silence,
-                cpuBefore: before,
-                cpuAfter: after,
-              ),
+            final beat = StepHeartbeat(
+              silence: silence,
+              cpuBefore: before,
+              cpuAfter: after,
             );
+            // A silent step that still burns CPU is working, not hung: CPU
+            // evidence restarts the idle window exactly like a byte of output
+            // does, so a long suite is not killed mid-run. A flat or
+            // unreadable sample proves nothing and leaves the clock alone.
+            if (beat.cpuAdvancing ?? false) activity.reset();
+            onHeartbeat?.call(beat);
           } catch (_) {
             // An unreadable sample proves nothing; a heartbeat is evidence,
             // never a verdict, so it must not decide the run either.
