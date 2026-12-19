@@ -155,6 +155,21 @@ void main() {
     );
   });
 
+  test('a wildcard upload skips a .git file, as in a worktree checkout', () {
+    write('tree/keep.txt', 'x');
+    write('tree/.git', 'gitdir: /elsewhere');
+
+    expect(
+      artifacts.upload(
+        name: 'tree',
+        paths: <String>['tree/**'],
+        repoRoot: repo.path,
+      ),
+      <String>['tree/keep.txt'],
+      reason: 'in a worktree or submodule .git is a file, not a source tree',
+    );
+  });
+
   test('a directory entry with a separator still expands its files', () {
     write('tree/nested/a.txt', 'x');
     write('tree/nested/b.txt', 'y');

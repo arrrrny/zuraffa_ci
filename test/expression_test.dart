@@ -353,6 +353,22 @@ void main() {
     );
   });
 
+  test('hashFiles skips a .git file, as in a worktree checkout', () {
+    final root = Directory.systemTemp.createTempSync('zci_hash_git_file_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File(p.join(root.path, 'a.txt')).writeAsStringSync('a');
+    final hashing = ExpressionContext(repoRoot: root.path, runnerTemp: temp);
+    final before = hashing.expand(r"${{ hashFiles('**') }}");
+
+    File(p.join(root.path, '.git')).writeAsStringSync('gitdir: /elsewhere');
+
+    expect(
+      hashing.expand(r"${{ hashFiles('**') }}"),
+      before,
+      reason: 'in a worktree or submodule .git is a file, not content',
+    );
+  });
+
   test('hashFiles separates file boundaries and renames', () {
     final root = Directory.systemTemp.createTempSync('zci_hash_boundary_');
     addTearDown(() => root.deleteSync(recursive: true));

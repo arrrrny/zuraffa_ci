@@ -335,13 +335,14 @@ class ExpressionContext {
     while (stack.isNotEmpty) {
       final directory = stack.removeLast();
       for (final entity in directory.listSync(followLinks: false)) {
+        final name = p.basename(entity.path);
+        final skipped =
+            _skippedDirectories.contains(name) && !named.contains(name);
         if (entity is Directory) {
-          final name = p.basename(entity.path);
-          if (_skippedDirectories.contains(name) && !named.contains(name)) {
-            continue;
-          }
+          if (skipped) continue;
           stack.add(entity);
         } else if (entity is File) {
+          if (skipped) continue; // .git is a file in worktrees/submodules
           yield p.posix.joinAll(
             p.split(p.relative(entity.path, from: root.path)),
           );
