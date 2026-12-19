@@ -518,6 +518,12 @@ void main() {
         isNull,
       );
     });
+
+    test('single quotes double an inner quote and keep backslashes', () {
+      expect(evaluateCondition("'it''s' == 'it''s'", context), isTrue);
+      expect(evaluateCondition(r"'foo\' == 'foo\'", context), isTrue);
+      expect(evaluateCondition("'it''s' == 'its'", context), isFalse);
+    });
   });
 
   group('workflow semantics', () {
