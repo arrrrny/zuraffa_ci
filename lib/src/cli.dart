@@ -112,7 +112,7 @@ Future<int> runLocalCi(List<String> arguments) async {
   }
 
   if (args['help'] as bool) {
-    stdout.writeln('${parser.usage}\n$_subcommandsHelp');
+    stdout.writeln('${parser.usage}\n\n$_subcommandsHelp');
     return 0;
   }
 
