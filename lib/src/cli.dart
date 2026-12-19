@@ -392,9 +392,6 @@ Future<int> runLocalCi(List<String> arguments) async {
       // A continue-on-error job is advisory: its real failure exits 0, so its
       // calibration-only failure must not turn that run into exit 3 either.
       code = 3;
-    } else if (results.isNotEmpty &&
-        results.every((result) => result.offPlatform)) {
-      code = 3;
     }
     runProgress?.end(code);
     progressEnded = true;

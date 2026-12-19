@@ -313,6 +313,9 @@ jobs:
       final repo = Directory.systemTemp.createTempSync('zuraffa_ci_cli_off_');
       addTearDown(() => repo.deleteSync(recursive: true));
       Process.runSync('git', <String>['-C', repo.path, 'init']);
+      // A runner this host is not: `windows-latest` targets the host on
+      // Windows, where the fallback would never be exercised.
+      final foreign = Platform.isMacOS ? 'ubuntu-latest' : 'macos-latest';
       final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
         ..createSync(recursive: true);
       File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
@@ -320,10 +323,10 @@ name: off platform
 on:
   pull_request:
 jobs:
-  windows:
-    runs-on: windows-latest
+  elsewhere:
+    runs-on: $foreign
     steps:
-      - run: echo windows only
+      - run: echo elsewhere
 ''');
 
       expect(

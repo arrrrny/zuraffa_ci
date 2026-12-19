@@ -119,6 +119,31 @@ void main() {
     expect(result.stderr, contains('local_ci: the plan is empty'));
   });
 
+  test('an all-foreign plan announces that it runs off-platform', () async {
+    final foreign = Platform.isMacOS ? 'ubuntu-latest' : 'macos-latest';
+    final repo = gitRepo(
+      workflow:
+          '''
+on: [pull_request]
+jobs:
+  elsewhere:
+    runs-on: $foreign
+    steps:
+      - run: echo elsewhere
+''',
+    );
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result = await cli(<String>['--repo', repo.path, '--quiet']);
+    expect(result.exitCode, 0);
+    expect(
+      result.stderr,
+      contains(
+        '[local_ci] no job targets ${Platform.operatingSystem}: running the '
+        'plan off-platform instead of reporting INCONCLUSIVE-OFF-PLATFORM',
+      ),
+    );
+  });
+
   test('--test-concurrency must be a positive integer', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));

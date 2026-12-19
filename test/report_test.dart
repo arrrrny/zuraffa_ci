@@ -267,7 +267,7 @@ void main() {
       expect(
         decoded['passed'],
         isFalse,
-        reason: 'the CLI exits 3 when every job is off-platform',
+        reason: 'a run that graded nothing is inconclusive, not a pass',
       );
     });
 
