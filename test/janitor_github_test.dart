@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
@@ -11,6 +14,70 @@ class _ThrowingClient extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     throw http.ClientException('connection closed');
   }
+}
+
+/// A client whose headers answer at once but whose body never finishes: the
+/// mid-body stall a timeout on `fromStream` alone has to bound.
+class _StalledBodyClient extends http.BaseClient {
+  _StalledBodyClient(this.body);
+
+  final Stream<List<int>> body;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(body, 200);
+}
+
+/// A client that never answers, not even the headers.
+class _HangingClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      Completer<http.StreamedResponse>().future;
+}
+
+/// A client that answers a complete body at once.
+class _AnsweringClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(
+        Stream<List<int>>.value(utf8.encode('{"login": "arrrrny"}')),
+        200,
+      );
+}
+
+/// A transport that replays a script of [GitHubReply]s and thrown failures,
+/// so a retry policy is observable without a network or a real back-off.
+class _ScriptedTransport implements GitHubTransport {
+  _ScriptedTransport(this.script);
+
+  final List<Object> script;
+  final List<GitHubRequest> requests = <GitHubRequest>[];
+
+  @override
+  Future<GitHubReply> send(GitHubRequest request) async {
+    requests.add(request);
+    final next = script.removeAt(0);
+    if (next is GitHubReply) return next;
+    throw next;
+  }
+}
+
+({GitHubClient client, _ScriptedTransport transport, List<Duration> sleeps})
+_scripted(
+  List<Object> script, {
+  int maxAttempts = 4,
+  Duration maxBackoff = const Duration(seconds: 60),
+}) {
+  final transport = _ScriptedTransport(script);
+  final sleeps = <Duration>[];
+  final client = GitHubClient(
+    transport,
+    maxAttempts: maxAttempts,
+    maxBackoff: maxBackoff,
+    now: () => DateTime.utc(2026, 12, 11, 12),
+    sleep: (duration) async => sleeps.add(duration),
+  );
+  return (client: client, transport: transport, sleeps: sleeps);
 }
 
 ({GitHubClient client, FakeGitHub transport, List<Duration> sleeps}) build({
@@ -307,6 +374,185 @@ void main() {
         ),
         isNull,
       );
+    });
+  });
+
+  group('transport timeout', () {
+    test('a stalled body read is a TransportFailure, not a hang', () async {
+      final controller = StreamController<List<int>>();
+      addTearDown(controller.close);
+      controller.add(utf8.encode('{"login":'));
+
+      final transport = HttpGitHubTransport(
+        token: 't',
+        client: _StalledBodyClient(controller.stream),
+        timeout: const Duration(milliseconds: 100),
+      );
+
+      await expectLater(
+        transport.send(GitHubRequest('GET', '/user')),
+        throwsA(isA<TransportFailure>()),
+      );
+    });
+
+    test('stalled headers are a TransportFailure too', () async {
+      final transport = HttpGitHubTransport(
+        token: 't',
+        client: _HangingClient(),
+        timeout: const Duration(milliseconds: 100),
+      );
+
+      await expectLater(
+        transport.send(GitHubRequest('GET', '/user')),
+        throwsA(isA<TransportFailure>()),
+      );
+    });
+
+    test('a body that arrives inside the timeout is read whole', () async {
+      final transport = HttpGitHubTransport(
+        token: 't',
+        client: _AnsweringClient(),
+        timeout: const Duration(seconds: 5),
+      );
+
+      final reply = await transport.send(GitHubRequest('GET', '/user'));
+
+      expect(reply.statusCode, 200);
+      expect(reply.json, <String, Object?>{'login': 'arrrrny'});
+    });
+  });
+
+  group('transient retries', () {
+    const path = '/repos/arrrrny/zuraffa/actions/runs';
+
+    test('each transient status is retried on GET', () async {
+      for (final status in <int>[502, 503, 504]) {
+        final built = _scripted(<Object>[
+          GitHubReply(statusCode: status),
+          GitHubReply(statusCode: 200),
+        ]);
+
+        final reply = await built.client.call(GitHubRequest('GET', path));
+
+        expect(reply.statusCode, 200, reason: '$status');
+        expect(built.transport.requests, hasLength(2), reason: '$status');
+      }
+    });
+
+    test('a transient status is not retried on POST', () async {
+      final built = _scripted(<Object>[
+        GitHubReply(statusCode: 503),
+        GitHubReply(statusCode: 201),
+      ]);
+
+      final reply = await built.client.call(GitHubRequest('POST', path));
+
+      expect(reply.statusCode, 503);
+      expect(built.transport.requests, hasLength(1));
+      expect(built.sleeps, isEmpty);
+    });
+
+    test('a transient status is not retried on DELETE', () async {
+      final built = _scripted(<Object>[
+        GitHubReply(statusCode: 503),
+        GitHubReply(statusCode: 204),
+      ]);
+
+      final reply = await built.client.call(GitHubRequest('DELETE', path));
+
+      expect(reply.statusCode, 503);
+      expect(built.transport.requests, hasLength(1));
+    });
+
+    test('a non-transient 5xx is returned at once', () async {
+      final built = _scripted(<Object>[
+        GitHubReply(statusCode: 500),
+        GitHubReply(statusCode: 200),
+      ]);
+
+      final reply = await built.client.call(GitHubRequest('GET', path));
+
+      expect(reply.statusCode, 500);
+      expect(built.transport.requests, hasLength(1));
+    });
+
+    test('a TransportFailure is retried on GET', () async {
+      final built = _scripted(<Object>[
+        TransportFailure(
+          GitHubRequest('GET', path),
+          TimeoutException('stalled'),
+        ),
+        GitHubReply(statusCode: 200),
+      ]);
+
+      final reply = await built.client.call(GitHubRequest('GET', path));
+
+      expect(reply.statusCode, 200);
+      expect(built.transport.requests, hasLength(2));
+      expect(built.sleeps, <Duration>[const Duration(seconds: 2)]);
+    });
+
+    test('a TransportFailure is rethrown at once on POST', () async {
+      final failure = TransportFailure(
+        GitHubRequest('POST', path),
+        TimeoutException('stalled'),
+      );
+      final built = _scripted(<Object>[failure, GitHubReply(statusCode: 201)]);
+
+      await expectLater(
+        built.client.call(GitHubRequest('POST', path)),
+        throwsA(same(failure)),
+      );
+      expect(built.transport.requests, hasLength(1));
+    });
+
+    test('transient retries are bounded by maxAttempts', () async {
+      final built = _scripted(<Object>[
+        for (var index = 0; index < 4; index += 1)
+          GitHubReply(statusCode: 503),
+      ], maxAttempts: 3);
+
+      final reply = await built.client.call(GitHubRequest('GET', path));
+
+      expect(reply.statusCode, 503);
+      expect(built.transport.requests, hasLength(3));
+      expect(built.sleeps, hasLength(2));
+      expect(built.client.requestCount, 3);
+    });
+
+    test('repeated TransportFailures are bounded too', () async {
+      final failures = <TransportFailure>[
+        for (var index = 0; index < 4; index += 1)
+          TransportFailure(
+            GitHubRequest('GET', path),
+            TimeoutException('stalled'),
+          ),
+      ];
+      final built = _scripted(<Object>[...failures], maxAttempts: 3);
+
+      await expectLater(
+        built.client.call(GitHubRequest('GET', path)),
+        throwsA(same(failures[2])),
+      );
+      expect(built.transport.requests, hasLength(3));
+    });
+
+    test('the transient backoff doubles and is capped by maxBackoff', () async {
+      final built = _scripted(<Object>[
+        for (var index = 0; index < 4; index += 1)
+          GitHubReply(statusCode: 503),
+        GitHubReply(statusCode: 200),
+      ], maxAttempts: 5, maxBackoff: const Duration(seconds: 5));
+
+      final reply = await built.client.call(GitHubRequest('GET', path));
+
+      expect(reply.statusCode, 200);
+      expect(built.sleeps, <Duration>[
+        const Duration(seconds: 2),
+        const Duration(seconds: 4),
+        const Duration(seconds: 5),
+        const Duration(seconds: 5),
+      ]);
     });
   });
 
