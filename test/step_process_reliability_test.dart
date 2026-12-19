@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -82,9 +83,11 @@ void main() {
     final pidFile = File(p.join(runnerTemp.path, 'step.pid'));
     // The handler sleeps first: under an immediate SIGKILL it is killed
     // before it can write the marker, so the file is the evidence that a
-    // grace window really existed.
+    // grace window really existed. A quarter of the grace keeps the margin
+    // proportional to it under the shared host's load.
+    final handlerDelay = abortGracePeriod.inMilliseconds ~/ 4;
     final script =
-        "trap 'sleep 0.2; echo handled > \"${marker.path}\"; exit 0' TERM\n"
+        "trap 'sleep ${handlerDelay / 1000}; echo handled > \"${marker.path}\"; exit 0' TERM\n"
         'echo \$\$ > "${pidFile.path}"\n'
         'sleep 60\n';
     final running = stepProcess().run(
@@ -115,6 +118,20 @@ void main() {
       reason: 'the TERM handler was SIGKILLed before it could run',
     );
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('a spawn that throws leaves no step temp files behind', () async {
+    await expectLater(
+      stepProcess().run(
+        name: 'nospawn',
+        script: 'echo never runs',
+        cwd: p.join(runnerTemp.path, 'missing'),
+        env: const <String, String>{},
+      ),
+      throwsA(isA<ProcessException>()),
+    );
+
+    expect(stepTempFiles(), isEmpty);
+  });
 
   test('a chatty step keeps a bounded amount of output in memory', () async {
     final result = await stepProcess().run(
@@ -232,6 +249,53 @@ void main() {
         resultOf(full).timedOutTestFiles,
       );
       expect(resultOf(bounded).calibrations, resultOf(full).calibrations);
+    });
+
+    test('a seeded random interleaving keeps the same verdicts', () {
+      final random = Random(1337);
+      final alphabet = <String Function()>[
+        () =>
+            '00:0${random.nextInt(10)} +0 -1: test/r${random.nextInt(5)}_test.dart: case [E]',
+        () => '::group::❌ test/g${random.nextInt(5)}_test.dart: case (failed)',
+        () => '::group::✅ test/p${random.nextInt(5)}_test.dart: passing',
+        () => '::endgroup::',
+        () =>
+            'TimeoutException after 0:00:${random.nextInt(60)}.000000: Test timed out after 30 seconds.',
+        () => 'Test timed out after ${random.nextInt(60)} seconds',
+        () => '00:05 +10 -2: Some tests failed.',
+        () =>
+            'test/s${random.nextInt(5)}_test.dart ${random.nextInt(90)}:5  main.<fn>',
+        () => 'zci-off-platform-inconclusive',
+        () => 'filler ${random.nextInt(1000)}',
+      ];
+      for (var round = 0; round < 50; round++) {
+        final full = <String>[
+          for (var i = 0; i < 40 + random.nextInt(60); i++)
+            alphabet[random.nextInt(alphabet.length)](),
+        ];
+        final buffer = StepOutputBuffer(maxLines: 10);
+        for (final line in full) {
+          buffer.add(line);
+        }
+        final bounded = buffer.toList();
+        final reason = 'round $round: $full';
+
+        expect(
+          resultOf(bounded).timedOutTests,
+          resultOf(full).timedOutTests,
+          reason: reason,
+        );
+        expect(
+          resultOf(bounded).timedOutTestFiles,
+          resultOf(full).timedOutTestFiles,
+          reason: reason,
+        );
+        expect(
+          resultOf(bounded).calibrations,
+          resultOf(full).calibrations,
+          reason: reason,
+        );
+      }
     });
 
     test('only filler is capped, and the cap is honoured exactly', () {

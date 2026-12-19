@@ -156,6 +156,11 @@
     <regex pattern="'set -m" />
     <regex pattern="'set \+m" />
     <regex pattern="&lt;String&gt;\[wrapper\.path, pidFile\.path, shellExecutable, \.\.\.shellArgs\]" />
+    <!-- The wrapper delete in the scratch cleanup: on the sweep host the
+         non-setsid wrapper path never runs (see above), so wrapperFile is
+         null and the call is a no-op; dropping it changes nothing observable
+         there, and it is covered where the wrapper exists (macOS). -->
+    <regex pattern="if \(wrapperFile != null\) _deleteQuietly\(wrapperFile\);" />
 
     <!-- The `target == null` fallbacks are unreachable on a setsid host: the
          step runs in its own session, so its positive group id is never the

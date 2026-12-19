@@ -84,6 +84,12 @@ class _TestFailureScan {
 /// A `_test.dart` path as a test runner prints it in a failure block.
 final RegExp _testFilePattern = RegExp(r'[A-Za-z0-9_./-]+_test\.dart');
 
+/// The compact/expanded reporter's failure header trailer: `… [E]`.
+final RegExp _failureHeaderEnd = RegExp(r'\[E\]\s*$');
+
+/// The GitHub reporter's failure group opener: `::group::❌ …`.
+final RegExp _failureHeaderGroup = RegExp(r'^::group::❌ ');
+
 /// A `package:test` failure header.
 ///
 /// The compact/expanded reporter writes `00:01 +0 -1: test/x_test.dart: name
@@ -95,8 +101,7 @@ final RegExp _testFilePattern = RegExp(r'[A-Za-z0-9_./-]+_test\.dart');
 /// `⏭️` and `⚠️` are the reporter's non-failure groups). Both shapes are
 /// failure headers, and a timeout is only ever counted inside its own block.
 bool _isFailureHeader(String line) =>
-    RegExp(r'\[E\]\s*$').hasMatch(line) ||
-    RegExp(r'^::group::❌ ').hasMatch(line);
+    _failureHeaderEnd.hasMatch(line) || _failureHeaderGroup.hasMatch(line);
 
 /// The line that closes a GitHub reporter group, failure or not.
 bool _isGroupEnd(String line) => line.trim() == '::endgroup::';
@@ -113,8 +118,11 @@ bool _isTimeoutLine(String line) =>
     line.contains('Test timed out after');
 
 /// The verdict summary that ends a suite's output.
-bool _isSuiteSummary(String line) =>
-    RegExp(r'^\d\d:\d\d \+\d+ -\d+: Some tests failed\.').hasMatch(line);
+final RegExp _suiteSummaryLine = RegExp(
+  r'^\d\d:\d\d \+\d+ -\d+: Some tests failed\.',
+);
+
+bool _isSuiteSummary(String line) => _suiteSummaryLine.hasMatch(line);
 
 /// Counts the failing tests in [lines] and how many of them are timeouts.
 ///
@@ -220,6 +228,10 @@ class StepOutputBuffer {
   final int _headBudget;
   final int _tailBudget;
   final List<String> _head = <String>[];
+
+  /// Every line the failure scan or the calibration check can act on, in
+  /// arrival order. The bound is on filler only: this list is kept whole, so
+  /// an evidence-dense log grows with its evidence, never with its noise.
   final List<String> _evidence = <String>[];
   final Queue<String> _tail = Queue<String>();
   int _dropped = 0;
@@ -455,39 +467,51 @@ class StepProcess {
       p.join(runnerTemp.path, stepTempName('step_pgid', stamp, '')),
     );
     File? wrapperFile;
+    // The per-step scratch files never outlive the step. The same cleanup
+    // covers a spawn that throws before there is a process to own them.
+    void deleteScratch() {
+      _deleteQuietly(scriptFile);
+      if (wrapperFile != null) _deleteQuietly(wrapperFile);
+    }
+
     final Process process;
-    if (_hasSetsid) {
-      process = await Process.start(
-        'setsid',
-        <String>[shellExecutable, ...shellArgs],
-        workingDirectory: cwd,
-        environment: processEnvironment,
-        includeParentEnvironment: false,
-        runInShell: false,
-      );
-    } else {
-      final wrapper = File(
-        p.join(runnerTemp.path, stepTempName('step_group', stamp, '.sh')),
-      );
-      wrapperFile = wrapper;
-      wrapper.writeAsStringSync(
-        '#!/bin/bash\n'
-        'set -m\n'
-        'pidfile="\$1"; shift\n'
-        '"\$@" &\n'
-        'child=\$!\n'
-        'set +m\n'
-        'echo "\$child" > "\$pidfile"\n'
-        'wait "\$child"\n',
-      );
-      process = await Process.start(
-        'bash',
-        <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
-        workingDirectory: cwd,
-        environment: processEnvironment,
-        includeParentEnvironment: false,
-        runInShell: false,
-      );
+    try {
+      if (_hasSetsid) {
+        process = await Process.start(
+          'setsid',
+          <String>[shellExecutable, ...shellArgs],
+          workingDirectory: cwd,
+          environment: processEnvironment,
+          includeParentEnvironment: false,
+          runInShell: false,
+        );
+      } else {
+        final wrapper = File(
+          p.join(runnerTemp.path, stepTempName('step_group', stamp, '.sh')),
+        );
+        wrapperFile = wrapper;
+        wrapper.writeAsStringSync(
+          '#!/bin/bash\n'
+          'set -m\n'
+          'pidfile="\$1"; shift\n'
+          '"\$@" &\n'
+          'child=\$!\n'
+          'set +m\n'
+          'echo "\$child" > "\$pidfile"\n'
+          'wait "\$child"\n',
+        );
+        process = await Process.start(
+          'bash',
+          <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
+          workingDirectory: cwd,
+          environment: processEnvironment,
+          includeParentEnvironment: false,
+          runInShell: false,
+        );
+      }
+    } on ProcessException {
+      deleteScratch();
+      rethrow;
     }
 
     final cleanup = CleanupRegistry.instance;
@@ -758,8 +782,7 @@ class StepProcess {
       cleanup.unregister(abortStep);
       // The script/wrapper/pid files are per-step scratch: a shared
       // runnerTemp would otherwise accumulate one set per step forever.
-      _deleteQuietly(scriptFile);
-      if (wrapperFile != null) _deleteQuietly(wrapperFile);
+      deleteScratch();
       _deleteQuietly(pidFile);
     }
   }
