@@ -98,42 +98,27 @@ const String _flatHelp =
     --keep-worktree           Leave the throwaway merge and per-job worktrees on disk.
 -v, --version                 Print the engine version and exit. Every run names the engine it ran on, because a stale activation fails a caller's gates for reasons the caller cannot see (zuraffa_ci#54).
 -h, --help                    Show this help.
+
 Subcommands (zci <command> --help for each):
-  version [--satisfies <constraint>]
-          print the engine version (also --version)
-  workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <glob>]
-            [--test-concurrency <N>] [--parallel <N>]
-  manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|app>
-  publish-check --package <name[@version]> [--package …] [--registry <url>]
-                  [--enforce-lockfile] [--wait-live] [--wait-seconds 180]
-  janitor [--owner <login>] [--repos a,b] [--older-than 30] [--cap 1000]
-          [--concurrency 4] [--rate-floor 500] [--dry-run] [--yes] [--json]
-  coverage [--min 100] [--lcov <path>] [--sdk auto|dart|flutter]
-           [--runner auto|dart|flutter]
-           [--exempt-file <glob>] [--exempt-declaration <regex>]
-           [--exempt-marker <text>] [--json]
-  hooks <install|uninstall|status|run> [--force] [--profile <profile>]
-  app-gate [--skip <step>]... [--coverage-min 100] [--matrix]
-  init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
-       [--dir <path>] [--ref <sha|tag>] [--force] [--dry-run] [--mutation]
-  api-golden check [--package-path <path>] [--normalize|--strict]
-             write [--package-path <path>]
-  sweep-progress <measure-dir> [--json]
-          per-shard and aggregate progress of a parallel mutation sweep
-  status --pid <pid> [--phase <name>] [--log <path>] [--done <n>] [--total <n>]
-         [--exit-code <n>] [--json]
-          alive / phase / elapsed / cpu / last-output age / eta, and a verdict
-          that tells alive-quiet apart from suspected-hang
-  run [--status <path>] [--log <path>] [--profile <name>] [--quiet] [--json]
-      [--heartbeat-seconds <n>] [--max-seconds <n>] [--kill-after <n>] -- <cmd…>
-          run any command and keep one status document current, so a reader can
-          tell alive from hung without a log tail
-  train [--version <v>] [--version-for <repo>=<v>]... [--only a,b]
-        [--root <dir>]... [--registry <url>] [--log-dir <path>]
-        [--skip] [--dry-run] [--resume] [--list]
-          the fleet release train: discovery, tiers, versions, publish, tags
-  release-audit [--root <path>] [--branch <name>] [--only <prefixes>]
-                [--skip <prefixes>] [--no-fetch] [--json]''';
+  version          Print the engine version (also --version).
+  workspace        Run format, analyze, test, pub-get or pub-upgrade in every
+                   workspace package, or run a scripts.yaml task.
+  manifest-check   Check every pubspec and lib source against a profile.
+  publish-check    Verify packages with a publish dry-run, then optionally wait
+                   until their versions are live.
+  janitor          Cancel stale and delete old GitHub Actions runs.
+  coverage         Run the suite with coverage and enforce the lib/ floor.
+  hooks            Install, uninstall, inspect or run the git hooks.
+  app-gate         Run the strict v8 app gate chain.
+  init             Scaffold a gated repository for a profile.
+  api-golden       Check or write a package's api.txt golden.
+  sweep-progress   Per-shard and aggregate progress of a mutation sweep.
+  status           Alive / phase / elapsed / cpu / last-output age / eta, and a
+                   verdict that tells alive-quiet from suspected-hang.
+  run              Run a command and keep a status document current, so a reader
+                   can tell alive from hung without a log tail.
+  train            The fleet release train: discovery, versions, publish, tags.
+  release-audit    Audit that every published version lives on its branch.''';
 
 const String _workspaceHelp = r'''Usage: zci workspace <operation> [options]
        zci workspace <scripts.yaml task> [-- <forwarded args>]
