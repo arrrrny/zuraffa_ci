@@ -342,5 +342,63 @@ void main() {
         contains('TimeoutException after 0:00:10.000000'),
       );
     });
+
+    test('a failure block keeps its error lines, not just its header', () {
+      final buffer = StepOutputBuffer(maxLines: 10);
+      for (var i = 0; i < 50; i++) {
+        buffer.add('noise $i');
+      }
+      const block = <String>[
+        '00:00 +0 -1: test/mid_test.dart: mid [E]',
+        '  Expected: <42>',
+        '    Actual: <7>',
+        '   Which: is different.',
+        '  package:test_api  src/expect.dart 12:3',
+        '::endgroup::',
+      ];
+      for (final line in block) {
+        buffer.add(line);
+      }
+      for (var i = 0; i < 50; i++) {
+        buffer.add('more $i');
+      }
+
+      expect(buffer.toList(), containsAllInOrder(block));
+      // The block ended at `::endgroup::`: the filler after it is capped.
+      expect(buffer.toList(), contains('more 49'));
+      expect(buffer.toList(), isNot(contains('more 20')));
+    });
+
+    test('the suite summary ends the failure block', () {
+      final buffer = StepOutputBuffer(maxLines: 10);
+      buffer.add('00:00 +0 -1: test/a_test.dart: a [E]');
+      buffer.add('  assertion detail');
+      buffer.add('00:01 +10 -2: Some tests failed.');
+      for (var i = 0; i < 100; i++) {
+        buffer.add('filler $i');
+      }
+      final lines = buffer.toList();
+
+      expect(lines, contains('  assertion detail'));
+      expect(lines, contains('00:01 +10 -2: Some tests failed.'));
+      expect(lines, contains('filler 99'));
+      expect(lines, isNot(contains('filler 50')));
+    });
+
+    test('a passing group ends the failure block', () {
+      final buffer = StepOutputBuffer(maxLines: 10);
+      buffer.add('00:00 +0 -1: test/a_test.dart: a [E]');
+      buffer.add('  the assertion message');
+      buffer.add('::group::✅ test/b_test.dart: b');
+      for (var i = 0; i < 100; i++) {
+        buffer.add('filler $i');
+      }
+      final lines = buffer.toList();
+
+      expect(lines, contains('  the assertion message'));
+      expect(lines, contains('::group::✅ test/b_test.dart: b'));
+      expect(lines, contains('filler 99'));
+      expect(lines, isNot(contains('filler 50')));
+    });
   });
 }

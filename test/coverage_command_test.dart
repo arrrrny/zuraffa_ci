@@ -753,6 +753,111 @@ void main() {
       );
     });
 
+    test('keeps the error lines of an [E] block, not just its name', () async {
+      // The header is one line; the assertion and the API frame under it are
+      // what triages the red, and they match no marker of their own
+      // (zuraffa_ci#132).
+      harness = Harness(
+        suiteExit: 1,
+        suiteOutput: <String>[
+          '00:01 +1 -1: test/a_test.dart: the failing test [E]',
+          '  Expected: <1>',
+          '  Actual: <2>',
+          '  package:test_api  src/expect.dart 12:3',
+          '00:02 +2 -2: test/b_test.dart: the second failing test [E]',
+          '  Expected: <3>',
+          passingStream(),
+          '::error::25 tests passed, 1 failed.',
+        ].join('\n'),
+      );
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(harness.reportText, contains('the failing test'));
+      expect(harness.reportText, contains('Expected: <1>'));
+      expect(harness.reportText, contains('Actual: <2>'));
+      expect(harness.reportText, contains('package:test_api'));
+      expect(harness.reportText, contains('the second failing test'));
+      expect(harness.reportText, contains('Expected: <3>'));
+    });
+
+    test('keeps a GitHub failure group whole', () async {
+      harness = Harness(
+        suiteExit: 1,
+        suiteOutput: <String>[
+          '::group::❌ test/a_test.dart: the failing test (failed)',
+          '  Expected: <1>',
+          '  Actual: <2>',
+          '00:01 +5 -1: a nested progress record',
+          '::endgroup::',
+          passingStream(),
+        ].join('\n'),
+      );
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(harness.reportText, contains('Expected: <1>'));
+      expect(harness.reportText, contains('Actual: <2>'));
+      expect(
+        harness.reportText,
+        contains('00:01 +5 -1: a nested progress record'),
+        reason: 'only ::endgroup:: ends a GitHub failure group',
+      );
+      expect(
+        harness.reportText,
+        isNot(contains('00:01 +1: test/a_test.dart: passing 1')),
+        reason: 'the group end stops the block',
+      );
+    });
+
+    test('a group does not leak its shape into the next [E] block', () async {
+      // A `❌` group's block ends at its `::endgroup::`; the `[E]` block after
+      // it is not a group block and must still end at the next progress
+      // record, or the rest of the stream is swallowed into the diagnostics.
+      harness = Harness(
+        suiteExit: 1,
+        suiteOutput: <String>[
+          '::group::❌ test/a_test.dart: the grouped failure (failed)',
+          '  Expected: <1>',
+          '::endgroup::',
+          '00:05 +0 -1: test/b_test.dart: b [E]',
+          '  Expected: <2>',
+          '00:06 +1: test/c_test.dart: passing after b',
+          '  not part of the b block',
+          passingStream(),
+          '::error::25 tests passed, 1 failed.',
+        ].join('\n'),
+      );
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(harness.reportText, contains('Expected: <1>'));
+      expect(harness.reportText, contains('Expected: <2>'));
+      expect(
+        harness.reportText,
+        isNot(contains('not part of the b block')),
+        reason: 'the [E] block ends where the next progress record starts',
+      );
+    });
+
+    test('a passing progress line ends the [E] block', () async {
+      harness = Harness(
+        suiteExit: 1,
+        suiteOutput: <String>[
+          '00:01 +1 -1: test/a_test.dart: the failing test [E]',
+          '  Expected: <1>',
+          '00:02 +2 -2: test/b_test.dart: another failing test [E]',
+          '  Expected: <2>',
+          '00:03 +3: test/b_test.dart: next passing',
+          '  not part of the failure block',
+          passingStream(),
+          '::error::25 tests passed, 1 failed.',
+        ].join('\n'),
+      );
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(harness.reportText, contains('Expected: <1>'));
+      expect(harness.reportText, contains('Expected: <2>'));
+      expect(
+        harness.reportText,
+        isNot(contains('not part of the failure block')),
+        reason: 'the block ends where the next progress record starts',
+      );
+    });
+
     test('a red suite that names nothing gets no empty heading', () async {
       harness = Harness(suiteExit: 1, suiteOutput: passingStream());
       expect(await harness.run(root, <String>['--min', '0']), 3);

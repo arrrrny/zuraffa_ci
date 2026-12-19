@@ -308,11 +308,14 @@ class _Diagnostics {
 /// alone keeps the count and loses every name. This gathers the named block
 /// from each reporter shape: the GitHub reporter's failure group (and its
 /// per-failure `❌` group titles), the expanded reporter's `Failing tests:`
-/// summary, and the `[E]` / `-N:` lines as a fallback. An uncaught exception's
-/// message is gathered too — it prints before its stack trace, which is what
-/// the tail keeps. That block ends at the first `#N` frame or after
-/// [_exceptionBlockMaxLines] lines, so a trace-less exception cannot swallow
-/// the rest of the output.
+/// summary, and the `[E]` / `-N:` lines as a fallback. A failure's whole block
+/// is gathered, not just its header: the assertion message and the exception
+/// lines under it are what triages the red, and none of them matches a marker
+/// of its own, so a tail window would drop them (zuraffa_ci#132). An uncaught
+/// exception's message is gathered too — it prints before its stack trace,
+/// which is what the tail keeps. That block ends at the first `#N` frame or
+/// after [_exceptionBlockMaxLines] lines, so a trace-less exception cannot
+/// swallow the rest of the output.
 ///
 /// A named line may be a rewritten form of its source line (the `[E]` name,
 /// the `-N:` group, the `❌` title), so the raw line is recorded beside it and
@@ -330,18 +333,46 @@ _Diagnostics _diagnostics(String output) {
   var inFailingTests = false;
   var inException = false;
   var exceptionLines = 0;
+  // A failure block is everything between its header and the line the next
+  // failure, the summary or the group boundary starts. Its error lines match
+  // no marker, so only this state keeps them.
+  var inFailureBlock = false;
+  // A GitHub failure group ends at its `::endgroup::`; an `[E]` block ends at
+  // the next progress record, which the group's own output never starts with.
+  var blockFromGroup = false;
   for (final line in lines) {
     final trimmed = line.trim();
     if (trimmed.startsWith('::group::')) {
       final title = trimmed.substring('::group::'.length).trim();
       inFailedGroup = title.startsWith('Failed tests');
-      if (title.startsWith('❌ ')) {
+      blockFromGroup = title.startsWith('❌ ');
+      inFailureBlock = blockFromGroup;
+      if (blockFromGroup) {
         add(
           title.substring('❌ '.length).replaceFirst(_failedSuffix, ''),
           raw: trimmed,
         );
       }
       continue;
+    }
+    if (inFailureBlock) {
+      if (trimmed.startsWith('::endgroup::')) {
+        inFailureBlock = false;
+        continue;
+      }
+      final expanded = _expandedFailure.firstMatch(trimmed);
+      if (expanded != null) {
+        add(expanded.group(1)!.replaceFirst(_progressPrefix, ''), raw: trimmed);
+        blockFromGroup = false;
+        continue;
+      }
+      if (!blockFromGroup && _progressPrefix.hasMatch(trimmed)) {
+        inFailureBlock = false;
+        // Fall through: a passing progress record is not part of the block.
+      } else {
+        add(trimmed);
+        continue;
+      }
     }
     if (inFailedGroup) {
       if (trimmed.startsWith('::endgroup::')) {
@@ -385,6 +416,8 @@ _Diagnostics _diagnostics(String output) {
     final expanded = _expandedFailure.firstMatch(trimmed);
     if (expanded != null) {
       add(expanded.group(1)!.replaceFirst(_progressPrefix, ''), raw: trimmed);
+      inFailureBlock = true;
+      blockFromGroup = false;
       continue;
     }
     final numbered = _numberedFailure.firstMatch(trimmed);

@@ -211,8 +211,10 @@ void _deleteQuietly(File file) {
 /// timeout exception under it, a test file name in its stack, a group boundary,
 /// the suite summary, the off-platform marker - and a dropped one changes their
 /// verdict. So every line those readers can act on is kept in arrival order,
-/// and only filler is capped, with the head and the tail of the stream kept for
-/// a human reading the report.
+/// a failure's whole block is kept (its assertion message and exception lines
+/// are what a human triages the red with, and they match no pattern), and only
+/// filler is capped, with the head and the tail of the stream kept for a human
+/// reading the report.
 class StepOutputBuffer {
   StepOutputBuffer({this.maxLines = defaultMaxLines})
     : _headBudget = maxLines ~/ 2,
@@ -222,34 +224,48 @@ class StepOutputBuffer {
   /// the million-line logs a mutation sweep can print.
   static const int defaultMaxLines = 2000;
 
-  /// The most filler lines kept; evidence lines are kept on top of this.
+  /// The most filler lines kept; evidence and failure-block lines are kept on
+  /// top of this.
   final int maxLines;
 
   final int _headBudget;
   final int _tailBudget;
   final List<String> _head = <String>[];
 
-  /// Every line the failure scan or the calibration check can act on, in
-  /// arrival order. The bound is on filler only: this list is kept whole, so
-  /// an evidence-dense log grows with its evidence, never with its noise.
+  /// Every line the failure scan or the calibration check can act on, and
+  /// every line of a failure's block, in arrival order. The bound is on filler
+  /// only: this list is kept whole, so an evidence-dense log grows with its
+  /// evidence, never with its noise.
   final List<String> _evidence = <String>[];
   final Queue<String> _tail = Queue<String>();
   int _dropped = 0;
 
+  /// True while the lines being read belong to a failure block: from its
+  /// header to the line [_testFailureScan] ends that block at.
+  bool _inFailureBlock = false;
+
   /// Adds [line], keeping every line the failure scan or a human may need.
   void add(String line) {
-    if (_isEvidence(line)) {
+    if (_inFailureBlock || _isEvidence(line)) {
       _evidence.add(line);
-      return;
-    }
-    if (_head.length < _headBudget) {
+    } else if (_head.length < _headBudget) {
       _head.add(line);
-      return;
+    } else {
+      _tail.add(line);
+      if (_tail.length > _tailBudget) {
+        _tail.removeFirst();
+        _dropped += 1;
+      }
     }
-    _tail.add(line);
-    if (_tail.length > _tailBudget) {
-      _tail.removeFirst();
-      _dropped += 1;
+    // Mirror [_testFailureScan]'s block boundaries: a failure header opens a
+    // block, and the next failure, the suite summary, a group header or the
+    // group end closes it.
+    if (_isFailureHeader(line)) {
+      _inFailureBlock = true;
+    } else if (_isSuiteSummary(line) ||
+        _isGroupEnd(line) ||
+        line.startsWith('::group::')) {
+      _inFailureBlock = false;
     }
   }
 
