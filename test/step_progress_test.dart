@@ -21,6 +21,7 @@ void main() {
     void Function(StepHeartbeat beat)? onHeartbeat,
     Future<Duration?> Function(int groupId)? cpuSample,
     Duration sampleWindow = const Duration(milliseconds: 10),
+    int? idle,
   }) => StepProcess(
     runnerTemp: runnerTemp,
     masker: SecretMasker(const <String>[]),
@@ -29,6 +30,7 @@ void main() {
     allowClean: false,
     testConcurrency: null,
     onRecord: onRecord,
+    idleTimeoutSeconds: idle,
     heartbeatInterval: heartbeat,
     onHeartbeat: onHeartbeat,
     cpuSample: cpuSample,
@@ -127,6 +129,59 @@ void main() {
 
       expect(beats, isNotEmpty);
       expect(beats.last.cpuAdvancing, isFalse);
+    });
+
+    test(
+      'advancing CPU keeps a silent step alive past the idle window',
+      () async {
+        var cpu = Duration.zero;
+        final beats = <StepHeartbeat>[];
+        final result = await run(
+          step(
+            idle: 1,
+            heartbeat: const Duration(milliseconds: 100),
+            onHeartbeat: beats.add,
+            cpuSample: (_) async {
+              cpu += const Duration(milliseconds: 50);
+              return cpu;
+            },
+          ),
+          'sleep 2',
+        );
+
+        expect(beats, isNotEmpty);
+        expect(beats.last.cpuAdvancing, isTrue);
+        expect(result.hung, isFalse, reason: 'CPU evidence is activity');
+        expect(result.exitCode, 0);
+      },
+    );
+
+    test('flat CPU still lets the idle watchdog kill a silent step', () async {
+      final result = await run(
+        step(
+          idle: 1,
+          heartbeat: const Duration(milliseconds: 100),
+          onHeartbeat: (_) {},
+          cpuSample: (_) async => const Duration(seconds: 3),
+        ),
+        'sleep 5',
+      );
+
+      expect(result.hung, isTrue);
+    });
+
+    test('an unreadable sample proves no activity', () async {
+      final result = await run(
+        step(
+          idle: 1,
+          heartbeat: const Duration(milliseconds: 100),
+          onHeartbeat: (_) {},
+          cpuSample: (_) async => null,
+        ),
+        'sleep 5',
+      );
+
+      expect(result.hung, isTrue);
     });
 
     test('an unreadable sample is never a hang', () async {

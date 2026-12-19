@@ -23,7 +23,7 @@ dart run zuraffa_ci:local_ci --optimal       # pick --parallel from this machine
 dart run zuraffa_ci:local_ci --parallel 6    # run up to six jobs at once
 dart run zuraffa_ci:local_ci --jobs 6        # alias of --parallel
 dart run zuraffa_ci:local_ci --test-concurrency 2  # cap `dart test` / `flutter test`
-dart run zuraffa_ci:local_ci --idle-timeout 5m     # kill a step silent for 5m
+dart run zuraffa_ci:local_ci --idle-timeout 5m     # kill a step silent and CPU-flat for 5m
 dart run zuraffa_ci:local_ci --step-timeout 45m    # hard ceiling per step
 dart run zuraffa_ci:local_ci --min-free-mb 256     # abort below this free space
 dart run zuraffa_ci:local_ci --allow-clean  # let `flutter clean` actually run
@@ -475,9 +475,11 @@ and the empty-plan error lists every skipped job and still points at
   partition and the union check would still pass, with the wrong numbers. A
   parallel run needs a committed tree, since a worktree is checked out at
   `HEAD`.
-- Every step runs in its own process group. A step that emits no output for
-  `--idle-timeout` (default 15m) is killed group-wide and the run exits `4`
-  (`INCONCLUSIVE_HUNG`), so no `flutter_tester` / `dartvm` child survives it.
+- Every step runs in its own process group. A step that emits no output and
+  advances no CPU for `--idle-timeout` (default 15m) is killed group-wide and
+  the run exits `4` (`INCONCLUSIVE_HUNG`), so no `flutter_tester` / `dartvm`
+  child survives it. The heartbeat's CPU sample counts as activity: a long
+  silent suite that keeps working is not killed as idle.
   `--step-timeout` (default 45m, the old `--timeout`) is the hard ceiling and
   fails the job. The run also aborts with exit `4` when the volume has less
   than `--min-free-mb` free.
