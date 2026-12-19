@@ -806,6 +806,34 @@ void main() {
       );
     });
 
+    test('a group does not leak its shape into the next [E] block', () async {
+      // A `❌` group's block ends at its `::endgroup::`; the `[E]` block after
+      // it is not a group block and must still end at the next progress
+      // record, or the rest of the stream is swallowed into the diagnostics.
+      harness = Harness(
+        suiteExit: 1,
+        suiteOutput: <String>[
+          '::group::❌ test/a_test.dart: the grouped failure (failed)',
+          '  Expected: <1>',
+          '::endgroup::',
+          '00:05 +0 -1: test/b_test.dart: b [E]',
+          '  Expected: <2>',
+          '00:06 +1: test/c_test.dart: passing after b',
+          '  not part of the b block',
+          passingStream(),
+          '::error::25 tests passed, 1 failed.',
+        ].join('\n'),
+      );
+      expect(await harness.run(root, <String>['--min', '0']), 3);
+      expect(harness.reportText, contains('Expected: <1>'));
+      expect(harness.reportText, contains('Expected: <2>'));
+      expect(
+        harness.reportText,
+        isNot(contains('not part of the b block')),
+        reason: 'the [E] block ends where the next progress record starts',
+      );
+    });
+
     test('a passing progress line ends the [E] block', () async {
       harness = Harness(
         suiteExit: 1,

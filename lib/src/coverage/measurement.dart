@@ -417,6 +417,7 @@ _Diagnostics _diagnostics(String output) {
     if (expanded != null) {
       add(expanded.group(1)!.replaceFirst(_progressPrefix, ''), raw: trimmed);
       inFailureBlock = true;
+      blockFromGroup = false;
       continue;
     }
     final numbered = _numberedFailure.firstMatch(trimmed);
