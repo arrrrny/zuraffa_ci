@@ -491,7 +491,7 @@ class LocalCiRunner {
           ? const <String>[]
           : <String>[
               'runs-on ${planned.job.runsOn.join(', ')} ($foreignOs) ran '
-                  'natively on ${Platform.operatingSystem} (--run-off-platform)',
+                  'natively on ${Platform.operatingSystem} (off-platform)',
             ],
     );
   }

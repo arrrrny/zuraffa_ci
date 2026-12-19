@@ -307,14 +307,15 @@ jobs:
     },
   );
 
-  test('all matching jobs off-platform exits 3', () async {
-    if (Platform.isWindows) return;
-    final repo = Directory.systemTemp.createTempSync('zuraffa_ci_cli_off_');
-    addTearDown(() => repo.deleteSync(recursive: true));
-    Process.runSync('git', <String>['-C', repo.path, 'init']);
-    final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
-      ..createSync(recursive: true);
-    File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
+  test(
+    'a plan where every job targets another OS runs them natively',
+    () async {
+      final repo = Directory.systemTemp.createTempSync('zuraffa_ci_cli_off_');
+      addTearDown(() => repo.deleteSync(recursive: true));
+      Process.runSync('git', <String>['-C', repo.path, 'init']);
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
 name: off platform
 on:
   pull_request:
@@ -325,10 +326,49 @@ jobs:
       - run: echo windows only
 ''');
 
+      expect(
+        await runLocalCi(<String>['--repo', repo.path, '--quiet']),
+        0,
+        reason:
+            'nothing targets this OS, so the plan runs off-platform instead of '
+            'grading nothing',
+      );
+    },
+  );
+
+  test('a mixed plan keeps a foreign job inconclusive', () async {
+    final repo = Directory.systemTemp.createTempSync('zuraffa_ci_cli_mixed_');
+    addTearDown(() => repo.deleteSync(recursive: true));
+    Process.runSync('git', <String>['-C', repo.path, 'init']);
+    final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+      ..createSync(recursive: true);
+    final host = Platform.isMacOS
+        ? 'macos-latest'
+        : Platform.isWindows
+        ? 'windows-latest'
+        : 'ubuntu-latest';
+    final foreign = Platform.isMacOS ? 'ubuntu-latest' : 'macos-latest';
+    File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync('''
+name: mixed
+on:
+  pull_request:
+jobs:
+  here:
+    runs-on: $host
+    steps:
+      - run: echo on platform
+  elsewhere:
+    runs-on: $foreign
+    steps:
+      - run: exit 1
+''');
+
     expect(
       await runLocalCi(<String>['--repo', repo.path, '--quiet']),
-      3,
-      reason: 'every matching job targets another OS',
+      0,
+      reason:
+          'one matching job means the foreign job stays '
+          'INCONCLUSIVE-OFF-PLATFORM instead of running',
     );
   });
 
