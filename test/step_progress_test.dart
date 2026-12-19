@@ -156,6 +156,31 @@ void main() {
       },
     );
 
+    test(
+      'advancing CPU keeps a silent step alive without a heartbeat consumer',
+      () async {
+        var cpu = Duration.zero;
+        final result = await run(
+          step(
+            idle: 1,
+            heartbeat: const Duration(milliseconds: 100),
+            cpuSample: (_) async {
+              cpu += const Duration(milliseconds: 50);
+              return cpu;
+            },
+          ),
+          'sleep 2',
+        );
+
+        expect(
+          result.hung,
+          isFalse,
+          reason: 'the watchdog needs the CPU evidence, not a display',
+        );
+        expect(result.exitCode, 0);
+      },
+    );
+
     test('flat CPU still lets the idle watchdog kill a silent step', () async {
       final result = await run(
         step(

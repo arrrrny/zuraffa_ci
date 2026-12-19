@@ -323,7 +323,9 @@ List<String> _calibrationReasons(List<String> output) {
 class StepHeartbeat {
   StepHeartbeat({required this.silence, this.cpuBefore, this.cpuAfter});
 
-  /// How long the step has written nothing.
+  /// How long the step has been quiet: no output and no advancing CPU
+  /// evidence. An advancing sample restarts the clock, so a long busy suite
+  /// reads as at most one heartbeat interval, not true output silence.
   final Duration silence;
 
   /// CPU time of the step's process group before the sample window.
@@ -662,13 +664,15 @@ class StepProcess {
       // heartbeat samples the step's process group CPU so a reader can tell
       // alive-quiet (CPU advancing) from a suspected hang (CPU flat) before
       // the idle watchdog fires, and an advancing sample restarts the idle
-      // window so the watchdog never kills a working step. The sample is
-      // awaited between ticks, and a tick that lands while one is still
+      // window so the watchdog never kills a working step. The evidence
+      // protects the watchdog, not the display, so the timer is armed by the
+      // interval alone and [onHeartbeat] is an optional consumer. The sample
+      // is awaited between ticks, and a tick that lands while one is still
       // sampling is dropped.
       final heartbeatWindow = heartbeatInterval;
       Timer? heartbeat;
       var sampling = false;
-      if (heartbeatWindow != null && onHeartbeat != null) {
+      if (heartbeatWindow != null) {
         heartbeat = Timer.periodic(heartbeatWindow, (_) async {
           if (finished.isCompleted || sampling) return;
           final silence = activity.elapsed;
@@ -691,7 +695,7 @@ class StepProcess {
             // does, so a long suite is not killed mid-run. A flat or
             // unreadable sample proves nothing and leaves the clock alone.
             if (beat.cpuAdvancing ?? false) activity.reset();
-            onHeartbeat!(beat);
+            onHeartbeat?.call(beat);
           } catch (_) {
             // An unreadable sample proves nothing; a heartbeat is evidence,
             // never a verdict, so it must not decide the run either.
