@@ -207,8 +207,8 @@ class LocalArtifactStore {
       final directory = stack.removeLast();
       for (final entity in directory.listSync(followLinks: false)) {
         final base = p.basename(entity.path);
+        if (_skippedDirectories.contains(base)) continue;
         if (entity is Directory) {
-          if (_skippedDirectories.contains(base)) continue;
           stack.add(entity);
         } else if (entity is File) {
           yield entity.path;

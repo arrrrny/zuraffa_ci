@@ -309,32 +309,77 @@ class ExpressionContext {
     return _resolve(trimmed);
   }
 
-  /// `hashFiles(patterns…)`: the SHA-256 of every matching file's bytes,
-  /// concatenated in sorted path order. No match is the empty string, exactly
-  /// as GitHub returns.
+  /// Directories the file walk never descends into unless a pattern names
+  /// them, mirroring the search skips of `LocalArtifactStore`.
+  static const Set<String> _skippedDirectories = <String>{
+    '.git',
+    '.dart_tool',
+    'build',
+    '.pub-cache',
+  };
+
+  /// The repo-relative files under [root], walked without following links and
+  /// pruning the heavyweight directories no [patterns] entry names.
+  ///
+  /// A symlink is neither a file nor a directory here (`followLinks: false`),
+  /// so a broken or cyclic link is skipped instead of crashing the walk.
+  static Iterable<String> _walkFiles(
+    Directory root,
+    List<String> patterns,
+  ) sync* {
+    final named = <String>{
+      for (final pattern in patterns)
+        for (final segment in p.posix.split(pattern)) segment,
+    };
+    final stack = <Directory>[root];
+    while (stack.isNotEmpty) {
+      final directory = stack.removeLast();
+      for (final entity in directory.listSync(followLinks: false)) {
+        final name = p.basename(entity.path);
+        final skipped =
+            _skippedDirectories.contains(name) && !named.contains(name);
+        if (entity is Directory) {
+          if (skipped) continue;
+          stack.add(entity);
+        } else if (entity is File) {
+          if (skipped) continue; // .git is a file in worktrees/submodules
+          yield p.posix.joinAll(
+            p.split(p.relative(entity.path, from: root.path)),
+          );
+        }
+      }
+    }
+  }
+
+  /// `hashFiles(patterns…)`: a SHA-256 over every matching file's relative
+  /// path and content digest, in sorted path order. No match is the empty
+  /// string, exactly as GitHub returns.
   ///
   /// It is a stable content identity, not a byte-for-byte copy of GitHub's
   /// digest: the local runner only needs two identical trees to hash alike.
+  /// Each file is read on its own, so the walk's memory stays bounded by the
+  /// largest file, and the path is part of the digest, so two file splits that
+  /// concatenate to the same bytes (`a="ab", b="c"` vs `a="a", b="bc"`) or a
+  /// rename still hash differently.
   String hashFiles(List<String> patterns) {
     final root = Directory(repoRoot);
     if (!root.existsSync()) return '';
     final matched = <String>{};
-    for (final entity in root.listSync(recursive: true)) {
-      if (entity is! File) continue;
-      final relative = p.posix.joinAll(
-        p.split(p.relative(entity.path, from: root.path)),
-      );
+    for (final relative in _walkFiles(root, patterns)) {
       if (patterns.any((pattern) => matchesGlob(pattern, relative))) {
         matched.add(relative);
       }
     }
     if (matched.isEmpty) return '';
     final sorted = matched.toList()..sort();
-    final bytes = <int>[];
+    final manifest = <int>[];
     for (final relative in sorted) {
-      bytes.addAll(File(p.join(root.path, relative)).readAsBytesSync());
+      final digest = sha256Hex(
+        File(p.join(root.path, relative)).readAsBytesSync(),
+      );
+      manifest.addAll(utf8.encode('$relative\u0000$digest\n'));
     }
-    return sha256Hex(bytes);
+    return sha256Hex(manifest);
   }
 }
 
@@ -436,8 +481,22 @@ List<_ConditionToken> _tokenizeCondition(String input) {
       final quote = char;
       final buffer = StringBuffer();
       index += 1;
-      while (index < input.length && input[index] != quote) {
-        if (input[index] == r'\' && index + 1 < input.length) {
+      while (index < input.length) {
+        final current = input[index];
+        if (current == quote) {
+          // GitHub escapes a single quote by doubling it; a backslash inside
+          // single quotes is a literal character (a Windows path like
+          // 'C:\' must not swallow its closing quote).
+          if (quote == "'" &&
+              index + 1 < input.length &&
+              input[index + 1] == "'") {
+            buffer.write("'");
+            index += 2;
+            continue;
+          }
+          break;
+        }
+        if (quote == '"' && current == r'\' && index + 1 < input.length) {
           index += 1;
         }
         buffer.write(input[index]);

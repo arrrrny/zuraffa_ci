@@ -321,4 +321,103 @@ void main() {
       '',
     );
   });
+
+  test('hashFiles skips .git unless a pattern names it', () {
+    final root = Directory.systemTemp.createTempSync('zci_hash_git_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File(p.join(root.path, 'a.txt')).writeAsStringSync('a');
+    final hashing = ExpressionContext(repoRoot: root.path, runnerTemp: temp);
+    final before = hashing.expand(r"${{ hashFiles('**') }}");
+
+    Directory(p.join(root.path, '.git')).createSync();
+    File(p.join(root.path, '.git', 'config')).writeAsStringSync('hidden');
+    Directory(p.join(root.path, 'sub', '.git')).createSync(recursive: true);
+    File(
+      p.join(root.path, 'sub', '.git', 'config'),
+    ).writeAsStringSync('nested');
+
+    expect(
+      hashing.expand(r"${{ hashFiles('**') }}"),
+      before,
+      reason: '.git is not part of the content identity, at any depth',
+    );
+    expect(
+      hashing.expand(r"${{ hashFiles('.git/**') }}"),
+      isNot(before),
+      reason: 'an explicit .git pattern still matches',
+    );
+    expect(
+      hashing.expand(r"${{ hashFiles('**/.git/**') }}"),
+      isNot(before),
+      reason: 'an explicit nested .git pattern still matches',
+    );
+  });
+
+  test('hashFiles skips a .git file, as in a worktree checkout', () {
+    final root = Directory.systemTemp.createTempSync('zci_hash_git_file_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    File(p.join(root.path, 'a.txt')).writeAsStringSync('a');
+    final hashing = ExpressionContext(repoRoot: root.path, runnerTemp: temp);
+    final before = hashing.expand(r"${{ hashFiles('**') }}");
+
+    File(p.join(root.path, '.git')).writeAsStringSync('gitdir: /elsewhere');
+
+    expect(
+      hashing.expand(r"${{ hashFiles('**') }}"),
+      before,
+      reason: 'in a worktree or submodule .git is a file, not content',
+    );
+  });
+
+  test('hashFiles separates file boundaries and renames', () {
+    final root = Directory.systemTemp.createTempSync('zci_hash_boundary_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final a = File(p.join(root.path, 'a.txt'))..writeAsStringSync('ab');
+    final b = File(p.join(root.path, 'b.txt'))..writeAsStringSync('c');
+    final hashing = ExpressionContext(repoRoot: root.path, runnerTemp: temp);
+    final first = hashing.expand(r"${{ hashFiles('*.txt') }}");
+
+    a.writeAsStringSync('a');
+    b.writeAsStringSync('bc');
+    expect(
+      hashing.expand(r"${{ hashFiles('*.txt') }}"),
+      isNot(first),
+      reason: 'the concatenated bytes are identical, the file split is not',
+    );
+
+    a.writeAsStringSync('ab');
+    b.writeAsStringSync('c');
+    a.renameSync(p.join(root.path, 'renamed.txt'));
+    expect(
+      hashing.expand(r"${{ hashFiles('*.txt') }}"),
+      isNot(first),
+      reason: 'a rename with identical content is a different tree',
+    );
+  });
+
+  test('hashFiles never follows a broken or cyclic symlink', () {
+    final root = Directory.systemTemp.createTempSync('zci_hash_links_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final outside = Directory.systemTemp.createTempSync('zci_hash_outside_');
+    addTearDown(() => outside.deleteSync(recursive: true));
+    File(p.join(root.path, 'real.txt')).writeAsStringSync('real');
+    final external = File(p.join(outside.path, 'external.txt'))
+      ..writeAsStringSync('external');
+    Link(
+      p.join(root.path, 'broken.txt'),
+    ).createSync(p.join(root.path, 'missing.txt'));
+    Link(p.join(root.path, 'cycle')).createSync(root.path);
+    Link(p.join(root.path, 'linked')).createSync(outside.path);
+
+    final hashing = ExpressionContext(repoRoot: root.path, runnerTemp: temp);
+    final digest = hashing.expand(r"${{ hashFiles('**') }}");
+    expect(digest, hasLength(64));
+
+    external.writeAsStringSync('changed');
+    expect(
+      hashing.expand(r"${{ hashFiles('**') }}"),
+      digest,
+      reason: 'a linked tree outside the repo is not part of its identity',
+    );
+  });
 }
