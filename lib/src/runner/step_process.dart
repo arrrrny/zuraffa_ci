@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -83,6 +84,12 @@ class _TestFailureScan {
 /// A `_test.dart` path as a test runner prints it in a failure block.
 final RegExp _testFilePattern = RegExp(r'[A-Za-z0-9_./-]+_test\.dart');
 
+/// The compact/expanded reporter's failure header trailer: `… [E]`.
+final RegExp _failureHeaderEnd = RegExp(r'\[E\]\s*$');
+
+/// The GitHub reporter's failure group opener: `::group::❌ …`.
+final RegExp _failureHeaderGroup = RegExp(r'^::group::❌ ');
+
 /// A `package:test` failure header.
 ///
 /// The compact/expanded reporter writes `00:01 +0 -1: test/x_test.dart: name
@@ -94,8 +101,7 @@ final RegExp _testFilePattern = RegExp(r'[A-Za-z0-9_./-]+_test\.dart');
 /// `⏭️` and `⚠️` are the reporter's non-failure groups). Both shapes are
 /// failure headers, and a timeout is only ever counted inside its own block.
 bool _isFailureHeader(String line) =>
-    RegExp(r'\[E\]\s*$').hasMatch(line) ||
-    RegExp(r'^::group::❌ ').hasMatch(line);
+    _failureHeaderEnd.hasMatch(line) || _failureHeaderGroup.hasMatch(line);
 
 /// The line that closes a GitHub reporter group, failure or not.
 bool _isGroupEnd(String line) => line.trim() == '::endgroup::';
@@ -112,8 +118,11 @@ bool _isTimeoutLine(String line) =>
     line.contains('Test timed out after');
 
 /// The verdict summary that ends a suite's output.
-bool _isSuiteSummary(String line) =>
-    RegExp(r'^\d\d:\d\d \+\d+ -\d+: Some tests failed\.').hasMatch(line);
+final RegExp _suiteSummaryLine = RegExp(
+  r'^\d\d:\d\d \+\d+ -\d+: Some tests failed\.',
+);
+
+bool _isSuiteSummary(String line) => _suiteSummaryLine.hasMatch(line);
 
 /// Counts the failing tests in [lines] and how many of them are timeouts.
 ///
@@ -166,6 +175,134 @@ _TestFailureScan _testFailureScan(List<String> lines) {
     }
   }
   return _TestFailureScan(failures, timeouts, timedOutFiles.toList()..sort());
+}
+
+/// The process-wide counter that keeps step temp files unique.
+///
+/// `DateTime.now().microsecondsSinceEpoch` alone is not a name: under
+/// `parallelism > 1` two steps can start in the same microsecond, and the
+/// second write then overwrites the first's script, wrapper or pid file - so
+/// one step runs the other's command, or kills its process group. The counter
+/// never repeats inside the process.
+int _stepSequence = 0;
+
+/// A collision-free name for one step temp file.
+///
+/// [stamp] is the microsecond clock (unique across processes), the monotonic
+/// sequence is unique inside this process, and together they name every
+/// script, wrapper and pid file a step creates.
+String stepTempName(String prefix, int stamp, String suffix) =>
+    '${prefix}_${stamp}_${_stepSequence++}$suffix';
+
+/// Deletes [file] if it is there, ignoring an already-gone or unremovable file:
+/// a leftover temp file must never mask the step's own verdict.
+void _deleteQuietly(File file) {
+  try {
+    if (file.existsSync()) file.deleteSync();
+  } on FileSystemException {
+    // Best effort: the run's temp tree is removed with the run anyway.
+  }
+}
+
+/// A bounded buffer of a step's output lines.
+///
+/// A plain cap is unsafe here: [_testFailureScan] and the calibration check act
+/// on lines that can appear anywhere in the stream - a failure header, the
+/// timeout exception under it, a test file name in its stack, a group boundary,
+/// the suite summary, the off-platform marker - and a dropped one changes their
+/// verdict. So every line those readers can act on is kept in arrival order,
+/// and only filler is capped, with the head and the tail of the stream kept for
+/// a human reading the report.
+class StepOutputBuffer {
+  StepOutputBuffer({this.maxLines = defaultMaxLines})
+    : _headBudget = maxLines ~/ 2,
+      _tailBudget = maxLines - maxLines ~/ 2;
+
+  /// The default cap: generous for a failing step a human reads, tiny next to
+  /// the million-line logs a mutation sweep can print.
+  static const int defaultMaxLines = 2000;
+
+  /// The most filler lines kept; evidence lines are kept on top of this.
+  final int maxLines;
+
+  final int _headBudget;
+  final int _tailBudget;
+  final List<String> _head = <String>[];
+
+  /// Every line the failure scan or the calibration check can act on, in
+  /// arrival order. The bound is on filler only: this list is kept whole, so
+  /// an evidence-dense log grows with its evidence, never with its noise.
+  final List<String> _evidence = <String>[];
+  final Queue<String> _tail = Queue<String>();
+  int _dropped = 0;
+
+  /// Adds [line], keeping every line the failure scan or a human may need.
+  void add(String line) {
+    if (_isEvidence(line)) {
+      _evidence.add(line);
+      return;
+    }
+    if (_head.length < _headBudget) {
+      _head.add(line);
+      return;
+    }
+    _tail.add(line);
+    if (_tail.length > _tailBudget) {
+      _tail.removeFirst();
+      _dropped += 1;
+    }
+  }
+
+  /// The kept lines, in an order the failure scan reads unchanged.
+  List<String> toList() => <String>[
+    ..._head,
+    ..._evidence,
+    if (_dropped > 0) '$_truncationMarker: $_dropped line(s) dropped',
+    ..._tail,
+  ];
+
+  /// True when [_testFailureScan] or the calibration check reads [line].
+  ///
+  /// This mirrors their predicates exactly: both failure-header shapes, every
+  /// line that ends a block, the timeout exception, a test file name and the
+  /// off-platform marker. Everything else is filler to them.
+  static bool _isEvidence(String line) =>
+      _isFailureHeader(line) ||
+      _isSuiteSummary(line) ||
+      _isGroupEnd(line) ||
+      line.startsWith('::group::') ||
+      _isTimeoutLine(line) ||
+      _testFilePattern.hasMatch(line) ||
+      line.contains(_offPlatformMarker);
+}
+
+const String _truncationMarker = '[zuraffa_ci] output truncated';
+
+/// How long an abort lets a step's process group run its SIGTERM handlers
+/// before escalating to SIGKILL.
+///
+/// SIGTERM is a request: a child with a cleanup handler (a mutation gate
+/// restoring mutated sources) needs a moment to honour it. The window is short
+/// on purpose - an abort must not wait on a child that ignores the signal.
+const Duration abortGracePeriod = Duration(milliseconds: 500);
+
+/// Waits up to [grace] for [alive] to report false, polling every [poll].
+///
+/// Returns true when the target exited inside the window. This is the abort
+/// path's whole compromise: let a SIGTERM handler run, but never hold the
+/// abort open on a process that ignores it - the caller escalates to SIGKILL
+/// once this returns false.
+bool waitUntilGone(
+  bool Function() alive, {
+  required Duration grace,
+  Duration poll = const Duration(milliseconds: 25),
+}) {
+  final watch = Stopwatch()..start();
+  while (watch.elapsed < grace) {
+    if (!alive()) return true;
+    sleep(poll);
+  }
+  return !alive();
 }
 
 /// The calibration explanations [output] carries, in a stable order.
@@ -284,7 +421,9 @@ class StepProcess {
   }) async {
     final shellExecutable = shell == 'sh' ? 'sh' : 'bash';
     final stamp = DateTime.now().microsecondsSinceEpoch;
-    final scriptFile = File(p.join(runnerTemp.path, 'step_$stamp.sh'));
+    final scriptFile = File(
+      p.join(runnerTemp.path, stepTempName('step', stamp, '.sh')),
+    );
     final guard = interceptDestructiveCacheCommands(
       script,
       allowClean: allowClean,
@@ -324,37 +463,55 @@ class StepProcess {
 
     // `setsid` is the direct way on Linux; elsewhere a tiny bash wrapper
     // enables job control and reports the group leader's pid.
-    final pidFile = File(p.join(runnerTemp.path, 'step_pgid_$stamp'));
+    final pidFile = File(
+      p.join(runnerTemp.path, stepTempName('step_pgid', stamp, '')),
+    );
+    File? wrapperFile;
+    // The per-step scratch files never outlive the step. The same cleanup
+    // covers a spawn that throws before there is a process to own them.
+    void deleteScratch() {
+      _deleteQuietly(scriptFile);
+      if (wrapperFile != null) _deleteQuietly(wrapperFile);
+    }
+
     final Process process;
-    if (_hasSetsid) {
-      process = await Process.start(
-        'setsid',
-        <String>[shellExecutable, ...shellArgs],
-        workingDirectory: cwd,
-        environment: processEnvironment,
-        includeParentEnvironment: false,
-        runInShell: false,
-      );
-    } else {
-      final wrapper = File(p.join(runnerTemp.path, 'step_group_$stamp.sh'));
-      wrapper.writeAsStringSync(
-        '#!/bin/bash\n'
-        'set -m\n'
-        'pidfile="\$1"; shift\n'
-        '"\$@" &\n'
-        'child=\$!\n'
-        'set +m\n'
-        'echo "\$child" > "\$pidfile"\n'
-        'wait "\$child"\n',
-      );
-      process = await Process.start(
-        'bash',
-        <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
-        workingDirectory: cwd,
-        environment: processEnvironment,
-        includeParentEnvironment: false,
-        runInShell: false,
-      );
+    try {
+      if (_hasSetsid) {
+        process = await Process.start(
+          'setsid',
+          <String>[shellExecutable, ...shellArgs],
+          workingDirectory: cwd,
+          environment: processEnvironment,
+          includeParentEnvironment: false,
+          runInShell: false,
+        );
+      } else {
+        final wrapper = File(
+          p.join(runnerTemp.path, stepTempName('step_group', stamp, '.sh')),
+        );
+        wrapperFile = wrapper;
+        wrapper.writeAsStringSync(
+          '#!/bin/bash\n'
+          'set -m\n'
+          'pidfile="\$1"; shift\n'
+          '"\$@" &\n'
+          'child=\$!\n'
+          'set +m\n'
+          'echo "\$child" > "\$pidfile"\n'
+          'wait "\$child"\n',
+        );
+        process = await Process.start(
+          'bash',
+          <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
+          workingDirectory: cwd,
+          environment: processEnvironment,
+          includeParentEnvironment: false,
+          runInShell: false,
+        );
+      }
+    } on ProcessException {
+      deleteScratch();
+      rethrow;
     }
 
     final cleanup = CleanupRegistry.instance;
@@ -383,10 +540,21 @@ class StepProcess {
       final target = group == null ? null : safeSignalTarget(group, own);
       if (target != null) {
         _signalGroup(target, 'TERM');
-        _signalGroup(target, 'KILL');
+        // Give a cleanup handler a bounded moment before the uncatchable kill.
+        if (!waitUntilGone(
+          () => _groupAlive(target),
+          grace: abortGracePeriod,
+        )) {
+          _signalGroup(target, 'KILL');
+        }
       } else {
         process.kill(ProcessSignal.sigterm);
-        process.kill(ProcessSignal.sigkill);
+        if (!waitUntilGone(
+          () => _processAlive(process.pid),
+          grace: abortGracePeriod,
+        )) {
+          process.kill(ProcessSignal.sigkill);
+        }
       }
     }
 
@@ -394,10 +562,12 @@ class StepProcess {
     try {
       final stopwatch = Stopwatch()..start();
       final activity = Stopwatch()..start();
-      final lines = <String>[
-        for (final command in guard.skipped)
+      final lines = StepOutputBuffer();
+      for (final command in guard.skipped) {
+        lines.add(
           '[zuraffa_ci] SKIPPED-DESTRUCTIVE-CACHE-CMD: ${masker.mask(command)}',
-      ];
+        );
+      }
 
       Future<void> pump(Stream<List<int>> stream) async {
         // Line-buffered so a secret split across two stream chunks is still
@@ -603,13 +773,17 @@ class StepProcess {
         name: name,
         seconds: stopwatch.elapsedMilliseconds / 1000,
         exitCode: exitCode,
-        output: lines,
+        output: lines.toList(),
         timedOut: timedOut,
         hung: hung,
         advisory: advisory && exitCode != 0,
       );
     } finally {
       cleanup.unregister(abortStep);
+      // The script/wrapper/pid files are per-step scratch: a shared
+      // runnerTemp would otherwise accumulate one set per step forever.
+      deleteScratch();
+      _deleteQuietly(pidFile);
     }
   }
 
@@ -683,6 +857,28 @@ void _signalGroup(int pgid, String signal) {
     ]);
   } on ProcessException {
     // No bash: the step's own tree is already gone with the runner.
+  }
+}
+
+/// True while any process in [groupId] still exists.
+bool _groupAlive(int groupId) => _alive('-$groupId');
+
+/// True while [processId] still exists.
+bool _processAlive(int processId) => _alive('$processId');
+
+/// Whether `kill -0` finds [target] (a pid, or a negative process-group id).
+///
+/// A missing bash answers alive: the grace window then runs its full length,
+/// which is the safe side - the escalation still happens.
+bool _alive(String target) {
+  try {
+    return Process.runSync('bash', <String>[
+          '-c',
+          'kill -0 -- $target 2>/dev/null',
+        ]).exitCode ==
+        0;
+  } on ProcessException {
+    return true;
   }
 }
 
