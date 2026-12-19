@@ -39,6 +39,40 @@ jobs:
       - name: always without failure
         if: always()
         run: touch always-ok.txt
+  composite_failure:
+    runs-on: ubuntu-latest
+    steps:
+      - name: composite
+        uses: ./.github/actions/inner
+      - name: outer default
+        run: touch outer-default.txt
+      - name: outer always
+        if: always()
+        run: touch outer-always.txt
+''';
+
+/// A composite action whose first step fails: the job status it shares with
+/// the caller drives both inner and outer `if:` gates.
+const String _compositeAction = '''
+name: inner
+description: a composite action that fails
+runs:
+  using: composite
+  steps:
+    - name: inner fail
+      shell: bash
+      run: exit 1
+    - name: inner default
+      shell: bash
+      run: touch inner-default.txt
+    - name: inner failure
+      if: failure()
+      shell: bash
+      run: touch inner-failure.txt
+    - name: inner always
+      if: always()
+      shell: bash
+      run: touch inner-always.txt
 ''';
 
 void main() {
@@ -52,6 +86,9 @@ void main() {
     final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
       ..createSync(recursive: true);
     File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(_workflow);
+    final action = Directory(p.join(repo.path, '.github', 'actions', 'inner'))
+      ..createSync(recursive: true);
+    File(p.join(action.path, 'action.yml')).writeAsStringSync(_compositeAction);
     workflow = WorkflowLoader(repo.path).loadAll().single;
   });
 
@@ -118,4 +155,21 @@ void main() {
 
     expect(file('always-ok.txt').existsSync(), isTrue);
   });
+
+  test(
+    'a failure inside a composite action drives the shared job status',
+    () async {
+      final result = await run('composite_failure');
+
+      // Inner steps read the same failed status: no-`if:` skips, the explicit
+      // gates run.
+      expect(file('inner-default.txt').existsSync(), isFalse);
+      expect(file('inner-failure.txt').existsSync(), isTrue);
+      expect(file('inner-always.txt').existsSync(), isTrue);
+      // The failure survives the composite boundary.
+      expect(file('outer-default.txt').existsSync(), isFalse);
+      expect(file('outer-always.txt').existsSync(), isTrue);
+      expect(result.status, 'FAIL');
+    },
+  );
 }

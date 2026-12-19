@@ -26,6 +26,17 @@ jobs:
     steps:
       - name: no budget left
         run: touch zero.txt
+  budget_kill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: start
+        run: touch started.txt
+      - name: killed by budget
+        run: touch killing.txt; sleep 5
+      - name: cleanup
+        if: always()
+        run: touch cleanup.txt
   unbounded:
     runs-on: ubuntu-latest
     steps:
@@ -94,6 +105,47 @@ void main() {
     final result = await run('zero_budget');
 
     expect(file('zero.txt').existsSync(), isFalse);
+    expect(result.status, 'FAIL');
+    expect(result.steps.single.name, 'job timeout-minutes');
+    expect(result.steps.single.timedOut, isTrue);
+    expect(result.notes, contains('job timeout-minutes 0 exceeded'));
+  });
+
+  test('a step killed by the job budget records the overrun once', () async {
+    // One second is left when the second step starts, so that step runs and
+    // is killed by the budget; the clock then reads the budget as spent.
+    final base = DateTime(2026, 1, 1);
+    DateTime clock() {
+      if (file('killing.txt').existsSync()) {
+        return base.add(const Duration(seconds: 61));
+      }
+      if (file('started.txt').existsSync()) {
+        return base.add(const Duration(seconds: 59));
+      }
+      return base;
+    }
+
+    final result = await run('budget_kill', now: clock);
+
+    final killed = result.steps
+        .where((step) => step.name == 'killed by budget')
+        .toList();
+    expect(killed, hasLength(1));
+    expect(killed.single.timedOut, isTrue);
+    expect(
+      result.steps.where((step) => step.name == 'job timeout-minutes'),
+      isEmpty,
+      reason: 'the killed step already records the overrun',
+    );
+    expect(
+      result.notes.where((note) => note.contains('timeout-minutes')).toList(),
+      <String>['job timeout-minutes 1 exceeded'],
+    );
+    expect(
+      file('cleanup.txt').existsSync(),
+      isFalse,
+      reason: 'a spent budget stops every later step, if: always() included',
+    );
     expect(result.status, 'FAIL');
   });
 

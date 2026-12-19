@@ -334,8 +334,13 @@ class _StepExecutor {
           '  ✗ ${step.name} (exit ${result.exitCode}, ${job_state.formatStepDuration(result.seconds)})',
         );
         if (result.timedOut && budget != null && budget.remainingSeconds == 0) {
-          // The kill was the job's budget, not just the step's ceiling.
+          // The kill was the job's budget, not just the step's ceiling. The
+          // budget is spent by definition, so record the overrun once and
+          // stop: the next iteration would otherwise add the same note again
+          // plus a second synthetic `job timeout-minutes` step.
           state.notes.add(budget.exceededNote);
+          state.failed = true;
+          return false;
         }
         if (result.timedOutTests > 0) {
           state.notes.add(
