@@ -40,11 +40,37 @@ Use the right observability surface for the command you are running:
 | Any direct test / analyzer / build command (`dart test`, `flutter test`, `dart analyze`, `build_runner`, `dart pub get`) | Wrap it with `zci run --status "$TMPDIR/run.json" --log "$TMPDIR/run.log" -- <cmd...>`, then read `--status` or run `zci status --status-file "$TMPDIR/run.json"`. |
 | Any already-running background process (e.g. a child `dartvm` / `flutter_tester` inside `./scripts/local_ci.sh`) | Probe once with `zci status --pid <pid> --phase <name> --log <log> --json`. |
 | Sharded `mutation_test` sweeps (`shard-*.log` + `shard-out-*/`) | Run `zci sweep-progress <measure-dir> [--json]`. |
-| Full workflow gate (`./scripts/local_ci.sh` / `local_ci`) | Use `zci` flags (`--job`, `--idle-timeout`, `--step-timeout`, `--test-concurrency 2`, `--optimal`, `--json`) and inspect the child PID with `zci status --pid` if a step is quiet. |
+| Full workflow gate (`./scripts/local_ci.sh` / `local_ci`) | Run it as a background task and let completion notify you (see below). Use `zci` flags (`--job`, `--idle-timeout`, `--step-timeout`, `--test-concurrency 2`, `--optimal`, `--json`) and inspect the child PID with `zci status --pid` if a step is quiet. |
 
 > **Never pipe a gate (`| tail`, `| tee`, `| head`).** A shell pipe returns the
 > last command's exit status and hides failures. Let `zci run --log` (or the
 > runner's own log file) capture output while preserving the real exit code.
+
+### Waiting without polling: background tasks + `WaitFor`
+
+When the host exposes the `WaitFor` tool (kimi-code: `wait_for = true` under
+`[experimental.cli]`), a long `zci` / `./scripts/local_ci.sh` run belongs in
+the background instead of a foreground call the agent keeps checking:
+
+1. Start it as a background task (`run_in_background: true` in the Bash tool)
+   with a short `description`. The call returns a `task_id` and
+   `automatic_notification: true`.
+2. Do other work. When the task finishes, the host delivers the completion
+   notification to the agent automatically — no polling, no `sleep`, no
+   repeated `TaskOutput` checks.
+3. Only when the next step cannot proceed without the result, call `WaitFor`
+   with the `task_id`: it waits at most 90s, returns the tasks still running,
+   and never stops the task. Repeat only if nothing else can move.
+4. Read the outcome with `TaskOutput(task_id=...)` once it is done (or for a
+   non-blocking snapshot while it runs).
+
+The background default timeout is 10 minutes (kimi-code `[background]
+bash_task_timeout_s`, `0` = none), so pass `timeout: 5400` (the forklift task
+limit, up to 24h) or `disable_timeout: true` for gates that can run longer. `zci` exits only
+after its steps are reaped, so the task settles exactly when the gate is over.
+The progress documents below (`--progress-file`, `zci run --status`,
+`zci status`) remain the right way to take a non-blocking snapshot or probe an
+already-running PID — they are not a wait loop.
 
 ---
 
@@ -266,7 +292,7 @@ workflows there).
 ./scripts/local_ci.sh --step-timeout 45m         # hard ceiling per step -> exit 1
 ./scripts/local_ci.sh --optimal                  # auto-size --parallel (sets test-concurrency=2)
 ./scripts/local_ci.sh --merge-with origin/master # test merge result in throwaway worktree
-./scripts/local_ci.sh --run-off-platform         # run linux jobs on macOS (or vice versa)
+./scripts/local_ci.sh --run-off-platform         # force it for a mixed plan (automatic when no job targets this OS)
 ./scripts/local_ci.sh --json                     # machine-readable verdict report
 ```
 
@@ -294,9 +320,10 @@ workflows there).
   - `1`: a real step failure **or** hard `--step-timeout` / `--timeout`.
   - `2`: usage or configuration error (bad flags, not a git repo, empty plan, or
     unmet `ZCI_MIN_VERSION`).
-  - `3`: inconclusive — all matching jobs target another OS, or `--run-off-platform`
-    failed **only** on platform-calibrated checks (coverage floor shortfall or
-    per-test timeout).
+  - `3`: inconclusive — an off-platform run failed **only** on
+    platform-calibrated checks (coverage floor shortfall or per-test timeout).
+    A plan where every job targets another OS runs off-platform automatically
+    instead of stopping here.
   - `4`: inconclusive — killed by `--idle-timeout` (`INCONCLUSIVE-HUNG`) or
     aborted by `--min-free-mb` disk guard (`DISK-FULL`). **Never treat exit `3`
     or `4` as a code regression.**
@@ -394,8 +421,14 @@ Every fleet repository can paste or adapt this block into its `AGENTS.md`:
   `aliveQuiet` means silent with advancing CPU (healthy); only `suspectedHang`
   means silent with flat CPU.
 - For sharded mutation sweeps, run `zci sweep-progress <measure-dir> [--json]`.
-- On workflow CI (`./scripts/local_ci.sh`), exit `3` (off-platform / calibration)
-  and exit `4` (idle watchdog / disk guard) are **inconclusive**, not code failures.
+- On workflow CI (`./scripts/local_ci.sh`), exit `3` (calibration) and exit `4`
+  (idle watchdog / disk guard) are **inconclusive**, not code failures. A plan
+  where no job targets this OS now runs off-platform automatically.
+- Run long gates as background tasks (`run_in_background`) and let the
+  completion notification arrive; call `WaitFor` only when the next step needs
+  the result in the same turn. Never poll with `sleep` + `TaskOutput` loops,
+  and pass `timeout` / `disable_timeout` for runs over the 10-minute background
+  default.
 ```
 
 ---

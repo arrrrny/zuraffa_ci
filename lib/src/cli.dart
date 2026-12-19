@@ -233,16 +233,33 @@ Future<int> runLocalCi(List<String> arguments) async {
     }
 
     final mutationOnly = args['mutation'] as bool;
-    final planBuilder = PlanBuilder(
+    PlanBuilder planBuilder(bool runOffPlatform) => PlanBuilder(
       includeMutationSweeps: (args['include-mutation'] as bool) || mutationOnly,
       jobFilter: splitAll(args['job'] as List<String>),
       mutationOnly: mutationOnly,
-      runOffPlatform: args['run-off-platform'] as bool,
+      runOffPlatform: runOffPlatform,
     );
-    final plans = planBuilder.build(workflows);
+    final requestedOffPlatform = args['run-off-platform'] as bool;
+    var builder = planBuilder(requestedOffPlatform);
+    var plans = builder.build(workflows);
+    // A plan where every job targets another OS grades nothing: run it here
+    // instead of reporting every job INCONCLUSIVE-OFF-PLATFORM. An explicit
+    // --run-off-platform keeps its meaning for a mixed plan, where the jobs
+    // that do match this OS already give the run something to grade.
+    final nothingTargetsHost =
+        plans.isNotEmpty &&
+        plans.every((plan) => plan.jobs.every((job) => job.offPlatform));
+    if (!requestedOffPlatform && nothingTargetsHost) {
+      builder = planBuilder(true);
+      plans = builder.build(workflows);
+      stderr.writeln(
+        '[local_ci] no job targets ${Platform.operatingSystem}: running the '
+        'plan off-platform instead of reporting INCONCLUSIVE-OFF-PLATFORM',
+      );
+    }
 
     if (plans.isEmpty) {
-      final skipped = planBuilder.notes;
+      final skipped = builder.notes;
       throw CiConfigError(
         'the plan is empty — check --job / --workflow'
         '${skipped.isEmpty ? '' : '\n${skipped.join('\n')}'}',
@@ -374,9 +391,6 @@ Future<int> runLocalCi(List<String> arguments) async {
     )) {
       // A continue-on-error job is advisory: its real failure exits 0, so its
       // calibration-only failure must not turn that run into exit 3 either.
-      code = 3;
-    } else if (results.isNotEmpty &&
-        results.every((result) => result.offPlatform)) {
       code = 3;
     }
     runProgress?.end(code);

@@ -69,9 +69,10 @@ ArgParser _buildParser() {
       negatable: false,
       help:
           'Run jobs whose `runs-on:` names another OS instead of '
-          'reporting them INCONCLUSIVE-OFF-PLATFORM. Each such job runs '
-          'natively here and every verdict carries the OS it was written '
-          'for; a step needing that OS\'s tooling fails honestly.',
+          'reporting them INCONCLUSIVE-OFF-PLATFORM; automatic when no '
+          'job targets this OS. Each such job runs natively here and every '
+          'verdict carries the OS it was written for; a step needing that '
+          'OS\'s tooling fails honestly.',
     )
     ..addFlag(
       'dry-run',

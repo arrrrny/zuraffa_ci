@@ -67,9 +67,9 @@ String renderJson({
 }) {
   final mask = masker?.mask ?? (String value) => value;
   final total = results.fold<double>(0, (sum, result) => sum + result.seconds);
-  // Mirrors the CLI exit code: `blocking` is what makes the run red (a
-  // continue-on-error failure does not), and an all-off-platform run is
-  // inconclusive (exit 3), never a pass.
+  // `blocking` is what makes the run red (a continue-on-error failure does
+  // not). An all-off-platform result set graded nothing, so it is
+  // inconclusive, never a pass.
   final allOffPlatform =
       results.isNotEmpty && results.every((result) => result.offPlatform);
   final payload = <String, Object?>{
