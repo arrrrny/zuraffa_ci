@@ -427,6 +427,54 @@ jobs:
     );
   });
 
+  test('--merge-with uploads an artifact from the job temp dir', () async {
+    // The issue's repro: with --merge-with the workspace is runnerTemp/merge
+    // while ${{ runner.temp }} is runnerTemp/jobs/<job> -- a sibling, so the
+    // artifact guard used to refuse the upload and the run exited 2.
+    final repo = gitRepo(
+      workflow:
+          '''
+on: [pull_request]
+jobs:
+  prepare:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: echo prepared > "\$RUNNER_TEMP/prepared-workspace.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prepared-workspace
+          path: \${{ runner.temp }}/prepared-workspace.tar.gz
+''',
+    );
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final base =
+        (Process.runSync('git', <String>[
+                  '-C',
+                  repo.path,
+                  'rev-parse',
+                  '--abbrev-ref',
+                  'HEAD',
+                ]).stdout
+                as String)
+            .trim();
+    void git(List<String> arguments) =>
+        Process.runSync('git', <String>['-C', repo.path, ...arguments]);
+    git(<String>['checkout', '-qb', 'feature']);
+    File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('two\n');
+    git(<String>['add', '-A']);
+    git(<String>['commit', '-qm', 'feature']);
+    git(<String>['checkout', '-q', base]);
+
+    final result = await cli(<String>[
+      '--repo',
+      repo.path,
+      '--merge-with',
+      'feature',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+    expect(result.stdout, contains('staged 1 file(s) as "prepared-workspace"'));
+  });
+
   test('a merge conflict is named', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));

@@ -538,6 +538,9 @@ class _StepExecutor {
       name: name,
       paths: path.split('\n'),
       repoRoot: root,
+      // `${{ runner.temp }}` is the job temp dir, a sibling of the workspace
+      // (inside it under `--merge-with`), so it is an allowed artifact root.
+      allowedRoots: <String>[context.runnerTemp.path],
     );
     if (staged.isEmpty) {
       notes.add('${step.name}: nothing to upload for "$name"');

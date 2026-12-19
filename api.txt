@@ -395,7 +395,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     names (getter: List<String>)
     root (getter: Directory)
     download (method: List<String> Function({required String destination, String? name, String? pattern, required String repoRoot}))
-    upload (method: List<String> Function({required String name, required List<String> paths, required String repoRoot}))
+    upload (method: List<String> Function({List<String> allowedRoots = [], required String name, required List<String> paths, required String repoRoot}))
   LocalCiRunner (class extends Object):
     defaultIdleTimeoutSeconds (static const getter: int = 900)
     defaultOffPlatformTestTimeoutSeconds (static const getter: int = 90)
