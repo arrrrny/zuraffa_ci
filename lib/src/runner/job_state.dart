@@ -12,6 +12,11 @@ class JobState {
   final List<String> gaps = <String>[];
   Map<String, String> jobEnv = <String, String>{};
 
+  /// True once a non-advisory step failed. Shared with composite actions, so
+  /// a nested step sees the same status `success()`, `failure()` and
+  /// `always()` do: GitHub tracks it per job, not per step list.
+  bool failed = false;
+
   /// Directories a step published through `$GITHUB_PATH`, newest first.
   final List<String> jobPath = <String>[];
 

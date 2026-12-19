@@ -57,7 +57,11 @@
     <file>lib/src/reusable_workflows.dart</file>
     <file>lib/src/run_progress.dart</file>
     <file>lib/src/runner.dart</file>
+    <file>lib/src/runner/job_budget.dart</file>
+    <file>lib/src/runner/job_executor.dart</file>
+    <file>lib/src/runner/job_result.dart</file>
     <file>lib/src/runner/job_state.dart</file>
+    <file>lib/src/runner/step_executor.dart</file>
     <file>lib/src/runner/step_process.dart</file>
     <file>lib/src/script_guard.dart</file>
     <file>lib/src/secrets.dart</file>
@@ -156,15 +160,20 @@
     <regex pattern="'set -m" />
     <regex pattern="'set \+m" />
     <regex pattern="&lt;String&gt;\[wrapper\.path, pidFile\.path, shellExecutable, \.\.\.shellArgs\]" />
+    <!-- The wrapper delete in the scratch cleanup: on the sweep host the
+         non-setsid wrapper path never runs (see above), so wrapperFile is
+         null and the call is a no-op; dropping it changes nothing observable
+         there, and it is covered where the wrapper exists (macOS). -->
+    <regex pattern="if \(wrapperFile != null\) _deleteQuietly\(wrapperFile\);" />
 
     <!-- The `target == null` fallbacks are unreachable on a setsid host: the
          step runs in its own session, so its positive group id is never the
          runner's own and `ps` exists there. The first two patterns cover the
-         watchdog's fallback; the third covers the abort path's else
-         (step_process.dart:207-209), which is dead for the same reason. -->
+         watchdog's fallback; the third covers the abort path's else, whose
+         bounded wait is dead for the same reason. -->
     <regex pattern="\} else if \(name == 'KILL'\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
     <regex pattern="process\.kill\(ProcessSignal\.sigkill\);\n\s*\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);" />
-    <regex pattern="\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
+    <regex pattern="\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);\n\s*if \(!waitUntilGone\(\n\s*\(\) =&gt; _processAlive\(process\.pid\),\n\s*grace: abortGracePeriod,\n\s*\)\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);\n\s*\}" />
 
     <!-- Equivalent mutants, proved by running both spellings:
          - bash accepts `+c` exactly like `-c` and `+TERM` exactly like

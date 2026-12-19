@@ -69,17 +69,17 @@ jobs:
   #
   # The budget is the sweep's, not a guess: the gate runs the whole test suite
   # once per mutant (no coverage is loaded on purpose). mutation-weights.txt
-  # was re-measured on 2026-12-18 (`--measure-weights`, zuraffa_mutation_gate
-  # 0.12.1): 4020 mutants across 50 files, now with the per-line census and
+  # was re-measured on 2026-12-19 (`--measure-weights`, zuraffa_mutation_gate
+  # 0.12.1): 5298 mutants across 62 files, now with the per-line census and
   # span rows a budget-aware split reads. A stale table balances stale mass.
   #
-  # `--shard-budget 160` is the cap one slice can finish: the 2026-12-17 master
+  # `--shard-budget 170` is the cap one slice can finish: the 2026-12-17 master
   # run (49911492332) measured 90.5-91.7 s/mutant sustained (~100 s on the
-  # slowest shard), so 160 mutants is ~4.4 h at the high end against the
-  # 350-minute job timeout -- ~80 minutes of headroom. Without the budget the
+  # slowest shard), so 170 mutants is ~4.7 h at the high end against the
+  # 350-minute job timeout -- ~65 minutes of headroom. Without the budget the
   # heaviest file is one indivisible slice whatever the shard count:
-  # coverage/command.dart carries 302 mutants (~8.4 h at 100 s), expression.dart
-  # 273, runner.dart 234. A file heavier than the budget is divided into line
+  # coverage/command.dart carries 301 mutants (~8.4 h at 100 s), expression.dart
+  # 273, status.dart 191. A file heavier than the budget is divided into line
   # ranges from the census and the emitted shard manifest narrows it with a
   # `<lines>` whitelist; the plan refuses to cut a multi-line mutant.
   #
@@ -104,7 +104,7 @@ jobs:
           dart run zuraffa_mutation_gate:zmutation_gate
           --run mutation-scope.xml
           --shard ${{ matrix.shard }}/32
-          --shard-budget 160
+          --shard-budget 170
           --weights mutation-weights.txt
           --out mutation-out/shard-${{ matrix.shard }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
