@@ -143,9 +143,11 @@ class _JobExecutor {
     }
     if (resolved.isEmpty) return;
     // Matrix combinations share one job id; GitHub merges their outputs, a
-    // later combination winning a duplicate name.
-    runner._jobOutputs[planned.job.id] = <String, String>{
-      ...?runner._jobOutputs[planned.job.id],
+    // later combination winning a duplicate name. Workflows do not merge:
+    // the key carries the workflow file.
+    final key = (planned.workflowFile, planned.job.id);
+    runner._jobOutputs[key] = <String, String>{
+      ...?runner._jobOutputs[key],
       ...resolved,
     };
   }
@@ -171,7 +173,7 @@ class _JobExecutor {
     secrets: runner._secretsFor(planned),
     inputs: <String, String>{...planned.inputs, ...inputs},
     actionPath: actionPath,
-    needsOutputs: runner._jobOutputs,
+    needsOutputs: runner._needsOutputsFor(planned),
     stepsOutputs: state.stepOutputs,
   );
 }

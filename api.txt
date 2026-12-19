@@ -359,12 +359,13 @@ package:zuraffa_ci/zuraffa_ci.dart:
     temp (getter: Directory)
     worktree (getter: Directory?)
   JobWorktrees (class extends Object):
+    jobKey (static method: String Function(String, String))
     slug (static method: String Function(String))
     new (constructor: JobWorktrees Function({required String repoRoot, required Directory runnerTemp}))
     hasUncommittedChanges (getter: bool)
     repoRoot (getter: String)
     runnerTemp (getter: Directory)
-    checkout (method: String? Function(String))
+    checkout (method: String? Function(String, {String workflowFile = ''}))
     dispose (method: void Function({bool keep = false}))
   LcovFormatException (class extends Object implements Exception):
     new (constructor: LcovFormatException Function(String))
