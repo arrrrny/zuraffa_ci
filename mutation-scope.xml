@@ -57,7 +57,11 @@
     <file>lib/src/reusable_workflows.dart</file>
     <file>lib/src/run_progress.dart</file>
     <file>lib/src/runner.dart</file>
+    <file>lib/src/runner/job_budget.dart</file>
+    <file>lib/src/runner/job_executor.dart</file>
+    <file>lib/src/runner/job_result.dart</file>
     <file>lib/src/runner/job_state.dart</file>
+    <file>lib/src/runner/step_executor.dart</file>
     <file>lib/src/runner/step_process.dart</file>
     <file>lib/src/script_guard.dart</file>
     <file>lib/src/secrets.dart</file>
