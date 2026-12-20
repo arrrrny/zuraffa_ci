@@ -889,6 +889,26 @@ jobs:
       File(
         p.join(repo.path, 'test', 'demo_test.dart'),
       ).writeAsStringSync('void main() {}\n');
+      File(p.join(repo.path, '.dart_tool', 'package_config.json'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('''
+{
+  "configVersion": 2,
+  "packages": [
+    {
+      "name": "app_env",
+      "rootUri": "../",
+      "packageUri": "lib/",
+      "languageVersion": "3.8"
+    },
+    {
+      "name": "unrelated_dependency",
+      "rootUri": "file:///tmp/unrelated_dependency",
+      "packageUri": "lib/"
+    }
+  ]
+}
+''');
       final fakeBin = Directory(p.join(repo.path, 'fakebin'))..createSync();
       final shim = File(p.join(fakeBin.path, 'dart'))
         ..writeAsStringSync(r'''#!/bin/sh
@@ -904,11 +924,17 @@ if [ "$1" = "test" ]; then
   exit 0
 fi
 if [ "$1 $2" = "run coverage:format_coverage" ]; then
+  packages=
   for argument in "$@"; do
     case "$argument" in
       --out=*) out=${argument#--out=} ;;
+      --packages=*) packages=${argument#--packages=} ;;
     esac
   done
+  if [ -z "$packages" ] || ! grep -q '"name":"app_env"' "$packages" || grep -q 'unrelated_dependency' "$packages"; then
+    echo 'formatter did not receive the measured-package-only config' >&2
+    exit 2
+  fi
   printf 'SF:lib/demo.dart\nDA:2,0\nend_of_record\n' > "$out"
   exit 0
 fi

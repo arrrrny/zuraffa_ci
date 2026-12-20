@@ -115,6 +115,10 @@ class Harness {
   /// Every script source named by [formattedRaw], across all formatter calls.
   List<String> formattedSources = <String>[];
 
+  /// Package-spec files supplied to each formatter invocation, captured before
+  /// the temporary workdir is removed.
+  List<Map<String, Object?>> formattedPackageConfigs = <Map<String, Object?>>[];
+
   String get reportText => report.join('\n');
 
   Map<String, Object?> get json {
@@ -195,6 +199,14 @@ class Harness {
         return ProcessResult(0, suiteExit, suiteOutput, '');
       }
       if (argv.length > 1 && argv[1] == 'coverage:format_coverage') {
+        for (final argument in argv.where(
+          (argument) => argument.startsWith('--packages='),
+        )) {
+          final config = File(argument.substring('--packages='.length));
+          formattedPackageConfigs.add(
+            jsonDecode(config.readAsStringSync()) as Map<String, Object?>,
+          );
+        }
         final inDir = argv
             .firstWhere((argument) => argument.startsWith('--in='))
             .substring('--in='.length);
@@ -330,6 +342,20 @@ import 'package:test/test.dart';
 
 void main() => test('a', () => expect(a(), 1));
 ''');
+  write(
+    '.dart_tool/package_config.json',
+    jsonEncode(<String, Object?>{
+      'configVersion': 2,
+      'packages': <Object?>[
+        <String, Object?>{
+          'name': 'demo',
+          'rootUri': '../',
+          'packageUri': 'lib/',
+          'languageVersion': '3.5',
+        },
+      ],
+    }),
+  );
   return root;
 }
 
@@ -2817,7 +2843,7 @@ void main() {
 
   group('fast and bounded coverage (#149)', () {
     test(
-      'format_coverage receives --package=. and --report-on=<lib>',
+      'format_coverage receives the measured root, scoped packages and lib',
       () async {
         final root = fixturePackage();
         addTearDown(() => root.deleteSync(recursive: true));
@@ -2827,7 +2853,11 @@ void main() {
         final formatCall = harness.calls.singleWhere(
           (call) => call.contains('coverage:format_coverage'),
         );
-        expect(formatCall, contains('--package=.'));
+        expect(formatCall, contains('--package=${root.absolute.path}'));
+        expect(
+          formatCall.any((argument) => argument.startsWith('--packages=')),
+          isTrue,
+        );
         expect(formatCall, contains('--report-on=lib'));
 
         // Custom --lib path is forwarded to --report-on.
@@ -2843,8 +2873,13 @@ void main() {
         final customFormat = custom.calls.singleWhere(
           (call) => call.contains('coverage:format_coverage'),
         );
-        expect(customFormat, contains('--package=.'));
+        expect(customFormat, contains('--package=${root.absolute.path}'));
         expect(customFormat, contains('--report-on=pkg/lib'));
+        final customConfig = custom.formattedPackageConfigs.single;
+        final customPackage =
+            (customConfig['packages']! as List<Object?>).single!
+                as Map<String, Object?>;
+        expect(customPackage['packageUri'], 'lib/');
       },
     );
 
@@ -3327,7 +3362,8 @@ void main() {
                       .firstWhere((a) => a.startsWith('--out='))
                       .substring('--out='.length);
                   rawDirsAtFormat.add(inDir);
-                  expect(argv, contains('--package=.'));
+                  expect(argv, contains('--package=${root.absolute.path}'));
+                  expect(argv.any((a) => a.startsWith('--packages=')), isTrue);
                   expect(argv, contains('--report-on=lib'));
                   batchIndex += 1;
                   final content = switch (batchIndex) {
@@ -3456,6 +3492,72 @@ void main() {
         final json = jsonDecode(emitted.single) as Map<String, Object?>;
         expect(json['covered'], 2);
         expect(json['lines'], 2);
+      },
+    );
+  });
+
+  group('coverage resolver package scope (#165)', () {
+    test('the formatter receives only the measured package config', () async {
+      final harness = Harness();
+      File(p.join(root.path, '.dart_tool', 'package_config.json'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'configVersion': 2,
+            'packages': <Object?>[
+              <String, Object?>{
+                'name': 'demo',
+                'rootUri': root.uri.toString(),
+                'packageUri': 'lib/',
+                'languageVersion': '3.8',
+              },
+              <String, Object?>{
+                'name': 'unrelated_dependency',
+                'rootUri': Directory.systemTemp.uri.toString(),
+                'packageUri': 'lib/',
+                'languageVersion': '3.8',
+              },
+            ],
+          }),
+        );
+
+      expect(await harness.run(root, <String>['--min', '0']), 0);
+      final formatCall = harness.calls.singleWhere(
+        (call) => call.contains('coverage:format_coverage'),
+      );
+      expect(formatCall, contains('--package=${root.absolute.path}'));
+      expect(
+        formatCall.any((argument) => argument.startsWith('--packages=')),
+        isTrue,
+        reason: 'the formatter must receive an explicit scoped package map',
+      );
+      expect(harness.formattedPackageConfigs, hasLength(1));
+      final config = harness.formattedPackageConfigs.single;
+      final packages = config['packages']! as List<Object?>;
+      expect(packages, hasLength(1));
+      final measured = packages.single! as Map<String, Object?>;
+      expect(measured['name'], 'demo');
+      expect(measured['rootUri'], root.absolute.uri.toString());
+      expect(measured['packageUri'], 'lib/');
+      expect(config.toString(), isNot(contains('unrelated_dependency')));
+    });
+
+    test(
+      'consumer package JSON is not parsed to build the scoped map',
+      () async {
+        File(
+          p.join(root.path, '.dart_tool', 'package_config.json'),
+        ).writeAsStringSync('{not json');
+
+        expect(await harness.run(root, <String>['--min', '0']), 0);
+        final measured =
+            (harness.formattedPackageConfigs.single['packages']!
+                        as List<Object?>)
+                    .single!
+                as Map<String, Object?>;
+        expect(measured['name'], 'demo');
+        expect(measured['rootUri'], root.absolute.uri.toString());
+        expect(measured['packageUri'], 'lib/');
       },
     );
   });
