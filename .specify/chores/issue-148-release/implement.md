@@ -36,6 +36,8 @@ dev_dependencies:
 - `dart format --set-exit-if-changed lib bin test` → 130 files, 0 changed.
 - `dart analyze --fatal-infos` → no issues.
 - `dart run api_summary --write && dart run api_summary --check` → golden regenerated and passing.
+- `dart pub get --enforce-lockfile && dart pub publish --dry-run` on committed `f484e1e` → **0 warnings**.
+- `zfa tdd verify --branch` on committed `f484e1e` → FAIL, 0/1: `lib/src/version.dart` changed while `test/version_test.dart` was untouched. This is a release-version constant bump, not new behavior; the PR body carries the explicit `test-after waiver:` required by the fleet rule. The existing lockstep test was run and passed after the bump.
 - `dart test -j 2` → **1,504 tests passed**, exit 0; log `/tmp/zci-148-full-test.log`.
 - `bash scripts/check_coverage.sh --floor-file coverage-floor.txt` → **passed**, exit 0: 93.85% >= required 92.96%; 1,505 tests passed in the coverage suite; log `/tmp/zci-148-coverage.log`.
 - `dart pub publish --dry-run` before commit → only the expected modified-checked-in-files warning; must be repeated from the committed clean tree.
