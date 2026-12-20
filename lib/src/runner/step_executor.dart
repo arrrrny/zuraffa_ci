@@ -302,11 +302,23 @@ class _StepExecutor {
           // way GitHub applies the appended lines before the next step. The
           // pub cache bin directory follows them: `dart pub global activate`
           // installs its executables there, and a lane shell carries no rc to
-          // add it (zuraffa_ci#170).
+          // add it (zuraffa_ci#170). The base PATH is the one the step would
+          // inherit from the environment chain, never the ambient one alone:
+          // a PATH an earlier step wrote to `$GITHUB_ENV`, or a job/step
+          // `env:`, stays in front of it.
           'PATH': <String>[
             ...state.jobPath,
-            pubCacheBin(Platform.environment),
-            Platform.environment['PATH'] ?? '/usr/bin:/bin',
+            pubCacheBin(<String, String>{
+              ...Platform.environment,
+              ...declaredEnv,
+              ...state.jobEnv,
+              ...stepEnv,
+            }),
+            stepEnv['PATH'] ??
+                state.jobEnv['PATH'] ??
+                declaredEnv['PATH'] ??
+                Platform.environment['PATH'] ??
+                '/usr/bin:/bin',
           ].join(':'),
           'RUNNER_TEMP': workspace.temp.path,
           'GITHUB_ACTIONS': 'true',

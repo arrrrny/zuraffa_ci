@@ -632,13 +632,47 @@ class WorkflowLoader {
   static final RegExp _needsReference = RegExp(r'needs\.([A-Za-z0-9_-]+)');
 
   /// Rewrites every `needs.<id>` in [value] whose id is a key of [renames],
-  /// leaving references to jobs outside the callee untouched.
+  /// leaving references to jobs outside the callee untouched. Quoted string
+  /// literals are data, not references, so their text is preserved exactly.
   static String _rewriteNeeds(String value, Map<String, String> renames) {
     if (!value.contains('needs.')) return value;
-    return value.replaceAllMapped(_needsReference, (match) {
+    final out = StringBuffer();
+    String? quote;
+    var index = 0;
+    while (index < value.length) {
+      final char = value[index];
+      if (quote != null) {
+        out.write(char);
+        if (char == quote) {
+          // A doubled quote is the expression language's escape, not the end
+          // of the literal.
+          if (index + 1 < value.length && value[index + 1] == quote) {
+            out.write(quote);
+            index += 2;
+            continue;
+          }
+          quote = null;
+        }
+        index++;
+        continue;
+      }
+      if (char == "'" || char == '"') {
+        quote = char;
+        out.write(char);
+        index++;
+        continue;
+      }
+      final match = _needsReference.matchAsPrefix(value, index);
+      if (match == null) {
+        out.write(char);
+        index++;
+        continue;
+      }
       final target = renames[match.group(1)!];
-      return target == null ? match.group(0)! : 'needs.$target';
-    });
+      out.write(target == null ? match.group(0)! : 'needs.$target');
+      index = match.end;
+    }
+    return out.toString();
   }
 
   /// Rewrites `needs.<id>` only inside `${{ … }}` blocks: free text (a shell

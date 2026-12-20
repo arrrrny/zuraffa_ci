@@ -9,3 +9,7 @@ mutation-test-report/
 # it, never a committed claim. Anchored: an unanchored `coverage/` also hides
 # `lib/src/coverage/`, which is source, not a report.
 /coverage/
+
+# `dart test --coverage` writes a `<suite>.vm.json` beside every suite path;
+# a local coverage run must not leave them in the checkout.
+*.vm.json

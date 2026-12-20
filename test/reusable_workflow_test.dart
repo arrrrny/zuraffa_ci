@@ -218,6 +218,9 @@ jobs:
         continue-on-error: ${{ needs.guard.outputs.base != '' }}
       - name: literal text and foreign ids stay alone
         run: echo "needs.guard.outputs.base ${{ needs.outside.outputs.x }}"
+      - name: a quoted literal stays as written
+        if: needs.guard.outputs.base == 'needs.guard'
+        run: echo kept
 ''');
 
     final workflow = WorkflowLoader(
@@ -238,6 +241,12 @@ jobs:
     expect(step.continueOnError, contains('needs.call__guard.outputs.base'));
     expect(diff.steps[1].run, contains('needs.guard.outputs.base '));
     expect(diff.steps[1].run, contains(r'${{ needs.outside.outputs.x }}'));
+    // A quoted string literal is data, not a reference: rewriting it changes
+    // what the expression compares.
+    final quoted = diff.steps[2];
+    expect(quoted.ifCondition, contains('needs.call__guard.outputs.base'));
+    expect(quoted.ifCondition, contains("'needs.guard'"));
+    expect(quoted.ifCondition, isNot(contains("'needs.call__guard'")));
   });
 
   test('a reusable workflow caller keeps its own needs, if and env', () async {
