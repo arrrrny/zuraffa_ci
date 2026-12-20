@@ -38,9 +38,10 @@ package:zuraffa_ci/zuraffa_ci.dart:
   AppGate (class extends Object):
     stepIds (static const getter: List<String> = ['format', 'analyze', 'manifest', 'audit', 'tdd', 'xray-020', 'coverage', 'xray-e2e', 'matrix', 'mutation'])
     testConcurrency (static const getter: int = 2)
-    new (constructor: AppGate Function({void Function(String)? emit, void Function(String)? emitError, Directory Function()? makeCacheDir, required String root, Future<int> Function(List<String>)? runCoverage, Future<int> Function(List<String>)? runManifest, Future<ProcessResult> Function(String, List<String>, String)? runProcess}))
+    new (constructor: AppGate Function({void Function(String)? emit, void Function(String)? emitError, Directory Function()? makeCacheDir, String? offPlatformOs, required String root, Future<int> Function(List<String>)? runCoverage, Future<int> Function(List<String>)? runManifest, Future<ProcessResult> Function(String, List<String>, String)? runProcess}))
     emit (getter: void Function(String))
     emitError (getter: void Function(String))
+    offPlatformOs (getter: String?)
     root (getter: String)
     runCoverage (getter: Future<int> Function(List<String>))
     runCoverage= (setter: Future<int> Function(List<String>))
