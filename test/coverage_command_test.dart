@@ -28,6 +28,9 @@ class Harness {
     this.suiteThrows = false,
     this.suiteGate,
     this.heartbeatInterval,
+    this.rawHitMaps,
+    this.bootstrapRaw,
+    this.afterRawWrite,
   });
 
   final int suiteExit;
@@ -60,6 +63,18 @@ class Harness {
   /// Drives the heartbeat; null keeps the command's 30 s default.
   final Duration? heartbeatInterval;
 
+  /// The raw VM hit-map documents the suite writes under `--coverage`, by
+  /// relative path. Null writes the default empty report per file; an empty
+  /// map writes nothing at all (no coverage directory).
+  final Map<String, String>? rawHitMaps;
+
+  /// The bootstrap's own raw hit-map document. Null writes `{}`.
+  final String? bootstrapRaw;
+
+  /// Runs after the suite wrote its raw hit-map files, so a test can make one
+  /// unreadable or inspect the directory as the formatter will see it.
+  final void Function(String coverageDir)? afterRawWrite;
+
   /// What the suite process printed: the red-suite report quotes its tail.
   final String suiteOutput;
 
@@ -91,6 +106,13 @@ class Harness {
   /// record has to be in here: it is the one that carries the lib sources no
   /// test imports.
   List<String> foldedFiles = <String>[];
+
+  /// Every raw hit-map document `format_coverage` received, by relative path,
+  /// captured at the moment the formatter ran.
+  Map<String, String> formattedRaw = <String, String>{};
+
+  /// Every script source named by [formattedRaw], across all formatter calls.
+  List<String> formattedSources = <String>[];
 
   String get reportText => report.join('\n');
 
@@ -153,23 +175,47 @@ class Harness {
         // The SDK writes a suite's coverage beside the suite file when that
         // path is absolute (the bootstrap always is), and into the
         // --coverage directory otherwise.
-        File('$bootstrap.vm.json').writeAsStringSync('{}');
+        File('$bootstrap.vm.json').writeAsStringSync(bootstrapRaw ?? '{}');
         final coverage = argv
             .firstWhere((argument) => argument.startsWith('--coverage='))
             .substring('--coverage='.length);
-        File(p.join(coverage, 'test', 'a_test.dart.vm.json'))
-          ..parent.createSync(recursive: true)
-          ..writeAsStringSync('{}');
+        if (rawHitMaps == null) {
+          File(p.join(coverage, 'test', 'a_test.dart.vm.json'))
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync('{}');
+        } else {
+          rawHitMaps!.forEach((relative, content) {
+            File(p.join(coverage, relative))
+              ..parent.createSync(recursive: true)
+              ..writeAsStringSync(content);
+          });
+        }
+        afterRawWrite?.call(coverage);
         return ProcessResult(0, suiteExit, suiteOutput, '');
       }
       if (argv.length > 1 && argv[1] == 'coverage:format_coverage') {
         final inDir = argv
             .firstWhere((argument) => argument.startsWith('--in='))
             .substring('--in='.length);
+        final inDirectory = Directory(inDir);
         foldedFiles = <String>[
-          for (final entity in Directory(inDir).listSync(recursive: true))
+          for (final entity
+              in inDirectory.existsSync()
+                  ? inDirectory.listSync(recursive: true)
+                  : const <FileSystemEntity>[])
             if (entity is File) p.basename(entity.path),
         ]..sort();
+        formattedRaw = <String, String>{
+          for (final entity
+              in inDirectory.existsSync()
+                  ? inDirectory.listSync(recursive: true)
+                  : const <FileSystemEntity>[])
+            if (entity is File)
+              p.relative(entity.path, from: inDir): readRawFile(entity),
+        };
+        formattedSources.addAll(<String>[
+          for (final content in formattedRaw.values) ...rawSources(content),
+        ]);
         final out = argv
             .firstWhere((argument) => argument.startsWith('--out='))
             .substring('--out='.length);
@@ -296,6 +342,40 @@ Map<String, String> snapshot(Directory root) {
   }
   return files;
 }
+
+/// A raw file's content, or the marker when the test made it unreadable.
+String readRawFile(File file) {
+  try {
+    return file.readAsStringSync();
+  } on FileSystemException {
+    return '<unreadable>';
+  }
+}
+
+/// The script sources a raw VM hit-map document names.
+List<String> rawSources(String content) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(content);
+  } on FormatException {
+    return const <String>[];
+  }
+  if (decoded is! Map) return const <String>[];
+  final entries = decoded['coverage'];
+  if (entries is! List) return const <String>[];
+  return <String>[
+    for (final entry in entries)
+      if (entry is Map && entry['source'] is String) entry['source'] as String,
+  ];
+}
+
+/// A raw VM hit-map document in the VM service's shape.
+String rawHitMap(List<Object?> entries) =>
+    jsonEncode(<String, Object?>{'type': 'CodeCoverage', 'coverage': entries});
+
+/// The `file:` URI source of a path in the fixture tree.
+String fileSource(Directory root, String relative) =>
+    Uri.file(p.join(root.path, relative)).toString();
 
 /// More test lines than the 20-line tail keeps, so anything above them is
 /// visible only when the report surfaces it by marker.
@@ -3092,7 +3172,18 @@ dev_dependencies:
                       .firstWhere((a) => a.startsWith('--coverage='))
                       .substring('--coverage='.length);
                   Directory(covDir).createSync(recursive: true);
-                  File(p.join(covDir, 'hit.vm.json')).writeAsStringSync('{}');
+                  File(p.join(covDir, 'hit.vm.json')).writeAsStringSync(
+                    rawHitMap(<Object?>[
+                      <String, Object?>{
+                        'source': 'package:demo/src/a.dart',
+                        'hits': <Object?>[1, 1],
+                      },
+                      <String, Object?>{
+                        'source': 'package:coverage/src/hitmap.dart',
+                        'hits': <Object?>[1, 1],
+                      },
+                    ]),
+                  );
                   return ProcessResult(0, 0, '', '');
                 }
                 if (executable == 'dart' &&
@@ -3235,5 +3326,228 @@ dev_dependencies:
         expect(json['lines'], 2);
       },
     );
+  });
+
+  group('dependency hit maps are filtered before parsing (#160)', () {
+    test('a dependency raw hit map never reaches format_coverage', () async {
+      final target = fileSource(root, 'lib/src/a.dart');
+      final harness = Harness(
+        rawHitMaps: <String, String>{
+          'test/a_test.dart.vm.json': rawHitMap(<Object?>[
+            <String, Object?>{
+              'source': target,
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 'package:coverage/src/hitmap.dart',
+              'hits': <Object?>[2, 1],
+            },
+            <String, Object?>{
+              'source': 'package:demo/src/b.dart',
+              'hits': <Object?>[3, 1],
+            },
+          ]),
+        },
+      );
+
+      expect(await harness.run(root, <String>['--min', '0']), 0);
+      expect(harness.formattedSources, contains(target));
+      expect(harness.formattedSources, contains('package:demo/src/b.dart'));
+      expect(
+        harness.formattedSources,
+        isNot(contains('package:coverage/src/hitmap.dart')),
+        reason: 'the dependency hit map must be excluded before parsing',
+      );
+    });
+
+    test('keeps only scripts inside the measured library', () async {
+      final targetFile = fileSource(root, 'lib/src/a.dart');
+      final testFile = fileSource(root, 'test/a_test.dart');
+      final harness = Harness(
+        rawHitMaps: <String, String>{
+          'test/a_test.dart.vm.json': rawHitMap(<Object?>[
+            <String, Object?>{
+              'source': targetFile,
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 'package:demo/demo.dart',
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 'package:demo_extra/x.dart',
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 'package:coverage/src/hitmap.dart',
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 'dart:core',
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 'http://example.com/x.dart',
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 'junk',
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 'http://[::1',
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': testFile,
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 42,
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'hits': <Object?>[1, 1],
+            },
+            'not a map',
+          ]),
+          'test/skipped.vm.json': '{}',
+          'test/list.vm.json': '[]',
+          'test/unshaped.vm.json': jsonEncode(<String, Object?>{
+            'type': 'CodeCoverage',
+            'coverage': 42,
+          }),
+          'test/malformed.vm.json': '{not json',
+          'test/notes.json': rawHitMap(<Object?>[
+            <String, Object?>{
+              'source': 'package:coverage/x.dart',
+              'hits': <Object?>[1, 1],
+            },
+          ]),
+        },
+      );
+
+      expect(await harness.run(root, <String>['--min', '0']), 0);
+      expect(
+        harness.formattedSources,
+        containsAll(<String>[targetFile, 'package:demo/demo.dart']),
+      );
+      for (final dropped in <String>[
+        'package:demo_extra/x.dart',
+        'package:coverage/src/hitmap.dart',
+        'dart:core',
+        'http://example.com/x.dart',
+        'junk',
+        'http://[::1',
+        testFile,
+      ]) {
+        expect(
+          harness.formattedSources,
+          isNot(contains(dropped)),
+          reason: dropped,
+        );
+      }
+      // Documents the filter cannot classify pass through for the formatter
+      // to report, and a non-vm.json file is never rewritten.
+      expect(harness.formattedRaw['test/skipped.vm.json'], '{}');
+      expect(harness.formattedRaw['test/list.vm.json'], '[]');
+      expect(harness.formattedRaw['test/malformed.vm.json'], '{not json');
+      expect(
+        harness.formattedRaw['test/unshaped.vm.json'],
+        contains('"coverage":42'),
+      );
+      expect(
+        harness.formattedRaw['test/notes.json'],
+        contains('package:coverage/x.dart'),
+      );
+    });
+
+    test(
+      'the folded bootstrap hit map is measured, not filtered away',
+      () async {
+        final harness = Harness(
+          bootstrapRaw: rawHitMap(<Object?>[
+            <String, Object?>{
+              'source': 'package:demo/demo.dart',
+              'hits': <Object?>[1, 1],
+            },
+            <String, Object?>{
+              'source': 'package:coverage/src/hitmap.dart',
+              'hits': <Object?>[1, 1],
+            },
+          ]),
+        );
+
+        expect(await harness.run(root, <String>['--min', '0']), 0);
+        expect(harness.formattedSources, contains('package:demo/demo.dart'));
+        expect(
+          harness.formattedSources,
+          isNot(contains('package:coverage/src/hitmap.dart')),
+        );
+      },
+    );
+
+    test(
+      'a root reached through a symlink keeps its measured entries',
+      () async {
+        final linkDir = Directory.systemTemp.createTempSync('zci_cov_link_');
+        final link = Link(p.join(linkDir.path, 'pkg'))..createSync(root.path);
+        addTearDown(() {
+          if (link.existsSync()) link.deleteSync();
+          linkDir.deleteSync(recursive: true);
+        });
+        final throughLink = Uri.file(
+          p.join(link.path, 'lib', 'src', 'a.dart'),
+        ).toString();
+        final throughReal = Uri.file(
+          p.join(root.resolveSymbolicLinksSync(), 'lib', 'src', 'a.dart'),
+        ).toString();
+        final harness = Harness(
+          rawHitMaps: <String, String>{
+            'test/a_test.dart.vm.json': rawHitMap(<Object?>[
+              <String, Object?>{
+                'source': throughLink,
+                'hits': <Object?>[1, 1],
+              },
+              <String, Object?>{
+                'source': throughReal,
+                'hits': <Object?>[1, 1],
+              },
+            ]),
+          },
+        );
+
+        expect(
+          await harness.run(Directory(link.path), <String>['--min', '0']),
+          0,
+        );
+        expect(
+          harness.formattedSources,
+          containsAll(<String>[throughLink, throughReal]),
+        );
+      },
+    );
+
+    test('an unreadable raw hit map does not fail the run', () async {
+      final harness = Harness(
+        rawHitMaps: <String, String>{
+          'test/locked.vm.json': rawHitMap(<Object?>[
+            <String, Object?>{
+              'source': 'package:demo/src/b.dart',
+              'hits': <Object?>[1, 1],
+            },
+          ]),
+        },
+        afterRawWrite: (coverage) {
+          Process.runSync('chmod', <String>[
+            '000',
+            p.join(coverage, 'test', 'locked.vm.json'),
+          ]);
+        },
+      );
+
+      expect(await harness.run(root, <String>['--min', '0']), 0);
+      expect(harness.formattedRaw['test/locked.vm.json'], '<unreadable>');
+    });
   });
 }
