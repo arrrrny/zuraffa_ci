@@ -51,3 +51,10 @@ Criteria total: 4. Covered: 4.
 Mutation was scoped to the feature's files, not the whole repository.
 Performance and load behavior: not assessed.
 The suite was not executed; the audit reads evidence, it does not grade a pass.
+
+## PR #174 review-fix addendum
+
+- The earlier verdict above applies to the original four behaviors at `1dbb9f1`; it is not represented as a fresh audit of the review-fix commits.
+- Review regression A5 has separate RED evidence in `/tmp/zci-174-review-red-diagnostic.log` and `/tmp/zci-174-review-red-help.log` before the production edit.
+- After the fix, `dart test -j 2 test/coverage_command_test.dart` passed 169/169 (`/tmp/zci-174-review-green-final.log`). Analyze, API golden, and repository formatting also passed (`/tmp/zci-174-review-analyze.log`, `/tmp/zci-174-review-api.log`, `/tmp/zci-174-review-format-final.log`).
+- The complete repository suite and mutation score remain unmeasured locally; hosted CI owns that certification.

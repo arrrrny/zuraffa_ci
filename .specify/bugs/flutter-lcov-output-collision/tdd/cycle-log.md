@@ -54,3 +54,11 @@ Append only. Newest last.
 - Full `dart test -j 2`: pending serialization behind the active zorphy suite; hosted CI remains authoritative.
 - Branch TDD audit: `zfa tdd verify --branch --base origin/master --no-tasks` -> PASS, 1/1 lib file test-first; log `/tmp/zci-169-branch-audit-final.log`.
 - No full local mutation sweep will be run.
+
+## Cycle 5: PR #174 review diagnostic and help text
+
+- test: `the overwrite diagnostic requires a changed Flutter checkout report` exercises a pre-existing checkout report with legacy and direct Flutter writers. On unfixed production, the direct writer emitted the false overwrite warning (`Expected: false`, `Actual: true`); log `/tmp/zci-174-review-red-diagnostic.log`.
+- test: `--lcov help names the package-root resolution for relative paths` failed on unfixed production because the usage omitted package-root resolution; log `/tmp/zci-174-review-red-help.log`.
+- green: gating the warning on `checkoutReportChanged` and documenting relative `--lcov` resolution made all 169 coverage-command tests pass; log `/tmp/zci-174-review-green-final.log`.
+- static: `dart analyze --fatal-infos`, `dart run api_summary --check`, and `dart format --output=none --set-exit-if-changed .` pass after the final edit; logs `/tmp/zci-174-review-analyze.log`, `/tmp/zci-174-review-api.log`, and `/tmp/zci-174-review-format-final.log`.
+- the branch was merged with current `origin/master` before delivery; no force-push was used. The complete repository suite and mutation certification remain owned by hosted CI.

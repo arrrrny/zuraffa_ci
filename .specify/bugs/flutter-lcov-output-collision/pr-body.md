@@ -25,6 +25,9 @@ Fix `zci coverage --lcov coverage/lcov.info` for Flutter packages.
 - `zfa tdd verify --branch --base origin/master --no-tasks` -> **PASS (1/1 lib file test-first)**; `/tmp/zci-169-branch-audit-after-red.log`.
 - Real Flutter 3.50.1 fixture `/tmp/zci-169-flutter-repro.kRBPjj`: **2/2 executable lines (100%)**, exit 0, and `coverage/lcov.info` survives with `SF:lib/demo.dart`, `LF:2`, `LH:2`; `/tmp/zci-169-real-flutter-e2e.log`.
 
+- PR #174 review follow-up: test commit pins the false overwrite diagnostic and relative `--lcov` help before the production commit. Both failed for the intended reason; logs `/tmp/zci-174-review-red-diagnostic.log` and `/tmp/zci-174-review-red-help.log`.
+- Review-fix production: the overwrite warning now requires `checkoutReportChanged`; relative `--lcov` help names package-root resolution. All **169** coverage-command tests pass after formatting; `/tmp/zci-174-review-green-final.log`. Analyze, API golden, and format checks pass.
+
 ## Verification limits
 
 - The complete repository `dart test -j 2` suite was not run locally while the shared host serialized the active zorphy suite. Hosted CI must certify it before merge.
