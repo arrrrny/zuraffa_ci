@@ -11,6 +11,10 @@
 ///   that were COMPILED, so a lib source no test imports is absent from the
 ///   report and would pass vacuously. A throwaway bootstrap test importing every
 ///   non-generated lib source is added to the same run, which compiles them all.
+///   A source the exemption policy drops as a whole file is left out of the
+///   bootstrap too: importing it would compile code no verdict grades, and the
+///   web-only half of a conditional import (`dart:js_interop`) cannot compile on
+///   the VM at all (zuraffa_ci#157).
 ///   It lives in a temp directory — never in the checkout — so the tree is
 ///   byte-identical before and after, and `test/coverage_command_test.dart`
 ///   proves it.
@@ -412,8 +416,10 @@ class CoverageCommand {
       return 2;
     }
 
+    // One policy for every path: the report's exemptions and the bootstrap's
+    // import set must agree, or a file is compiled that no verdict grades.
+    final policy = _policyFor(args);
     if (lcovInputFile != null) {
-      final policy = _policyFor(args);
       try {
         final measurement = _measure(root, lcovInputFile, libRelative, policy);
         return _reportMeasurement(
@@ -548,13 +554,14 @@ class CoverageCommand {
         package,
         sources,
         usesFlutter: usesFlutter,
+        libRelative: libRelative,
+        policy: policy,
       );
       final coverageDir = p.join(workdir.path, 'raw');
       final lcovPath =
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
 
       int measureAndReport(File lcov) {
-        final policy = _policyFor(args);
         final measurement = _measure(root, lcov, libRelative, policy);
         return _reportMeasurement(
           report: _report,

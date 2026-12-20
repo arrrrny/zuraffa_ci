@@ -240,10 +240,10 @@ The 100% line-coverage gate, for any Dart package. `dart test --coverage` only
 records the files a suite COMPILED, so a lib source no test imports is absent
 from the report — and a gate that sums what it finds passes vacuously on exactly
 the file nobody tested. A throwaway bootstrap importing every non-generated lib
-source closes that hole, in a temp directory rather than in the checkout: the
-tree is byte-identical afterwards, which a test asserts. Only the package's own
-`lib/` is measured; the lcov also carries every pub-cache dependency and the test
-files, and summing those measures nothing.
+source the exemption policy does not drop closes that hole, in a temp directory
+rather than in the checkout: the tree is byte-identical afterwards, which a test
+asserts. Only the package's own `lib/` is measured; the lcov also carries every
+pub-cache dependency and the test files, and summing those measures nothing.
 
 ```bash
 dart run zuraffa_ci:zci coverage                      # hold lib/ to 100%
