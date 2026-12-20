@@ -45,6 +45,21 @@ class FakeIo implements TrainIo {
   /// path → what was written.
   final Map<String, String> written = <String, String>{};
 
+  /// Calls that throw a [ProcessException], as `commit:<repo>`,
+  /// `push:<repo>` or `tag:<repo>`.
+  final Set<String> failures = <String>{};
+
+  void _failIfAsked(String call) {
+    if (failures.contains(call)) {
+      throw ProcessException(
+        'git',
+        <String>[call.split(':').first],
+        'stderr for $call',
+        1,
+      );
+    }
+  }
+
   @override
   Future<String> branch(String repo) async {
     calls.add('branch:$repo');
@@ -66,16 +81,19 @@ class FakeIo implements TrainIo {
   @override
   Future<void> commit(String repo, String message) async {
     calls.add('commit:$repo:$message');
+    _failIfAsked('commit:$repo');
   }
 
   @override
   Future<void> push(String repo) async {
     calls.add('push:$repo');
+    _failIfAsked('push:$repo');
   }
 
   @override
   Future<void> writeTag(String repo, String tag) async {
     calls.add('tag:$repo:$tag');
+    _failIfAsked('tag:$repo');
   }
 
   @override
@@ -1133,6 +1151,96 @@ exit 1
       expect(code, 0);
       expect(registry.closed, isTrue);
     });
+
+    test('a git failure fails one repo and the train keeps going', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa/pubspec.yaml': 'name: zuraffa\nversion: 8.0.0-dev.50\n',
+      });
+      final io = FakeIo()..failures.add('commit:/ws/zuraffa_core');
+
+      final summary = await runner(fs, io, FakeRegistry()).run();
+
+      expect(summary.records, hasLength(2));
+      expect(summary.records.first.outcome, StopOutcome.failed);
+      expect(
+        summary.records.first.detail,
+        contains('stderr for commit:/ws/zuraffa_core'),
+      );
+      expect(summary.records.last.outcome, StopOutcome.ok);
+      expect(io.written[p.join('/logs', 'summary.tsv')], isNotNull);
+    });
+
+    test('a push failure after a publish records what was published', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+      });
+      final io = FakeIo()..failures.add('push:/ws/zuraffa_core');
+
+      final summary = await runner(fs, io, FakeRegistry()).run();
+
+      final record = summary.records.single;
+      expect(record.outcome, StopOutcome.failed);
+      expect(record.detail, contains('published'));
+      expect(record.detail, contains('stderr for push:/ws/zuraffa_core'));
+    });
+
+    test('a tag failure after a publish is a record, not a crash', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+      });
+      final io = FakeIo()..failures.add('tag:/ws/zuraffa_core');
+
+      final summary = await runner(fs, io, FakeRegistry()).run();
+
+      final record = summary.records.single;
+      expect(record.outcome, StopOutcome.failed);
+      expect(record.detail, contains('published'));
+    });
+
+    test('a deadline kills the script\'s descendants too', () async {
+      final script = File(p.join(dir.path, 'tree.sh'))
+        ..writeAsStringSync(
+          '#!/bin/bash\n'
+          '( sleep 1; echo done > "\$1" ) &\n'
+          'wait\n',
+        );
+      Process.runSync('chmod', <String>['+x', script.path]);
+      final marker = p.join(dir.path, 'descendant-finished');
+      final io = LocalTrainIo(scriptTimeout: const Duration(milliseconds: 200));
+
+      final code = await io.runScript(dir.path, 'tree.sh', <String>[
+        marker,
+      ], p.join(dir.path, 'run.log'));
+
+      expect(code, 124);
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(File(marker).existsSync(), isFalse);
+    });
+
+    test(
+      'an exit 0 is not a timeout when a grandchild holds the pipe',
+      () async {
+        final script = File(p.join(dir.path, 'holder.sh'))
+          ..writeAsStringSync('#!/bin/bash\n( sleep 2 ) &\nexit 0\n');
+        Process.runSync('chmod', <String>['+x', script.path]);
+        final io = LocalTrainIo(
+          scriptTimeout: const Duration(milliseconds: 200),
+        );
+
+        final code = await io.runScript(
+          dir.path,
+          'holder.sh',
+          const <String>[],
+          p.join(dir.path, 'run.log'),
+        );
+
+        expect(code, 0);
+      },
+    );
   });
 }
 

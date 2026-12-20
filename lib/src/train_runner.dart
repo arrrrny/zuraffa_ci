@@ -198,21 +198,13 @@ class LocalTrainIo implements TrainIo {
   ) async {
     final sink = File(log).openWrite(mode: FileMode.append);
     try {
-      final process = await Process.start(
+      final process = await _startStep(
         p.join(repo, script),
         args,
         workingDirectory: repo,
         environment: registry.isEmpty ? null : registry,
       );
-      // `pipe` CLOSES its consumer when the source ends, and the sink is
-      // shared by both streams and the finally below — that is what threw
-      // `FileSystemException: File closed` after the first repo published
-      // and killed a 31-repo train. `forEach` drains without closing.
-      final output = Future.wait(<Future<void>>[
-        process.stdout.forEach(sink.add),
-        process.stderr.forEach(sink.add),
-      ]);
-      return await _boundedExit(process, output, scriptTimeout);
+      return await _boundedExit(process, sink, scriptTimeout);
     } finally {
       await sink.flush();
       await sink.close();
@@ -227,17 +219,13 @@ class LocalTrainIo implements TrainIo {
     final sink = File(log).openWrite(mode: FileMode.append);
     try {
       Future<int> run(List<String> command) async {
-        final process = await Process.start(
+        final process = await _startStep(
           command.first,
           command.sublist(1),
           workingDirectory: dir,
           environment: registry.isEmpty ? null : registry,
         );
-        final output = Future.wait(<Future<void>>[
-          process.stdout.forEach(sink.add),
-          process.stderr.forEach(sink.add),
-        ]);
-        return _boundedExit(process, output, publishTimeout);
+        return _boundedExit(process, sink, publishTimeout);
       }
 
       final resolved = await run(<String>['dart', 'pub', 'get']);
@@ -298,27 +286,93 @@ void _requireSuccess(ProcessResult result, List<String> arguments) {
   }
 }
 
-/// Waits for [process]'s output to drain, killing it at [timeout].
+/// One summary line for a failed git step: the command and git's stderr.
+String _gitFailure(ProcessException error) {
+  final reason = error.message.trim().replaceAll('\n', ' ');
+  return 'git ${error.arguments.join(' ')} failed: $reason';
+}
+
+/// The `timeout` convention exit code: the deadline fired and the step died.
+const int _timeoutExit = 124;
+
+/// Whether this host has `setsid`, which starts a step in its own process
+/// group so a deadline can take its whole tree down, not just the direct
+/// child.
+final bool _hasSetsid = () {
+  try {
+    final probe = Platform.isWindows ? 'where' : 'which';
+    return Process.runSync(probe, <String>['setsid']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}();
+
+/// Starts [executable] with [arguments], in its own process group where the
+/// host allows it.
+Future<Process> _startStep(
+  String executable,
+  List<String> arguments, {
+  required String workingDirectory,
+  Map<String, String>? environment,
+}) {
+  final command = <String>[if (_hasSetsid) 'setsid', executable, ...arguments];
+  return Process.start(
+    command.first,
+    command.sublist(1),
+    workingDirectory: workingDirectory,
+    environment: environment,
+  );
+}
+
+/// Runs [process] to its end, streaming its output into [sink], and kills it
+/// at [timeout].
 ///
 /// Answers the process exit code, or 124 (the `timeout` convention) when the
-/// deadline fired.
-Future<int> _boundedExit(
-  Process process,
-  Future<void> output,
-  Duration timeout,
-) async {
+/// deadline fired and the process was killed. The step starts in its own
+/// process group where the host allows it (see [_hasSetsid]), so the kill
+/// takes its descendants too. A pipe a survivor still holds open is an
+/// output-drain failure, not a failed release: a process that already exited
+/// 0 answers 0.
+Future<int> _boundedExit(Process process, IOSink sink, Duration timeout) async {
+  // `forEach` drains without closing the sink: `pipe` would close it, and the
+  // sink is shared by both streams and the caller's finally.
+  var draining = true;
+  final output = Future.wait(<Future<void>>[
+    process.stdout.forEach((bytes) {
+      if (draining) sink.add(bytes);
+    }),
+    process.stderr.forEach((bytes) {
+      if (draining) sink.add(bytes);
+    }),
+  ]);
   try {
     await output.timeout(timeout);
+    return await process.exitCode;
   } on TimeoutException {
-    process.kill(ProcessSignal.sigkill);
+    // The direct child is the release script; `dart pub publish`, git and
+    // their children are descendants, so signal the whole group.
+    Process.killPid(
+      _hasSetsid ? -process.pid : process.pid,
+      ProcessSignal.sigkill,
+    );
+    int? exit;
+    try {
+      exit = await process.exitCode.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      exit = null;
+    }
+    // One bounded chance for the killed tree's output to reach the log.
     try {
       await output.timeout(const Duration(seconds: 5));
     } on TimeoutException {
-      // A grandchild still holds the pipe open; the child is already killed.
+      // A survivor outside the group still holds the pipe: the tail is lost.
     }
-    return 124;
+    return exit == null || exit < 0 ? _timeoutExit : exit;
+  } finally {
+    // A stream that outlives the deadline must not write into a sink the
+    // caller is about to close.
+    draining = false;
   }
-  return process.exitCode;
 }
 
 /// The versions a registry serves for a package.
@@ -531,7 +585,18 @@ class TrainRunner {
 
     for (final stop in selected) {
       final target = targets[stop.repo]!;
-      final record = await _visit(stop, target, alreadyDone, published);
+      TrainRecord record;
+      try {
+        record = await _visit(stop, target, alreadyDone, published);
+      } on ProcessException catch (error) {
+        // A git side effect failed in this repo: fail it loudly, but keep the
+        // train's summary and its remaining repos.
+        record = TrainRecord(
+          repo: stop.repo,
+          outcome: StopOutcome.failed,
+          detail: _gitFailure(error),
+        );
+      }
       records.add(record);
       _emit('   ${record.outcome.name}: ${record.detail}');
     }
@@ -750,10 +815,20 @@ class TrainRunner {
       );
     }
 
-    await io.commit(stop.directory, 'chore(release): $version');
-    await io.push(stop.directory);
     final tag = 'v$version';
-    await io.writeTag(stop.directory, tag);
+    try {
+      await io.commit(stop.directory, 'chore(release): $version');
+      await io.push(stop.directory);
+      await io.writeTag(stop.directory, tag);
+    } on ProcessException catch (error) {
+      // The packages are already on the registry: say so, and let the train
+      // continue instead of losing the record to a crash.
+      return TrainRecord(
+        repo: stop.repo,
+        outcome: StopOutcome.failed,
+        detail: 'published $version but ${_gitFailure(error)}',
+      );
+    }
     var pushed = await io.pushTag(stop.directory, tag);
     var moved = false;
     if (!pushed) {
