@@ -7,6 +7,7 @@ library;
 
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/src/train_plan.dart';
@@ -147,6 +148,9 @@ class FakeRegistry implements TrainRegistry {
     }
     return data[package] ?? const <String>{};
   }
+
+  @override
+  void close() {}
 }
 
 /// The fleet fixture builder: one pubspec per repo, plus a git checkout.
@@ -653,7 +657,7 @@ dependencies:
   });
 
   group('U22 publish log', () {
-    test('already-exists is read from this attempt only', () {
+    test('already-exists is read from this attempt only', () async {
       final dir = Directory.systemTemp.createTempSync('train_publish_log');
       addTearDown(() => dir.deleteSync(recursive: true));
       final log = File(p.join(dir.path, 'publish.log'))
@@ -664,15 +668,30 @@ dependencies:
         mode: FileMode.append,
       );
 
-      expect(alreadyExistsSince(log.path, offset), isFalse);
+      expect(await alreadyExistsSince(log.path, offset), isFalse);
 
       log.writeAsStringSync(
         'Error: package already exists\n',
         mode: FileMode.append,
       );
 
-      expect(alreadyExistsSince(log.path, offset), isTrue);
-      expect(alreadyExistsSince(log.path, log.lengthSync()), isFalse);
+      expect(await alreadyExistsSince(log.path, offset), isTrue);
+      expect(await alreadyExistsSince(log.path, log.lengthSync()), isFalse);
+    });
+
+    test('a marker before the offset is never read', () async {
+      final dir = Directory.systemTemp.createTempSync('train_publish_log');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final log = File(p.join(dir.path, 'publish.log'))
+        ..writeAsStringSync('${'x' * 100000}already exists\n');
+      final offset = log.lengthSync();
+      log.writeAsStringSync('failed\n', mode: FileMode.append);
+
+      expect(await alreadyExistsSince(log.path, offset), isFalse);
+
+      log.writeAsStringSync('already exists\n', mode: FileMode.append);
+
+      expect(await alreadyExistsSince(log.path, offset), isTrue);
     });
   });
 
@@ -881,6 +900,240 @@ dependencies:
       ]);
     });
   });
+
+  group('U23 guarded side effects', () {
+    late Directory dir;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('train_io_guard');
+    });
+    tearDown(() {
+      if (dir.existsSync()) {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    Future<void> git(String cwd, List<String> args) async {
+      final result = await Process.run('git', args, workingDirectory: cwd);
+      if (result.exitCode != 0) {
+        throw StateError('git ${args.join(' ')}: ${result.stderr}');
+      }
+    }
+
+    Future<void> configUser(String cwd) async {
+      await git(cwd, <String>['config', 'user.email', 'test@example.com']);
+      await git(cwd, <String>['config', 'user.name', 'test']);
+    }
+
+    String fakeDart(String body) {
+      final bin = Directory(p.join(dir.path, 'bin'))..createSync();
+      final dart = File(p.join(bin.path, 'dart'))
+        ..writeAsStringSync('#!/bin/bash\n$body\n');
+      Process.runSync('chmod', <String>['+x', dart.path]);
+      return bin.path;
+    }
+
+    LocalTrainIo ioWith(String bin, {Duration? publishTimeout}) => LocalTrainIo(
+      registry: <String, String>{
+        'PATH': '$bin:${Platform.environment['PATH']}',
+      },
+      publishTimeout: publishTimeout ?? const Duration(minutes: 1),
+    );
+
+    test('a failed git commit throws with git\'s stderr', () async {
+      await git(dir.path, <String>['init', '-q', '-b', 'master']);
+      await configUser(dir.path);
+
+      await expectLater(
+        LocalTrainIo().commit(dir.path, 'nothing to commit'),
+        throwsA(isA<ProcessException>()),
+      );
+    });
+
+    test('a failed git push throws instead of proceeding', () async {
+      await git(dir.path, <String>['init', '-q', '-b', 'master']);
+      await configUser(dir.path);
+      File(p.join(dir.path, 'a.txt')).writeAsStringSync('a');
+      await git(dir.path, <String>['add', '.']);
+      await git(dir.path, <String>['commit', '-qm', 'one']);
+
+      await expectLater(
+        LocalTrainIo().push(dir.path),
+        throwsA(
+          isA<ProcessException>()
+              .having((error) => error.errorCode, 'errorCode', isNot(0))
+              .having((error) => error.message, 'message', isNotEmpty),
+        ),
+      );
+    });
+
+    test('a failed git tag throws instead of proceeding', () async {
+      await git(dir.path, <String>['init', '-q', '-b', 'master']);
+      await configUser(dir.path);
+      File(p.join(dir.path, 'a.txt')).writeAsStringSync('a');
+      await git(dir.path, <String>['add', '.']);
+      await git(dir.path, <String>['commit', '-qm', 'one']);
+
+      await expectLater(
+        LocalTrainIo().writeTag(dir.path, 'not a tag'),
+        throwsA(isA<ProcessException>()),
+      );
+    });
+
+    test('a pull fast-forwards when pull.rebase is configured', () async {
+      final origin = p.join(dir.path, 'origin.git');
+      final work = p.join(dir.path, 'work');
+      final clone = p.join(dir.path, 'clone');
+      await git(dir.path, <String>[
+        'init',
+        '-q',
+        '--bare',
+        '-b',
+        'master',
+        origin,
+      ]);
+      await git(dir.path, <String>['init', '-q', '-b', 'master', work]);
+      await configUser(work);
+      File(p.join(work, 'a.txt')).writeAsStringSync('one');
+      await git(work, <String>['add', '.']);
+      await git(work, <String>['commit', '-qm', 'one']);
+      await git(work, <String>['remote', 'add', 'origin', origin]);
+      await git(work, <String>['push', '-q', 'origin', 'master']);
+      await git(dir.path, <String>['clone', '-q', origin, clone]);
+      await git(clone, <String>['config', 'pull.rebase', 'true']);
+      File(p.join(work, 'a.txt')).writeAsStringSync('two');
+      await git(work, <String>['commit', '-qam', 'two']);
+      await git(work, <String>['push', '-q', 'origin', 'master']);
+
+      expect(await LocalTrainIo().pull(clone, 'master'), isTrue);
+    });
+
+    test('a script that outlives its timeout is killed and fails', () async {
+      final script = File(p.join(dir.path, 'slow.sh'))
+        ..writeAsStringSync('#!/bin/bash\nsleep 1\necho done > "\$1"\n');
+      Process.runSync('chmod', <String>['+x', script.path]);
+      final marker = p.join(dir.path, 'finished');
+      final io = LocalTrainIo(scriptTimeout: const Duration(milliseconds: 200));
+
+      final code = await io.runScript(dir.path, 'slow.sh', <String>[
+        marker,
+      ], p.join(dir.path, 'run.log'));
+
+      expect(code, 124);
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(File(marker).existsSync(), isFalse);
+    });
+
+    test(
+      'a failed pub get stops before publish and reports its code',
+      () async {
+        final marker = p.join(dir.path, 'published');
+        final bin = fakeDart('''
+if [ "\$1" = pub ] && [ "\$2" = get ]; then
+  echo "Resolving dependencies failed" >&2
+  exit 3
+fi
+touch "$marker"
+exit 0
+''');
+
+        final attempt = await ioWith(
+          bin,
+        ).publish(dir.path, p.join(dir.path, 'publish.log'));
+
+        expect(attempt.exitCode, 3);
+        expect(attempt.succeeded, isFalse);
+        expect(File(marker).existsSync(), isFalse);
+      },
+    );
+
+    test('a publish that outlives its timeout fails', () async {
+      final bin = fakeDart('''
+if [ "\$1" = pub ] && [ "\$2" = get ]; then exit 0; fi
+sleep 1
+exit 0
+''');
+
+      final attempt = await ioWith(
+        bin,
+        publishTimeout: const Duration(milliseconds: 200),
+      ).publish(dir.path, p.join(dir.path, 'publish.log'));
+
+      expect(attempt.exitCode, 124);
+      expect(attempt.succeeded, isFalse);
+    });
+
+    test('a publish that answers already-exists is a success', () async {
+      final bin = fakeDart('''
+if [ "\$1" = pub ] && [ "\$2" = get ]; then exit 0; fi
+echo "Package already exists on the registry" >&2
+exit 1
+''');
+
+      final attempt = await ioWith(
+        bin,
+      ).publish(dir.path, p.join(dir.path, 'publish.log'));
+
+      expect(attempt.exitCode, 1);
+      expect(attempt.alreadyExists, isTrue);
+      expect(attempt.succeeded, isTrue);
+    });
+
+    test('a successful publish needs no already-exists scan', () async {
+      final attempt = await ioWith(
+        fakeDart('exit 0'),
+      ).publish(dir.path, p.join(dir.path, 'publish.log'));
+
+      expect(attempt.succeeded, isTrue);
+      expect(attempt.alreadyExists, isFalse);
+    });
+
+    test('close leaves a client the caller supplied open', () {
+      final client = RecordingClient();
+
+      HostedTrainRegistry(base: 'http://127.0.0.1:9', client: client).close();
+
+      expect(client.closed, isFalse);
+    });
+
+    test('close closes the client the registry owns', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        request.response
+          ..headers.contentType = ContentType.json
+          ..write('{"versions":[{"version":"1.0.0"}]}');
+        await request.response.close();
+      });
+      final registry = HostedTrainRegistry(
+        base: 'http://127.0.0.1:${server.port}',
+      );
+
+      expect(await registry.versions('pkg'), <String>{'1.0.0'});
+
+      registry.close();
+
+      expect(await registry.versions('pkg'), isEmpty);
+    });
+
+    test('the command closes the registry at teardown', () async {
+      final registry = ClosingRegistry();
+
+      final code = await runTrainCommand(
+        <String>['--root', '/ws', '--log-dir', p.join(dir.path, 'logs')],
+        fs: fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        }),
+        io: FakeIo(),
+        registry: registry,
+        emit: (_) {},
+      );
+
+      expect(code, 0);
+      expect(registry.closed, isTrue);
+    });
+  });
 }
 
 /// The in-memory filesystem the plan tests also use.
@@ -914,5 +1167,32 @@ class FakeFs implements TrainFs {
       names.add(cut < 0 ? rest : rest.substring(0, cut));
     }
     return names.toList()..sort();
+  }
+}
+
+/// An HTTP client that records whether it was closed.
+class RecordingClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(Stream<List<int>>.value(<int>[]), 500);
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
+/// A registry that records its teardown.
+class ClosingRegistry implements TrainRegistry {
+  bool closed = false;
+
+  @override
+  Future<Set<String>> versions(String package) async => const <String>{};
+
+  @override
+  void close() {
+    closed = true;
   }
 }
