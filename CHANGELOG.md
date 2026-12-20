@@ -1,4 +1,4 @@
-## [Unreleased]
+## [1.5.0] - 2026-12-20
 
 ### Added
 
@@ -12,6 +12,25 @@
 - **`--batch-size` refuses a custom `dart_test.yaml filename`**: batch mode
   enumerates test files itself, so a configured glob it cannot honor is a
   usage error (exit 2) instead of a silently smaller suite.
+- **The local runner carries the merged reliability fixes (#133–#137)**:
+  collision-free step temp files, SIGTERM grace before SIGKILL, bounded step
+  output, `always()` / `failure()` steps after a failure, job timeouts, scoped
+  worktrees and atomic artifact uploads, bounded `hashFiles` walks, complete
+  durable failure records, and hardened process and HTTP timeouts.
+- **The idle watchdog recognizes advancing CPU as activity (#131)**, so a
+  silent but CPU-busy coverage suite is not killed as an inconclusive exit 4.
+- **The federated-plugin gate sets up Flutter (#147)**.
+
+### Fixed
+
+- **DWS packages are classified as pub.zuzu.dev-hosted (#152/#153)**:
+  `dws_contract`, `dart_web_scraper`, and `dws_testing` no longer produce false
+  `zuzu-override-of-pubdev-package` violations in `zci manifest-check --profile app`.
+
+### Changed
+
+- Replaced the `mutation_test` development dependency with the drop-in
+  `zuraffa_mutation_test` 2.0.0 and updated `zuraffa_mutation_gate` to 0.18.0.
 
 ## [1.4.0] - 2026-12-18
 
