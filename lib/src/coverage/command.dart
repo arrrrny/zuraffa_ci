@@ -183,8 +183,8 @@ class CoverageCommand {
         'tags',
         valueHelp: 'tag',
         help:
-            'Run only tests matching these tags (repeatable or '
-            'comma-separated).',
+            'Run only tests with ALL of these tags (repeatable; '
+            'boolean selectors such as "a || b" are supported).',
       )
       ..addMultiOption(
         'exclude-tags',
@@ -413,16 +413,7 @@ class CoverageCommand {
     }
 
     if (lcovInputFile != null) {
-      final policy = (args['no-exempt'] as bool)
-          ? ExemptionPolicy(declarationPatterns: const <String>[])
-          : ExemptionPolicy(
-              declarationPatterns:
-                  (args['exempt-declaration'] as List<String>).isEmpty
-                  ? null
-                  : args['exempt-declaration'] as List<String>,
-              filePatterns: args['exempt-file'] as List<String>,
-              markers: args['exempt-marker'] as List<String>,
-            );
+      final policy = _policyFor(args);
       try {
         final measurement = _measure(root, lcovInputFile, libRelative, policy);
         return _reportMeasurement(
@@ -563,16 +554,7 @@ class CoverageCommand {
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
 
       int measureAndReport(File lcov) {
-        final policy = (args['no-exempt'] as bool)
-            ? ExemptionPolicy(declarationPatterns: const <String>[])
-            : ExemptionPolicy(
-                declarationPatterns:
-                    (args['exempt-declaration'] as List<String>).isEmpty
-                    ? null
-                    : args['exempt-declaration'] as List<String>,
-                filePatterns: args['exempt-file'] as List<String>,
-                markers: args['exempt-marker'] as List<String>,
-              );
+        final policy = _policyFor(args);
         final measurement = _measure(root, lcov, libRelative, policy);
         return _reportMeasurement(
           report: _report,
@@ -842,7 +824,13 @@ class CoverageCommand {
         );
         if (failed != null) return finish(failed);
       } else {
-        final testFiles = _listTestFiles(root, testDir);
+        final List<String> testFiles;
+        try {
+          testFiles = _listTestFiles(root, testDir);
+        } on FormatException catch (error) {
+          _report('coverage: ${error.message}');
+          return finish(2);
+        }
         final batches = <List<String>>[
           for (var i = 0; i < testFiles.length; i += batchSize)
             testFiles.sublist(
@@ -1139,14 +1127,70 @@ List<String> _parseTags(List<String> raw, String flag) {
   return tags;
 }
 
-/// Every `*_test.dart` file under [directory], as sorted POSIX relative paths.
+/// The exemption policy the flags describe. Both measurement paths build it
+/// here, so a future exemption flag cannot land in only one of them.
+ExemptionPolicy _policyFor(ArgResults args) => (args['no-exempt'] as bool)
+    ? ExemptionPolicy(declarationPatterns: const <String>[])
+    : ExemptionPolicy(
+        declarationPatterns:
+            (args['exempt-declaration'] as List<String>).isEmpty
+            ? null
+            : args['exempt-declaration'] as List<String>,
+        filePatterns: args['exempt-file'] as List<String>,
+        markers: args['exempt-marker'] as List<String>,
+      );
+
+/// package:test's default `filename` glob.
+const String _defaultTestFilename = '*_test.dart';
+
+/// The `filename` glob package:test enumerates test files with, read from
+/// [root]'s `dart_test.yaml` (following `include:` chains), or null when the
+/// default applies.
+String? _configuredTestFilename(String root) {
+  var file = File(p.join(root, 'dart_test.yaml'));
+  final seen = <String>{};
+  while (file.existsSync()) {
+    if (!seen.add(p.normalize(file.absolute.path))) return null;
+    final Object? document;
+    try {
+      document = loadYaml(file.readAsStringSync());
+    } on YamlException catch (error) {
+      throw FormatException('${file.path} is not valid YAML: $error');
+    }
+    if (document is! Map) return null;
+    final filename = document['filename'];
+    if (filename != null) return '$filename';
+    final include = document['include'];
+    if (include is! String) return null;
+    file = File(p.join(file.parent.path, include));
+  }
+  return null;
+}
+
+/// Every test file under [directory], as sorted POSIX relative paths.
+///
+/// Batch mode enumerates the files itself, so it honors only package:test's
+/// default `filename` glob: a custom one is refused instead of silently
+/// running a smaller suite than a plain run would.
 List<String> _listTestFiles(String root, Directory directory) {
-  final files = <String>[
-    for (final entity in directory.listSync(recursive: true))
+  final filename = _configuredTestFilename(root);
+  if (filename != null && filename != _defaultTestFilename) {
+    throw FormatException(
+      'dart_test.yaml sets filename: $filename, which --batch-size cannot '
+      'honor; drop --batch-size or use $_defaultTestFilename',
+    );
+  }
+  final List<FileSystemEntity> entities;
+  try {
+    entities = directory.listSync(recursive: true);
+  } on FileSystemException catch (error) {
+    throw FormatException('cannot list ${directory.path}: $error');
+  }
+  return <String>[
+    for (final entity in entities)
       if (entity is File && entity.path.endsWith('_test.dart'))
         p.posix.joinAll(p.split(p.relative(entity.path, from: root))),
   ]..sort();
-  return files;
 }
 
 /// How many test files [directory] holds, recursively.

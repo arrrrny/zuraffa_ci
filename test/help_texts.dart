@@ -98,7 +98,7 @@ suite itself failed — coverage of a red suite cannot be trusted.
     --lcov                          Write the lcov report here. Default: the temp workdir, so nothing lands in the checkout.
     --lcov-input=<path>             Grade an existing lcov report instead of running the suite and formatter (mutually exclusive with --batch-size).
     --batch-size=<N>                Run test files in batches of N, format and delete raw VM JSON after each batch, run the bootstrap in its own final batch, and merge the resulting lcov reports.
-    --tags=<tag>                    Run only tests matching these tags (repeatable or comma-separated).
+    --tags=<tag>                    Run only tests with ALL of these tags (repeatable; boolean selectors such as "a || b" are supported).
     --exclude-tags=<tag>            Exclude tests matching these tags from the coverage run (repeatable or comma-separated).
     --lib                           The tree whose lines are measured (relative to the package).
                                     (defaults to "lib")

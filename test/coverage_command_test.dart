@@ -2838,6 +2838,131 @@ dev_dependencies:
       },
     );
 
+    test(
+      '--lcov-input grades the host floor entry from --floor-file',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        File(p.join(root.path, 'existing.info')).writeAsStringSync(lcov(root));
+        final floor = File(p.join(root.path, 'coverage-floor.txt'))
+          ..writeAsStringSync('linux 80.0\ndarwin 99.0\n');
+
+        // The fixture measures 5/6 = 83.33%, so the host entry decides.
+        final passHarness = Harness(hostOs: 'linux');
+        expect(
+          await passHarness.run(root, <String>[
+            '--lcov-input',
+            'existing.info',
+            '--floor-file',
+            'coverage-floor.txt',
+          ]),
+          0,
+        );
+        expect(passHarness.calls, isEmpty);
+        expect(passHarness.reportText, contains('required 80.0%'));
+
+        floor.writeAsStringSync('linux 99.0\ndarwin 10.0\n');
+        final failHarness = Harness(hostOs: 'linux');
+        expect(
+          await failHarness.run(root, <String>[
+            '--lcov-input',
+            'existing.info',
+            '--floor-file',
+            'coverage-floor.txt',
+          ]),
+          1,
+        );
+        expect(failHarness.reportText, contains('required 99.0%'));
+      },
+    );
+
+    test('--lcov-input surfaces the floor entry it grades against', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(p.join(root.path, 'existing.info')).writeAsStringSync(lcov(root));
+      File(
+        p.join(root.path, 'coverage-floor.txt'),
+      ).writeAsStringSync('darwin 80.0\n');
+
+      final harness = Harness(hostOs: 'linux');
+      expect(
+        await harness.run(root, <String>[
+          '--lcov-input',
+          'existing.info',
+          '--floor-file',
+          'coverage-floor.txt',
+        ]),
+        0,
+      );
+      expect(harness.reportText, contains('no entry for linux'));
+      expect(harness.reportText, contains('(darwin)'));
+    });
+
+    test('--lcov-input applies exemptions like a measured run', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(p.join(root.path, 'existing.info')).writeAsStringSync(lcov(root));
+
+      final defaulted = Harness();
+      expect(
+        await defaulted.run(root, <String>[
+          '--lcov-input',
+          'existing.info',
+          '--min',
+          '80',
+          '--json',
+        ]),
+        0,
+      );
+      expect((defaulted.json['exempted']! as Map<String, Object?>)['lines'], 2);
+      expect(
+        defaulted.reportText,
+        contains('2 exempted line(s) left out by policy'),
+      );
+
+      final strict = Harness();
+      expect(
+        await strict.run(root, <String>[
+          '--lcov-input',
+          'existing.info',
+          '--no-exempt',
+          '--min',
+          '100',
+        ]),
+        1,
+      );
+      expect(strict.reportText, contains('lib/src/anchors.dart: 1/3 covered'));
+
+      final globbed = Harness();
+      expect(
+        await globbed.run(root, <String>[
+          '--lcov-input',
+          'existing.info',
+          '--exempt-file',
+          'src/a.dart',
+          '--min',
+          '100',
+        ]),
+        0,
+      );
+      expect(globbed.reportText, contains('not measured by policy'));
+      expect(globbed.reportText, contains('lib/src/a.dart'));
+    });
+
+    test('--lcov-input rejects a malformed report with exit 1', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(p.join(root.path, 'existing.info')).writeAsStringSync('DA:1,1\n');
+
+      final harness = Harness();
+      expect(
+        await harness.run(root, <String>['--lcov-input', 'existing.info']),
+        1,
+      );
+      expect(harness.calls, isEmpty);
+      expect(harness.reportText, contains('coverage: FAIL'));
+    });
+
     test('--batch-size validates integer >= 1', () async {
       final root = fixturePackage();
       addTearDown(() => root.deleteSync(recursive: true));
@@ -2851,6 +2976,75 @@ dev_dependencies:
         );
         expect(harness.calls, isEmpty);
       }
+    });
+
+    test(
+      '--batch-size refuses a custom dart_test.yaml filename instead of a subset',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        File(
+          p.join(root.path, 'test', 'b_spec.dart'),
+        ).writeAsStringSync('void main() {}\n');
+        File(
+          p.join(root.path, 'dart_test.yaml'),
+        ).writeAsStringSync('filename: "*_spec.dart"\n');
+
+        final harness = Harness();
+        expect(await harness.run(root, <String>['--batch-size', '1']), 2);
+        expect(harness.calls, isEmpty);
+        expect(harness.reportText, contains('*_spec.dart'));
+      },
+    );
+
+    test('--batch-size follows dart_test.yaml include for filename', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(
+        p.join(root.path, 'dart_test.yaml'),
+      ).writeAsStringSync('include: test_settings.yaml\n');
+      File(
+        p.join(root.path, 'test_settings.yaml'),
+      ).writeAsStringSync('filename: "test_*.dart"\n');
+
+      final harness = Harness();
+      expect(await harness.run(root, <String>['--batch-size', '1']), 2);
+      expect(harness.calls, isEmpty);
+      expect(harness.reportText, contains('test_*.dart'));
+    });
+
+    test('--batch-size accepts the default filename written out', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(
+        p.join(root.path, 'dart_test.yaml'),
+      ).writeAsStringSync('filename: "*_test.dart"\n');
+
+      final harness = Harness();
+      expect(
+        await harness.run(root, <String>['--batch-size', '2', '--min', '80']),
+        0,
+      );
+      expect(harness.calls, isNotEmpty);
+    });
+
+    test('--batch-size reports an unreadable test directory', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      if (Process.runSync('id', <String>['-u']).stdout.toString().trim() ==
+          '0') {
+        // root ignores the permission bits, so there is nothing to assert.
+        return;
+      }
+      final locked = Directory(p.join(root.path, 'test', 'locked'))
+        ..createSync();
+      Process.runSync('chmod', <String>['000', locked.path]);
+      addTearDown(() => Process.runSync('chmod', <String>['755', locked.path]));
+
+      final harness = Harness();
+      expect(await harness.run(root, <String>['--batch-size', '1']), 2);
+      expect(harness.calls, isEmpty);
+      expect(harness.reportText, contains('cannot list'));
     });
 
     test(
