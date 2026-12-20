@@ -559,6 +559,15 @@ class CoverageCommand {
       final coverageDir = p.join(workdir.path, 'raw');
       final lcovPath =
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
+      // The measured tree is the only evidence of where this package's
+      // sources live: a tree under lib/ keeps the standard lib/ package URI,
+      // while a tree outside it (--lib pkg/lib) is resolved as its own package
+      // root. A hardcoded lib/ would point every measured `package:` source at
+      // a path that does not exist, and the formatter drops it silently.
+      final packageUri =
+          p.isWithin(p.join(root, 'lib'), p.join(root, libRelative))
+          ? 'lib/'
+          : '${p.toUri(p.relative(p.join(root, libRelative), from: root))}/';
       final packageConfig = File(p.join(workdir.path, 'package_config.json'));
       packageConfig.writeAsStringSync(
         jsonEncode(<String, Object?>{
@@ -567,7 +576,7 @@ class CoverageCommand {
             <String, Object?>{
               'name': package,
               'rootUri': Directory(root).absolute.uri.toString(),
-              'packageUri': 'lib/',
+              'packageUri': packageUri,
             },
           ],
         }),

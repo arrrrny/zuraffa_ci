@@ -2879,7 +2879,17 @@ void main() {
         final customPackage =
             (customConfig['packages']! as List<Object?>).single!
                 as Map<String, Object?>;
-        expect(customPackage['packageUri'], 'lib/');
+        // A measured tree outside lib/ is the package root the formatter
+        // resolves package: URIs against; a hardcoded lib/ would map every
+        // measured source to a path that does not exist and drop it.
+        expect(customPackage['packageUri'], 'pkg/lib/');
+        expect(
+          Uri.parse(customPackage['rootUri']! as String)
+              .resolve(customPackage['packageUri']! as String)
+              .resolve('x.dart')
+              .toFilePath(),
+          p.join(root.path, 'pkg', 'lib', 'x.dart'),
+        );
       },
     );
 
