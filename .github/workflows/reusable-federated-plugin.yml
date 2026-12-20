@@ -4,6 +4,11 @@ name: reusable-federated-plugin
 # lockstep, kernel-only platform interface, api goldens, conformance suite)
 # and the workspace operations across every package.
 #
+# A federated plugin is a Flutter workspace: its members declare
+# `flutter: sdk: flutter`, which pub resolves only from FLUTTER_ROOT or a
+# `flutter` executable on PATH. Both jobs therefore set Flutter up (it ships
+# Dart too) before the first `dart pub get`.
+#
 #   jobs:
 #     federated:
 #       uses: arrrrny/zuraffa_ci/.github/workflows/reusable-federated-plugin.yml@<sha>
@@ -34,9 +39,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
         with:
-          sdk: stable
+          channel: stable
       - run: dart pub get
       - run: dart analyze --fatal-infos
       - run: dart format --set-exit-if-changed .
@@ -51,9 +56,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
         with:
-          sdk: stable
+          channel: stable
       - run: dart pub get
       - run: >-
           dart run zuraffa_ci:zci workspace all

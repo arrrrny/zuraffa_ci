@@ -119,6 +119,48 @@ ${withLines.join('\n')}
     }
   });
 
+  test('the federated gate sets Flutter up before any SDK command', () {
+    // A federated Flutter workspace's members declare `flutter: sdk: flutter`,
+    // and pub resolves that SDK only from FLUTTER_ROOT or a `flutter`
+    // executable on PATH. A GitHub-hosted runner has neither, so setup-dart
+    // alone leaves both jobs in version solving before any gate executes
+    // (issue #147).
+    final doc = document('reusable-federated-plugin.yml');
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    expect(jobs, isNotEmpty);
+    for (final entry in jobs.entries) {
+      final steps =
+          ((entry.value as Map<Object?, Object?>)['steps'] as List<Object?>)
+              .cast<Map<Object?, Object?>>();
+      final flutter = steps.indexWhere(
+        (step) => ((step['uses'] as String?) ?? '').startsWith(
+          'subosito/flutter-action@',
+        ),
+      );
+      expect(
+        flutter,
+        isNonNegative,
+        reason: '${entry.key}: no Flutter setup step',
+      );
+      final firstCommand = steps.indexWhere((step) {
+        final run = step['run'];
+        return run is String && RegExp(r'\b(dart|flutter) ').hasMatch(run);
+      });
+      expect(
+        firstCommand,
+        isNonNegative,
+        reason: '${entry.key}: runs no SDK command',
+      );
+      expect(
+        flutter,
+        lessThan(firstCommand),
+        reason:
+            '${entry.key}: Flutter must be on PATH before the first '
+            'dart/flutter command',
+      );
+    }
+  });
+
   test('the app pr-lane installs the zfa CLI its gate invokes', () {
     // `zci app-gate` runs `zfa audit`, `zfa tdd verify` and `zfa proof check`;
     // `dart pub get` never puts a dependency's executables on PATH, so the
