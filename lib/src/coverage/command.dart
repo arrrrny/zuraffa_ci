@@ -531,10 +531,16 @@ class CoverageCommand {
     }
 
     final workdir = _makeWorkdir();
+    final lcovArg = args['lcov'] as String?;
+    final lcovPath = lcovArg == null
+        ? p.join(workdir.path, 'lcov.info')
+        : p.normalize(p.isAbsolute(lcovArg) ? lcovArg : p.join(root, lcovArg));
+    var finalReportDelivered = false;
     final cleanup = CleanupRegistry.instance;
     // `flutter test --coverage` writes coverage/ into the checkout - even when
     // the suite goes red - so every exit path must restore the tree.
     final checkoutCoverage = Directory(p.join(root, 'coverage'));
+    final checkoutReport = File(p.join(checkoutCoverage.path, 'lcov.info'));
     final coverageExisted = checkoutCoverage.existsSync();
     void removeWorkdir() {
       try {
@@ -557,8 +563,6 @@ class CoverageCommand {
         policy: policy,
       );
       final coverageDir = p.join(workdir.path, 'raw');
-      final lcovPath =
-          (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
       // The measured tree is the only evidence of where this package's
       // sources live: a tree under lib/ keeps the standard lib/ package URI,
       // while a tree outside it (--lib pkg/lib) is resolved as its own package
@@ -667,6 +671,7 @@ class CoverageCommand {
         required String batchLcovPath,
         required bool includesBootstrap,
       }) async {
+        final initialCheckoutReport = _FileStamp.read(checkoutReport);
         // A silent compile is the case the heartbeat exists for: while the
         // suite runs, a periodic tick proves the operation is still alive and
         // repeats the latest counters and the tree's CPU time when readable.
@@ -774,28 +779,36 @@ class CoverageCommand {
         }
 
         if (usesFlutter) {
-          // `flutter test --coverage` writes lcov into the checkout (or to the
-          // --coverage-path when the SDK honours it). Move it into the workdir;
-          // the finally removes the directory this run created, so the tree
-          // stays as it was.
-          final produced = File(p.join(checkoutCoverage.path, 'lcov.info'));
-          if (produced.existsSync()) {
-            produced.copySync(batchLcovPath);
+          // Newer Flutter honours --coverage-path; older versions write the
+          // checkout report instead. Never let that fallback overwrite a direct
+          // report, and never copy a file onto itself.
+          final direct = File(batchLcovPath);
+          final produced = checkoutReport;
+          final sameReport = _samePath(produced.path, direct.path);
+          final checkoutReportChanged =
+              produced.existsSync() && !initialCheckoutReport.matches(produced);
+          if (!direct.existsSync() && checkoutReportChanged && !sameReport) {
+            direct.parent.createSync(recursive: true);
+            produced.copySync(direct.path);
+          }
+          if (produced.existsSync() && !sameReport) {
             if (coverageExisted) {
               _report(
                 'coverage: left the pre-existing ${checkoutCoverage.path} in '
                 'place (flutter test overwrote its lcov.info)',
               );
-            } else {
-              // Remove before the next batch so a later batch's failure cannot
-              // reuse this batch's checkout lcov.info.
+            } else if (checkoutReportChanged) {
+              // Remove only this batch's fallback so a later batch cannot reuse
+              // it. The requested final report is copied after the batch and is
+              // preserved by the outer cleanup.
               try {
-                checkoutCoverage.deleteSync(recursive: true);
+                produced.deleteSync();
               } on FileSystemException {
                 // Cleaned again in the outer finally.
               }
             }
-          } else if (!File(batchLcovPath).existsSync()) {
+          }
+          if (!direct.existsSync()) {
             _report('coverage: flutter test wrote no coverage/lcov.info');
             return 2;
           }
@@ -851,13 +864,21 @@ class CoverageCommand {
       }
 
       if (batchSize == null) {
+        final batchLcovPath = usesFlutter
+            ? p.join(workdir.path, 'flutter-lcov.info')
+            : lcovPath;
         final failed = await runOneBatch(
           targets: <String>[_slashes(relativeTest), bootstrap],
           batchCoverageDir: coverageDir,
-          batchLcovPath: lcovPath,
+          batchLcovPath: batchLcovPath,
           includesBootstrap: true,
         );
         if (failed != null) return finish(failed);
+        if (usesFlutter && !_samePath(batchLcovPath, lcovPath)) {
+          File(lcovPath).parent.createSync(recursive: true);
+          File(batchLcovPath).copySync(lcovPath);
+        }
+        finalReportDelivered = true;
       } else {
         final List<String> testFiles;
         try {
@@ -910,6 +931,7 @@ class CoverageCommand {
         File(lcovPath)
           ..parent.createSync(recursive: true)
           ..writeAsStringSync(merged.toLcov());
+        finalReportDelivered = true;
       }
       final file = File(lcovPath);
 
@@ -941,10 +963,20 @@ class CoverageCommand {
         // still promises exactly one terminal event per run.
         progress?.end(exitCode: 4, outcome: 'interrupted');
       }
-      if (usesFlutter && !coverageExisted) {
+      if (usesFlutter && !coverageExisted && checkoutCoverage.existsSync()) {
         try {
-          if (checkoutCoverage.existsSync()) {
-            checkoutCoverage.deleteSync(recursive: true);
+          if (checkoutReport.existsSync() &&
+              (!finalReportDelivered ||
+                  !_samePath(checkoutReport.path, lcovPath))) {
+            checkoutReport.deleteSync();
+          }
+          if (checkoutCoverage.listSync().isEmpty &&
+              (!finalReportDelivered ||
+                  !_samePath(
+                    checkoutCoverage.path,
+                    File(lcovPath).parent.path,
+                  ))) {
+            checkoutCoverage.deleteSync();
           }
         } on FileSystemException {
           // A locked coverage directory is not worth failing a verdict over.
@@ -1249,6 +1281,62 @@ ExemptionPolicy _policyFor(ArgResults args) => (args['no-exempt'] as bool)
 
 /// package:test's default `filename` glob.
 const String _defaultTestFilename = '*_test.dart';
+
+bool _samePath(String first, String second) {
+  String canonical(String path) {
+    final file = File(path);
+    try {
+      if (file.existsSync()) {
+        return _slashes(file.resolveSymbolicLinksSync());
+      }
+    } on FileSystemException {
+      // Fall through to normalized absolute paths.
+    }
+    return _slashes(p.normalize(file.absolute.path));
+  }
+
+  return canonical(first) == canonical(second);
+}
+
+/// The identity of a checkout report before Flutter runs.
+///
+/// A pre-existing report must never become evidence for a suite that wrote no
+/// new output. Size and modification time distinguish the normal rewrite; the
+/// content hash also catches a same-size rewrite on a coarse filesystem clock.
+final class _FileStamp {
+  const _FileStamp({this.size, this.modified, this.hash});
+
+  final int? size;
+  final DateTime? modified;
+  final String? hash;
+
+  static _FileStamp read(File file) {
+    if (!file.existsSync()) return const _FileStamp();
+    try {
+      final stat = file.statSync();
+      return _FileStamp(
+        size: stat.size,
+        modified: stat.modified,
+        hash: sha256Hex(file.readAsBytesSync()),
+      );
+    } on FileSystemException {
+      return const _FileStamp();
+    }
+  }
+
+  bool matches(File file) {
+    if (size == null) return !file.existsSync();
+    if (!file.existsSync()) return false;
+    try {
+      final stat = file.statSync();
+      return stat.size == size &&
+          stat.modified == modified &&
+          sha256Hex(file.readAsBytesSync()) == hash;
+    } on FileSystemException {
+      return false;
+    }
+  }
+}
 
 /// The `filename` glob package:test enumerates test files with, read from
 /// [root]'s `dart_test.yaml` (following `include:` chains), or null when the
