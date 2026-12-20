@@ -56,6 +56,7 @@ class AppGate {
     void Function(String)? emitError,
     Future<int> Function(List<String> arguments)? runManifest,
     Future<int> Function(List<String> arguments)? runCoverage,
+    this.offPlatformOs,
   }) : runProcess = runProcess ?? processRun,
        _makeCacheDir = makeCacheDir ?? defaultUserCacheDir,
        emit = emit ?? stdout.writeln,
@@ -66,6 +67,9 @@ class AppGate {
 
   /// The app's package root every command runs in.
   final String root;
+
+  /// The outer workflow job's target OS, resolved by the CLI boundary.
+  final String? offPlatformOs;
 
   /// Where the user cache lives (the run history); tests point it at a
   /// temporary directory.
@@ -112,8 +116,12 @@ class AppGate {
     }
   }
 
-  Future<int> _coverageGate(List<String> arguments) =>
-      CoverageCommand(root: root, report: emitError, emit: emit).run(arguments);
+  Future<int> _coverageGate(List<String> arguments) => CoverageCommand(
+    root: root,
+    offPlatformOs: offPlatformOs,
+    report: emitError,
+    emit: emit,
+  ).run(arguments);
 
   /// Runs a command in [root], quoting its output when it fails.
   Future<int> _process(String executable, List<String> arguments) async {
