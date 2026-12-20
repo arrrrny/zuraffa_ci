@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/paths.dart';
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
 /// The flat command's streams, captured from a real process.
@@ -979,5 +980,35 @@ exit 0
       expect(result.stderr, contains('zci-off-platform-inconclusive'));
       expect(result.stderr, contains('calibrated for linux'));
     });
+  });
+
+  test('a step finds the pub cache bin on a minimal PATH', () async {
+    // `dart pub global activate` installs into the pub cache bin, and a lane
+    // shell sources no rc to add it: the runner must put it on the step PATH
+    // itself (zuraffa_ci#170).
+    final expected = pubCacheBin(Platform.environment);
+    final repo = gitRepo(
+      workflow:
+          '''
+on: [pull_request]
+jobs:
+  guard:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: |
+          case ":\$PATH:" in
+            *":$expected:"*) echo found ;;
+            *) echo "missing $expected from \$PATH"; exit 1 ;;
+          esac
+''',
+    );
+    addTearDown(() => repo.deleteSync(recursive: true));
+
+    final result = await cli(
+      <String>['--repo', repo.path],
+      environment: <String, String>{'PATH': '/usr/bin:/bin'},
+    );
+
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
 }

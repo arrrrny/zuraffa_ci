@@ -52,6 +52,33 @@ jobs:
           echo "\$RUNNER_TEMP/greeter" >> "\$GITHUB_PATH"
       - name: run the binary the previous step published
         run: greet > path.txt
+  envpathjob:
+    runs-on: ubuntu-latest
+    steps:
+      - name: export a PATH through GITHUB_ENV
+        run: |
+          mkdir -p "\$RUNNER_TEMP/envbin"
+          printf '#!/bin/sh\\necho hi-from-env-path\\n' > "\$RUNNER_TEMP/envbin/envgreet"
+          chmod +x "\$RUNNER_TEMP/envbin/envgreet"
+          echo "PATH=\$RUNNER_TEMP/envbin:\$PATH" >> "\$GITHUB_ENV"
+      - name: run the binary the previous step exported
+        run: envgreet > envpath.txt
+  declaredenvjob:
+    runs-on: ubuntu-latest
+    env:
+      PATH: \${{ runner.temp }}/declaredbin:/usr/bin:/bin
+      PUB_CACHE: \${{ runner.temp }}/pubcache
+    steps:
+      - name: use the job's declared PATH and PUB_CACHE
+        run: |
+          mkdir -p "\$RUNNER_TEMP/declaredbin"
+          printf '#!/bin/sh\\necho hi-from-declared-path\\n' > "\$RUNNER_TEMP/declaredbin/declaredgreet"
+          chmod +x "\$RUNNER_TEMP/declaredbin/declaredgreet"
+          declaredgreet > declared.txt
+          case ":\$PATH:" in
+            *":\$RUNNER_TEMP/pubcache/bin:"*) echo found ;;
+            *) echo "missing \$RUNNER_TEMP/pubcache/bin from \$PATH"; exit 1 ;;
+          esac
   shard:
     runs-on: ubuntu-latest
     steps:
@@ -338,6 +365,43 @@ void main() {
       File(p.join(repo.path, 'path.txt')).readAsStringSync().trim(),
       'hi-from-path',
       reason: 'the second step must find the first step\'s binary on PATH',
+    );
+  });
+
+  test('a PATH exported by a step reaches the next step', () async {
+    // `$GITHUB_ENV` is the other way a step changes the environment of the
+    // steps after it; the step PATH must keep it instead of overwriting it
+    // with the ambient one.
+    final results = await runner().runPlan(planFor(<String>{'envpathjob'}));
+
+    expect(
+      results.single.status,
+      'PASS',
+      reason: results.single.steps
+          .map((s) => '${s.name}: ${s.exitCode}')
+          .join(', '),
+    );
+    expect(
+      File(p.join(repo.path, 'envpath.txt')).readAsStringSync().trim(),
+      'hi-from-env-path',
+    );
+  });
+
+  test('the step PATH keeps a job-declared PATH and PUB_CACHE', () async {
+    // A workflow-scoped PUB_CACHE decides where `dart pub global activate`
+    // installs, so it also decides which bin directory belongs on PATH.
+    final results = await runner().runPlan(planFor(<String>{'declaredenvjob'}));
+
+    expect(
+      results.single.status,
+      'PASS',
+      reason: results.single.steps
+          .map((s) => '${s.name}: ${s.exitCode}')
+          .join(', '),
+    );
+    expect(
+      File(p.join(repo.path, 'declared.txt')).readAsStringSync().trim(),
+      'hi-from-declared-path',
     );
   });
 
