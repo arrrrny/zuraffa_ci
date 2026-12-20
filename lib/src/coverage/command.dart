@@ -559,6 +559,19 @@ class CoverageCommand {
       final coverageDir = p.join(workdir.path, 'raw');
       final lcovPath =
           (args['lcov'] as String?) ?? p.join(workdir.path, 'lcov.info');
+      final packageConfig = File(p.join(workdir.path, 'package_config.json'));
+      packageConfig.writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'configVersion': 2,
+          'packages': <Object?>[
+            <String, Object?>{
+              'name': package,
+              'rootUri': Directory(root).absolute.uri.toString(),
+              'packageUri': 'lib/',
+            },
+          ],
+        }),
+      );
 
       int measureAndReport(File lcov) {
         final measurement = _measure(root, lcov, libRelative, policy);
@@ -792,7 +805,8 @@ class CoverageCommand {
             'run',
             'coverage:format_coverage',
             '--lcov',
-            '--package=.',
+            '--package=${Directory(root).absolute.path}',
+            '--packages=${packageConfig.path}',
             '--report-on=$libRelative',
             '--in=$batchCoverageDir',
             '--out=$batchLcovPath',
@@ -1143,11 +1157,11 @@ List<String> _parseTags(List<String> raw, String flag) {
 /// library, before `coverage:format_coverage` reads them.
 ///
 /// `--report-on` filters at lcov emission, after `HitMap.parseFiles` has
-/// already read, resolved and merged every dependency's hit map, and
-/// `Resolver.create` has loaded the whole package config. Rewriting the raw
-/// JSON first leaves the formatter only this package's library, so a
-/// dependency is never parsed or merged; every measured entry (the folded
-/// bootstrap's included) reaches it unchanged.
+/// already read, resolved and merged every dependency's hit map. The formatter
+/// also receives a one-package config, so `Resolver.create` cannot enumerate
+/// unrelated dependencies. Rewriting the raw JSON first leaves the formatter
+/// only this package's library; every measured entry (the folded bootstrap's
+/// included) reaches it unchanged.
 void _keepMeasuredHitMaps({
   required String root,
   required String libRelative,
