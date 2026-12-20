@@ -14,3 +14,18 @@ bool inside(String root, String candidate) {
   return normalizedCandidate == normalizedRoot ||
       p.isWithin(normalizedRoot, normalizedCandidate);
 }
+
+/// The directory `dart pub global activate` installs executables into.
+///
+/// [environment] is the process environment (tests inject it because
+/// `Platform.environment` cannot change in-process): `PUB_CACHE` wins over the
+/// SDK default `$HOME/.pub-cache`, exactly as the pub client reads it. Steps
+/// that activate a global tool and then invoke it need this directory on
+/// PATH.
+String pubCacheBin(Map<String, String> environment) {
+  final cache = environment['PUB_CACHE'];
+  final root = cache == null || cache.isEmpty
+      ? p.join(environment['HOME'] ?? '', '.pub-cache')
+      : cache;
+  return p.join(root, 'bin');
+}
