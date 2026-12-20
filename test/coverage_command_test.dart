@@ -1516,6 +1516,17 @@ void main() {
       expect(result.stdout, contains(coverageHelp));
     });
 
+    test(
+      '--lcov help names the package-root resolution for relative paths',
+      () async {
+        expect(await harness.run(root, <String>['--not-a-flag']), 2);
+        expect(
+          harness.reportText,
+          contains('A relative path resolves against the package root.'),
+        );
+      },
+    );
+
     test('a parse error prints the whole usage, pinned', () async {
       // One pin covers every line of the usage text: a mutant that alters any
       // character of it (or drops the report call that prints it) fails here.
@@ -1895,6 +1906,46 @@ dev_dependencies:
       );
       expect(harness.reportText, contains('pre-existing'));
     });
+
+    test(
+      'the overwrite diagnostic requires a changed Flutter checkout report',
+      () async {
+        for (final flutterWritesCheckout in <bool>[true, false]) {
+          root.deleteSync(recursive: true);
+          root = fixturePackage(flutter: true);
+          final checkoutReport = File(
+            p.join(root.path, 'coverage', 'lcov.info'),
+          )..parent.createSync(recursive: true);
+          checkoutReport.writeAsStringSync('pre-existing report\n');
+          harness = Harness(
+            lcovText: lcov(root),
+            flutterWritesCheckout: flutterWritesCheckout,
+          );
+
+          final code = await harness.run(root, <String>[
+            '--min',
+            '0',
+            '--runner',
+            'flutter',
+            '--lcov',
+            'artifacts/lcov.info',
+          ]);
+
+          expect(
+            code,
+            0,
+            reason:
+                'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
+          );
+          expect(
+            harness.reportText.contains('flutter test overwrote its lcov.info'),
+            flutterWritesCheckout,
+            reason:
+                'only the legacy writer changes the checkout report\n${harness.reportText}',
+          );
+        }
+      },
+    );
 
     test(
       'a Flutter --lcov aliases its checkout report and keeps the requested output',
