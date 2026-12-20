@@ -204,16 +204,22 @@ Future<int> runLocalCi(List<String> arguments) async {
     final event = args['event'] as String;
     final allWorkflows = loader.loadAll();
     var workflows = loader.loadForEvent(event);
+    var parkedFallback = false;
     if (workflows.isEmpty && event == 'pull_request') {
       // A private repo's CI is parked on `workflow_dispatch` while Actions is
       // billing-blocked, so an empty `pull_request` set means "run the parked
-      // workflows", not "there is nothing to gate".
+      // workflows", not "there is nothing to gate". It is a stopgap, not
+      // post-merge certification, and it is said out loud.
       final parked = loader.loadForEvent('workflow_dispatch');
       if (parked.isNotEmpty) {
         stderr.writeln(
-          'local_ci: no pull_request workflow found; falling back to workflow_dispatch (private repo CI is parked)',
+          'local_ci: MIGRATION-BLOCKED: no pull_request workflow found; '
+          'Actions is unavailable in this private repository. Running the '
+          'parked workflow_dispatch workflows locally is a stopgap, not '
+          'hosted certification.',
         );
         workflows = parked;
+        parkedFallback = true;
       }
     }
     final inactive = allWorkflows
@@ -292,6 +298,37 @@ Future<int> runLocalCi(List<String> arguments) async {
         renderScopeNotice(<CiWorkflow>[...workflows, ...inactive], plans),
       );
       return 0;
+    }
+
+    // Full-scope mutation is hosted-only. This is checked before a sweep can
+    // start, not left to the mutation engine: the local entrypoint owns the
+    // refusal, and a changed slice stays available with no flag.
+    if (!(args['allow-local-full'] as bool)) {
+      final fullScope = <String>{
+        for (final plan in plans)
+          for (final planned in plan.jobs)
+            if (mutationScopeOf(planned.job) == MutationScope.full)
+              '${plan.workflow.file}:${planned.job.id}',
+      };
+      if (fullScope.isNotEmpty) {
+        final named = fullScope.join(', ');
+        if (parkedFallback) {
+          throw CiConfigError(
+            'MIGRATION-BLOCKED: this private repository\'s Actions is '
+            'unavailable, and a local full-scope mutation sweep is not the '
+            'fallback for hosted certification ($named). Migrate the '
+            'repository to hosted Actions, or pass --allow-local-full for an '
+            'explicit operator-run.',
+          );
+        }
+        throw CiConfigError(
+          'refusing a full-scope local mutation sweep ($named): full '
+          'mutation is hosted-only and the hosted PR/push workflows are the '
+          'certification path. Run the changed slice instead (--changed-only '
+          '/ --changed-since), or pass --allow-local-full for an explicit '
+          'operator-run.',
+        );
+      }
     }
 
     final minFreeMb = _resolveMinFreeMb(args);

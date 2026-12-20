@@ -65,6 +65,14 @@ ArgParser _buildParser() {
           'the grader that consumes their reports.',
     )
     ..addFlag(
+      'allow-local-full',
+      negatable: false,
+      help:
+          'Run a full-scope mutation sweep locally. Hosted CI is the '
+          'certification path and automation never enables this; a changed '
+          'slice needs no flag.',
+    )
+    ..addFlag(
       'run-off-platform',
       negatable: false,
       help:

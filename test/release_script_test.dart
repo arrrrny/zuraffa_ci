@@ -440,4 +440,22 @@ void main() {
       },
     );
   });
+
+  group('the release entrypoints never start a mutation sweep (#168)', () {
+    test('release, publish and train code invokes no mutation gate', () {
+      // Full mutation is hosted-only, and a release entrypoint is the last
+      // place a sweep could start implicitly: if one ever does, this pin
+      // fails before the release flow grows a local full run.
+      for (final source in <String>[
+        'lib/src/train_runner.dart',
+        'lib/src/release_audit.dart',
+        'lib/src/publish_check.dart',
+        'scripts/release.sh',
+      ]) {
+        final text = File(source).readAsStringSync();
+        expect(text, isNot(contains('zmutation_gate')), reason: source);
+        expect(text, isNot(contains('mutation_test')), reason: source);
+      }
+    });
+  });
 }

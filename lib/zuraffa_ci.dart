@@ -51,7 +51,8 @@ export 'src/expression.dart' show ExpressionContext, evaluateCondition;
 export 'src/hooks/command.dart' show HookDefinition, HooksCommand;
 export 'src/model.dart'
     show CiConfigError, CiJob, CiStep, CiWorkflow, UnsupportedExpression;
-export 'src/plan.dart' show PlanBuilder, PlannedJob, WorkflowPlan;
+export 'src/plan.dart'
+    show MutationScope, PlanBuilder, PlannedJob, WorkflowPlan, mutationScopeOf;
 export 'src/progress.dart' show ProgressEvent, ProgressKind;
 export 'src/report.dart'
     show

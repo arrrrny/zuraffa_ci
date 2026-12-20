@@ -412,4 +412,96 @@ void main() {
       ),
     );
   });
+
+  group('mutation scope (#168)', () {
+    CiJob mutationJob(
+      String id,
+      List<String> commands, {
+      Map<String, List<String>> matrix = const <String, List<String>>{},
+    }) => CiJob(
+      id: id,
+      name: id,
+      needs: const <String>[],
+      matrix: matrix,
+      steps: <CiStep>[
+        for (final command in commands) CiStep(name: command, run: command),
+      ],
+    );
+
+    test('a shard fan-out is full scope', () {
+      expect(
+        mutationScopeOf(
+          mutationJob(
+            'mutation',
+            <String>[
+              'dart run zuraffa_mutation_gate:zmutation_gate --run '
+                  'mutation-scope.xml --shard 0/32',
+            ],
+            matrix: const <String, List<String>>{
+              'shard': <String>['0', '1'],
+            },
+          ),
+        ),
+        MutationScope.full,
+      );
+    });
+
+    test('a changed-only sweep is changed scope', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'dart run zuraffa_mutation_gate:zmutation_gate --auto-scope '
+                '--changed-only',
+          ]),
+        ),
+        MutationScope.changed,
+      );
+    });
+
+    test('a changed slice stays changed when it is sharded', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'zmutation_gate --changed-since origin/master --shard 0/4',
+          ]),
+        ),
+        MutationScope.changed,
+      );
+    });
+
+    test('an aggregate grader is not a sweep', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation-gate', <String>[
+            'dart run zuraffa_mutation_gate:zmutation_gate '
+                '--aggregate-shards mutation-out --shards 32',
+          ]),
+        ),
+        MutationScope.none,
+      );
+    });
+
+    test('a mutation-shaped job with an unreadable command is full scope', () {
+      expect(
+        mutationScopeOf(
+          mutationJob(
+            'mutation_gate_shards',
+            <String>['echo sweeping'],
+            matrix: const <String, List<String>>{
+              'shard': <String>['0', '1'],
+            },
+          ),
+        ),
+        MutationScope.full,
+        reason: 'an unknown sweep is never assumed to be a changed slice',
+      );
+    });
+
+    test('a plain job is no mutation', () {
+      expect(
+        mutationScopeOf(mutationJob('test', <String>['dart test -j 2'])),
+        MutationScope.none,
+      );
+    });
+  });
 }

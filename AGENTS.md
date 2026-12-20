@@ -21,6 +21,34 @@ Reproduce a repository's GitHub Actions pull-request CI locally: parse the
 workflows, expand the job graph, run the same commands in the same working
 directories, and report a per-job verdict with timings.
 
+## The fleet CI contract
+
+Hosted GitHub Actions is the certification path; a local run is a fast,
+changed-scope pre-check.
+
+- **Local automation is changed-scope.** `zci` refuses a full-scope mutation
+  sweep (a shard fan-out or a full manifest run) before it starts; pass
+  `--allow-local-full` only for an explicit operator-requested run. A changed
+  slice (`--changed-only`, `--changed-since`) stays available, and
+  `app-gate`'s mutation step is always the changed slice.
+- **Coverage is package-scoped.** The coverage resolver only lists the
+  measured package's sources; it never enumerates dependency packages from
+  `.dart_tool/package_config.json`.
+- **Hosted callers are latest-run.** A `zci init` caller is triggered by
+  `pull_request` and the default-branch `push`, with one ref-scoped
+  concurrency group and `cancel-in-progress: true`, so the newest run
+  certifies the cumulative HEAD; release/publish/deploy workflows keep
+  non-canceling groups.
+- **Certification is hosted and exact-HEAD.** With `--mutation`, `zci init`
+  writes the PR changed-slice caller and the post-merge/daily caller of
+  `zuraffa_mutation_gate`'s shared certification workflow; its skip decision
+  requires a successful full-scope grade for the exact HEAD less than 24
+  hours old.
+- **A private repository with unavailable Actions is a migration blocker.**
+  Running parked `workflow_dispatch` workflows locally is a stopgap and says
+  `MIGRATION-BLOCKED`; a full-scope mutation sweep is refused there (it is
+  not the fallback for hosted certification).
+
 ## Non-negotiables
 
 1. **English only.** Every response, comment, commit message and document is

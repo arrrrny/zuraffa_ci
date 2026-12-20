@@ -222,3 +222,61 @@ class PlanBuilder {
     return WorkflowPlan(workflow: workflow, jobs: ordered, notes: notes);
   }
 }
+
+/// The mutation work one job runs, read from its step commands.
+///
+/// Hosted CI owns full-scope mutation: a local entrypoint refuses [full]
+/// unless an operator explicitly opts in ([changed] and [none] always run).
+enum MutationScope {
+  /// No mutation command in the job.
+  none,
+
+  /// A changed slice: `--changed-only`, `--changed-since`, a diff sweep.
+  changed,
+
+  /// The whole scope: a shard fan-out or a full manifest sweep.
+  full,
+}
+
+/// The names a mutation command is invoked by across the fleet.
+const List<String> _mutationCommands = <String>[
+  'zmutation_gate',
+  'zuraffa_mutation_gate',
+  'mutation_test',
+  'zuraffa_mutation_test',
+];
+
+/// The flags that bound a sweep to the changed slice.
+const List<String> _changedSliceFlags = <String>[
+  '--changed-only',
+  '--changed-since',
+  '--emit-changed-config',
+];
+
+/// Classifies the mutation work [job]'s steps run.
+///
+/// The command text decides, never the job id alone: a job may be named
+/// `mutation` without sharding, or carry the shard in its matrix. A
+/// mutation-shaped job whose command cannot be read is [MutationScope.full]
+/// -- the safe default is never an unbounded sweep -- and any full-scope line
+/// outweighs a changed one in the same job. An aggregate grader only reads
+/// reports, so it is no sweep at all.
+MutationScope mutationScopeOf(CiJob job) {
+  var scope = MutationScope.none;
+  for (final step in job.steps) {
+    final run = step.run;
+    if (run == null) continue;
+    for (final line in run.split('\n')) {
+      if (!_mutationCommands.any(line.contains)) continue;
+      // The certification decision reads evidence; it mutates nothing.
+      if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(line)) continue;
+      if (line.contains('--aggregate-shards')) continue;
+      if (!_changedSliceFlags.any(line.contains)) return MutationScope.full;
+      scope = MutationScope.changed;
+    }
+  }
+  if (scope == MutationScope.none && job.isMutationSweep) {
+    return MutationScope.full;
+  }
+  return scope;
+}
