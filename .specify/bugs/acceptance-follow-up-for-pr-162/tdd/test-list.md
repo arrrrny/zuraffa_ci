@@ -15,12 +15,12 @@ suite_baseline: red
 | id | behavior | traces | kind | state | test |
 | --- | --- | --- | --- | --- | --- |
 | A1 | The generated API golden contains the `AppGate.offPlatformOs` constructor parameter and getter added by PR #162 | AC-1 | contract | GREEN | tool/api_summary.dart |
-| A2 | A committed clean macOS checkout completes the real staging release gate without skipped checks | AC-2 | acceptance | PENDING | scripts/release.sh |
+| A2 | A committed clean macOS checkout completes the real staging release gate without skipped checks | AC-2 | acceptance | GREEN | scripts/release.sh |
 
 ## Evidence model
 
 - A1 uses the repository's existing `dart run api_summary --check` contract test. Its original RED and post-regeneration GREEN are recorded in `tdd/cycle-log.md`; no redundant Dart unit test is added for generated golden content.
-- A2 is an end-to-end release acceptance check, not a library behavior change. It remains PENDING until the committed clean staging run finishes.
+- A2 is an end-to-end release acceptance check, not a library behavior change. The committed clean staging run passed with exit 0 and zero publish warnings.
 - No production Dart source or test expectation changes are part of this fix.
 
 ## Verification commands

@@ -24,4 +24,5 @@ Append only. Newest last.
 - analyze: PASS, including format and `dart run api_summary --check`.
 - test/coverage: PASS; coverage 7075/7541 executable lines, 93.82% against required 92.96%; local CI summary exit 0 after 5m59s.
 - publish dry-run: exit 65 because the intentionally uncommitted `api.txt` made the Git tree dirty. This occurred after the code gate passed and is not a test failure.
-- next: commit the intended golden and evidence, remove generated `test/a_test.dart.vm.json`, then rerun the identical staging command from a clean Git state. A2 remains PENDING until that run passes.
+- clean committed rerun: commit `97b1eea`; identical staging command -> exit 0; local CI PASS in 5m09s; coverage 93.82%; publish dry-run 0 warnings; log `/tmp/zci-164-macos-staging-gate-clean.log`.
+- green: A2 satisfied on macOS with no skipped checks and no test-expectation changes.

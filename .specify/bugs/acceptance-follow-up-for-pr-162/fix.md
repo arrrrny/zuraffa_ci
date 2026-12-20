@@ -25,9 +25,9 @@ Regenerated `api.txt` for the public `AppGate.offPlatformOs` API added by merged
 ## Local Verification
 
 - `dart run api_summary --check` -> pass after regeneration; log `/tmp/zci-164-api-golden-green.log`.
-- `env -u ZCI_OFF_PLATFORM -u ZURAFFA_CI_PACKAGE ./scripts/release.sh staging` -> analyze PASS; format PASS; API check PASS; test/coverage PASS; local CI exit 0 after 5m59s.
-- Coverage -> 7075/7541 executable lines, 93.82% >= required 92.96%.
-- The first fixed-tree staging wrapper then exited 65 at `dart pub publish --dry-run` solely because `api.txt` was uncommitted. A clean committed rerun is required before final verification.
+- `env -u ZCI_OFF_PLATFORM -u ZURAFFA_CI_PACKAGE ./scripts/release.sh staging` from committed clean `97b1eea` -> exit 0; analyze PASS; format PASS; API check PASS; test/coverage PASS; publish dry-run PASS with 0 warnings; log `/tmp/zci-164-macos-staging-gate-clean.log`.
+- Coverage -> 7075/7541 executable lines, 93.82% >= required 92.96%; local CI passed in 5m09s.
+- The earlier fixed-tree staging wrapper exited 65 at `dart pub publish --dry-run` solely because `api.txt` was uncommitted. The committed clean rerun resolved that packaging-state failure without skipping any check.
 
 ## Deviations from Assessment
 
@@ -36,6 +36,6 @@ Regenerated `api.txt` for the public `AppGate.offPlatformOs` API added by merged
 
 ## Follow-ups
 
-- Finish the clean staging rerun and record `test.md`.
+- Clean staging rerun passed and `test.md` records the result.
 - Open a PR containing `Closes #164` and merge it as explicitly requested.
 - Publish 1.5.1 only from a fresh clean checkout of the merged release commit.

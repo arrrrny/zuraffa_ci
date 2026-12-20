@@ -7,7 +7,7 @@ PR #162 added the public `AppGate.offPlatformOs` constructor parameter and gette
 ## Acceptance criteria
 
 - [x] AC-1: The checked-in API golden describes the `AppGate.offPlatformOs` constructor parameter and getter exposed by the merged public API.
-- [ ] AC-2: A committed, clean checkout completes `./scripts/release.sh staging` on macOS with analyze, format, API check, tests, coverage, and publish dry-run all passing and no checks skipped.
+- [x] AC-2: A committed, clean checkout completes `./scripts/release.sh staging` on macOS with analyze, format, API check, tests, coverage, and publish dry-run all passing and no checks skipped.
 
 ## Functional requirements
 
