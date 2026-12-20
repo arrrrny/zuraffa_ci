@@ -17,7 +17,7 @@ This fixes the macOS release-gate failure where the nested coverage test expecte
 
 All results below are local; no GitHub Actions result is claimed.
 
-- Baseline before the change: `dart test -j 2` -> 1,502 passed.
+- Baseline before the change: `dart test -j 2` -> 1,502 passed (measured on an earlier tree; the head measures 1,507 with three added test blocks, so this is approximate and was not re-measured at the merge base).
 - Final suite after the package-URI helper correction and evidence clarifications: `dart test -j 2` -> 1,507 passed in 4m33s; log `/tmp/zci-159-final-suite.log`.
 - Original reproduction after the fix: `ZCI_OFF_PLATFORM=linux dart test -j 2 test/coverage_command_test.dart --plain-name "a bare number stays the calibrated default"` -> pass.
 - Focused files: `dart test -j 2 test/coverage_command_test.dart test/cli_process_test.dart test/app_gate_test.dart` -> 200 passed.
