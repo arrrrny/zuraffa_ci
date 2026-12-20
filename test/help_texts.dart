@@ -55,7 +55,9 @@ stopped the run early.
 
 const String coverageHelp =
     r'''Usage: zci coverage [--min 100] [--floor-file <path>]
-                    [--test-timeout <duration>] [--lcov <path>] [--lib lib]
+                    [--test-timeout <duration>] [--lcov <path>]
+                    [--lcov-input <path>] [--batch-size <N>]
+                    [--tags <tag>] [--exclude-tags <tag>] [--lib lib]
                     [--test-dir test] [--test-concurrency 2]
                     [--sdk auto|dart|flutter] [--runner auto|dart|flutter]
                     [--exempt-file <glob>] [--exempt-marker <text>]
@@ -94,6 +96,10 @@ suite itself failed — coverage of a red suite cannot be trusted.
     --floor-file=<path>             Read the floor from this file instead of --min: a bare number is the calibrated default, "<os> <number>" lines override it per OS, and the host's entry is the one graded.
     --test-timeout=<duration>       Per-test timeout passed to the suite runner (e.g. 90s). Default: 90s under --run-off-platform (ZCI_OFF_PLATFORM set), else the runner's own.
     --lcov                          Write the lcov report here. Default: the temp workdir, so nothing lands in the checkout.
+    --lcov-input=<path>             Grade an existing lcov report instead of running the suite and formatter (mutually exclusive with --batch-size).
+    --batch-size=<N>                Run test files in batches of N, format and delete raw VM JSON after each batch, run the bootstrap in its own final batch, and merge the resulting lcov reports.
+    --tags=<tag>                    Run only tests with ALL of these tags (repeatable; boolean selectors such as "a || b" are supported).
+    --exclude-tags=<tag>            Exclude tests matching these tags from the coverage run (repeatable or comma-separated).
     --lib                           The tree whose lines are measured (relative to the package).
                                     (defaults to "lib")
     --test-dir                      The suite to run with the bootstrap appended.

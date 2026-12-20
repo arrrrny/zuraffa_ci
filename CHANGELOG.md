@@ -1,3 +1,18 @@
+## [Unreleased]
+
+### Added
+
+- **`zci coverage` is faster and bounded in memory (#149)**: `--report-on`
+  keeps the lcov to this package's `lib/` so pub-cache dependencies and test
+  files are never formatted; `--tags` / `--exclude-tags` forward tag filters to
+  `dart test` / `flutter test` and join the `--reuse-coverage` key;
+  `--lcov-input <path>` grades an existing lcov report without running the
+  suite or formatter; `--batch-size <N>` runs the suite in chunks, formatting
+  and deleting raw VM JSON after each batch and merging the reports.
+- **`--batch-size` refuses a custom `dart_test.yaml filename`**: batch mode
+  enumerates test files itself, so a configured glob it cannot honor is a
+  usage error (exit 2) instead of a silently smaller suite.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added

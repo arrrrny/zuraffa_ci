@@ -153,6 +153,52 @@ class LcovReport {
         if (record.path.startsWith(prefix)) record,
     ];
   }
+
+  /// Combines multiple [reports] by path, summing hit counts for each line.
+  ///
+  /// Records are returned sorted by path and lines sorted by line number, so
+  /// chunked coverage collection produces the same deterministic report order
+  /// regardless of batch boundaries.
+  static LcovReport merge(Iterable<LcovReport> reports) {
+    final byPath = <String, Map<int, int>>{};
+    for (final report in reports) {
+      for (final record in report.records) {
+        final lines = byPath.putIfAbsent(record.path, () => <int, int>{});
+        for (final line in record.lines) {
+          lines[line.number] = (lines[line.number] ?? 0) + line.hits;
+        }
+      }
+    }
+    final paths = byPath.keys.toList()..sort();
+    return LcovReport(<LcovRecord>[
+      for (final path in paths)
+        LcovRecord(
+          path: path,
+          lines: <LcovLine>[
+            for (final entry in byPath[path]!.entries)
+              LcovLine(entry.key, entry.value),
+          ],
+        ),
+    ]);
+  }
+
+  /// Serializes this report as deterministic lcov (`SF:`, sorted `DA:`, `LF:`,
+  /// `LH:`, `end_of_record`).
+  String toLcov() {
+    final sorted = <LcovRecord>[...records]
+      ..sort((a, b) => a.path.compareTo(b.path));
+    final buffer = StringBuffer();
+    for (final record in sorted) {
+      buffer.writeln('SF:${record.path}');
+      for (final line in record.lines) {
+        buffer.writeln('DA:${line.number},${line.hits}');
+      }
+      buffer.writeln('LF:${record.found}');
+      buffer.writeln('LH:${record.hit}');
+      buffer.writeln('end_of_record');
+    }
+    return buffer.toString();
+  }
 }
 
 /// One measured file, as the report and the JSON name it.
