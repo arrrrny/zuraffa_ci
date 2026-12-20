@@ -179,8 +179,7 @@ held to every rule above.
 Registry law (every profile) - one package, one registry:
   dual-host-drift              a package that exists on pub.zuzu.dev must
                                declare publish_to: https://pub.zuzu.dev, and
-                               a pub.dev-only package (zorphy*, zuraffa*,
-                               dws_contract, dart_web_scraper, dws_testing)
+                               a pub.dev-only package (zorphy*, zuraffa*)
                                must never target pub.zuzu.dev
   zuzu-override-of-pubdev-package
                                no dependency_overrides entry, and no
