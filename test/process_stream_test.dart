@@ -146,7 +146,10 @@ void main() {
         );
         watch.stop();
 
-        expect(result.exitCode, isNot(0));
+        expect(
+          result.exitCode,
+          Platform.isWindows ? isNot(0) : -ProcessSignal.sigterm.signalNumber,
+        );
         expect(
           watch.elapsed,
           lessThan(const Duration(seconds: 10)),
@@ -154,6 +157,35 @@ void main() {
         );
         expect(result.stdout, contains('before'));
       },
+    );
+
+    test(
+      'a child that ignores SIGTERM is killed after the grace period',
+      () async {
+        final watch = Stopwatch()..start();
+        final result = await processRun(
+          'bash',
+          <String>['-c', 'trap "" TERM; echo ready; sleep 5'],
+          Directory.current.path,
+          timeout: const Duration(milliseconds: 300),
+        );
+        watch.stop();
+
+        expect(result.stdout, contains('ready'));
+        expect(
+          result.exitCode,
+          Platform.isWindows ? isNot(0) : -ProcessSignal.sigkill.signalNumber,
+          reason: 'SIGTERM was ignored and never escalated',
+        );
+        // The `sleep` grandchild inherits the ignored SIGTERM and the output
+        // pipe: the run must settle on the escalation, not on the pipe's EOF.
+        expect(
+          watch.elapsed,
+          lessThan(const Duration(seconds: 3)),
+          reason: 'a surviving grandchild held the output pipe open',
+        );
+      },
+      timeout: const Timeout(Duration(seconds: 30)),
     );
 
     test('the timeout is not armed when none is asked for', () async {

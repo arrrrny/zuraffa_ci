@@ -14,9 +14,12 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show IOException, Platform, Process, ProcessException;
+import 'dart:io'
+    show IOException, Platform, Process, ProcessException, ProcessSignal;
 
 import 'package:http/http.dart' as http;
+
+import '../runner/step_process.dart' show abortGracePeriod;
 
 import 'runs.dart';
 
@@ -168,6 +171,13 @@ class HttpGitHubTransport implements GitHubTransport {
     } on http.ClientException catch (error) {
       throw TransportFailure(request, error);
     } on TimeoutException catch (error) {
+      // The timeout bounds the wait, not the socket: `Response.fromStream`
+      // keeps its subscription on a stalled body, and a headers timeout
+      // leaves the request in flight. A client this transport created is
+      // closed to release the connection (an injected one belongs to the
+      // caller and is left alone); afterwards the transport fails fast
+      // instead of leaking a second stalled request.
+      if (_ownsClient) client.close();
       throw TransportFailure(request, error);
     } on IOException catch (error) {
       throw TransportFailure(request, error);
@@ -472,18 +482,39 @@ Future<String?> resolveGithubToken({
 }
 
 Future<String?> _ghAuthToken() async {
+  final Process process;
+  try {
+    process = await Process.start('gh', <String>['auth', 'token']);
+  } on ProcessException {
+    return null;
+  }
+  await process.stdin.close();
+  // Read the output while the child runs: awaiting the exit code first would
+  // deadlock on a child whose output fills the pipe buffer.
+  final output = process.stdout
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .join();
+  unawaited(output.then((_) {}, onError: (Object _) {}));
+  unawaited(process.stderr.drain<void>().then((_) {}, onError: (Object _) {}));
   try {
     // A hung `gh` (a credential prompt, a wedged helper) must not wedge the
     // whole janitor run: the token lookup is one bounded attempt.
-    final result = await Process.run('gh', <String>[
-      'auth',
-      'token',
-    ]).timeout(const Duration(seconds: 10));
-    if (result.exitCode != 0) return null;
-    return result.stdout.toString();
-  } on ProcessException {
-    return null;
+    final exitCode = await process.exitCode.timeout(
+      const Duration(seconds: 10),
+    );
+    if (exitCode != 0) return null;
+    return await output;
   } on TimeoutException {
+    // The wait is bounded, so the child must be too: SIGTERM first, the
+    // uncatchable kill after the abort grace period, and the exit is awaited
+    // either way so the timed-out `gh` is reaped instead of leaking.
+    process.kill(ProcessSignal.sigterm);
+    try {
+      await process.exitCode.timeout(abortGracePeriod);
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode;
+    }
     return null;
   }
 }

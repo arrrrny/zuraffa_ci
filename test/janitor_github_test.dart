@@ -381,12 +381,16 @@ void main() {
       // A fake `gh` first on PATH that blocks until this probe exits: a
       // lookup without a bound would hang the janitor here forever, and a
       // negative bound would return at once. The probe prints the elapsed
-      // milliseconds, so both are told apart from the real 10 s wait.
+      // milliseconds, so both are told apart from the real 10 s wait, and
+      // reports whether the timed-out child was still alive afterwards - a
+      // bounded wait that leaks the process is not a reap.
       final fakeBin = Directory.systemTemp.createTempSync('zuraffa_ci_gh_');
       addTearDown(() => fakeBin.deleteSync(recursive: true));
+      final pidFile = '${fakeBin.path}/gh.pid';
       final gh = File('${fakeBin.path}/gh')
         ..writeAsStringSync(
           '#!/bin/sh\n'
+          'echo \$\$ > "\$GH_PID_FILE"\n'
           'while kill -0 "\$PPID" 2>/dev/null; do sleep 0.2; done\n',
         );
       Process.runSync('chmod', <String>['+x', gh.path]);
@@ -398,12 +402,18 @@ void main() {
         environment: <String, String>{
           ...Platform.environment,
           'PATH': '${fakeBin.path}:${Platform.environment['PATH'] ?? ''}',
+          'GH_PID_FILE': pidFile,
         },
       );
       watch.stop();
 
       expect(result.exitCode, 0, reason: '${result.stderr}');
       expect(result.stdout, contains('token=null'));
+      expect(
+        result.stdout,
+        contains('ghAlive=false'),
+        reason: 'the timed-out gh child was not killed and reaped',
+      );
       expect(
         watch.elapsed,
         greaterThan(const Duration(seconds: 9)),
@@ -455,6 +465,33 @@ void main() {
 
       expect(reply.statusCode, 200);
       expect(reply.json, <String, Object?>{'login': 'arrrrny'});
+    });
+
+    test('a timeout releases an owned client instead of leaking it', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      // Accept the request and never answer: headers stall until the timeout.
+      server.listen((_) {});
+      final transport = HttpGitHubTransport(
+        token: 't',
+        timeout: const Duration(milliseconds: 300),
+        base: 'http://127.0.0.1:${server.port}',
+      );
+      addTearDown(transport.close);
+
+      await expectLater(
+        transport.send(GitHubRequest('GET', '/user')),
+        throwsA(isA<TransportFailure>()),
+      );
+
+      // The stalled connection went with the client: a second send fails at
+      // once instead of stalling for a second whole timeout.
+      final watch = Stopwatch()..start();
+      await expectLater(
+        transport.send(GitHubRequest('GET', '/user')),
+        throwsA(isA<TransportFailure>()),
+      );
+      expect(watch.elapsed, lessThan(const Duration(milliseconds: 200)));
     });
   });
 
