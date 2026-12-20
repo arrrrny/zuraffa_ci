@@ -14,10 +14,10 @@ suite_baseline: unknown
 
 | id | behavior | traces | kind | state | test |
 | --- | --- | --- | --- | --- | --- |
-| A1 | A relative Flutter `--lcov coverage/lcov.info` keeps a valid requested report | AC-1 | acceptance | DONE | test/coverage_command_test.dart |
-| A2 | The Flutter checkout-output alias regression fails on the old implementation | AC-2 | example | DONE | test/coverage_command_test.dart |
-| A3 | Absolute/normalized aliases never self-copy and pre-existing user files survive | AC-3 | example | DONE | test/coverage_command_test.dart |
-| A4 | Batched Flutter reports merge to the requested path and red suites keep exit 3 | AC-4 | acceptance | DONE | test/coverage_command_test.dart |
+| A1 | A relative Flutter `--lcov coverage/lcov.info` keeps a valid requested report (`a Flutter --lcov aliases its checkout report and keeps the requested output`) | AC-1 | acceptance | GREEN | test/coverage_command_test.dart |
+| A2 | The Flutter checkout-output alias regression fails on the old implementation (`a Flutter --lcov aliases its checkout report and keeps the requested output`) | AC-2 | example | GREEN | test/coverage_command_test.dart |
+| A3 | Absolute/normalized aliases never self-copy and pre-existing user files survive (`normalized Flutter --lcov aliases preserve the report and existing files`; `cleanup preserves unrelated files beside the requested report`; `a stale checkout report is not accepted as new Flutter output`) | AC-3 | example | GREEN | test/coverage_command_test.dart |
+| A4 | Batched Flutter reports merge to the requested path and red suites keep exit 3 (`--batch-size merges flutter batches including coverage/lcov.info fallback`; `a later Flutter batch cannot reuse the previous batch report`; `a red Flutter suite removes an undelivered requested report`) | AC-4 | acceptance | GREEN | test/coverage_command_test.dart |
 
 ## Verification commands
 
