@@ -71,9 +71,8 @@ zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-
 zci publish-check --package <name[@version]> [--package …] [--registry <url>]
                   [--enforce-lockfile] [--wait-live] [--wait-seconds 180]
 zci janitor [--dry-run] [--yes] [--repos <glob>] [--older-than <days>] [--cap <n>]
-zci coverage [--min <percent>] [--lcov <path>] [--sdk auto|dart|flutter]
-             [--runner auto|dart|flutter] [--exempt-file <glob>]
-             [--exempt-marker <text>] [--json]
+zci coverage [--min <percent>] [--lcov <path>] [--runner auto|dart|flutter]
+             [--exempt-file <glob>] [--exempt-marker <text>] [--json]
 zci hooks <install|uninstall|status|run> [--force] [--profile <profile>]
 zci app-gate [--skip <step>]... [--coverage-min <percent>] [--matrix]
 zci init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>

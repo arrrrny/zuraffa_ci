@@ -13,24 +13,30 @@ import 'dart:io';
 /// outlive the abort. The handler runs the registered callbacks newest first
 /// (a worktree is removed before the temp directory that holds it), then exits
 /// with the conventional `128 + signal number`.
+///
+/// A callback may be asynchronous - aborting a step polls for its process
+/// group to exit without blocking the isolate - so [runCleanup] awaits each
+/// one in turn before the process is allowed to exit.
 class CleanupRegistry {
   CleanupRegistry();
 
   /// The registry the CLI entry points share.
   static final CleanupRegistry instance = CleanupRegistry();
 
-  final List<void Function()> _callbacks = <void Function()>[];
+  final List<FutureOr<void> Function()> _callbacks =
+      <FutureOr<void> Function()>[];
   StreamSubscription<ProcessSignal>? _sigint;
   StreamSubscription<ProcessSignal>? _sigterm;
 
   /// Registers [callback]. A duplicate registration is ignored, so a caller
   /// may register the same closure on more than one path safely.
-  void register(void Function() callback) {
+  void register(FutureOr<void> Function() callback) {
     if (!_callbacks.contains(callback)) _callbacks.add(callback);
   }
 
   /// Removes [callback]; a no-op when it was never registered.
-  void unregister(void Function() callback) => _callbacks.remove(callback);
+  void unregister(FutureOr<void> Function() callback) =>
+      _callbacks.remove(callback);
 
   /// True while at least one callback is registered.
   bool get hasCallbacks => _callbacks.isNotEmpty;
@@ -38,13 +44,15 @@ class CleanupRegistry {
   /// Runs every callback, newest first, then clears the list.
   ///
   /// One failing callback never stops the rest: a locked directory must not
-  /// keep a worktree registered behind it.
-  void runCleanup() {
+  /// keep a worktree registered behind it. Each callback is awaited, so an
+  /// asynchronous abort (waiting out a TERM grace) finishes before the caller
+  /// exits the process.
+  Future<void> runCleanup() async {
     final pending = _callbacks.reversed.toList();
     _callbacks.clear();
     for (final callback in pending) {
       try {
-        callback();
+        await callback();
       } on Object {
         // Keep cleaning: the next callback may undo what this one could not.
       }
@@ -57,9 +65,9 @@ class CleanupRegistry {
   /// default exits the process. Tests pass their own to observe the handler.
   void installSignalHandlers({void Function(int code)? onAbort}) {
     if (_sigint != null) return;
-    void abort(int code) {
-      runCleanup();
-      unawaited(disposeSignalHandlers());
+    Future<void> abort(int code) async {
+      await runCleanup();
+      await disposeSignalHandlers();
       if (onAbort != null) {
         onAbort(code);
       } else {
@@ -67,12 +75,14 @@ class CleanupRegistry {
       }
     }
 
-    _sigint = ProcessSignal.sigint.watch().listen((_) => abort(130));
+    _sigint = ProcessSignal.sigint.watch().listen((_) => unawaited(abort(130)));
     // Windows cannot watch SIGTERM: `watch()` throws a SignalException there,
     // so SIGINT is the only abort that platform can observe.
     if (!Platform.isWindows) {
       try {
-        _sigterm = ProcessSignal.sigterm.watch().listen((_) => abort(143));
+        _sigterm = ProcessSignal.sigterm.watch().listen(
+          (_) => unawaited(abort(143)),
+        );
       } on SignalException {
         _sigterm = null;
       }

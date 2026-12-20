@@ -651,6 +651,54 @@ void main() {
       expect(await harness.run(root, <String>['--sdk', 'node']), 2);
       expect(harness.calls, isEmpty);
     });
+
+    test('--sdk and --runner disagreeing is a usage error', () async {
+      expect(
+        await harness.run(root, <String>[
+          '--sdk',
+          'dart',
+          '--runner',
+          'flutter',
+        ]),
+        2,
+      );
+      expect(
+        harness.calls,
+        isEmpty,
+        reason: 'a conflicting choice must stop before the suite runs',
+      );
+      expect(harness.report.join('\n'), contains('conflicts'));
+    });
+
+    test('--sdk and --runner agreeing run the one choice', () async {
+      expect(
+        await harness.run(root, <String>[
+          '--sdk',
+          'dart',
+          '--runner',
+          'dart',
+          '--min',
+          '0',
+        ]),
+        0,
+      );
+      expect(harness.calls.first.first, 'dart');
+    });
+
+    test('--runner applies when --sdk is left auto', () async {
+      expect(
+        await harness.run(root, <String>[
+          '--sdk',
+          'auto',
+          '--runner',
+          'dart',
+          '--min',
+          '0',
+        ]),
+        0,
+      );
+      expect(harness.calls.first.first, 'dart');
+    });
   });
 
   group('the measurement', () {
