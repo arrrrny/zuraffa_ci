@@ -264,6 +264,67 @@ void main() {
     );
   });
 
+  test('an upload from an allowed root outside the repo is staged', () {
+    // `${{ runner.temp }}` is a sibling of the merge worktree, not a child:
+    // a workflow that tars its workspace there must still upload it.
+    final jobTemp = Directory.systemTemp.createTempSync('zci_job_temp_');
+    addTearDown(() => jobTemp.deleteSync(recursive: true));
+    final archive = File(p.join(jobTemp.path, 'prepared-workspace.tar.gz'))
+      ..writeAsStringSync('tar');
+
+    final staged = artifacts.upload(
+      name: 'prepared-workspace',
+      paths: <String>[archive.path],
+      repoRoot: repo.path,
+      allowedRoots: <String>[jobTemp.path],
+    );
+
+    expect(staged, hasLength(1));
+    expect(
+      File(
+        p.join(store.path, 'prepared-workspace', 'prepared-workspace.tar.gz'),
+      ).existsSync(),
+      isTrue,
+      reason: 'the archive is staged although it lives outside the repo',
+    );
+  });
+
+  test('a glob in an allowed root expands against that root', () {
+    final jobTemp = Directory.systemTemp.createTempSync('zci_job_temp_');
+    addTearDown(() => jobTemp.deleteSync(recursive: true));
+    File(p.join(jobTemp.path, 'a.xml')).writeAsStringSync('<a/>');
+    File(p.join(jobTemp.path, 'b.md')).writeAsStringSync('b');
+
+    expect(
+      artifacts.upload(
+        name: 'reports',
+        paths: <String>[p.join(jobTemp.path, '*.xml')],
+        repoRoot: repo.path,
+        allowedRoots: <String>[jobTemp.path],
+      ),
+      hasLength(1),
+      reason: 'the walk root is the allowed root, so the pattern can match',
+    );
+  });
+
+  test('an upload outside the repo and the allowed roots is refused', () {
+    final jobTemp = Directory.systemTemp.createTempSync('zci_job_temp_');
+    addTearDown(() => jobTemp.deleteSync(recursive: true));
+    final outside = Directory.systemTemp.createTempSync('zci_outside_');
+    addTearDown(() => outside.deleteSync(recursive: true));
+
+    expect(
+      () => artifacts.upload(
+        name: 'escape',
+        paths: <String>[p.join(outside.path, 'x.txt')],
+        repoRoot: repo.path,
+        allowedRoots: <String>[jobTemp.path],
+      ),
+      throwsA(isA<CiConfigError>()),
+      reason: 'an allowed root does not widen the guard to the whole disk',
+    );
+  });
+
   test('a download destination outside the repo is refused', () {
     write('shard-out/report-0.xml', '<report/>');
     artifacts.upload(

@@ -39,17 +39,23 @@ class LocalArtifactStore {
   /// relative to the common prefix of the matched files, so uploading a single
   /// directory (`path: shard-out`) puts its *contents* at the artifact root.
   ///
+  /// [allowedRoots] are additional roots a path may be named from. A job's
+  /// `${{ runner.temp }}` is a sibling of the workspace under `--merge-with`,
+  /// so a workflow that tars its checkout there would otherwise be refused.
+  /// A path outside the repository and every allowed root is still refused.
+  ///
   /// Returns the repo-relative files that were staged, for the caller's notes.
   List<String> upload({
     required String name,
     required List<String> paths,
     required String repoRoot,
+    List<String> allowedRoots = const <String>[],
   }) {
     final matched = <String>[];
     for (final raw in paths) {
       final trimmed = raw.trim();
       if (trimmed.isEmpty) continue;
-      matched.addAll(_expand(trimmed, repoRoot));
+      matched.addAll(_expand(trimmed, repoRoot, allowedRoots));
     }
     if (matched.isEmpty) return const <String>[];
 
@@ -172,9 +178,14 @@ class LocalArtifactStore {
   }
 
   /// Expands one `path:` entry into the files it names.
-  List<String> _expand(String entry, String repoRoot) {
+  List<String> _expand(
+    String entry,
+    String repoRoot,
+    List<String> allowedRoots,
+  ) {
     final absolute = p.isAbsolute(entry) ? entry : p.join(repoRoot, entry);
-    if (!inside(repoRoot, absolute)) {
+    final root = _rootFor(absolute, repoRoot, allowedRoots);
+    if (root == null) {
       throw CiConfigError('artifact path escapes the repository: $entry');
     }
     if (!entry.contains('*') && !entry.contains('?')) {
@@ -191,18 +202,35 @@ class LocalArtifactStore {
       return const <String>[];
     }
 
-    final pattern = globToRegExp(p.relative(absolute, from: repoRoot));
+    final pattern = globToRegExp(p.relative(absolute, from: root));
     final found = <String>[];
-    for (final entity in _walk(repoRoot)) {
-      final relative = p.relative(entity, from: repoRoot);
+    for (final entity in _walk(root)) {
+      final relative = p.relative(entity, from: root);
       if (pattern.hasMatch(relative)) found.add(entity);
     }
     found.sort();
     return found;
   }
 
-  Iterable<String> _walk(String repoRoot) sync* {
-    final stack = <Directory>[Directory(repoRoot)];
+  /// The root [absolute] is resolved against: the repository first, then an
+  /// allowed root. Null when it is outside every root.
+  ///
+  /// The repository wins when the roots nest, so a path inside the checkout is
+  /// always walked from the checkout and never from a wider allowed root.
+  static String? _rootFor(
+    String absolute,
+    String repoRoot,
+    List<String> allowedRoots,
+  ) {
+    if (inside(repoRoot, absolute)) return repoRoot;
+    for (final root in allowedRoots) {
+      if (inside(root, absolute)) return root;
+    }
+    return null;
+  }
+
+  Iterable<String> _walk(String root) sync* {
+    final stack = <Directory>[Directory(root)];
     while (stack.isNotEmpty) {
       final directory = stack.removeLast();
       for (final entity in directory.listSync(followLinks: false)) {

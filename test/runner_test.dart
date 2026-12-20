@@ -71,6 +71,15 @@ jobs:
           path: shard-reports
       - name: grade the shard's evidence
         run: test -f shard-reports/mutation-shard-0/report-0.xml && echo graded > graded.txt
+  temp_shard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: prepare an archive in the job temp dir
+        run: echo prepared > "\$RUNNER_TEMP/prepared-workspace.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prepared-workspace
+          path: \${{ runner.temp }}/prepared-workspace.tar.gz
   escape:
     runs-on: ubuntu-latest
     steps:
@@ -410,6 +419,17 @@ void main() {
     expect(
       results.first.notes.join('\n'),
       contains('staged 1 file(s) as "mutation-shard-0"'),
+    );
+  });
+
+  test('an upload from the job temp dir is staged', () async {
+    final results = await runner().runPlan(planFor(<String>{'temp_shard'}));
+
+    expect(results.single.status, 'PASS');
+    expect(
+      results.single.notes.join('\n'),
+      contains('staged 1 file(s) as "prepared-workspace"'),
+      reason: r'${{ runner.temp }} is an allowed artifact root',
     );
   });
 
