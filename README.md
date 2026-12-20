@@ -164,8 +164,7 @@ It also enforces the strict single-registry law, in every profile:
 
 - `dual-host-drift` — a package that exists on `pub.zuzu.dev` must declare
   `publish_to: https://pub.zuzu.dev`, and a pub.dev-only package (`zorphy*`,
-  `zuraffa*`, `dws_contract`, `dart_web_scraper`, `dws_testing`) must never
-  target `pub.zuzu.dev`.
+  `zuraffa*`) must never target `pub.zuzu.dev`.
 - `zuzu-override-of-pubdev-package` — no `dependency_overrides` entry and no
   `hosted: https://pub.zuzu.dev` dependency may target a pub.dev-only package.
 - `reverse-registry-leakage` — a pub.dev package must not depend on a package

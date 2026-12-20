@@ -896,15 +896,33 @@ dependencies:
       write(root.path, 'pubspec.yaml', '''
 name: demo
 dependencies:
-  dws_contract:
+  zorphy_annotation:
     hosted:
-      name: dws_contract
+      name: zorphy_annotation
       url: $zuzu
-    version: ^1.0.0
+    version: ^3.8.0
 ''');
 
       expect(await runRegistry('kernel'), 1);
-      expect(output(), contains('dws_contract'));
+      expect(output(), contains('zorphy_annotation'));
+    });
+
+    test('the private dws packages are consumed from pub.zuzu.dev', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  dws_contract:
+    hosted: $zuzu
+    version: ^8.0.0-dev.6
+  dart_web_scraper:
+    hosted: $zuzu
+    version: ^8.0.0-dev.6
+  dws_testing:
+    hosted: $zuzu
+    version: ^8.0.0-dev.6
+''');
+
+      expect(await runRegistry('app'), 0, reason: output());
     });
 
     test(
@@ -1006,12 +1024,12 @@ dependencies:
 name: dart_web_scraper
 publish_to: $zuzu
 dependency_overrides:
-  dws_contract: 1.0.0
+  zorphy_annotation: 3.8.2
 ''');
 
         expect(await runRegistry('app'), 1);
         expect(output(), contains('zuzu-override-of-pubdev-package'));
-        expect(output(), contains('dws_contract'));
+        expect(output(), contains('zorphy_annotation'));
       },
     );
 
@@ -1375,20 +1393,25 @@ dependencies:
       expect(violations.single.message, contains('dual-host-drift'));
     });
 
-    test('the pub.dev-only families are the zorphy/zuraffa prefixes and the '
-        'named packages', () {
+    test('the pub.dev-only families are the zorphy/zuraffa prefixes', () {
       for (final name in <String>[
         'zorphy',
         'zorphy_annotation',
         'zuraffa',
         'zuraffa_core',
+      ]) {
+        expect(ManifestCheck.isPubDevExclusive(name), isTrue, reason: name);
+      }
+      // The private proprietary packages are hosted on pub.zuzu.dev by the
+      // registry ruling (issue #25), never classified pub.dev-only.
+      for (final name in <String>[
+        'zikzak_core',
+        'my_zorphy',
+        'http',
         'dws_contract',
         'dart_web_scraper',
         'dws_testing',
       ]) {
-        expect(ManifestCheck.isPubDevExclusive(name), isTrue, reason: name);
-      }
-      for (final name in <String>['zikzak_core', 'my_zorphy', 'http']) {
         expect(ManifestCheck.isPubDevExclusive(name), isFalse, reason: name);
       }
       for (final name in ManifestCheck.dualHostAllowedNames) {

@@ -86,18 +86,19 @@ class ManifestCheck {
   static const String pubZuzuDevHost = 'https://pub.zuzu.dev';
 
   /// Named public packages outside the [isPubDevExclusive] prefix families.
-  static const Set<String> pubDevExclusiveNames = <String>{
-    'dws_contract',
-    'dart_web_scraper',
-    'dws_testing',
-  };
+  ///
+  /// Empty since the registry ruling (issue #25): the private proprietary
+  /// `dws_contract`, `dart_web_scraper` and `dws_testing` packages are hosted
+  /// on pub.zuzu.dev, never pub.dev-only. The set stays as the extension point
+  /// for a future named public package.
+  static const Set<String> pubDevExclusiveNames = <String>{};
 
   /// Private packages explicitly allowed to publish to pub.zuzu.dev as well.
   ///
   /// They are dual-hosted by ruling (issue #25): publishing to the private
-  /// registry is sanctioned, but they must still consume `zorphy*`/`zuraffa*`
-  /// from pub.dev exclusively, so [isPubDevExclusive] still governs their
-  /// dependencies.
+  /// registry is sanctioned, and they are private proprietary packages (not
+  /// pub.dev-only), but they must still consume `zorphy*`/`zuraffa*` from
+  /// pub.dev exclusively.
   static const Set<String> dualHostAllowedNames = <String>{
     'dart_web_scraper',
     'dws_contract',
@@ -114,7 +115,7 @@ class ManifestCheck {
   /// Whether [name] belongs to a family that may only ever live on pub.dev.
   ///
   /// `zorphy*` and `zuraffa*` are the open-source Zuraffa families; the named
-  /// set covers the remaining public packages. A package in this family that
+  /// set covers any remaining public package. A package in this family that
   /// declares `publish_to: https://pub.zuzu.dev`, or whose dependency is
   /// hosted there, is the split-brain the registry law rejects - except for
   /// the [dualHostAllowedNames] the ruling exempts from the publish side.
@@ -343,8 +344,7 @@ held to every rule above.
 Registry law (every profile) - one package, one registry:
   dual-host-drift              a package that exists on pub.zuzu.dev must
                                declare publish_to: https://pub.zuzu.dev, and
-                               a pub.dev-only package (zorphy*, zuraffa*,
-                               dws_contract, dart_web_scraper, dws_testing)
+                               a pub.dev-only package (zorphy*, zuraffa*)
                                must never target pub.zuzu.dev
   zuzu-override-of-pubdev-package
                                no dependency_overrides entry, and no

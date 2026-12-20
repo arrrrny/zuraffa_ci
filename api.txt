@@ -441,7 +441,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     dualHostAllowedNames (static const getter: Set<String> = {'dart_web_scraper', 'dws_contract', 'dws_testing', 'zuraffa_browser_core', 'dart_curl', 'dart_curl_flutter'})
     ignoreMarker (static const getter: String = '// zci-manifest-check: ignore-file')
     profiles (static const getter: List<String> = ['kernel', 'ecosystem-dart', 'ecosystem-flutter', 'federated-plugin', 'app'])
-    pubDevExclusiveNames (static const getter: Set<String> = {'dws_contract', 'dart_web_scraper', 'dws_testing'})
+    pubDevExclusiveNames (static const getter: Set<String> = {})
     pubDevHost (static const getter: String = 'https://pub.dev')
     pubZuzuDevHost (static const getter: String = 'https://pub.zuzu.dev')
     isDualHostAllowed (static method: bool Function(String))
