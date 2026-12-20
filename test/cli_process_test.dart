@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -18,6 +19,13 @@ Future<ProcessResult> cli(
   'bin/local_ci.dart',
   ...arguments,
 ], environment: environment);
+
+Future<String> packageRoot() async {
+  final resolved = await Isolate.resolvePackageUri(
+    Uri.parse('package:zuraffa_ci/zuraffa_ci.dart'),
+  );
+  return Directory(resolved!.toFilePath()).parent.parent.path;
+}
 
 String hostRunner() => Platform.isMacOS
     ? 'macos-latest'
@@ -820,6 +828,130 @@ jobs:
 
       expect(result.exitCode, 0);
       expect(jsonDecode(result.stdout as String), isA<Map<String, Object?>>());
+    });
+
+    test('coverage resolves the outer off-platform environment', () async {
+      final repo = Directory.systemTemp.createTempSync(
+        'zuraffa_ci_coverage_env_',
+      );
+      addTearDown(() => repo.deleteSync(recursive: true));
+      Directory(p.join(repo.path, 'lib')).createSync();
+      Directory(p.join(repo.path, 'test')).createSync();
+      File(
+        p.join(repo.path, 'lib', 'demo.dart'),
+      ).writeAsStringSync('int answer() {\n  return 42;\n}\n');
+      File(
+        p.join(repo.path, 'pubspec.yaml'),
+      ).writeAsStringSync('name: coverage_env\nversion: 1.0.0\n');
+      File(
+        p.join(repo.path, 'coverage-floor.txt'),
+      ).writeAsStringSync('100.0\n');
+      File(
+        p.join(repo.path, 'lcov.info'),
+      ).writeAsStringSync('SF:lib/demo.dart\nDA:2,0\nend_of_record\n');
+
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        <String>[
+          'run',
+          p.join(await packageRoot(), 'bin', 'local_ci.dart'),
+          'coverage',
+          '--floor-file',
+          'coverage-floor.txt',
+          '--lcov-input',
+          'lcov.info',
+          '--progress',
+          'none',
+        ],
+        workingDirectory: repo.path,
+        environment: <String, String>{
+          ...Platform.environment,
+          'ZCI_OFF_PLATFORM': 'linux',
+        },
+      );
+
+      expect(result.exitCode, 1, reason: '${result.stdout}\n${result.stderr}');
+      expect(result.stderr, contains('zci-off-platform-inconclusive'));
+      expect(result.stderr, contains('calibrated for linux'));
+    });
+
+    test('app-gate forwards the outer off-platform environment', () async {
+      final repo = Directory.systemTemp.createTempSync('zuraffa_ci_app_env_');
+      addTearDown(() => repo.deleteSync(recursive: true));
+      Directory(p.join(repo.path, 'lib')).createSync();
+      Directory(p.join(repo.path, 'test')).createSync();
+      File(
+        p.join(repo.path, 'lib', 'demo.dart'),
+      ).writeAsStringSync('int answer() {\n  return 42;\n}\n');
+      File(
+        p.join(repo.path, 'pubspec.yaml'),
+      ).writeAsStringSync('name: app_env\nversion: 1.0.0\n');
+      File(
+        p.join(repo.path, 'test', 'demo_test.dart'),
+      ).writeAsStringSync('void main() {}\n');
+      final fakeBin = Directory(p.join(repo.path, 'fakebin'))..createSync();
+      final shim = File(p.join(fakeBin.path, 'dart'))
+        ..writeAsStringSync(r'''#!/bin/sh
+if [ "$1" = "test" ]; then
+  for argument in "$@"; do
+    case "$argument" in
+      --coverage=*) coverage=${argument#--coverage=} ;;
+      /*_test.dart) printf '{}\n' > "$argument.vm.json" ;;
+    esac
+  done
+  mkdir -p "$coverage/test"
+  printf '{}\n' > "$coverage/test/demo_test.dart.vm.json"
+  exit 0
+fi
+if [ "$1 $2" = "run coverage:format_coverage" ]; then
+  for argument in "$@"; do
+    case "$argument" in
+      --out=*) out=${argument#--out=} ;;
+    esac
+  done
+  printf 'SF:lib/demo.dart\nDA:2,0\nend_of_record\n' > "$out"
+  exit 0
+fi
+exit 0
+''');
+      Process.runSync('chmod', <String>['+x', shim.path]);
+
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        <String>[
+          'run',
+          p.join(await packageRoot(), 'bin', 'local_ci.dart'),
+          'app-gate',
+          '--skip',
+          'format',
+          '--skip',
+          'analyze',
+          '--skip',
+          'manifest',
+          '--skip',
+          'audit',
+          '--skip',
+          'tdd',
+          '--skip',
+          'xray-020',
+          '--skip',
+          'xray-e2e',
+          '--skip',
+          'mutation',
+          '--progress',
+          'none',
+        ],
+        workingDirectory: repo.path,
+        environment: <String, String>{
+          ...Platform.environment,
+          'PATH': '${fakeBin.path}:${Platform.environment['PATH'] ?? ''}',
+          'ZCI_OFF_PLATFORM': 'linux',
+        },
+      );
+
+      expect(result.exitCode, 1, reason: '${result.stdout}\n${result.stderr}');
+      expect(result.stderr, contains('zci-off-platform-inconclusive'));
+      expect(result.stderr, contains('calibrated for linux'));
     });
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -1822,6 +1823,36 @@ dev_dependencies:
 
       expect(off.reportText, contains('no entry for darwin'));
       expect(off.reportText, contains('calibrated default 92.0'));
+    });
+
+    test('ambient off-platform env does not change a direct command', () async {
+      final probe = Directory.systemTemp.createTempSync('zci_off_platform_');
+      addTearDown(() => probe.deleteSync(recursive: true));
+      final script = File(p.join(probe.path, 'probe.dart'))
+        ..writeAsStringSync('''
+import 'dart:io';
+import 'package:zuraffa_ci/zuraffa_ci.dart';
+
+void main() {
+  final command = CoverageCommand(root: Directory.current.path);
+  stdout.write(command.offPlatformOs ?? 'on-platform');
+}
+''');
+      final resolved = await Isolate.resolvePackageUri(
+        Uri.parse('package:zuraffa_ci/zuraffa_ci.dart'),
+      );
+      final packageRoot = Directory(resolved!.toFilePath()).parent.parent.path;
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        <String>[
+          '--packages=${p.join(packageRoot, '.dart_tool', 'package_config.json')}',
+          script.path,
+        ],
+        environment: <String, String>{'ZCI_OFF_PLATFORM': 'linux'},
+      );
+
+      expect(result.exitCode, 0, reason: result.stderr.toString());
+      expect(result.stdout, 'on-platform');
     });
 
     test(
