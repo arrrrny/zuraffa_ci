@@ -28,7 +28,7 @@ Prepared the 1.5.1 patch release on the existing `chore/release-1.5.1` branch. T
 - `dart run api_summary --write && dart run api_summary --check` → passed; diff contains only the two release constants.
 - `dart test -j 2` → **1,519 tests passed**, exit 0; log `/tmp/zci-151-test.log`.
 - `git diff --check` → passed.
-- Committed-tree dogfooded gate and publish dry run → pending; record their exact results before publication.
+- Committed-tree `env -u ZCI_OFF_PLATFORM ZURAFFA_CI_PACKAGE=/tmp/zci-release-1.5.1-BSi8JM bash scripts/local_ci.sh --job analyze --job test` at `747e5d4` → **PASS**: analyze PASS, test PASS, total 13m15s; coverage **93.83% >= 92.96%**; log `/tmp/zci-151-committed-gate-final.log`.
 
 ## Deviations from Assessment
 
