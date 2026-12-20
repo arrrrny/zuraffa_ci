@@ -735,4 +735,134 @@ jobs:
       );
     });
   });
+
+  group('the fleet CI contract (#168)', () {
+    late Directory repo;
+    late String hostRunner;
+
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('zuraffa_ci_hosted_');
+      Process.runSync('git', <String>['-C', repo.path, 'init']);
+      hostRunner = Platform.isMacOS
+          ? 'macos-latest'
+          : Platform.isWindows
+          ? 'windows-latest'
+          : 'ubuntu-latest';
+    });
+
+    tearDown(() => repo.deleteSync(recursive: true));
+
+    void workflow(String name, String content) {
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, '$name.yaml')).writeAsStringSync(content);
+    }
+
+    test('a full-scope mutation sweep is refused before it starts', () async {
+      workflow('mutation', '''
+name: mutation
+on: pull_request
+jobs:
+  mutation:
+    runs-on: $hostRunner
+    steps:
+      - run: ': zmutation_gate --run mutation-scope.xml'
+''');
+
+      expect(
+        await runLocalCi(<String>['--repo', repo.path, '--mutation']),
+        2,
+        reason: 'a full local sweep is hosted-only',
+      );
+      expect(
+        await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--mutation',
+          '--allow-local-full',
+        ]),
+        0,
+        reason: 'the explicit operator opt-in still runs it',
+      );
+    });
+
+    test('a shard fan-out is refused before it starts', () async {
+      workflow('mutation', '''
+name: mutation
+on: pull_request
+jobs:
+  mutation:
+    runs-on: $hostRunner
+    strategy:
+      matrix:
+        shard: ['0', '1']
+    steps:
+      - run: ': zmutation_gate --shard \${{ matrix.shard }}/2'
+''');
+
+      expect(await runLocalCi(<String>['--repo', repo.path, '--mutation']), 2);
+    });
+
+    test('changed-scope mutation stays available', () async {
+      workflow('mutation', '''
+name: mutation
+on: pull_request
+jobs:
+  mutation:
+    runs-on: $hostRunner
+    steps:
+      - run: ': zmutation_gate --auto-scope --changed-only'
+''');
+
+      expect(await runLocalCi(<String>['--repo', repo.path, '--mutation']), 0);
+    });
+
+    test(
+      'a parked private repo refuses mutation as a migration blocker',
+      () async {
+        workflow('ci', '''
+name: parked
+on:
+  workflow_dispatch:
+jobs:
+  mutation:
+    runs-on: $hostRunner
+    steps:
+      - run: ': zmutation_gate --run mutation-scope.xml'
+''');
+
+        expect(
+          await runLocalCi(<String>['--repo', repo.path, '--mutation']),
+          2,
+        );
+        expect(
+          await runLocalCi(<String>[
+            '--repo',
+            repo.path,
+            '--mutation',
+            '--allow-local-full',
+          ]),
+          0,
+        );
+      },
+    );
+
+    test(
+      'a parked private repo still runs ordinary jobs as a stopgap',
+      () async {
+        workflow('ci', '''
+name: parked
+on:
+  workflow_dispatch:
+jobs:
+  gate:
+    runs-on: $hostRunner
+    steps:
+      - run: echo parked
+''');
+
+        expect(await runLocalCi(<String>['--repo', repo.path]), 0);
+      },
+    );
+  });
 }

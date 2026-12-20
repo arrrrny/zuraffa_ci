@@ -68,8 +68,10 @@ void main() {
         final caller = read('.github/workflows/ci.yml');
         expect(
           caller.trimRight().split('\n').length,
-          inInclusiveRange(10, 15),
-          reason: '$profile: a minimal caller, not a pipeline',
+          inInclusiveRange(10, 24),
+          reason:
+              '$profile: a minimal caller (triggers + latest-run concurrency '
+              '+ one job), not a pipeline',
         );
         expect(caller, golden('ci/$profile.yml'), reason: profile);
         expect(read('hooks/pre_commit.sh'), golden('pre_commit/$profile.sh'));
@@ -141,7 +143,13 @@ void main() {
   });
 
   test('--mutation wires zmutation_gate init in the target', () async {
-    expect(await scaffold('app', extra: <String>['--mutation']), 0);
+    expect(
+      await scaffold(
+        'app',
+        extra: <String>['--mutation', '--mutation-ref', 'v0.18.1'],
+      ),
+      0,
+    );
 
     expect(calls, <List<String>>[
       <String>[
@@ -149,14 +157,112 @@ void main() {
         'run',
         'zuraffa_mutation_gate:zmutation_gate',
         'init',
+        '--no-workflow',
         '@${target.path}',
       ],
-    ]);
+    ], reason: 'zci owns the caller templates, so the gate writes no workflow');
+  });
+
+  test(
+    'the caller supports PR and the default-branch push, latest-run',
+    () async {
+      expect(await scaffold('kernel'), 0);
+
+      final caller = read('.github/workflows/ci.yml');
+      expect(caller, contains('  pull_request:\n'));
+      expect(caller, contains('  push:\n    branches: [master]\n'));
+      expect(
+        caller,
+        contains(
+          'concurrency:\n'
+          '  group: \${{ github.workflow }}-\${{ github.ref }}\n'
+          '  cancel-in-progress: true\n',
+        ),
+      );
+    },
+  );
+
+  test('--default-branch names the push branch', () async {
+    expect(
+      await scaffold('kernel', extra: <String>['--default-branch', 'main']),
+      0,
+    );
+
+    expect(read('.github/workflows/ci.yml'), contains('branches: [main]'));
+  });
+
+  test('--mutation scaffolds the hosted PR and certification callers', () async {
+    expect(
+      await scaffold(
+        'app',
+        extra: <String>['--mutation', '--mutation-ref', 'v0.18.1'],
+      ),
+      0,
+    );
+
+    final slice = read('.github/workflows/mutation.yml');
+    expect(slice, contains('on: [pull_request]'));
+    expect(
+      slice,
+      contains(
+        'arrrrny/zuraffa_mutation_gate/.github/workflows/'
+        'reusable-mutation.yml@v0.18.1',
+      ),
+    );
+    expect(slice, contains('mode: diff'));
+    expect(slice, contains('cancel-in-progress: true'));
+
+    final certification = read('.github/workflows/mutation-certification.yml');
+    expect(
+      certification,
+      contains(
+        'arrrrny/zuraffa_mutation_gate/.github/workflows/'
+        'reusable-certification.yml@v0.18.1',
+      ),
+      reason: 'the shared workflow owns the exact-HEAD evidence decision',
+    );
+    expect(
+      certification,
+      contains(
+        "mode: \${{ github.event_name == 'push' && 'post-merge' || 'daily' }}",
+      ),
+    );
+    expect(certification, contains('statuses: write'));
+    expect(certification, contains('branches: [master]'));
+    expect(certification, contains('cancel-in-progress: true'));
+    expect(certification, contains('group: mutation-certification-'));
+    expect(
+      certification,
+      isNot(contains('mode: changed')),
+      reason: 'certification is never the PR slice',
+    );
+  });
+
+  test('--mutation-ref pins the shared mutation workflows', () async {
+    expect(
+      await scaffold(
+        'app',
+        extra: <String>['--mutation', '--mutation-ref', 'v0.18.1'],
+      ),
+      0,
+    );
+
+    expect(
+      read('.github/workflows/mutation.yml'),
+      contains('reusable-mutation.yml@v0.18.1'),
+    );
+    expect(
+      read('.github/workflows/mutation-certification.yml'),
+      contains('reusable-certification.yml@v0.18.1'),
+    );
   });
 
   test('--mutation --dry-run only plans the wiring', () async {
     expect(
-      await scaffold('app', extra: <String>['--mutation', '--dry-run']),
+      await scaffold(
+        'app',
+        extra: <String>['--mutation', '--mutation-ref', 'v0.18.1', '--dry-run'],
+      ),
       0,
     );
 
@@ -167,9 +273,22 @@ void main() {
   test('a failed zmutation_gate init fails the scaffold', () async {
     processExit = 1;
 
-    expect(await scaffold('app', extra: <String>['--mutation']), 1);
+    expect(
+      await scaffold(
+        'app',
+        extra: <String>['--mutation', '--mutation-ref', 'v0.18.1'],
+      ),
+      1,
+    );
 
     expect(errors.join('\n'), contains('zmutation_gate init failed (exit 1)'));
+  });
+
+  test('--mutation without --mutation-ref is a usage error', () async {
+    expect(await scaffold('app', extra: <String>['--mutation']), 2);
+
+    expect(errors.join('\n'), contains('--mutation-ref'));
+    expect(target.listSync(), isEmpty);
   });
 
   test('--dir is resolved against the root when relative', () async {

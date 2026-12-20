@@ -180,6 +180,31 @@ ${withLines.join('\n')}
     expect(before, contains(r'$HOME/.pub-cache/bin'));
     expect(before, contains('GITHUB_PATH'));
   });
+
+  test('CI is latest-run; a release workflow is never made cancelable', () {
+    // The newest run certifies the cumulative HEAD: consecutive merges share
+    // one workflow/ref group and cancel the superseded run. A release,
+    // publish or deploy run is the opposite case -- canceling it mid-publish
+    // leaves a half-released version -- so those groups never cancel.
+    final ci = document('ci.yml');
+    final concurrency = ci['concurrency'] as Map<Object?, Object?>;
+    expect(concurrency['cancel-in-progress'], true);
+    expect(concurrency['group'], r'${{ github.workflow }}-${{ github.ref }}');
+
+    final workflows = Directory(p.join(root, '.github', 'workflows'));
+    for (final file in workflows.listSync().whereType<File>()) {
+      final name = p.basename(file.path).toLowerCase();
+      if (!RegExp(r'release|publish|deploy').hasMatch(name)) continue;
+      final doc = loadYaml(file.readAsStringSync()) as Map<Object?, Object?>;
+      final group = doc['concurrency'];
+      if (group is! Map) continue;
+      expect(
+        group['cancel-in-progress'],
+        isNot(true),
+        reason: '$name: a release run is never canceled by the next push',
+      );
+    }
+  });
 }
 
 /// Every `uses:` value in a parsed workflow document, at any depth.

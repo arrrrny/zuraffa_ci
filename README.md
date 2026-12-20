@@ -18,6 +18,7 @@ dart run zuraffa_ci:local_ci --job test --job analyze
 dart run zuraffa_ci:local_ci --merge-with origin/master   # grade the merge result
 dart run zuraffa_ci:local_ci --mutation      # the whole mutation chain, graded
 dart run zuraffa_ci:local_ci --mutation --diff-only   # only the pushed range
+dart run zuraffa_ci:local_ci --mutation --allow-local-full  # explicit operator full run
 dart run zuraffa_ci:local_ci --json          # machine-readable report
 dart run zuraffa_ci:local_ci --optimal       # pick --parallel from this machine
 dart run zuraffa_ci:local_ci --parallel 6    # run up to six jobs at once
@@ -120,11 +121,12 @@ analyze/test jobs through `scripts/local_ci.sh`, and a 100% mutation gate
 `zuraffa_mutation_gate`) covers every hand-written file under `lib/src/`.
 
 ```bash
-./scripts/local_ci.sh                 # the same CI, locally
+./scripts/local_ci.sh                 # the same CI, locally (mutation is changed-scope)
 dart test -j 2                        # the suite (concurrency is capped on purpose)
 dart run api_summary --check          # the public API matches the api.txt golden
-dart run zuraffa_mutation_gate:zmutation_gate \
-  --config mutation-scope.xml --weights mutation-weights.txt
+# the full mutation sweep is hosted-only (the certification caller);
+# a local sweep is a changed slice:
+dart run zuraffa_mutation_gate:zmutation_gate --changed-only
 ```
 
 Development needs **Dart 3.14+**: the committed `pubspec.lock` resolves
@@ -333,22 +335,54 @@ zci app-gate --coverage-min 95
 Scaffolds the smallest gated repository for one profile
 (`kernel`, `ecosystem-dart`, `ecosystem-flutter`, `federated-plugin`, `app`):
 
-- `.github/workflows/ci.yml` — a 10–15 line caller of the matching reusable
-  workflow, pinned to `--ref` (or `ZCI_WORKFLOW_REF`; there is no
-  moving-branch default).
-- `scripts/local_ci.sh` — the local gate adapter.
+- `.github/workflows/ci.yml` — a caller of the matching reusable workflow,
+  pinned to `--ref` (or `ZCI_WORKFLOW_REF`; there is no moving-branch
+  default), triggered by `pull_request` and the `--default-branch` push (the
+  post-merge certification of the cumulative HEAD), with one ref-scoped
+  concurrency group and `cancel-in-progress: true` so the newest run wins.
+  A release/publish workflow is the opposite case and is never made
+  cancelable.
+- `scripts/local_ci.sh` and `scripts/zci_engine.sh` — the local gate adapter
+  and the activation contract it sources.
 - `hooks/pre_commit.sh`, `hooks/pre_push.sh`, `scripts/install_hooks.sh` —
   hooksman hook sources: staged format/analyze plus the manifest contract, and
   the stacked-PR integrity guard before a push.
-- with `--mutation`, `zmutation_gate init` runs in the target.
+- with `--mutation`, the hosted mutation callers are scaffolded too:
+  `.github/workflows/mutation.yml` (the PR changed slice, via the shared
+  `reusable-mutation.yml`) and
+  `.github/workflows/mutation-certification.yml` (post-merge on the
+  default-branch push plus the daily backstop, via the shared
+  `reusable-certification.yml`). `--mutation-ref` pins both shared workflows;
+  it is required with `--mutation` and there is no moving-branch default. The
+  shared workflow owns the skip/run decision: it skips only on a successful,
+  complete, full-scope aggregate grade for the exact HEAD less than 24 hours
+  old. `zmutation_gate init --no-workflow` still writes the scope manifest and
+  weights.
 
 ```bash
 zci init --profile kernel --ref v1.0.0
-zci init --profile app --dir ~/code/my_app --ref <sha> --mutation
-zci init --profile federated-plugin --dry-run
+zci init --profile app --dir ~/code/my_app --ref <sha> --mutation --mutation-ref <tag>
+zci init --profile federated-plugin --dry-run --default-branch main
 ```
 
 An existing file is refused unless `--force`.
+
+## Hosted CI and the local scope
+
+Hosted Actions is the certification path; a local run is a fast, changed-scope
+pre-check.
+
+- `zci` refuses a full-scope mutation sweep (a shard fan-out or a full
+  manifest run) before it starts. Pass `--allow-local-full` only for an
+  explicit operator-requested run; automation never does.
+- A changed slice needs no flag: `--changed-only`, `--changed-since` and the
+  app-gate mutation step run unchanged. `--diff-only` changes what the
+  workflow sees (`github.base_ref` empty), so a workflow that branches on it
+  emits the changed command.
+- A private repository whose Actions is unavailable (CI parked on
+  `workflow_dispatch`) still runs its parked workflows locally as a stopgap,
+  with an explicit `MIGRATION-BLOCKED` notice. A full-scope mutation sweep is
+  refused there: it is not the fallback for hosted certification.
 
 ## `zci api-golden`
 

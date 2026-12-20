@@ -155,13 +155,16 @@ order, and the first failure stops the chain:
 
 const String initHelp =
     r'''Usage: zci init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app> [--dir <path>] [--ref <sha|tag>]
-                [--force] [--dry-run] [--mutation]
+                [--default-branch <name>] [--force] [--dry-run] [--mutation]
+                [--mutation-ref <ref>]
 
 Scaffolds the smallest gated repository, per profile:
 
-  .github/workflows/ci.yml   a 10-15 line caller of the fleet's reusable
-                             workflow, pinned to --ref (or ZCI_WORKFLOW_REF;
-                             there is no moving-branch default):
+  .github/workflows/ci.yml   a caller of the fleet's reusable workflow, pinned
+                             to --ref (or ZCI_WORKFLOW_REF; there is no
+                             moving-branch default), triggered by pull_request
+                             and the --default-branch push, with one ref-scoped
+                             latest-run concurrency group:
                                kernel, ecosystem-dart -> reusable-dart.yml
                                ecosystem-flutter     -> reusable-flutter.yml
                                federated-plugin      -> reusable-federated-plugin.yml
@@ -173,18 +176,30 @@ Scaffolds the smallest gated repository, per profile:
   hooks/pre_commit.sh        staged format + analyze + manifest-check
   hooks/pre_push.sh          stacked-PR integrity, then the local gate
 
---mutation also runs `zmutation_gate init` in the target. An existing file is
-refused unless --force; --dry-run prints the plan and writes nothing.
+--mutation also scaffolds the hosted mutation callers and runs
+`zmutation_gate init --no-workflow` in the target:
 
-    --profile     The stack to scaffold for.
-                  [kernel, ecosystem-dart, ecosystem-flutter, federated-plugin, app]
-    --dir         Where to write (absolute, or relative to the cwd).
-                  (defaults to ".")
-    --ref         The zuraffa_ci ref the caller pins. Default: ZCI_WORKFLOW_REF; there is no moving-branch default.
-    --force       Overwrite files that already exist.
-    --dry-run     Print what would be written and run nothing.
-    --mutation    Also run `zmutation_gate init` in the target.
--h, --help        ''';
+  .github/workflows/mutation.yml               the PR changed slice
+  .github/workflows/mutation-certification.yml post-merge + daily, via the
+                                              shared certification workflow
+                                              (exact-HEAD 24h evidence)
+
+Full-scope mutation is hosted-only; the local mutation sweep stays changed-scope.
+An existing file is refused unless --force; --dry-run prints the plan and writes
+nothing.
+
+    --profile           The stack to scaffold for.
+                        [kernel, ecosystem-dart, ecosystem-flutter, federated-plugin, app]
+    --dir               Where to write (absolute, or relative to the cwd).
+                        (defaults to ".")
+    --ref               The zuraffa_ci ref the caller pins. Default: ZCI_WORKFLOW_REF; there is no moving-branch default.
+    --force             Overwrite files that already exist.
+    --dry-run           Print what would be written and run nothing.
+    --mutation          Also scaffold the hosted mutation callers and run `zmutation_gate init --no-workflow` in the target.
+    --default-branch    The default branch the caller certifies on push (and the branch the push trigger names).
+                        (defaults to "master")
+    --mutation-ref      The zuraffa_mutation_gate ref its shared mutation workflows are called at. Required with --mutation; there is no moving-branch default.
+-h, --help              ''';
 
 const String apiGoldenHelp =
     r'''Usage: zci api-golden check [--package-path <path>] [--normalize|--strict]

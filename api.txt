@@ -15,6 +15,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   freeDiskMb (function: int? Function(String))
   isoSeconds (function: String Function(DateTime))
   maskNonCode (function: String Function(String))
+  mutationScopeOf (function: MutationScope Function(CiJob))
   normalizeApiGolden (function: String Function(String))
   optimalParallelism (function: int Function({int? cores, int? memoryBytes, int perJobBytes = 2147483648, int testConcurrency = 1}))
   parseDurationSeconds (function: int? Function(String))
@@ -460,6 +461,11 @@ package:zuraffa_ci/zuraffa_ci.dart:
     message (getter: String)
     path (getter: String)
     toString (method: String Function())
+  MutationScope (enum):
+    changed (enum constant: MutationScope)
+    full (enum constant: MutationScope)
+    none (enum constant: MutationScope)
+    values (static const getter: List<MutationScope>)
   PlanBuilder (class extends Object):
     new (constructor: PlanBuilder Function({String? hostOs, required bool includeMutationSweeps, Set<String> jobFilter = {}, bool mutationOnly = false, bool runOffPlatform = false}))
     hostOs (getter: String?)

@@ -74,6 +74,7 @@ const String _flatHelp =
                               (defaults to "pull_request")
     --include-mutation        Also run the mutation sweeps (hours).
     --mutation                Run only the mutation chain: the scope census, the shards and the grader that consumes their reports.
+    --allow-local-full        Run a full-scope mutation sweep locally. Hosted CI is the certification path and automation never enables this; a changed slice needs no flag.
     --run-off-platform        Run jobs whose `runs-on:` names another OS instead of reporting them INCONCLUSIVE-OFF-PLATFORM; automatic when no job targets this OS. Each such job runs natively here and every verdict carries the OS it was written for; a step needing that OS's tooling fails honestly.
     --dry-run                 Print the plan and its cost hints, run nothing.
     --plan                    Alias for --dry-run, as the earlier scripts had.
