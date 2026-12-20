@@ -282,8 +282,9 @@ class StepOutputBuffer {
 
   /// Adds [line], keeping every line the failure scan or a human may need.
   void add(String line) {
-    if (_inFailureBlock || _isEvidence(line)) {
-      _addEvidence(line, critical: _isEvidence(line));
+    final critical = _isEvidence(line);
+    if (_inFailureBlock || critical) {
+      _addEvidence(line, critical: critical);
     } else if (_head.length < _headBudget) {
       _head.add(line);
     } else {
