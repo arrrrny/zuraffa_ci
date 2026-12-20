@@ -253,26 +253,38 @@ const List<String> _changedSliceFlags = <String>[
   '--emit-changed-config',
 ];
 
+/// The shell separators that begin a new command inside one run line.
+final RegExp _commandSeparators = RegExp(r'&&|\|\||[;|&]');
+
+/// A shell comment: `#` at the start of a word runs to the end of the line.
+final RegExp _shellComment = RegExp(r'(^|\s)#.*$');
+
 /// Classifies the mutation work [job]'s steps run.
 ///
 /// The command text decides, never the job id alone: a job may be named
 /// `mutation` without sharding, or carry the shard in its matrix. A
 /// mutation-shaped job whose command cannot be read is [MutationScope.full]
-/// -- the safe default is never an unbounded sweep -- and any full-scope line
-/// outweighs a changed one in the same job. An aggregate grader only reads
-/// reports, so it is no sweep at all.
+/// -- the safe default is never an unbounded sweep -- and any full-scope
+/// command outweighs a changed one in the same job: each shell segment is
+/// classified on its own, and a comment is not a command. An aggregate grader
+/// only reads reports, so it is no sweep at all.
 MutationScope mutationScopeOf(CiJob job) {
   var scope = MutationScope.none;
   for (final step in job.steps) {
     final run = step.run;
     if (run == null) continue;
     for (final line in run.split('\n')) {
-      if (!_mutationCommands.any(line.contains)) continue;
-      // The certification decision reads evidence; it mutates nothing.
-      if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(line)) continue;
-      if (line.contains('--aggregate-shards')) continue;
-      if (!_changedSliceFlags.any(line.contains)) return MutationScope.full;
-      scope = MutationScope.changed;
+      final code = line.replaceFirst(_shellComment, '');
+      for (final command in code.split(_commandSeparators)) {
+        if (!_mutationCommands.any(command.contains)) continue;
+        // The certification decision reads evidence; it mutates nothing.
+        if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(command)) continue;
+        if (command.contains('--aggregate-shards')) continue;
+        if (!_changedSliceFlags.any(command.contains)) {
+          return MutationScope.full;
+        }
+        scope = MutationScope.changed;
+      }
     }
   }
   if (scope == MutationScope.none && job.isMutationSweep) {

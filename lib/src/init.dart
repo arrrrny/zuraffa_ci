@@ -2,7 +2,7 @@
 ///
 /// It writes the smallest set that makes a repository gated:
 ///
-/// * `.github/workflows/ci.yml` - a 10-15 line caller of the fleet's reusable
+/// * `.github/workflows/ci.yml` - a 10-24 line caller of the fleet's reusable
 ///   workflow for the profile, pinned to a ref (`--ref`, else
 ///   `ZCI_WORKFLOW_REF`; a caller with no pin is refused, never defaulted to a
 ///   moving branch).
@@ -13,7 +13,9 @@
 /// * `hooks/pre_commit.sh`, `hooks/pre_push.sh` and `scripts/install_hooks.sh`
 ///   - hooksman hook sources: staged format/analyze plus the manifest
 ///   contract, and the stacked-PR integrity guard before a push.
-/// * with `--mutation`, `zmutation_gate init` is run in the target so the
+/// * with `--mutation`, the hosted mutation callers are written (pinned to
+///   `--mutation-ref`, which is required: there is no moving-branch default)
+///   and `zmutation_gate init --no-workflow` runs in the target, so the
 ///   mutation scope starts from the tool's own discovery.
 library;
 
@@ -136,7 +138,9 @@ class ZciInit {
       ..addFlag(
         'mutation',
         negatable: false,
-        help: 'Also run `zmutation_gate init` in the target.',
+        help:
+            'Also scaffold the hosted mutation callers and run '
+            '`zmutation_gate init --no-workflow` in the target.',
       )
       ..addOption(
         'default-branch',
@@ -147,10 +151,10 @@ class ZciInit {
       )
       ..addOption(
         'mutation-ref',
-        defaultsTo: 'master',
         help:
             'The zuraffa_mutation_gate ref its shared mutation workflows are '
-            'called at (with --mutation).',
+            'called at. Required with --mutation; there is no moving-branch '
+            'default.',
       )
       ..addFlag('help', abbr: 'h', negatable: false);
 
@@ -187,12 +191,20 @@ class ZciInit {
     final force = args['force'] as bool;
     final dryRun = args['dry-run'] as bool;
     final mutation = args['mutation'] as bool;
+    final mutationRef = args['mutation-ref'] as String?;
+    if (mutation && mutationRef == null) {
+      emitError(
+        'init: --mutation requires --mutation-ref <ref>: the shared mutation '
+        'workflows are pinned to it, and there is no moving-branch default.',
+      );
+      return 2;
+    }
     final files = _files(
       profile,
       ref,
       mutation: mutation,
       defaultBranch: args['default-branch'] as String,
-      mutationRef: args['mutation-ref'] as String,
+      mutationRef: mutationRef ?? '',
     );
 
     final existing = <String>[
@@ -413,8 +425,8 @@ Scaffolds the smallest gated repository, per profile:
                                               shared certification workflow
                                               (exact-HEAD 24h evidence)
 
-Full-scope mutation is hosted-only; local automation stays changed-scope. An
-existing file is refused unless --force; --dry-run prints the plan and writes
+Full-scope mutation is hosted-only; the local mutation sweep stays changed-scope.
+An existing file is refused unless --force; --dry-run prints the plan and writes
 nothing.
 
 ${parser.usage}''';

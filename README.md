@@ -121,7 +121,7 @@ analyze/test jobs through `scripts/local_ci.sh`, and a 100% mutation gate
 `zuraffa_mutation_gate`) covers every hand-written file under `lib/src/`.
 
 ```bash
-./scripts/local_ci.sh                 # the same CI, locally (changed scope)
+./scripts/local_ci.sh                 # the same CI, locally (mutation is changed-scope)
 dart test -j 2                        # the suite (concurrency is capped on purpose)
 dart run api_summary --check          # the public API matches the api.txt golden
 # the full mutation sweep is hosted-only (the certification caller);
@@ -355,14 +355,16 @@ Scaffolds the smallest gated repository for one profile
   `reusable-mutation.yml`) and
   `.github/workflows/mutation-certification.yml` (post-merge on the
   default-branch push plus the daily backstop, via the shared
-  `reusable-certification.yml`). The shared workflow owns the skip/run
-  decision: it skips only on a successful, complete, full-scope aggregate
-  grade for the exact HEAD less than 24 hours old. `zmutation_gate init
-  --no-workflow` still writes the scope manifest and weights.
+  `reusable-certification.yml`). `--mutation-ref` pins both shared workflows;
+  it is required with `--mutation` and there is no moving-branch default. The
+  shared workflow owns the skip/run decision: it skips only on a successful,
+  complete, full-scope aggregate grade for the exact HEAD less than 24 hours
+  old. `zmutation_gate init --no-workflow` still writes the scope manifest and
+  weights.
 
 ```bash
 zci init --profile kernel --ref v1.0.0
-zci init --profile app --dir ~/code/my_app --ref <sha> --mutation
+zci init --profile app --dir ~/code/my_app --ref <sha> --mutation --mutation-ref <tag>
 zci init --profile federated-plugin --dry-run --default-branch main
 ```
 

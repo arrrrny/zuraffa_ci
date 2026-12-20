@@ -143,7 +143,13 @@ void main() {
   });
 
   test('--mutation wires zmutation_gate init in the target', () async {
-    expect(await scaffold('app', extra: <String>['--mutation']), 0);
+    expect(
+      await scaffold(
+        'app',
+        extra: <String>['--mutation', '--mutation-ref', 'v0.18.1'],
+      ),
+      0,
+    );
 
     expect(calls, <List<String>>[
       <String>[
@@ -186,7 +192,13 @@ void main() {
   });
 
   test('--mutation scaffolds the hosted PR and certification callers', () async {
-    expect(await scaffold('app', extra: <String>['--mutation']), 0);
+    expect(
+      await scaffold(
+        'app',
+        extra: <String>['--mutation', '--mutation-ref', 'v0.18.1'],
+      ),
+      0,
+    );
 
     final slice = read('.github/workflows/mutation.yml');
     expect(slice, contains('on: [pull_request]'));
@@ -194,7 +206,7 @@ void main() {
       slice,
       contains(
         'arrrrny/zuraffa_mutation_gate/.github/workflows/'
-        'reusable-mutation.yml@master',
+        'reusable-mutation.yml@v0.18.1',
       ),
     );
     expect(slice, contains('mode: diff'));
@@ -205,7 +217,7 @@ void main() {
       certification,
       contains(
         'arrrrny/zuraffa_mutation_gate/.github/workflows/'
-        'reusable-certification.yml@master',
+        'reusable-certification.yml@v0.18.1',
       ),
       reason: 'the shared workflow owns the exact-HEAD evidence decision',
     );
@@ -247,7 +259,10 @@ void main() {
 
   test('--mutation --dry-run only plans the wiring', () async {
     expect(
-      await scaffold('app', extra: <String>['--mutation', '--dry-run']),
+      await scaffold(
+        'app',
+        extra: <String>['--mutation', '--mutation-ref', 'v0.18.1', '--dry-run'],
+      ),
       0,
     );
 
@@ -258,9 +273,22 @@ void main() {
   test('a failed zmutation_gate init fails the scaffold', () async {
     processExit = 1;
 
-    expect(await scaffold('app', extra: <String>['--mutation']), 1);
+    expect(
+      await scaffold(
+        'app',
+        extra: <String>['--mutation', '--mutation-ref', 'v0.18.1'],
+      ),
+      1,
+    );
 
     expect(errors.join('\n'), contains('zmutation_gate init failed (exit 1)'));
+  });
+
+  test('--mutation without --mutation-ref is a usage error', () async {
+    expect(await scaffold('app', extra: <String>['--mutation']), 2);
+
+    expect(errors.join('\n'), contains('--mutation-ref'));
+    expect(target.listSync(), isEmpty);
   });
 
   test('--dir is resolved against the root when relative', () async {

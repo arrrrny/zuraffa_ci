@@ -26,11 +26,12 @@ directories, and report a per-job verdict with timings.
 Hosted GitHub Actions is the certification path; a local run is a fast,
 changed-scope pre-check.
 
-- **Local automation is changed-scope.** `zci` refuses a full-scope mutation
-  sweep (a shard fan-out or a full manifest run) before it starts; pass
-  `--allow-local-full` only for an explicit operator-requested run. A changed
-  slice (`--changed-only`, `--changed-since`) stays available, and
-  `app-gate`'s mutation step is always the changed slice.
+- **Local mutation automation is changed-scope.** `zci` refuses a full-scope
+  mutation sweep (a shard fan-out or a full manifest run) before it starts;
+  pass `--allow-local-full` only for an explicit operator-requested run. A
+  changed slice (`--changed-only`, `--changed-since`) stays available, and
+  `app-gate`'s mutation step is always the changed slice. The test and
+  coverage jobs are unchanged.
 - **Coverage is package-scoped.** The coverage resolver only lists the
   measured package's sources; it never enumerates dependency packages from
   `.dart_tool/package_config.json`.

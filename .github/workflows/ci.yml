@@ -11,8 +11,9 @@ on:
 permissions:
   contents: read
 
-# One run per ref: a PR push supersedes its predecessor, and a push to master
-# keeps running so a commit gets verified.
+# One run per ref: the newest run supersedes its predecessor on every ref,
+# pull_request and default-branch push alike, so the newest run certifies the
+# cumulative HEAD.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

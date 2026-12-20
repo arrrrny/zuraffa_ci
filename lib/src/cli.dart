@@ -324,8 +324,9 @@ Future<int> runLocalCi(List<String> arguments) async {
         throw CiConfigError(
           'refusing a full-scope local mutation sweep ($named): full '
           'mutation is hosted-only and the hosted PR/push workflows are the '
-          'certification path. Run the changed slice instead (--changed-only '
-          '/ --changed-since), or pass --allow-local-full for an explicit '
+          'certification path. Run the changed slice instead (zci: '
+          '--diff-only; the mutation command itself takes --changed-only / '
+          '--changed-since), or pass --allow-local-full for an explicit '
           'operator-run.',
         );
       }

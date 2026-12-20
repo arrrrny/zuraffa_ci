@@ -503,5 +503,81 @@ void main() {
         MutationScope.none,
       );
     });
+
+    test('a full sweep on the same line outweighs a changed slice', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'zmutation_gate --changed-only && zmutation_gate --run scope.xml',
+          ]),
+        ),
+        MutationScope.full,
+      );
+    });
+
+    test('a changed-slice mention in a comment is not a command', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'zmutation_gate --run scope.xml; # TODO: switch to --changed-only',
+          ]),
+        ),
+        MutationScope.full,
+      );
+    });
+
+    test('an emitted changed config is a changed slice', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'zmutation_gate --emit-changed-config mutation-out/changed.xml',
+          ]),
+        ),
+        MutationScope.changed,
+      );
+    });
+
+    test('the mutation_test aliases are mutation commands', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>['mutation_test --changed-only']),
+        ),
+        MutationScope.changed,
+      );
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'zuraffa_mutation_test --run mutation-scope.xml',
+          ]),
+        ),
+        MutationScope.full,
+      );
+    });
+
+    test('the certification decision is not a sweep', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('certify', <String>[
+            'zmutation_gate certify --head HEAD',
+          ]),
+        ),
+        MutationScope.none,
+      );
+    });
+
+    test('a step with no command is skipped', () {
+      final job = CiJob(
+        id: 'mutation',
+        name: 'mutation',
+        needs: const <String>[],
+        matrix: const <String, List<String>>{},
+        steps: <CiStep>[
+          CiStep(name: 'checkout', uses: 'actions/checkout@v4'),
+          CiStep(name: 'sweep', run: 'zmutation_gate --changed-only'),
+        ],
+      );
+
+      expect(mutationScopeOf(job), MutationScope.changed);
+    });
   });
 }

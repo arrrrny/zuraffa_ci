@@ -186,8 +186,8 @@ Scaffolds the smallest gated repository, per profile:
                                               shared certification workflow
                                               (exact-HEAD 24h evidence)
 
-Full-scope mutation is hosted-only; local automation stays changed-scope. An
-existing file is refused unless --force; --dry-run prints the plan and writes
+Full-scope mutation is hosted-only; the local mutation sweep stays changed-scope.
+An existing file is refused unless --force; --dry-run prints the plan and writes
 nothing.
 
     --profile           The stack to scaffold for.
@@ -197,11 +197,10 @@ nothing.
     --ref               The zuraffa_ci ref the caller pins. Default: ZCI_WORKFLOW_REF; there is no moving-branch default.
     --force             Overwrite files that already exist.
     --dry-run           Print what would be written and run nothing.
-    --mutation          Also run `zmutation_gate init` in the target.
+    --mutation          Also scaffold the hosted mutation callers and run `zmutation_gate init --no-workflow` in the target.
     --default-branch    The default branch the caller certifies on push (and the branch the push trigger names).
                         (defaults to "master")
-    --mutation-ref      The zuraffa_mutation_gate ref its shared mutation workflows are called at (with --mutation).
-                        (defaults to "master")
+    --mutation-ref      The zuraffa_mutation_gate ref its shared mutation workflows are called at. Required with --mutation; there is no moving-branch default.
 -h, --help              ''';
 
 const String apiGoldenHelp =
