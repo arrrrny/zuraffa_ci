@@ -1,5 +1,11 @@
 ## [1.5.1] - 2026-12-20
 
+### Changed
+
+- Raise the development engine floors to `zuraffa_mutation_test ^2.0.1` and
+  `zuraffa_mutation_gate ^0.18.1`, packaging the explicit local-scope behavior
+  and its shared gate before fleet consumers adopt them.
+
 ### Fixed
 
 - **Coverage bootstraps honor the exemption policy (#157)**: excluded files are
