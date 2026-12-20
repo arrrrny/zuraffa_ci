@@ -1,3 +1,18 @@
+## [1.5.1] - 2026-12-20
+
+### Fixed
+
+- **Coverage bootstraps honor the exemption policy (#157)**: excluded files are
+  no longer imported by the throwaway completeness bootstrap, so web-only
+  sources cannot break an otherwise-green VM suite.
+- **Off-platform coverage state stays at the outer CLI boundary (#159)**:
+  nested coverage commands no longer inherit `ZCI_OFF_PLATFORM` accidentally.
+- **Coverage scans only the measured package (#160/#165/#167)**: dependency hit
+  maps are filtered before formatting, and package resolution is derived from
+  the measured tree, including custom `--lib` locations. Pub-cache and other
+  dependency sources are no longer enumerated by the formatter.
+- **The AppGate API golden covers the macOS release gate (#164)**.
+
 ## [1.5.0] - 2026-12-20
 
 ### Added
