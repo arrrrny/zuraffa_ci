@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
@@ -375,6 +376,41 @@ void main() {
         isNull,
       );
     });
+
+    test('a hung gh CLI is bounded by the token timeout', () async {
+      // A fake `gh` first on PATH that blocks until this probe exits: a
+      // lookup without a bound would hang the janitor here forever, and a
+      // negative bound would return at once. The probe prints the elapsed
+      // milliseconds, so both are told apart from the real 10 s wait.
+      final fakeBin = Directory.systemTemp.createTempSync('zuraffa_ci_gh_');
+      addTearDown(() => fakeBin.deleteSync(recursive: true));
+      final gh = File('${fakeBin.path}/gh')
+        ..writeAsStringSync(
+          '#!/bin/sh\n'
+          'while kill -0 "\$PPID" 2>/dev/null; do sleep 0.2; done\n',
+        );
+      Process.runSync('chmod', <String>['+x', gh.path]);
+
+      final watch = Stopwatch()..start();
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        <String>['run', 'test/fixtures/gh_hang_probe.dart'],
+        environment: <String, String>{
+          ...Platform.environment,
+          'PATH': '${fakeBin.path}:${Platform.environment['PATH'] ?? ''}',
+        },
+      );
+      watch.stop();
+
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout, contains('token=null'));
+      expect(
+        watch.elapsed,
+        greaterThan(const Duration(seconds: 9)),
+        reason: 'the hung gh was not given its full bounded wait',
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 25)));
+    }, timeout: const Timeout(Duration(minutes: 2)));
   });
 
   group('transport timeout', () {
@@ -508,8 +544,7 @@ void main() {
 
     test('transient retries are bounded by maxAttempts', () async {
       final built = _scripted(<Object>[
-        for (var index = 0; index < 4; index += 1)
-          GitHubReply(statusCode: 503),
+        for (var index = 0; index < 4; index += 1) GitHubReply(statusCode: 503),
       ], maxAttempts: 3);
 
       final reply = await built.client.call(GitHubRequest('GET', path));
@@ -538,11 +573,15 @@ void main() {
     });
 
     test('the transient backoff doubles and is capped by maxBackoff', () async {
-      final built = _scripted(<Object>[
-        for (var index = 0; index < 4; index += 1)
-          GitHubReply(statusCode: 503),
-        GitHubReply(statusCode: 200),
-      ], maxAttempts: 5, maxBackoff: const Duration(seconds: 5));
+      final built = _scripted(
+        <Object>[
+          for (var index = 0; index < 4; index += 1)
+            GitHubReply(statusCode: 503),
+          GitHubReply(statusCode: 200),
+        ],
+        maxAttempts: 5,
+        maxBackoff: const Duration(seconds: 5),
+      );
 
       final reply = await built.client.call(GitHubRequest('GET', path));
 
@@ -554,6 +593,41 @@ void main() {
         const Duration(seconds: 5),
       ]);
     });
+
+    test(
+      'a non-positive maxAttempts still stops at the first attempt',
+      () async {
+        final failure = TransportFailure(
+          GitHubRequest('GET', path),
+          TimeoutException('stalled'),
+        );
+        final built = _scripted(<Object>[failure], maxAttempts: 0);
+
+        await expectLater(
+          built.client.call(GitHubRequest('GET', path)),
+          throwsA(same(failure)),
+        );
+        expect(built.transport.requests, hasLength(1));
+      },
+    );
+
+    test(
+      'a non-positive maxAttempts returns a rate-limited reply at once',
+      () async {
+        final built = _scripted(<Object>[
+          GitHubReply(
+            statusCode: 429,
+            headers: <String, String>{'retry-after': '1'},
+          ),
+        ], maxAttempts: 0);
+
+        final reply = await built.client.call(GitHubRequest('GET', path));
+
+        expect(reply.statusCode, 429);
+        expect(built.sleeps, isEmpty);
+        expect(built.transport.requests, hasLength(1));
+      },
+    );
   });
 
   group('WorkflowRun', () {
