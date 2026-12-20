@@ -76,7 +76,7 @@ class CoverageCommand {
        _report = report ?? stderr.writeln,
        _emit = emit ?? stdout.writeln,
        hostOs = normalizeOsName(hostOs ?? Platform.operatingSystem),
-       offPlatformOs = _resolveOffPlatform(offPlatformOs) {
+       offPlatformOs = _normalizeOffPlatform(offPlatformOs) {
     this.streamProcess =
         streamProcess ??
         (runProcess == null
@@ -98,13 +98,12 @@ class CoverageCommand {
   /// (`--run-off-platform`). Null on an on-platform run.
   final String? offPlatformOs;
 
-  /// Reads the off-platform target from `ZCI_OFF_PLATFORM` (exported into a
-  /// step by the runner), so a coverage gate run inside an off-platform job
-  /// knows the verdict is calibrated for another OS.
-  static String? _resolveOffPlatform(String? given) {
-    final value = given ?? Platform.environment['ZCI_OFF_PLATFORM'];
-    if (value == null || value.trim().isEmpty) return null;
-    return normalizeOsName(value);
+  /// Normalizes an explicit off-platform target supplied by the outer CLI.
+  /// Ambient environment is resolved at that boundary, never in nested users
+  /// of this reusable command.
+  static String? _normalizeOffPlatform(String? given) {
+    if (given == null || given.trim().isEmpty) return null;
+    return normalizeOsName(given);
   }
 
   /// How a command is executed; tests substitute a recorder.

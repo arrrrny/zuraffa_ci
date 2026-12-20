@@ -39,6 +39,12 @@ part 'cli/git.dart';
 part 'cli/options.dart';
 part 'cli/settings.dart';
 
+String? _outerOffPlatform(Map<String, String> environment) {
+  final value = environment['ZCI_OFF_PLATFORM'];
+  if (value == null || value.trim().isEmpty) return null;
+  return normalizeOsName(value);
+}
+
 /// Runs the local CI and returns the process exit code.
 Future<int> runLocalCi(List<String> arguments) async {
   // `version` answers before the floor: it is how a caller asks whether a
@@ -58,6 +64,7 @@ Future<int> runLocalCi(List<String> arguments) async {
 
   if (arguments.isNotEmpty) {
     final root = Directory.current.path;
+    final offPlatformOs = _outerOffPlatform(Platform.environment);
     switch (arguments.first) {
       case 'workspace':
         return WorkspaceCommand(root: root).run(arguments.sublist(1));
@@ -80,11 +87,17 @@ Future<int> runLocalCi(List<String> arguments) async {
           audit.close();
         }
       case 'coverage':
-        return CoverageCommand(root: root).run(arguments.sublist(1));
+        return CoverageCommand(
+          root: root,
+          offPlatformOs: offPlatformOs,
+        ).run(arguments.sublist(1));
       case 'hooks':
         return HooksCommand(root: root).run(arguments.sublist(1));
       case 'app-gate':
-        return AppGate(root: root).run(arguments.sublist(1));
+        return AppGate(
+          root: root,
+          offPlatformOs: offPlatformOs,
+        ).run(arguments.sublist(1));
       case 'init':
         return ZciInit(root: root).run(arguments.sublist(1));
       case 'api-golden':
