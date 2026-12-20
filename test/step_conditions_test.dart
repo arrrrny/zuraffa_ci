@@ -49,6 +49,12 @@ jobs:
       - name: outer always
         if: always()
         run: touch outer-always.txt
+  unknown_if:
+    runs-on: ubuntu-latest
+    steps:
+      - name: unknown gate
+        if: steps.changed.outputs.run == 'true'
+        run: touch unknown-ran.txt
 ''';
 
 /// A composite action whose first step fails: the job status it shares with
@@ -148,6 +154,19 @@ void main() {
 
     expect(file('failure-no-cause.txt').existsSync(), isFalse);
     expect(result.status, 'PASS');
+  });
+
+  test('a step whose if: cannot be evaluated is skipped, not run', () async {
+    final result = await run('unknown_if');
+
+    expect(
+      file('unknown-ran.txt').existsSync(),
+      isFalse,
+      reason: 'an unevaluable condition must never execute the step',
+    );
+    expect(result.status, 'PARTIAL');
+    expect(result.gaps.join('\n'), contains('`if:` not evaluated'));
+    expect(result.steps.single.skippedReason, contains('`if:` not evaluated'));
   });
 
   test('if: always() runs when every prior step passed', () async {

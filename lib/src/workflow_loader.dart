@@ -120,7 +120,8 @@ class WorkflowLoader {
           _expandCall(
             jobId: jobId,
             jobMap: jobMap,
-            callee: callee,
+            callee: callee.workflow,
+            calleeInputDefaults: callee.inputDefaults,
             callerOrigin: origin,
             jobs: jobs,
             expansions: expansions,
@@ -170,7 +171,12 @@ class WorkflowLoader {
   /// local workflow that cannot be read, a relative call made from a fetched
   /// remote document, a cycle and a chain deeper than five are configuration
   /// errors.
-  CiWorkflow? _parseCalledWorkflow({
+  ///
+  /// The result pairs the parsed callee with its `workflow_call` input
+  /// defaults, read from the same document so the caller can fill the inputs
+  /// it did not pass.
+  ({CiWorkflow workflow, Map<String, String> inputDefaults})?
+  _parseCalledWorkflow({
     required String uses,
     required ReusableWorkflowRef? remote,
     required String origin,
@@ -212,15 +218,21 @@ class WorkflowLoader {
           'reusable workflow nesting exceeds 5: ${<String>[...stack, calleePath].join(' -> ')}',
         );
       }
-      final callee = _parseFile(
-        File(calleePath),
+      final calleeSource = File(calleePath).readAsStringSync();
+      final callee = _parseSource(
+        calleeSource,
+        fileLabel: p.basename(calleePath),
+        origin: calleePath,
         depth: depth + 1,
         stack: <String>[...stack, calleePath],
       );
       if (callee == null) {
         throw CiConfigError('reusable workflow has no jobs: $uses');
       }
-      return callee;
+      return (
+        workflow: callee,
+        inputDefaults: _callInputDefaults(loadYaml(calleeSource)),
+      );
     }
 
     final key = remote.key;
@@ -249,15 +261,23 @@ class WorkflowLoader {
     if (callee == null) {
       throw CiConfigError('reusable workflow has no jobs: $uses');
     }
-    return callee;
+    return (
+      workflow: callee,
+      inputDefaults: _callInputDefaults(loadYaml(source)),
+    );
   }
 
   /// Inlines [callee]'s jobs under the caller [jobId], honouring the caller's
   /// `with:`, `secrets:`, `env:`, `if:`, `needs:` and `strategy.matrix`.
+  ///
+  /// [calleeInputDefaults] are the callee's declared `workflow_call` input
+  /// defaults: they fill every input the caller did not pass, and a caller
+  /// value always wins.
   void _expandCall({
     required String jobId,
     required Map<Object?, Object?> jobMap,
     required CiWorkflow callee,
+    required Map<String, String> calleeInputDefaults,
     required String callerOrigin,
     required Map<String, CiJob> jobs,
     required Map<String, List<String>> expansions,
@@ -291,8 +311,18 @@ class WorkflowLoader {
           ? ''
           : '__${_combinationSlug(combination)}';
       final expandedInputs = <String, String>{
+        // A declared default fills every input the caller did not pass; the
+        // caller's `with:` wins over it, exactly as GitHub resolves them.
+        ...calleeInputDefaults,
         for (final entry in callerInputs.entries)
           entry.key: expandMatrixValues(entry.value, combination),
+      };
+      // A callee's expressions name its jobs by their unprefixed ids, while
+      // the inlined jobs carry the caller prefix (and the matrix suffix). The
+      // rewrite mapping mirrors the `needs:` graph rewrite below.
+      final needsRenames = <String, String>{
+        for (final calleeId in callee.jobs.keys)
+          calleeId: '$jobId${suffix}__$calleeId',
       };
       final expandedEnv = <String, String>{
         for (final entry in callerEnv.entries)
@@ -315,12 +345,10 @@ class WorkflowLoader {
             ...callerNeeds,
             ...calleeJob.value.needs.map((need) => '$jobId${suffix}__$need'),
           ],
-          ifCondition: _andConditions(expandedIf, calleeJob.value.ifCondition),
-          continueOnError: _orConditions(
-            callerAdvisory,
-            calleeJob.value.continueOnError,
-          ),
+          ifCondition: expandedIf,
+          continueOnError: callerAdvisory,
           inputs: expandedInputs,
+          needsRenames: needsRenames,
           workflowEnv: callee.env,
           callerEnv: expandedEnv,
           callerSecrets: expandedSecrets,
@@ -521,12 +549,16 @@ class WorkflowLoader {
   ///
   /// The callee's workflow env is folded into the job env (the job's own keys
   /// win), because the inlined job no longer runs under the callee workflow.
+  /// [needsRenames] maps the callee's job ids to their inlined ids: every
+  /// `needs.<callee-id>` reference is rewritten so the callee's expressions
+  /// keep addressing the jobs they were written against.
   static CiJob _inlinedJob(
     CiJob job, {
     required String id,
     required List<String> needs,
     required Map<String, String> inputs,
     required Map<String, String> workflowEnv,
+    Map<String, String> needsRenames = const <String, String>{},
     Map<String, String> callerEnv = const <String, String>{},
     Map<String, String> callerSecrets = const <String, String>{},
     bool inheritsSecrets = false,
@@ -542,21 +574,102 @@ class WorkflowLoader {
     runsOn: job.runsOn,
     defaultWorkingDirectory: job.defaultWorkingDirectory,
     defaultShell: job.defaultShell,
-    ifCondition: ifCondition ?? job.ifCondition,
-    continueOnError: continueOnError ?? job.continueOnError,
-    steps: job.steps,
-    env: <String, String>{...workflowEnv, ...callerEnv, ...job.env},
+    ifCondition: _andConditions(
+      ifCondition,
+      _rewriteNeedsCondition(job.ifCondition, needsRenames),
+    ),
+    continueOnError: _orConditions(
+      continueOnError,
+      _rewriteNeedsCondition(job.continueOnError, needsRenames),
+    ),
+    steps: <CiStep>[
+      for (final step in job.steps) _rewrittenStep(step, needsRenames),
+    ],
+    env: <String, String>{
+      ...workflowEnv,
+      ...callerEnv,
+      ..._rewriteNeedsMap(job.env, needsRenames),
+    },
     timeoutMinutes: job.timeoutMinutes,
     inputs: inputs,
-    outputs: job.outputs,
+    outputs: _rewriteNeedsMap(job.outputs, needsRenames),
     container: job.container,
     services: job.services,
-    concurrencyGroup: job.concurrencyGroup,
+    concurrencyGroup: _rewriteNeedsCondition(
+      job.concurrencyGroup,
+      needsRenames,
+    ),
     // A nested caller keeps its own mapping; otherwise the outer caller's
     // scope is the one the callee sees.
     secrets: job.secrets ?? callerSecrets,
     inheritsSecrets: job.inheritsSecrets || inheritsSecrets,
   );
+
+  /// [step] with every `needs.<callee-id>` reference inside a `${{ … }}` block
+  /// rewritten (and an `if:`/`continue-on-error:` value, which may be a bare
+  /// expression, rewritten whole).
+  static CiStep _rewrittenStep(CiStep step, Map<String, String> renames) =>
+      CiStep(
+        name: step.name,
+        run: _rewriteNeedsInExpressions(step.run, renames),
+        uses: step.uses,
+        workingDirectory: _rewriteNeedsInExpressions(
+          step.workingDirectory,
+          renames,
+        ),
+        env: _rewriteNeedsMap(step.env, renames),
+        withInputs: _rewriteNeedsMap(step.withInputs, renames),
+        shell: step.shell,
+        id: step.id,
+        ifCondition: _rewriteNeedsCondition(step.ifCondition, renames),
+        continueOnError: _rewriteNeedsCondition(step.continueOnError, renames),
+      );
+
+  /// `${{ … }}` blocks, the same shape the expression expander reads.
+  static final RegExp _expressionBlock = RegExp(r'\$\{\{(.*?)\}\}');
+
+  /// A `needs.<id>` reference; the id is the callee's job id to rename.
+  static final RegExp _needsReference = RegExp(r'needs\.([A-Za-z0-9_-]+)');
+
+  /// Rewrites every `needs.<id>` in [value] whose id is a key of [renames],
+  /// leaving references to jobs outside the callee untouched.
+  static String _rewriteNeeds(String value, Map<String, String> renames) {
+    if (!value.contains('needs.')) return value;
+    return value.replaceAllMapped(_needsReference, (match) {
+      final target = renames[match.group(1)!];
+      return target == null ? match.group(0)! : 'needs.$target';
+    });
+  }
+
+  /// Rewrites `needs.<id>` only inside `${{ … }}` blocks: free text (a shell
+  /// script that merely mentions `needs.x`) is left exactly as written.
+  /// Null stays null (a step that has no `run:` or working directory).
+  static String? _rewriteNeedsInExpressions(
+    String? value,
+    Map<String, String> renames,
+  ) {
+    if (value == null) return null;
+    return value.replaceAllMapped(
+      _expressionBlock,
+      (block) => '\${{${_rewriteNeeds(block.group(1)!, renames)}}}',
+    );
+  }
+
+  /// Rewrites a condition-like value ([value] may be a bare expression or a
+  /// `${{ … }}` block), keeping null as null.
+  static String? _rewriteNeedsCondition(
+    String? value,
+    Map<String, String> renames,
+  ) => value == null ? null : _rewriteNeeds(value, renames);
+
+  /// Applies [_rewriteNeedsInExpressions] to every value of [values].
+  static Map<String, String> _rewriteNeedsMap(
+    Map<String, String> values,
+    Map<String, String> renames,
+  ) => <String, String>{
+    for (final entry in values.entries)
+      entry.key: _rewriteNeedsInExpressions(entry.value, renames)!,
+  };
 
   /// `outer && inner`, with each side's `${{ }}` wrapper stripped so the
   /// result is one well-formed expression. Null when both are absent.
@@ -660,6 +773,25 @@ class WorkflowLoader {
     final list = _asList(node);
     if (list == null) return const <String>[];
     return list.map((value) => value.toString()).toList();
+  }
+
+  /// `on.workflow_call.inputs.<name>.default`, stringified, from a callee
+  /// workflow document.
+  ///
+  /// A workflow_call input without a default is simply absent: the expression
+  /// expander already resolves a missing input to the empty string.
+  static Map<String, String> _callInputDefaults(Object? document) {
+    final root = _asMap(document);
+    if (root == null) return const <String, String>{};
+    final on = _asMap(root['on'] ?? root[true]);
+    final inputs = _asMap(_asMap(on?['workflow_call'])?['inputs']);
+    if (inputs == null) return const <String, String>{};
+    final defaults = <String, String>{};
+    for (final entry in inputs.entries) {
+      final value = _asMap(entry.value)?['default'];
+      if (value != null) defaults[entry.key.toString()] = value.toString();
+    }
+    return defaults;
   }
 
   static List<String> _parseTriggers(Map<Object?, Object?> root) {

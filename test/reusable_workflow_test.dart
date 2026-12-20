@@ -73,6 +73,173 @@ jobs:
     },
   );
 
+  test(
+    'a workflow_call input default applies when the caller omits it',
+    () async {
+      write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+''');
+      write('.github/workflows/callee.yml', r'''
+name: callee
+on:
+  workflow_call:
+    inputs:
+      manifest-profile:
+        type: string
+        default: ecosystem-flutter
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: test -n "${{ inputs.manifest-profile }}" && echo "${{ inputs.manifest-profile }}" > profile.txt
+''');
+
+      expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
+      expect(
+        File(p.join(repo.path, 'profile.txt')).readAsStringSync().trim(),
+        'ecosystem-flutter',
+      );
+    },
+  );
+
+  test('a caller with: value overrides the declared default', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    with:
+      manifest-profile: custom-profile
+''');
+    write('.github/workflows/callee.yml', r'''
+name: callee
+on:
+  workflow_call:
+    inputs:
+      manifest-profile:
+        type: string
+        default: ecosystem-flutter
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ inputs.manifest-profile }}" > profile.txt
+''');
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
+    expect(
+      File(p.join(repo.path, 'profile.txt')).readAsStringSync().trim(),
+      'custom-profile',
+    );
+  });
+
+  test('a callee job reads a sibling output through needs', () async {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+''');
+    write('.github/workflows/callee.yml', r'''
+name: callee
+on: [workflow_call]
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.base.outputs.base }}
+    steps:
+      - id: base
+        run: echo "base=origin/master" >> "$GITHUB_OUTPUT"
+  diff:
+    needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: read the sibling output
+        env:
+          BASE: ${{ needs.guard.outputs.base }}
+        run: test -n "$BASE" && echo "$BASE" > base.txt
+      - name: gate on the sibling output
+        if: needs.guard.outputs.base == 'nope'
+        run: touch gated.txt
+''');
+
+    expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 0);
+    expect(
+      File(p.join(repo.path, 'base.txt')).readAsStringSync().trim(),
+      'origin/master',
+    );
+    expect(
+      File(p.join(repo.path, 'gated.txt')).existsSync(),
+      isFalse,
+      reason: 'the sibling output makes the gate false, so the step is skipped',
+    );
+  });
+
+  test('inlining rewrites needs references across every expression field', () {
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+''');
+    write('.github/workflows/callee.yml', r'''
+on: [workflow_call]
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo guard
+  diff:
+    needs: guard
+    runs-on: ubuntu-latest
+    if: needs.guard.outputs.base != ''
+    continue-on-error: ${{ needs.guard.outputs.base != '' }}
+    concurrency:
+      group: ${{ needs.guard.outputs.base }}
+    env:
+      JOB_ENV: ${{ needs.guard.outputs.base }}
+    outputs:
+      out: ${{ needs.guard.outputs.base }}
+    steps:
+      - name: every step field
+        run: echo "${{ needs.guard.outputs.base }}"
+        working-directory: ${{ needs.guard.outputs.base }}
+        env:
+          STEP_ENV: ${{ needs.guard.outputs.base }}
+        if: needs.guard.outputs.base != ''
+        continue-on-error: ${{ needs.guard.outputs.base != '' }}
+      - name: literal text and foreign ids stay alone
+        run: echo "needs.guard.outputs.base ${{ needs.outside.outputs.x }}"
+''');
+
+    final workflow = WorkflowLoader(
+      repo.path,
+    ).loadForEvent('pull_request').single;
+    final diff = workflow.jobs['call__diff']!;
+    expect(diff.needs, contains('call__guard'));
+    expect(diff.ifCondition, contains('needs.call__guard.outputs.base'));
+    expect(diff.continueOnError, contains('needs.call__guard.outputs.base'));
+    expect(diff.concurrencyGroup, contains('needs.call__guard.outputs.base'));
+    expect(diff.env['JOB_ENV'], contains('needs.call__guard.outputs.base'));
+    expect(diff.outputs['out'], contains('needs.call__guard.outputs.base'));
+    final step = diff.steps.first;
+    expect(step.run, contains('needs.call__guard.outputs.base'));
+    expect(step.workingDirectory, contains('needs.call__guard.outputs.base'));
+    expect(step.env['STEP_ENV'], contains('needs.call__guard.outputs.base'));
+    expect(step.ifCondition, contains('needs.call__guard.outputs.base'));
+    expect(step.continueOnError, contains('needs.call__guard.outputs.base'));
+    expect(diff.steps[1].run, contains('needs.guard.outputs.base '));
+    expect(diff.steps[1].run, contains(r'${{ needs.outside.outputs.x }}'));
+  });
+
   test('a reusable workflow caller keeps its own needs, if and env', () async {
     write('.github/workflows/ci.yaml', r'''
 name: caller

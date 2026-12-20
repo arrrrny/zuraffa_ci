@@ -111,10 +111,23 @@ class _StepExecutor {
           continue;
         }
         if (run == null) {
+          // The condition reads a context this run cannot supply: running the
+          // step would execute a command nobody gated, so it is skipped and
+          // the gap keeps the job PARTIAL (zuraffa_ci#170).
           final note =
               '${step.name}: `if:` not evaluated (${step.ifCondition!.trim()})';
           state.notes.add(note);
           state.gaps.add(note);
+          workspace.emit('  - ${step.name} (skipped: `if:` not evaluated)');
+          state.steps.add(
+            StepResult(
+              name: step.name,
+              seconds: 0,
+              exitCode: null,
+              skippedReason: note,
+            ),
+          );
+          continue;
         }
       } else if (state.failed) {
         // No `if:` is GitHub's implicit `if: success()`.
@@ -286,12 +299,15 @@ class _StepExecutor {
           'GITHUB_ENV': envFile.path,
           'GITHUB_PATH': pathFile.path,
           // Steps that publish a directory keep it for the rest of the job, the
-          // way GitHub applies the appended lines before the next step.
-          if (state.jobPath.isNotEmpty)
-            'PATH': <String>[
-              ...state.jobPath,
-              Platform.environment['PATH'] ?? '/usr/bin:/bin',
-            ].join(':'),
+          // way GitHub applies the appended lines before the next step. The
+          // pub cache bin directory follows them: `dart pub global activate`
+          // installs its executables there, and a lane shell carries no rc to
+          // add it (zuraffa_ci#170).
+          'PATH': <String>[
+            ...state.jobPath,
+            pubCacheBin(Platform.environment),
+            Platform.environment['PATH'] ?? '/usr/bin:/bin',
+          ].join(':'),
           'RUNNER_TEMP': workspace.temp.path,
           'GITHUB_ACTIONS': 'true',
           'CI': 'true',
