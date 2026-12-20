@@ -232,4 +232,94 @@ end_of_record
       },
     );
   });
+
+  group('merge and toLcov', () {
+    test('merge combines disjoint records and sums overlapping line hits', () {
+      final first = LcovReport.parse('''
+SF:/work/pkg/lib/b.dart
+DA:1,2
+DA:2,0
+end_of_record
+SF:/work/pkg/lib/a.dart
+DA:5,1
+DA:1,0
+end_of_record
+''');
+      final second = LcovReport.parse('''
+SF:/work/pkg/lib/a.dart
+DA:1,3
+DA:2,1
+DA:5,4
+end_of_record
+SF:/work/pkg/lib/c.dart
+DA:10,0
+end_of_record
+''');
+
+      final merged = LcovReport.merge(<LcovReport>[first, second]);
+
+      expect(merged.records.map((r) => r.path), <String>[
+        '/work/pkg/lib/a.dart',
+        '/work/pkg/lib/b.dart',
+        '/work/pkg/lib/c.dart',
+      ]);
+      final a = merged.records[0];
+      expect(a.lines.map((l) => (l.number, l.hits)), <(int, int)>[
+        (1, 3),
+        (2, 1),
+        (5, 5),
+      ]);
+      expect(a.found, 3);
+      expect(a.hit, 3);
+      final b = merged.records[1];
+      expect(b.lines.map((l) => (l.number, l.hits)), <(int, int)>[
+        (1, 2),
+        (2, 0),
+      ]);
+      final c = merged.records[2];
+      expect(c.lines.map((l) => (l.number, l.hits)), <(int, int)>[(10, 0)]);
+    });
+
+    test('merge of empty list returns empty report', () {
+      expect(LcovReport.merge(const <LcovReport>[]).records, isEmpty);
+    });
+
+    test(
+      'toLcov serializes deterministically and round-trips through parse',
+      () {
+        final report = LcovReport.parse('''
+SF:/work/pkg/lib/z.dart
+DA:3,2
+DA:1,0
+end_of_record
+SF:/work/pkg/lib/a.dart
+DA:2,1
+end_of_record
+''');
+        final text = report.toLcov();
+        expect(
+          text,
+          'SF:/work/pkg/lib/a.dart\n'
+          'DA:2,1\n'
+          'LF:1\n'
+          'LH:1\n'
+          'end_of_record\n'
+          'SF:/work/pkg/lib/z.dart\n'
+          'DA:1,0\n'
+          'DA:3,2\n'
+          'LF:2\n'
+          'LH:1\n'
+          'end_of_record\n',
+        );
+        final reparsed = LcovReport.parse(text);
+        expect(reparsed.records.map((r) => r.path), <String>[
+          '/work/pkg/lib/a.dart',
+          '/work/pkg/lib/z.dart',
+        ]);
+        expect(reparsed.records[1].found, 2);
+        expect(reparsed.records[1].hit, 1);
+        expect(LcovReport(const <LcovRecord>[]).toLcov(), '');
+      },
+    );
+  });
 }

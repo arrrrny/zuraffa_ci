@@ -165,6 +165,35 @@ class CoverageCommand {
             'nothing lands in the checkout.',
       )
       ..addOption(
+        'lcov-input',
+        valueHelp: 'path',
+        help:
+            'Grade an existing lcov report instead of running the suite and '
+            'formatter (mutually exclusive with --batch-size).',
+      )
+      ..addOption(
+        'batch-size',
+        valueHelp: 'N',
+        help:
+            'Run test files in batches of N, format and delete raw VM JSON '
+            'after each batch, run the bootstrap in its own final batch, and '
+            'merge the resulting lcov reports.',
+      )
+      ..addMultiOption(
+        'tags',
+        valueHelp: 'tag',
+        help:
+            'Run only tests matching these tags (repeatable or '
+            'comma-separated).',
+      )
+      ..addMultiOption(
+        'exclude-tags',
+        valueHelp: 'tag',
+        help:
+            'Exclude tests matching these tags from the coverage run '
+            '(repeatable or comma-separated).',
+      )
+      ..addOption(
         'lib',
         defaultsTo: 'lib',
         help: 'The tree whose lines are measured (relative to the package).',
@@ -314,6 +343,47 @@ class CoverageCommand {
       return 2;
     }
 
+    final batchSizeRaw = args['batch-size'] as String?;
+    int? batchSize;
+    if (batchSizeRaw != null) {
+      batchSize = int.tryParse(batchSizeRaw);
+      if (batchSize == null || batchSize < 1) {
+        _report('coverage: --batch-size needs a number, 1 or more');
+        return 2;
+      }
+    }
+
+    final lcovInputArg = args['lcov-input'] as String?;
+    if (lcovInputArg != null && batchSize != null) {
+      _report('coverage: --lcov-input cannot be combined with --batch-size');
+      return 2;
+    }
+
+    final List<String> tags;
+    final List<String> excludeTags;
+    try {
+      tags = _parseTags(args['tags'] as List<String>, '--tags');
+      excludeTags = _parseTags(
+        args['exclude-tags'] as List<String>,
+        '--exclude-tags',
+      );
+    } on FormatException catch (error) {
+      _report('coverage: ${error.message}');
+      return 2;
+    }
+
+    File? lcovInputFile;
+    if (lcovInputArg != null) {
+      final candidate = File(
+        p.isAbsolute(lcovInputArg) ? lcovInputArg : p.join(root, lcovInputArg),
+      );
+      if (!candidate.existsSync()) {
+        _report('coverage: --lcov-input ${candidate.path} does not exist');
+        return 2;
+      }
+      lcovInputFile = candidate;
+    }
+
     final package = _packageName(root);
     if (package == null) {
       _report(
@@ -341,6 +411,40 @@ class CoverageCommand {
       _report('coverage: no $libRelative/ directory under $root');
       return 2;
     }
+
+    if (lcovInputFile != null) {
+      final policy = (args['no-exempt'] as bool)
+          ? ExemptionPolicy(declarationPatterns: const <String>[])
+          : ExemptionPolicy(
+              declarationPatterns:
+                  (args['exempt-declaration'] as List<String>).isEmpty
+                  ? null
+                  : args['exempt-declaration'] as List<String>,
+              filePatterns: args['exempt-file'] as List<String>,
+              markers: args['exempt-marker'] as List<String>,
+            );
+      try {
+        final measurement = _measure(root, lcovInputFile, libRelative, policy);
+        return _reportMeasurement(
+          report: _report,
+          emit: _emit,
+          package: package,
+          min: min,
+          measurement: measurement,
+          asJson: args['json'] as bool,
+          hostOs: hostOs,
+          offPlatformOs: offPlatformOs,
+          floorSource: floorChoice?.source,
+        );
+      } on LcovFormatException catch (error) {
+        _report('coverage: FAIL — $error');
+        return 1;
+      } on ExemptionException catch (error) {
+        _report('coverage: FAIL — $error');
+        return 1;
+      }
+    }
+
     final testRelative = args['test-dir'] as String;
     final testDir = Directory(p.join(root, testRelative));
 
@@ -493,6 +597,8 @@ class CoverageCommand {
                   libDir: libDir,
                   testDir: testDir,
                   usesFlutter: usesFlutter,
+                  tags: tags,
+                  excludeTags: excludeTags,
                 ),
               ),
             )
@@ -545,158 +651,244 @@ class CoverageCommand {
         );
       }
 
-      // A silent compile is the case the heartbeat exists for: while the
-      // suite runs, a periodic tick proves the operation is still alive and
-      // repeats the latest counters and the tree's CPU time when readable.
-      var suiteRunning = true;
-      final heartbeat = progress == null
-          ? null
-          : Timer.periodic(heartbeatInterval, (_) async {
-              final cpu = await processTreeCpuTime(pid);
-              if (!suiteRunning) return;
-              progress!.tick(detail: suiteDetail, cpu: cpu);
-            });
-      final ProcessResult suite;
-      try {
-        suite = usesFlutter
-            ? await streamProcess(
-                'flutter',
-                <String>[
-                  'test',
-                  if (failFast) '--fail-fast',
-                  '--coverage',
-                  if (testTimeout != null) ...<String>[
-                    '--timeout',
-                    testTimeout,
+      Future<int?> runOneBatch({
+        required List<String> targets,
+        required String batchCoverageDir,
+        required String batchLcovPath,
+        required bool includesBootstrap,
+      }) async {
+        // A silent compile is the case the heartbeat exists for: while the
+        // suite runs, a periodic tick proves the operation is still alive and
+        // repeats the latest counters and the tree's CPU time when readable.
+        var suiteRunning = true;
+        final heartbeat = progress == null
+            ? null
+            : Timer.periodic(heartbeatInterval, (_) async {
+                final cpu = await processTreeCpuTime(pid);
+                if (!suiteRunning) return;
+                progress!.tick(detail: suiteDetail, cpu: cpu);
+              });
+        final ProcessResult suite;
+        try {
+          suite = usesFlutter
+              ? await streamProcess(
+                  'flutter',
+                  <String>[
+                    'test',
+                    if (failFast) '--fail-fast',
+                    '--coverage',
+                    if (testTimeout != null) ...<String>[
+                      '--timeout',
+                      testTimeout,
+                    ],
+                    for (final tag in tags) ...<String>['--tags', tag],
+                    for (final tag in excludeTags) ...<String>[
+                      '--exclude-tags',
+                      tag,
+                    ],
+                    '--concurrency',
+                    '$concurrency',
+                    '-j',
+                    '$concurrency',
+                    '--coverage-path',
+                    batchLcovPath,
+                    ...targets,
                   ],
-                  '--concurrency',
-                  '$concurrency',
-                  '-j',
-                  '$concurrency',
-                  '--coverage-path',
-                  lcovPath,
-                  _slashes(relativeTest),
-                  bootstrap,
-                ],
-                root,
-                onLine: progress == null ? null : onSuiteLine,
-              )
-            : await streamProcess(
-                'dart',
-                <String>[
-                  'test',
-                  if (failFast) '--fail-fast',
-                  if (testTimeout != null) ...<String>[
-                    '--timeout',
-                    testTimeout,
+                  root,
+                  onLine: progress == null ? null : onSuiteLine,
+                )
+              : await streamProcess(
+                  'dart',
+                  <String>[
+                    'test',
+                    if (failFast) '--fail-fast',
+                    if (testTimeout != null) ...<String>[
+                      '--timeout',
+                      testTimeout,
+                    ],
+                    for (final tag in tags) ...<String>['--tags', tag],
+                    for (final tag in excludeTags) ...<String>[
+                      '--exclude-tags',
+                      tag,
+                    ],
+                    '--coverage=$batchCoverageDir',
+                    '-j',
+                    '$concurrency',
+                    ...targets,
                   ],
-                  '--coverage=$coverageDir',
-                  '-j',
-                  '$concurrency',
-                  _slashes(relativeTest),
-                  bootstrap,
-                ],
-                root,
-                onLine: progress == null ? null : onSuiteLine,
-              );
-      } finally {
-        suiteRunning = false;
-        heartbeat?.cancel();
-      }
-      if (suite.exitCode != 0) {
-        // Coverage of a red suite is not a verdict: some lines did not run
-        // because the suite stopped, not because they are untested.
-        _report(
-          'coverage: the suite failed — coverage of a red suite cannot be '
-          'trusted (exit ${suite.exitCode})',
-        );
-        final suiteOutput = '${suite.stdout}\n${suite.stderr}';
-        final diagnostics = _diagnostics(suiteOutput);
-        if (diagnostics.named.isNotEmpty) {
-          _report('coverage: failing tests:');
-          for (final line in diagnostics.named) {
-            _report('  $line');
-          }
+                  root,
+                  onLine: progress == null ? null : onSuiteLine,
+                );
+        } finally {
+          suiteRunning = false;
+          heartbeat?.cancel();
         }
-        for (final line in _tail(suiteOutput, exclude: diagnostics.excluded)) {
-          _report('  $line');
-        }
-        if (asJson) {
-          _emit(
-            _json(
-              package: package,
-              min: min,
-              vacuous: false,
-              files: const <FileCoverage>[],
-              covered: 0,
-              lines: 0,
-              exemptedLines: 0,
-              exemptedFiles: const <String>[],
-              generated: const <String>[],
-              suiteRed: true,
-            ),
-          );
-        }
-        return finish(3);
-      }
-
-      if (usesFlutter) {
-        // `flutter test --coverage` writes lcov into the checkout (or to the
-        // --coverage-path when the SDK honours it). Move it into the workdir;
-        // the finally removes the directory this run created, so the tree
-        // stays as it was.
-        final produced = File(p.join(checkoutCoverage.path, 'lcov.info'));
-        if (produced.existsSync()) {
-          produced.copySync(lcovPath);
-          if (coverageExisted) {
-            _report(
-              'coverage: left the pre-existing ${checkoutCoverage.path} in '
-              'place (flutter test overwrote its lcov.info)',
-            );
-          }
-        } else if (!File(lcovPath).existsSync()) {
-          _report('coverage: flutter test wrote no coverage/lcov.info');
-          return finish(2);
-        }
-      } else {
-        _foldBootstrapCoverage(workdir, coverageDir);
-
-        progress?.phase('format');
-        final formatted = await runProcess('dart', <String>[
-          'run',
-          'coverage:format_coverage',
-          '--lcov',
-          '--in=$coverageDir',
-          '--out=$lcovPath',
-        ], root);
-        if (formatted.exitCode != 0) {
+        if (suite.exitCode != 0) {
+          // Coverage of a red suite is not a verdict: some lines did not run
+          // because the suite stopped, not because they are untested.
           _report(
-            'coverage: could not format the report ($lcovPath) — the '
-            'coverage package must be resolvable from this package, which it is '
-            'when `test` is a dev dependency',
+            'coverage: the suite failed — coverage of a red suite cannot be '
+            'trusted (exit ${suite.exitCode})',
           );
-          final formatOutput = '${formatted.stdout}\n${formatted.stderr}';
-          final diagnostics = _diagnostics(formatOutput);
+          final suiteOutput = '${suite.stdout}\n${suite.stderr}';
+          final diagnostics = _diagnostics(suiteOutput);
           if (diagnostics.named.isNotEmpty) {
-            _report('coverage: formatter diagnostics:');
+            _report('coverage: failing tests:');
             for (final line in diagnostics.named) {
               _report('  $line');
             }
           }
           for (final line in _tail(
-            formatOutput,
+            suiteOutput,
             exclude: diagnostics.excluded,
           )) {
             _report('  $line');
           }
-          return finish(2);
+          if (asJson) {
+            _emit(
+              _json(
+                package: package,
+                min: min ?? 100,
+                vacuous: false,
+                files: const <FileCoverage>[],
+                covered: 0,
+                lines: 0,
+                exemptedLines: 0,
+                exemptedFiles: const <String>[],
+                generated: const <String>[],
+                suiteRed: true,
+              ),
+            );
+          }
+          return 3;
         }
+
+        if (usesFlutter) {
+          // `flutter test --coverage` writes lcov into the checkout (or to the
+          // --coverage-path when the SDK honours it). Move it into the workdir;
+          // the finally removes the directory this run created, so the tree
+          // stays as it was.
+          final produced = File(p.join(checkoutCoverage.path, 'lcov.info'));
+          if (produced.existsSync()) {
+            produced.copySync(batchLcovPath);
+            if (coverageExisted) {
+              _report(
+                'coverage: left the pre-existing ${checkoutCoverage.path} in '
+                'place (flutter test overwrote its lcov.info)',
+              );
+            } else {
+              // Remove before the next batch so a later batch's failure cannot
+              // reuse this batch's checkout lcov.info.
+              try {
+                checkoutCoverage.deleteSync(recursive: true);
+              } on FileSystemException {
+                // Cleaned again in the outer finally.
+              }
+            }
+          } else if (!File(batchLcovPath).existsSync()) {
+            _report('coverage: flutter test wrote no coverage/lcov.info');
+            return 2;
+          }
+        } else {
+          if (includesBootstrap) {
+            _foldBootstrapCoverage(workdir, batchCoverageDir);
+          }
+          progress?.phase('format');
+          final formatted = await runProcess('dart', <String>[
+            'run',
+            'coverage:format_coverage',
+            '--lcov',
+            '--package=.',
+            '--report-on=$libRelative',
+            '--in=$batchCoverageDir',
+            '--out=$batchLcovPath',
+          ], root);
+          if (formatted.exitCode != 0) {
+            _report(
+              'coverage: could not format the report ($batchLcovPath) — the '
+              'coverage package must be resolvable from this package, which it '
+              'is when `test` is a dev dependency',
+            );
+            final formatOutput = '${formatted.stdout}\n${formatted.stderr}';
+            final diagnostics = _diagnostics(formatOutput);
+            if (diagnostics.named.isNotEmpty) {
+              _report('coverage: formatter diagnostics:');
+              for (final line in diagnostics.named) {
+                _report('  $line');
+              }
+            }
+            for (final line in _tail(
+              formatOutput,
+              exclude: diagnostics.excluded,
+            )) {
+              _report('  $line');
+            }
+            return 2;
+          }
+        }
+        if (!File(batchLcovPath).existsSync()) {
+          _report('coverage: $batchLcovPath was not produced');
+          return 2;
+        }
+        return null;
+      }
+
+      if (batchSize == null) {
+        final failed = await runOneBatch(
+          targets: <String>[_slashes(relativeTest), bootstrap],
+          batchCoverageDir: coverageDir,
+          batchLcovPath: lcovPath,
+          includesBootstrap: true,
+        );
+        if (failed != null) return finish(failed);
+      } else {
+        final testFiles = _listTestFiles(root, testDir);
+        final batches = <List<String>>[
+          for (var i = 0; i < testFiles.length; i += batchSize)
+            testFiles.sublist(
+              i,
+              i + batchSize > testFiles.length
+                  ? testFiles.length
+                  : i + batchSize,
+            ),
+          <String>[bootstrap],
+        ];
+        final reports = <LcovReport>[];
+        for (var i = 0; i < batches.length; i++) {
+          final isBootstrap = i == batches.length - 1;
+          final batchDir = Directory(p.join(workdir.path, 'batch_$i'))
+            ..createSync(recursive: true);
+          final batchRaw = p.join(batchDir.path, 'raw');
+          final batchLcov = p.join(batchDir.path, 'lcov.info');
+          suiteDetail = 'batch ${i + 1}/${batches.length}';
+          progress?.phase('suite', unit: 'batches', total: batches.length);
+          progress?.update(i, total: batches.length, detail: suiteDetail);
+          try {
+            final failed = await runOneBatch(
+              targets: batches[i],
+              batchCoverageDir: batchRaw,
+              batchLcovPath: batchLcov,
+              includesBootstrap: isBootstrap,
+            );
+            if (failed != null) return finish(failed);
+            reports.add(LcovReport.parse(File(batchLcov).readAsStringSync()));
+          } finally {
+            // Drop raw VM JSON immediately so later batches do not stack hit
+            // maps in disk/tmpfs.
+            try {
+              final rawDir = Directory(batchRaw);
+              if (rawDir.existsSync()) rawDir.deleteSync(recursive: true);
+            } on FileSystemException {
+              // The outer finally removes the whole workdir.
+            }
+          }
+        }
+        final merged = LcovReport.merge(reports);
+        File(lcovPath)
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync(merged.toLcov());
       }
       final file = File(lcovPath);
-      if (!file.existsSync()) {
-        _report('coverage: $lcovPath was not produced');
-        return finish(2);
-      }
 
       if (cacheEntry != null) {
         try {
@@ -746,7 +938,9 @@ class CoverageCommand {
 
   String _usage(ArgParser parser) => '''
 Usage: zci coverage [--min 100] [--floor-file <path>]
-                    [--test-timeout <duration>] [--lcov <path>] [--lib lib]
+                    [--test-timeout <duration>] [--lcov <path>]
+                    [--lcov-input <path>] [--batch-size <N>]
+                    [--tags <tag>] [--exclude-tags <tag>] [--lib lib]
                     [--test-dir test] [--test-concurrency 2]
                     [--sdk auto|dart|flutter] [--runner auto|dart|flutter]
                     [--exempt-file <glob>] [--exempt-marker <text>]
@@ -930,6 +1124,31 @@ final RegExp _testProgressLine = RegExp(
   );
 }
 
+/// Normalizes repeatable and comma-separated tag lists; rejects blank entries.
+List<String> _parseTags(List<String> raw, String flag) {
+  final tags = <String>[];
+  for (final entry in raw) {
+    for (final piece in entry.split(',')) {
+      final tag = piece.trim();
+      if (tag.isEmpty) {
+        throw FormatException('$flag contains a blank tag entry');
+      }
+      tags.add(tag);
+    }
+  }
+  return tags;
+}
+
+/// Every `*_test.dart` file under [directory], as sorted POSIX relative paths.
+List<String> _listTestFiles(String root, Directory directory) {
+  final files = <String>[
+    for (final entity in directory.listSync(recursive: true))
+      if (entity is File && entity.path.endsWith('_test.dart'))
+        p.posix.joinAll(p.split(p.relative(entity.path, from: root))),
+  ]..sort();
+  return files;
+}
+
 /// How many test files [directory] holds, recursively.
 int _countTestFiles(Directory directory) {
   try {
@@ -949,8 +1168,16 @@ String _coverageReuseKey({
   required Directory libDir,
   required Directory testDir,
   required bool usesFlutter,
+  List<String> tags = const <String>[],
+  List<String> excludeTags = const <String>[],
 }) {
-  final parts = <String>['runner=${usesFlutter ? 'flutter' : 'dart'}'];
+  final sortedTags = <String>[...tags]..sort();
+  final sortedExcludeTags = <String>[...excludeTags]..sort();
+  final parts = <String>[
+    'runner=${usesFlutter ? 'flutter' : 'dart'}',
+    'tags=${sortedTags.join(',')}',
+    'excludeTags=${sortedExcludeTags.join(',')}',
+  ];
   void add(String label, File file) {
     parts.add('$label\u0000${file.readAsStringSync()}');
   }

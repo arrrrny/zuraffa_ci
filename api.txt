@@ -386,9 +386,11 @@ package:zuraffa_ci/zuraffa_ci.dart:
     uncoveredLines (getter: List<int>)
     withoutLine (method: LcovRecord Function(int))
   LcovReport (class extends Object):
+    merge (static method: LcovReport Function(Iterable<LcovReport>))
     parse (static method: LcovReport Function(String))
     new (constructor: LcovReport Function(List<LcovRecord>))
     records (getter: List<LcovRecord>)
+    toLcov (method: String Function())
     under (method: List<LcovRecord> Function(String))
   LocalArtifactStore (class extends Object):
     new (constructor: LocalArtifactStore Function(Directory))
