@@ -208,7 +208,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
 
-      registry.runCleanup();
+      await registry.runCleanup();
 
       final result = await running.timeout(const Duration(seconds: 10));
       expect(result.exitCode, isNot(0));

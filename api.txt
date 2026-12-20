@@ -121,9 +121,9 @@ package:zuraffa_ci/zuraffa_ci.dart:
     hasCallbacks (getter: bool)
     disposeSignalHandlers (method: Future<void> Function())
     installSignalHandlers (method: void Function({void Function(int)? onAbort}))
-    register (method: void Function(void Function()))
-    runCleanup (method: void Function())
-    unregister (method: void Function(void Function()))
+    register (method: void Function(FutureOr<void> Function()))
+    runCleanup (method: Future<void> Function())
+    unregister (method: void Function(FutureOr<void> Function()))
   CoverageCommand (class extends Object):
     generatedSuffixes (static const getter: List<String> = ['.g.dart', '.zorphy.dart'])
     new (constructor: CoverageCommand Function({Duration Function()? clock, void Function(String)? emit, Duration heartbeatInterval = Duration(seconds: 30), String? hostOs, Directory Function()? makeCacheDir, Directory Function()? makeWorkdir, String? offPlatformOs, void Function(String)? report, required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess, Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine})? streamProcess}))
@@ -640,6 +640,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   StreamingProcessStep (type alias for Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine}))
 dart:async:
   Future (referenced)
+  FutureOr (referenced)
 dart:core:
   DateTime (referenced)
   Duration (referenced)

@@ -75,12 +75,10 @@ a line-coverage floor.
                      throwaway bootstrap test imports every non-generated lib
                      source in the same run; it lives in a temp directory, never
                      in the checkout, and the tree is byte-identical afterwards
-  sdk                --sdk auto (default) runs `flutter test` when the package
-                     declares Flutter, else `dart test`; --sdk dart|flutter
-                     forces one
   runner             --runner auto (default) runs `flutter test` when the
                      package declares Flutter, else `dart test`; --runner
-                     dart|flutter forces one
+                     dart|flutter forces one. --sdk is its older alias: the
+                     two name one choice and cannot disagree
   exemptions         --exempt-declaration leaves out the body of a declaration
                      whose name matches (default ^\$, the zorphy
                      generator-input archetypes); --exempt-file leaves out a
@@ -106,7 +104,7 @@ suite itself failed — coverage of a red suite cannot be trusted.
                                     (defaults to "test")
     --test-concurrency              The `dart test -j` / `flutter test -j` value (default 2).
                                     (defaults to "2")
-    --sdk                           Which test runner to use. auto picks flutter when the package declares Flutter (default auto).
+    --sdk                           Alias of --runner, kept for callers that predate it. The two flags are one choice: they cannot disagree.
                                     [auto (default), dart, flutter]
     --runner                        The suite runner. auto (default) picks flutter when the package declares it, else dart; dart / flutter force one.
                                     [auto (default), dart, flutter]

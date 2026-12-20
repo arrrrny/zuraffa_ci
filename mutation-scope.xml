@@ -23,12 +23,18 @@
     <file>lib/src/cli/git.dart</file>
     <file>lib/src/cli/options.dart</file>
     <file>lib/src/cli/settings.dart</file>
+    <file>lib/src/coverage/args.dart</file>
     <file>lib/src/coverage/bootstrap.dart</file>
     <file>lib/src/command_progress.dart</file>
     <file>lib/src/coverage/command.dart</file>
     <file>lib/src/coverage/exemptions.dart</file>
+    <file>lib/src/coverage/floor.dart</file>
+    <file>lib/src/coverage/hit_maps.dart</file>
     <file>lib/src/coverage/lcov.dart</file>
     <file>lib/src/coverage/measurement.dart</file>
+    <file>lib/src/coverage/reuse.dart</file>
+    <file>lib/src/coverage/suite.dart</file>
+    <file>lib/src/coverage/suite_output.dart</file>
     <file>lib/src/expression.dart</file>
     <file>lib/src/glob.dart</file>
     <file>lib/src/hooks/command.dart</file>
@@ -153,7 +159,6 @@
 
          The `group` wait and the pid-file read in abortStep: -->
     <regex pattern="var group = _hasSetsid \? process\.pid : null;\n\s*if \(!_hasSetsid\) \{" />
-    <regex pattern="sleep\(const Duration\(milliseconds: 20\)\);\n\s*\}\n\s*if \(pidFile\.existsSync\(\)\) \{" />
     <!-- The pid-file wait in the watchdog's timeout path: -->
     <regex pattern="await Future&lt;void&gt;\.delayed\(const Duration\(milliseconds: 20\)\);" />
     <!-- The wrapper script's job control and argv: -->
@@ -173,7 +178,7 @@
          bounded wait is dead for the same reason. -->
     <regex pattern="\} else if \(name == 'KILL'\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
     <regex pattern="process\.kill\(ProcessSignal\.sigkill\);\n\s*\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);" />
-    <regex pattern="\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);\n\s*if \(!waitUntilGone\(\n\s*\(\) =&gt; _processAlive\(process\.pid\),\n\s*grace: abortGracePeriod,\n\s*\)\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);\n\s*\}" />
+    <regex pattern="\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);\n\s*if \(!await waitUntilGone\(\n\s*\(\) =&gt; _processAlive\(process\.pid\),\n\s*grace: abortGracePeriod,\n\s*\)\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);\n\s*\}" />
 
     <!-- Equivalent mutants, proved by running both spellings:
          - bash accepts `+c` exactly like `-c` and `+TERM` exactly like

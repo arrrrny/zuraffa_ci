@@ -211,34 +211,70 @@ void _deleteQuietly(File file) {
 /// timeout exception under it, a test file name in its stack, a group boundary,
 /// the suite summary, the off-platform marker - and a dropped one changes their
 /// verdict. So every line those readers can act on is kept in arrival order,
-/// a failure's whole block is kept (its assertion message and exception lines
-/// are what a human triages the red with, and they match no pattern), and only
-/// filler is capped, with the head and the tail of the stream kept for a human
-/// reading the report.
+/// a failure's block is kept up to its own budget (its assertion message and
+/// exception lines are what a human triages the red with, and they match no
+/// pattern), and only filler is capped, with the head and the tail of the
+/// stream kept for a human reading the report.
+///
+/// Evidence is bounded too, because a failing test can print without end: two
+/// budgets keep a runaway block (or a stream of them) from growing the buffer
+/// until the runner runs out of memory. The per-block budget drops a block's
+/// unclassified detail lines first; the total budget drops the oldest detail
+/// before it drops a line a verdict reads, so headers, timeout lines, the
+/// suite summary and `_test.dart` paths survive longest.
 class StepOutputBuffer {
-  StepOutputBuffer({this.maxLines = defaultMaxLines})
-    : _headBudget = maxLines ~/ 2,
-      _tailBudget = maxLines - maxLines ~/ 2;
+  StepOutputBuffer({
+    this.maxLines = defaultMaxLines,
+    int? maxEvidenceLines,
+    int? maxFailureBlockLines,
+  }) : maxEvidenceLines = maxEvidenceLines ?? defaultMaxEvidenceLines,
+       maxFailureBlockLines =
+           maxFailureBlockLines ?? defaultMaxFailureBlockLines,
+       _headBudget = maxLines ~/ 2,
+       _tailBudget = maxLines - maxLines ~/ 2;
 
   /// The default cap: generous for a failing step a human reads, tiny next to
   /// the million-line logs a mutation sweep can print.
   static const int defaultMaxLines = 2000;
 
+  /// The most evidence lines kept across every failure block: the hard bound
+  /// on what a hostile or runaway log can pin in memory.
+  static const int defaultMaxEvidenceLines = 2000;
+
+  /// The most unclassified detail lines one failure block may keep. Headers,
+  /// timeout lines, test file names and group boundaries are kept on top.
+  static const int defaultMaxFailureBlockLines = 200;
+
   /// The most filler lines kept; evidence and failure-block lines are kept on
   /// top of this.
   final int maxLines;
+
+  /// The cap on all evidence kept, across every block.
+  final int maxEvidenceLines;
+
+  /// The cap on unclassified detail lines kept per failure block.
+  final int maxFailureBlockLines;
 
   final int _headBudget;
   final int _tailBudget;
   final List<String> _head = <String>[];
 
-  /// Every line the failure scan or the calibration check can act on, and
-  /// every line of a failure's block, in arrival order. The bound is on filler
-  /// only: this list is kept whole, so an evidence-dense log grows with its
-  /// evidence, never with its noise.
-  final List<String> _evidence = <String>[];
+  /// Every line the failure scan or the calibration check can act on, in
+  /// arrival order. A verdict reads these, so the total cap evicts them last.
+  final Queue<_EvidenceLine> _pinned = Queue<_EvidenceLine>();
+
+  /// Unclassified lines of a failure block, in arrival order: the assertion
+  /// message, the exception dump, the stack. A human triages with them, but no
+  /// verdict reads them, so they are the first to go under either budget.
+  final Queue<_EvidenceLine> _detail = Queue<_EvidenceLine>();
+
   final Queue<String> _tail = Queue<String>();
   int _dropped = 0;
+  int _droppedEvidence = 0;
+  int _sequence = 0;
+
+  /// Detail lines admitted for the block being read; reset by its header.
+  int _blockLines = 0;
 
   /// True while the lines being read belong to a failure block: from its
   /// header to the line [_testFailureScan] ends that block at.
@@ -247,7 +283,7 @@ class StepOutputBuffer {
   /// Adds [line], keeping every line the failure scan or a human may need.
   void add(String line) {
     if (_inFailureBlock || _isEvidence(line)) {
-      _evidence.add(line);
+      _addEvidence(line, critical: _isEvidence(line));
     } else if (_head.length < _headBudget) {
       _head.add(line);
     } else {
@@ -262,6 +298,7 @@ class StepOutputBuffer {
     // group end closes it.
     if (_isFailureHeader(line)) {
       _inFailureBlock = true;
+      _blockLines = 0;
     } else if (_isSuiteSummary(line) ||
         _isGroupEnd(line) ||
         line.startsWith('::group::')) {
@@ -269,13 +306,60 @@ class StepOutputBuffer {
     }
   }
 
+  /// Keeps one evidence line under both budgets.
+  ///
+  /// A [critical] line is one a verdict reads: it bypasses the per-block
+  /// budget. Ordinary block detail is admitted only while the block is under
+  /// [maxFailureBlockLines]. The total budget is enforced after every kept
+  /// line, evicting the oldest detail first and the oldest critical line only
+  /// when no detail is left.
+  void _addEvidence(String line, {required bool critical}) {
+    if (!critical && _blockLines >= maxFailureBlockLines) {
+      _droppedEvidence += 1;
+      return;
+    }
+    final entry = _EvidenceLine(_sequence++, line);
+    if (critical) {
+      _pinned.add(entry);
+    } else {
+      _detail.add(entry);
+      _blockLines += 1;
+    }
+    while (_pinned.length + _detail.length > maxEvidenceLines) {
+      if (_detail.isNotEmpty) {
+        _detail.removeFirst();
+        _droppedEvidence += 1;
+      } else {
+        _pinned.removeFirst();
+        _droppedEvidence += 1;
+      }
+    }
+  }
+
   /// The kept lines, in an order the failure scan reads unchanged.
-  List<String> toList() => <String>[
-    ..._head,
-    ..._evidence,
-    if (_dropped > 0) '$_truncationMarker: $_dropped line(s) dropped',
-    ..._tail,
-  ];
+  List<String> toList() {
+    final pinned = _pinned.toList();
+    final detail = _detail.toList();
+    final evidence = <String>[];
+    var i = 0;
+    var j = 0;
+    while (i < pinned.length || j < detail.length) {
+      if (j >= detail.length ||
+          (i < pinned.length && pinned[i].sequence < detail[j].sequence)) {
+        evidence.add(pinned[i++].line);
+      } else {
+        evidence.add(detail[j++].line);
+      }
+    }
+    return <String>[
+      ..._head,
+      ...evidence,
+      if (_dropped > 0) '$_truncationMarker: $_dropped line(s) dropped',
+      if (_droppedEvidence > 0)
+        '$_truncationMarker: $_droppedEvidence evidence line(s) dropped',
+      ..._tail,
+    ];
+  }
 
   /// True when [_testFailureScan] or the calibration check reads [line].
   ///
@@ -290,6 +374,15 @@ class StepOutputBuffer {
       _isTimeoutLine(line) ||
       _testFilePattern.hasMatch(line) ||
       line.contains(_offPlatformMarker);
+}
+
+/// One kept evidence line and its arrival index, so the pinned and detail
+/// queues merge back into stream order.
+class _EvidenceLine {
+  _EvidenceLine(this.sequence, this.line);
+
+  final int sequence;
+  final String line;
 }
 
 const String _truncationMarker = '[zuraffa_ci] output truncated';
@@ -307,16 +400,18 @@ const Duration abortGracePeriod = Duration(milliseconds: 500);
 /// Returns true when the target exited inside the window. This is the abort
 /// path's whole compromise: let a SIGTERM handler run, but never hold the
 /// abort open on a process that ignores it - the caller escalates to SIGKILL
-/// once this returns false.
-bool waitUntilGone(
+/// once this returns false. The wait is asynchronous: an abort runs while
+/// other steps, timers and heartbeats share the isolate, and a synchronous
+/// sleep would freeze all of them.
+Future<bool> waitUntilGone(
   bool Function() alive, {
   required Duration grace,
   Duration poll = const Duration(milliseconds: 25),
-}) {
+}) async {
   final watch = Stopwatch()..start();
   while (watch.elapsed < grace) {
     if (!alive()) return true;
-    sleep(poll);
+    await Future<void>.delayed(poll);
   }
   return !alive();
 }
@@ -536,7 +631,7 @@ class StepProcess {
     // An abort must take the step's whole tree with it. The group is resolved
     // at abort time (the wrapper's pid file lands just after the spawn) and is
     // never signalled when it is the runner's own.
-    void abortStep() {
+    Future<void> abortStep() async {
       final own = processGroupOf(pid);
       var group = _hasSetsid ? process.pid : null;
       if (!_hasSetsid) {
@@ -549,7 +644,7 @@ class StepProcess {
           attempt < 10 && !pidFile.existsSync();
           attempt++
         ) {
-          sleep(const Duration(milliseconds: 20));
+          await Future<void>.delayed(const Duration(milliseconds: 20));
         }
         if (pidFile.existsSync()) {
           group = int.tryParse(pidFile.readAsStringSync().trim()) ?? group;
@@ -559,7 +654,7 @@ class StepProcess {
       if (target != null) {
         _signalGroup(target, 'TERM');
         // Give a cleanup handler a bounded moment before the uncatchable kill.
-        if (!waitUntilGone(
+        if (!await waitUntilGone(
           () => _groupAlive(target),
           grace: abortGracePeriod,
         )) {
@@ -567,7 +662,7 @@ class StepProcess {
         }
       } else {
         process.kill(ProcessSignal.sigterm);
-        if (!waitUntilGone(
+        if (!await waitUntilGone(
           () => _processAlive(process.pid),
           grace: abortGracePeriod,
         )) {

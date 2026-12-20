@@ -108,7 +108,7 @@ void main() {
       ]);
     });
 
-    CleanupRegistry.instance.runCleanup();
+    await CleanupRegistry.instance.runCleanup();
     final result = await running;
 
     expect(result.exitCode, isNotNull);
@@ -165,10 +165,10 @@ void main() {
   });
 
   group('the abort grace', () {
-    test('returns as soon as the target exits', () {
+    test('returns as soon as the target exits', () async {
       var calls = 0;
       final watch = Stopwatch()..start();
-      final gone = waitUntilGone(
+      final gone = await waitUntilGone(
         () {
           calls += 1;
           return calls < 3;
@@ -182,9 +182,9 @@ void main() {
       expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
     });
 
-    test('is bounded when the target ignores TERM', () {
+    test('is bounded when the target ignores TERM', () async {
       final watch = Stopwatch()..start();
-      final gone = waitUntilGone(
+      final gone = await waitUntilGone(
         () => true,
         grace: const Duration(milliseconds: 50),
         poll: const Duration(milliseconds: 5),
@@ -194,6 +194,29 @@ void main() {
       expect(
         watch.elapsed,
         greaterThanOrEqualTo(const Duration(milliseconds: 50)),
+      );
+    });
+
+    test('polls without blocking the event loop', () async {
+      // A synchronous sleep() stops every timer in the isolate: the ticking
+      // timer below can only fire while the wait yields between polls.
+      var ticks = 0;
+      final timer = Timer.periodic(
+        const Duration(milliseconds: 5),
+        (_) => ticks++,
+      );
+      final gone = await waitUntilGone(
+        () => true,
+        grace: const Duration(milliseconds: 120),
+        poll: const Duration(milliseconds: 5),
+      );
+      timer.cancel();
+
+      expect(gone, isFalse);
+      expect(
+        ticks,
+        greaterThan(2),
+        reason: 'the wait blocked the event loop: no timer could fire',
       );
     });
 
@@ -399,6 +422,94 @@ void main() {
       expect(lines, contains('::group::✅ test/b_test.dart: b'));
       expect(lines, contains('filler 99'));
       expect(lines, isNot(contains('filler 50')));
+    });
+
+    test(
+      'a runaway failure block is capped, keeping its header and evidence',
+      () {
+        final buffer = StepOutputBuffer(
+          maxLines: 20,
+          maxEvidenceLines: 120,
+          maxFailureBlockLines: 40,
+        );
+        const header = '00:00 +0 -1: test/huge_test.dart: huge fails [E]';
+        const timeout =
+            'TimeoutException after 0:00:30.000000: Test timed out after 30 '
+            'seconds.';
+        buffer.add(header);
+        for (var i = 0; i < 200000; i++) {
+          buffer.add('  huge assertion dump $i');
+        }
+        buffer.add(timeout);
+        buffer.add('test/huge_test.dart 12:5  main.<fn>');
+
+        final lines = buffer.toList();
+
+        expect(
+          lines.length,
+          lessThan(200),
+          reason: 'the evidence buffer must stay bounded',
+        );
+        expect(lines, contains(header));
+        expect(lines, contains(timeout));
+        expect(lines, contains('test/huge_test.dart 12:5  main.<fn>'));
+        final result = resultOf(lines);
+        expect(result.timedOutTests, 1);
+        expect(result.timedOutTestFiles, <String>['test/huge_test.dart']);
+      },
+    );
+
+    test('many failure blocks are capped in total, newest headers kept', () {
+      final buffer = StepOutputBuffer(
+        maxLines: 10,
+        maxEvidenceLines: 50,
+        maxFailureBlockLines: 10,
+      );
+      for (var block = 0; block < 100; block++) {
+        buffer.add('00:00 +0 -1: test/b${block}_test.dart: case [E]');
+        for (var i = 0; i < 20; i++) {
+          buffer.add('  detail $block.$i');
+        }
+        buffer.add('::endgroup::');
+      }
+
+      final lines = buffer.toList();
+
+      expect(lines.length, lessThan(200));
+      expect(lines, contains('00:00 +0 -1: test/b99_test.dart: case [E]'));
+      expect(
+        lines,
+        isNot(contains('00:00 +0 -1: test/b0_test.dart: case [E]')),
+        reason: 'the oldest evidence is evicted first',
+      );
+    });
+
+    test('the per-block cap resets at the next failure', () {
+      final buffer = StepOutputBuffer(
+        maxLines: 10,
+        maxEvidenceLines: 1000,
+        maxFailureBlockLines: 3,
+      );
+      buffer.add('00:00 +0 -1: test/a_test.dart: a [E]');
+      for (var i = 0; i < 10; i++) {
+        buffer.add('  a detail $i');
+      }
+      buffer.add('::endgroup::');
+      buffer.add('00:00 +1 -2: test/b_test.dart: b [E]');
+      for (var i = 0; i < 10; i++) {
+        buffer.add('  b detail $i');
+      }
+
+      final lines = buffer.toList();
+
+      expect(
+        lines.where((line) => line.startsWith('  a detail')),
+        hasLength(3),
+      );
+      expect(
+        lines.where((line) => line.startsWith('  b detail')),
+        hasLength(3),
+      );
     });
   });
 }
