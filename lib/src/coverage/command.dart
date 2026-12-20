@@ -164,8 +164,9 @@ class CoverageCommand {
       ..addOption(
         'lcov',
         help:
-            'Write the lcov report here. Default: the temp workdir, so '
-            'nothing lands in the checkout.',
+            'Write the lcov report here. A relative path resolves against '
+            'the package root. Default: the temp workdir, so nothing lands '
+            'in the checkout.',
       )
       ..addOption(
         'lcov-input',
@@ -792,7 +793,7 @@ class CoverageCommand {
             produced.copySync(direct.path);
           }
           if (produced.existsSync() && !sameReport) {
-            if (coverageExisted) {
+            if (coverageExisted && checkoutReportChanged) {
               _report(
                 'coverage: left the pre-existing ${checkoutCoverage.path} in '
                 'place (flutter test overwrote its lcov.info)',
