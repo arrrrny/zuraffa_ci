@@ -39,3 +39,10 @@ Append only. Newest last.
 - Real `zci coverage` with executed tests: 2/2 lines, 100%, only `lib/demo.dart` and `lib/src/a.dart`; log `/tmp/zci-165-final-e2e.log`.
 - Real symlinked-root run: same 100% result and target-only sources; log `/tmp/zci-165-final-symlink.log`.
 - Malformed consumer JSON makes the SDK's own `dart test` fail before formatting. That is SDK resolution, not a `zuraffa_ci` metadata read; the mocked command-boundary regression proves the latter independently.
+
+## Committed branch audit
+
+- History: test commit `7ecce50`, behavior commit `b00e62b`, base `2b6c132`.
+- `zfa tdd verify --branch --base origin/master --no-tasks` with `zuraffa_codegen` 8.0.0-dev.52 -> PASS, 1/1 TEST_FIRST; log `/tmp/zci-165-branch-audit-dev52.log`.
+- The same command with dev.51 reported false `NO_TEST` and expected `test/coverage/command_test.dart`; log `/tmp/zci-165-branch-audit-2.log`. Dev.52 was restored globally and is the authoritative result for this PR.
+- Final fix and verification reports: `fix.md`, `test.md`; PR body: `pr-body.md`.
