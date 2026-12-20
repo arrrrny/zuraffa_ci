@@ -68,7 +68,15 @@ class CleanupRegistry {
     }
 
     _sigint = ProcessSignal.sigint.watch().listen((_) => abort(130));
-    _sigterm = ProcessSignal.sigterm.watch().listen((_) => abort(143));
+    // Windows cannot watch SIGTERM: `watch()` throws a SignalException there,
+    // so SIGINT is the only abort that platform can observe.
+    if (!Platform.isWindows) {
+      try {
+        _sigterm = ProcessSignal.sigterm.watch().listen((_) => abort(143));
+      } on SignalException {
+        _sigterm = null;
+      }
+    }
   }
 
   /// Cancels the handlers, restoring the default signal behaviour.

@@ -103,6 +103,12 @@ void main() {
     }
 
     expect(await exitCode('sigint'), 130);
+    if (Platform.isWindows) {
+      // SIGTERM cannot be watched on Windows, so there is no handler to
+      // observe there: inconclusive on that platform, covered where the
+      // signal exists.
+      return;
+    }
     expect(await exitCode('sigterm'), 143);
   });
 }

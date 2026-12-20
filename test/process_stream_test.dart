@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/cleanup.dart';
 import 'package:zuraffa_ci/src/process.dart';
 
 void main() {
@@ -103,5 +104,121 @@ void main() {
         expect(result.stderr, contains('err'));
       },
     );
+
+    test(r'a \r and a \n split across reads are one terminator', () async {
+      final lines = <String>[];
+      final result = await processRun(
+        'bash',
+        <String>[
+          '-c',
+          "printf 'one\\r'; sleep 0.2; printf '\\ntwo\\r\\n'; sleep 0.2; "
+              "printf 'three'",
+        ],
+        Directory.current.path,
+        onLine: lines.add,
+      );
+
+      expect(lines, <String>['one', 'two', 'three']);
+      expect(result.stdout, 'one\r\ntwo\r\nthree');
+    });
+
+    test(r'every terminator ends a record, even an empty one', () async {
+      final lines = <String>[];
+      await processRun(
+        'bash',
+        <String>['-c', "printf 'a\\n\\nb\\r\\r\\n'"],
+        Directory.current.path,
+        onLine: lines.add,
+      );
+
+      expect(lines, <String>['a', '', 'b', '']);
+    });
+
+    test(
+      'a timeout kills the child and returns its signal exit code',
+      () async {
+        final watch = Stopwatch()..start();
+        final result = await processRun(
+          'bash',
+          <String>['-c', 'echo before; exec sleep 60'],
+          Directory.current.path,
+          timeout: const Duration(milliseconds: 300),
+        );
+        watch.stop();
+
+        expect(
+          result.exitCode,
+          Platform.isWindows ? isNot(0) : -ProcessSignal.sigterm.signalNumber,
+        );
+        expect(
+          watch.elapsed,
+          lessThan(const Duration(seconds: 10)),
+          reason: 'the hung child was not killed by the timeout',
+        );
+        expect(result.stdout, contains('before'));
+      },
+    );
+
+    test(
+      'a child that ignores SIGTERM is killed after the grace period',
+      () async {
+        final watch = Stopwatch()..start();
+        final result = await processRun(
+          'bash',
+          <String>['-c', 'trap "" TERM; echo ready; sleep 5'],
+          Directory.current.path,
+          timeout: const Duration(milliseconds: 300),
+        );
+        watch.stop();
+
+        expect(result.stdout, contains('ready'));
+        expect(
+          result.exitCode,
+          Platform.isWindows ? isNot(0) : -ProcessSignal.sigkill.signalNumber,
+          reason: 'SIGTERM was ignored and never escalated',
+        );
+        // The `sleep` grandchild inherits the ignored SIGTERM and the output
+        // pipe: the run must settle on the escalation, not on the pipe's EOF.
+        expect(
+          watch.elapsed,
+          lessThan(const Duration(seconds: 3)),
+          reason: 'a surviving grandchild held the output pipe open',
+        );
+      },
+      timeout: const Timeout(Duration(seconds: 30)),
+    );
+
+    test('the timeout is not armed when none is asked for', () async {
+      final result = await processRun('bash', <String>[
+        '-c',
+        'sleep 0.3; echo done',
+      ], Directory.current.path);
+
+      expect(result.exitCode, 0);
+      expect(result.stdout, contains('done'));
+    });
+
+    test('runCleanup kills a child while it is active', () async {
+      final registry = CleanupRegistry.instance;
+      final running = processRun('bash', <String>[
+        '-c',
+        'exec sleep 60',
+      ], Directory.current.path);
+      while (!registry.hasCallbacks) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      registry.runCleanup();
+
+      final result = await running.timeout(const Duration(seconds: 10));
+      expect(result.exitCode, isNot(0));
+    });
+
+    test('the child registration is removed once the run completes', () async {
+      final registry = CleanupRegistry.instance;
+      await processRun('bash', <String>['-c', 'true'], Directory.current.path);
+
+      expect(registry.hasCallbacks, isFalse);
+    });
   });
 }

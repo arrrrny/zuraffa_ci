@@ -14,9 +14,12 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show IOException, Platform, Process, ProcessException;
+import 'dart:io'
+    show IOException, Platform, Process, ProcessException, ProcessSignal;
 
 import 'package:http/http.dart' as http;
+
+import '../runner/step_process.dart' show abortGracePeriod;
 
 import 'runs.dart';
 
@@ -153,9 +156,13 @@ class HttpGitHubTransport implements GitHubTransport {
     // it is wrapped so every caller handles it as a transport error instead of
     // dying on a stack trace with no summary.
     try {
+      final streamed = await client.send(message).timeout(timeout);
+      // `send` bounds the headers only: the body arrives as a stream after
+      // them, and a connection that stalls mid-body would hang fromStream
+      // forever, so the same bound wraps the whole body read.
       final response = await http.Response.fromStream(
-        await client.send(message).timeout(timeout),
-      );
+        streamed,
+      ).timeout(timeout);
       return GitHubReply(
         statusCode: response.statusCode,
         headers: response.headers,
@@ -164,6 +171,13 @@ class HttpGitHubTransport implements GitHubTransport {
     } on http.ClientException catch (error) {
       throw TransportFailure(request, error);
     } on TimeoutException catch (error) {
+      // The timeout bounds the wait, not the socket: `Response.fromStream`
+      // keeps its subscription on a stalled body, and a headers timeout
+      // leaves the request in flight. A client this transport created is
+      // closed to release the connection (an injected one belongs to the
+      // caller and is left alone); afterwards the transport fails fast
+      // instead of leaking a second stalled request.
+      if (_ownsClient) client.close();
       throw TransportFailure(request, error);
     } on IOException catch (error) {
       throw TransportFailure(request, error);
@@ -268,19 +282,40 @@ class GitHubClient {
       Future<void>.delayed(duration);
 
   /// Sends [request], stopping at the floor and backing off when rate limited.
+  ///
+  /// A transient failure of an idempotent read is retried the same way: a
+  /// `502`/`503`/`504` reply, or a [TransportFailure], earns another attempt on
+  /// `GET`. A mutation (`POST`, `DELETE`) is never retried on a transient
+  /// failure: the request may have been applied while its answer was lost, and
+  /// a second send would apply it twice.
   Future<GitHubReply> call(GitHubRequest request) async {
     final remaining = rate.remaining;
     if (remaining != null && remaining <= rateFloor) {
       throw RateFloorReached(remaining, rate.resetAt, rateFloor);
     }
+    final idempotent = request.method == 'GET';
     for (var attempt = 1; ; attempt += 1) {
       requestCount += 1;
-      final reply = await transport.send(request);
-      _observe(reply);
-      if (reply.ok || !reply.rateLimited || attempt >= maxAttempts) {
-        return reply;
+      final GitHubReply reply;
+      try {
+        reply = await transport.send(request);
+      } on TransportFailure {
+        if (!idempotent || attempt >= maxAttempts) rethrow;
+        await _sleep(_backoff(attempt));
+        continue;
       }
-      await _sleep(_waitFor(reply, attempt));
+      _observe(reply);
+      if (reply.ok) return reply;
+      if (reply.rateLimited) {
+        if (attempt >= maxAttempts) return reply;
+        await _sleep(_waitFor(reply, attempt));
+        continue;
+      }
+      if (_transient(reply) && idempotent && attempt < maxAttempts) {
+        await _sleep(_backoff(attempt));
+        continue;
+      }
+      return reply;
     }
   }
 
@@ -402,6 +437,20 @@ class GitHubClient {
     );
   }
 
+  /// A server-side hiccup: the request itself was well formed, so trying it
+  /// again can succeed.
+  static bool _transient(GitHubReply reply) =>
+      reply.statusCode == 502 ||
+      reply.statusCode == 503 ||
+      reply.statusCode == 504;
+
+  /// Exponential wait for attempt [attempt], capped like a rate-limit wait so
+  /// a long outage cannot park the run.
+  Duration _backoff(int attempt) {
+    final wait = Duration(seconds: 1 << attempt);
+    return wait > maxBackoff ? maxBackoff : wait;
+  }
+
   Duration _waitFor(GitHubReply reply, int attempt) {
     var wait = reply.retryAfter;
     if (wait == null) {
@@ -433,11 +482,39 @@ Future<String?> resolveGithubToken({
 }
 
 Future<String?> _ghAuthToken() async {
+  final Process process;
   try {
-    final result = await Process.run('gh', <String>['auth', 'token']);
-    if (result.exitCode != 0) return null;
-    return result.stdout.toString();
+    process = await Process.start('gh', <String>['auth', 'token']);
   } on ProcessException {
+    return null;
+  }
+  await process.stdin.close();
+  // Read the output while the child runs: awaiting the exit code first would
+  // deadlock on a child whose output fills the pipe buffer.
+  final output = process.stdout
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .join();
+  unawaited(output.then((_) {}, onError: (Object _) {}));
+  unawaited(process.stderr.drain<void>().then((_) {}, onError: (Object _) {}));
+  try {
+    // A hung `gh` (a credential prompt, a wedged helper) must not wedge the
+    // whole janitor run: the token lookup is one bounded attempt.
+    final exitCode = await process.exitCode.timeout(
+      const Duration(seconds: 10),
+    );
+    if (exitCode != 0) return null;
+    return await output;
+  } on TimeoutException {
+    // The wait is bounded, so the child must be too: SIGTERM first, the
+    // uncatchable kill after the abort grace period, and the exit is awaited
+    // either way so the timed-out `gh` is reaped instead of leaking.
+    process.kill(ProcessSignal.sigterm);
+    try {
+      await process.exitCode.timeout(abortGracePeriod);
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode;
+    }
     return null;
   }
 }

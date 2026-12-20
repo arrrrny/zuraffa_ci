@@ -5,6 +5,12 @@ analyzer:
     strict-casts: true
     strict-inference: true
     strict-raw-types: true
+  errors:
+    # A leftover import or local is dead weight the review should never have
+    # to catch by eye: the analyzer fails the gate on it.
+    unused_import: error
+    unused_local_variable: error
+    dead_code: error
 
 linter:
   rules:
@@ -16,4 +22,9 @@ linter:
     # the timeout path that kills its process group.
     - cancel_subscriptions
     - close_sinks
-
+    # A local that is never reassigned is a final one: the binding documents
+    # that and the analyzer enforces it.
+    - prefer_final_locals
+    # Output goes through the report/status surfaces, never a bare print:
+    # a print cannot be captured, shaped or quieted.
+    - avoid_print
