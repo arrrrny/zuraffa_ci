@@ -475,10 +475,10 @@ Future<String?> _ghAuthToken() async {
   try {
     // A hung `gh` (a credential prompt, a wedged helper) must not wedge the
     // whole janitor run: the token lookup is one bounded attempt.
-    final result = await Process.run(
-      'gh',
-      <String>['auth', 'token'],
-    ).timeout(const Duration(seconds: 10));
+    final result = await Process.run('gh', <String>[
+      'auth',
+      'token',
+    ]).timeout(const Duration(seconds: 10));
     if (result.exitCode != 0) return null;
     return result.stdout.toString();
   } on ProcessException {

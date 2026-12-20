@@ -134,31 +134,33 @@ void main() {
       expect(lines, <String>['a', '', 'b', '']);
     });
 
-    test('a timeout kills the child and returns its signal exit code', () async {
-      final watch = Stopwatch()..start();
-      final result = await processRun(
-        'bash',
-        <String>['-c', 'echo before; exec sleep 60'],
-        Directory.current.path,
-        timeout: const Duration(milliseconds: 300),
-      );
-      watch.stop();
+    test(
+      'a timeout kills the child and returns its signal exit code',
+      () async {
+        final watch = Stopwatch()..start();
+        final result = await processRun(
+          'bash',
+          <String>['-c', 'echo before; exec sleep 60'],
+          Directory.current.path,
+          timeout: const Duration(milliseconds: 300),
+        );
+        watch.stop();
 
-      expect(result.exitCode, isNot(0));
-      expect(
-        watch.elapsed,
-        lessThan(const Duration(seconds: 10)),
-        reason: 'the hung child was not killed by the timeout',
-      );
-      expect(result.stdout, contains('before'));
-    });
+        expect(result.exitCode, isNot(0));
+        expect(
+          watch.elapsed,
+          lessThan(const Duration(seconds: 10)),
+          reason: 'the hung child was not killed by the timeout',
+        );
+        expect(result.stdout, contains('before'));
+      },
+    );
 
     test('the timeout is not armed when none is asked for', () async {
-      final result = await processRun(
-        'bash',
-        <String>['-c', 'sleep 0.3; echo done'],
-        Directory.current.path,
-      );
+      final result = await processRun('bash', <String>[
+        '-c',
+        'sleep 0.3; echo done',
+      ], Directory.current.path);
 
       expect(result.exitCode, 0);
       expect(result.stdout, contains('done'));
