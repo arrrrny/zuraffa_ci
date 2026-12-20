@@ -128,7 +128,7 @@ dart run zuraffa_mutation_gate:zmutation_gate \
 ```
 
 Development needs **Dart 3.14+**: the committed `pubspec.lock` resolves
-`xml 7` through the dev-only `zuraffa_mutation_gate` and `mutation_test`,
+`xml 7` through the dev-only `zuraffa_mutation_gate` and `zuraffa_mutation_test`,
 and that package's SDK floor is 3.14. `environment.sdk` is `^3.8.0`:
 that is the floor of the dev toolchain this package is gated with
 (`lints 6`), and every runtime dependency supports it; the lock is a dev
