@@ -119,45 +119,95 @@ ${withLines.join('\n')}
     }
   });
 
-  test('the federated gate sets Flutter up before any SDK command', () {
-    // A federated Flutter workspace's members declare `flutter: sdk: flutter`,
-    // and pub resolves that SDK only from FLUTTER_ROOT or a `flutter`
-    // executable on PATH. A GitHub-hosted runner has neither, so setup-dart
-    // alone leaves both jobs in version solving before any gate executes
-    // (issue #147).
-    final doc = document('reusable-federated-plugin.yml');
-    final jobs = doc['jobs'] as Map<Object?, Object?>;
-    expect(jobs, isNotEmpty);
-    for (final entry in jobs.entries) {
-      final steps =
-          ((entry.value as Map<Object?, Object?>)['steps'] as List<Object?>)
-              .cast<Map<Object?, Object?>>();
-      final flutter = steps.indexWhere(
-        (step) => ((step['uses'] as String?) ?? '').startsWith(
-          'subosito/flutter-action@',
-        ),
-      );
-      expect(
-        flutter,
-        isNonNegative,
-        reason: '${entry.key}: no Flutter setup step',
-      );
-      final firstCommand = steps.indexWhere((step) {
-        final run = step['run'];
-        return run is String && RegExp(r'\b(dart|flutter) ').hasMatch(run);
-      });
-      expect(
-        firstCommand,
-        isNonNegative,
-        reason: '${entry.key}: runs no SDK command',
-      );
-      expect(
-        flutter,
-        lessThan(firstCommand),
-        reason:
-            '${entry.key}: Flutter must be on PATH before the first '
-            'dart/flutter command',
-      );
+  test('the Dart gates set Flutter up before any SDK command', () {
+    // A package whose root pubspec declares `environment.flutter` (the
+    // endorsed federated plugin root, so `pub publish` accepts
+    // `flutter.plugin.platforms`) and a federated Flutter workspace, whose
+    // members declare `flutter: sdk: flutter`, both resolve only from
+    // FLUTTER_ROOT or a `flutter` executable on PATH. A GitHub-hosted runner
+    // has neither, so setup-dart alone leaves the job in version solving
+    // before any gate executes (issues #147, #184).
+    for (final file in const [
+      'reusable-dart.yml',
+      'reusable-federated-plugin.yml',
+    ]) {
+      final doc = document(file);
+      final jobs = doc['jobs'] as Map<Object?, Object?>;
+      expect(jobs, isNotEmpty, reason: file);
+      for (final entry in jobs.entries) {
+        final steps =
+            ((entry.value as Map<Object?, Object?>)['steps'] as List<Object?>)
+                .cast<Map<Object?, Object?>>();
+        final flutter = steps.indexWhere(
+          (step) => ((step['uses'] as String?) ?? '').startsWith(
+            'subosito/flutter-action@',
+          ),
+        );
+        expect(
+          flutter,
+          isNonNegative,
+          reason: '$file ${entry.key}: no Flutter setup step',
+        );
+        final firstCommand = steps.indexWhere((step) {
+          final run = step['run'];
+          return run is String && RegExp(r'\b(dart|flutter) ').hasMatch(run);
+        });
+        expect(
+          firstCommand,
+          isNonNegative,
+          reason: '$file ${entry.key}: runs no SDK command',
+        );
+        expect(
+          flutter,
+          lessThan(firstCommand),
+          reason:
+              '$file ${entry.key}: Flutter must be on PATH before the first '
+              'dart/flutter command',
+        );
+
+        // flutter-action prepends Flutter's bundled Dart to PATH, and that
+        // Dart trails Dart stable between releases: a caller whose
+        // `environment.sdk` is newer than Flutter's would fail at
+        // `dart pub get` with the very version-solving error #184 fixes.
+        // Flutter still runs first for FLUTTER_ROOT (pub reads it to find
+        // the Flutter SDK); setup-dart then restores Dart stable, and
+        // `dart --version` records which SDK the gate runs.
+        if (file == 'reusable-dart.yml') {
+          final setupDart = steps.indexWhere(
+            (step) => ((step['uses'] as String?) ?? '').startsWith(
+              'dart-lang/setup-dart@',
+            ),
+          );
+          expect(
+            setupDart,
+            greaterThan(flutter),
+            reason:
+                '$file ${entry.key}: Dart stable must follow the Flutter '
+                'setup that prepends its bundled Dart to PATH',
+          );
+          final version = steps.indexWhere(
+            (step) => step['run'] == 'dart --version',
+          );
+          expect(
+            version,
+            greaterThan(setupDart),
+            reason: '$file ${entry.key}: assert the dart on PATH',
+          );
+          final pubGet = steps.indexWhere(
+            (step) => step['run'] == 'dart pub get',
+          );
+          expect(
+            pubGet,
+            greaterThan(version),
+            reason: '$file ${entry.key}: assert dart before resolving',
+          );
+          expect(
+            (steps[flutter]['with'] as Map<Object?, Object?>?)?['cache'],
+            isTrue,
+            reason: '$file ${entry.key}: the Flutter SDK is cached',
+          );
+        }
+      }
     }
   });
 
