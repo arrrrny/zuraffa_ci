@@ -259,6 +259,44 @@ final RegExp _commandSeparators = RegExp(r'&&|\|\||[;|&]');
 /// A shell comment: `#` at the start of a word runs to the end of the line.
 final RegExp _shellComment = RegExp(r'(^|\s)#.*$');
 
+/// A line continuation: a trailing backslash joins the next line into the
+/// same command, so a multi-line invocation is classified as one command.
+final RegExp _lineContinuation = RegExp(r'\\\r?\n');
+
+/// `--emit-changed-config <path>` (or `=<path>`): the changed scope a job
+/// writes for the sweep and the grader that follow it.
+final RegExp _emitChangedConfig = RegExp(
+  r'--emit-changed-config(?:=|\s+)(\S+)',
+);
+
+/// The surrounding quotes of one shell word.
+final RegExp _wordQuotes = RegExp(r'''^["']+|["']+$''');
+
+/// The commands of one `run:` block, in execution order: continuations
+/// joined, comments dropped, shell separators split.
+Iterable<String> _commandsOf(String run) sync* {
+  for (final line in run.replaceAll(_lineContinuation, ' ').split('\n')) {
+    final code = line.replaceFirst(_shellComment, '');
+    for (final command in code.split(_commandSeparators)) {
+      yield command;
+    }
+  }
+}
+
+/// True when [command] consumes one of the changed-scope config files the
+/// job emitted earlier: a sweep or grader that reads the emitted slice is
+/// changed-scope even without restating `--changed-only`.
+bool _consumesEmittedScope(String command, Set<String> emitted) {
+  if (emitted.isEmpty) return false;
+  for (final word in command.split(RegExp(r'\s+'))) {
+    final token = word.replaceAll(_wordQuotes, '');
+    if (emitted.contains(token)) return true;
+    final eq = token.indexOf('=');
+    if (eq >= 0 && emitted.contains(token.substring(eq + 1))) return true;
+  }
+  return false;
+}
+
 /// Classifies the mutation work [job]'s steps run.
 ///
 /// The command text decides, never the job id alone: a job may be named
@@ -267,24 +305,30 @@ final RegExp _shellComment = RegExp(r'(^|\s)#.*$');
 /// -- the safe default is never an unbounded sweep -- and any full-scope
 /// command outweighs a changed one in the same job: each shell segment is
 /// classified on its own, and a comment is not a command. An aggregate grader
-/// only reads reports, so it is no sweep at all.
+/// only reads reports, and a tree-guard restore only cleans up, so neither is
+/// a sweep at all. A command that consumes the changed scope the job emitted
+/// earlier is a changed slice, the same as one carrying `--changed-only`.
 MutationScope mutationScopeOf(CiJob job) {
   var scope = MutationScope.none;
+  final emittedScope = <String>{};
   for (final step in job.steps) {
     final run = step.run;
     if (run == null) continue;
-    for (final line in run.split('\n')) {
-      final code = line.replaceFirst(_shellComment, '');
-      for (final command in code.split(_commandSeparators)) {
-        if (!_mutationCommands.any(command.contains)) continue;
-        // The certification decision reads evidence; it mutates nothing.
-        if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(command)) continue;
-        if (command.contains('--aggregate-shards')) continue;
-        if (!_changedSliceFlags.any(command.contains)) {
-          return MutationScope.full;
-        }
-        scope = MutationScope.changed;
+    for (final command in _commandsOf(run)) {
+      for (final match in _emitChangedConfig.allMatches(command)) {
+        emittedScope.add(match.group(1)!.replaceAll(_wordQuotes, ''));
       }
+      if (!_mutationCommands.any(command.contains)) continue;
+      // The certification decision reads evidence; it mutates nothing.
+      if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(command)) continue;
+      // Restoring the tree a sweep mutated is cleanup, not a sweep.
+      if (RegExp(r'zmutation_gate\s+tree-guard\b').hasMatch(command)) continue;
+      if (command.contains('--aggregate-shards')) continue;
+      if (!_changedSliceFlags.any(command.contains) &&
+          !_consumesEmittedScope(command, emittedScope)) {
+        return MutationScope.full;
+      }
+      scope = MutationScope.changed;
     }
   }
   if (scope == MutationScope.none && job.isMutationSweep) {

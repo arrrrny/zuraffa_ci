@@ -579,5 +579,62 @@ void main() {
 
       expect(mutationScopeOf(job), MutationScope.changed);
     });
+
+    test('a sweep of an emitted changed config is changed scope', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation-diff', <String>[
+            'dart run zuraffa_mutation_gate:zmutation_gate "\${args[@]}" \\\n'
+                '  --emit-changed-config changed-scope.xml \\\n'
+                '  --base "\$BASE" --head HEAD',
+            'dart run mutation_test -f all -o mutation-out changed-scope.xml',
+            'dart run zuraffa_mutation_gate:zmutation_gate \\\n'
+                '  --config changed-scope.xml \\\n'
+                '  --report mutation-out/mutation-test.xunit.xml \\\n'
+                '  --require-report \\\n'
+                '  --min-kill-rate "\$MIN_KILL_RATE"',
+            'dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore',
+          ]),
+        ),
+        MutationScope.changed,
+        reason: 'the sweep consumes the changed scope emitted earlier',
+      );
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation-diff', <String>[
+            'zmutation_gate --emit-changed-config=changed-scope.xml',
+            'mutation_test --config=changed-scope.xml',
+          ]),
+        ),
+        MutationScope.changed,
+        reason: 'the = form names the same emitted scope',
+      );
+    });
+
+    test('a tree-guard restore is not a sweep', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore',
+          ]),
+        ),
+        MutationScope.none,
+        reason: 'it restores the tree the sweep mutated; it mutates nothing',
+      );
+    });
+
+    test('a shard sweep of a shard config is still full scope', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation-shards', <String>[
+            'dart run zuraffa_mutation_gate:zmutation_gate \\\n'
+                '  --config "shard-\$SHARD.xml" --list-scope',
+            'dart run mutation_test -f all -o shard-out "shard-\$SHARD.xml"',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'a shard config was never emitted as a changed scope',
+      );
+    });
   });
 }
