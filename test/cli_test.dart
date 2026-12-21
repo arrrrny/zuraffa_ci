@@ -817,6 +817,25 @@ jobs:
       expect(await runLocalCi(<String>['--repo', repo.path, '--mutation']), 0);
     });
 
+    test('a sweep of an emitted changed config is not refused', () async {
+      workflow('mutation', '''
+name: mutation
+on: pull_request
+jobs:
+  mutation:
+    runs-on: $hostRunner
+    steps:
+      - run: |
+          : zmutation_gate \\
+            --emit-changed-config changed-scope.xml \\
+            --base origin/master --head HEAD
+      - run: ': mutation_test -f all -o mutation-out changed-scope.xml'
+      - run: ': zmutation_gate tree-guard --restore'
+''');
+
+      expect(await runLocalCi(<String>['--repo', repo.path]), 0);
+    });
+
     test(
       'a parked private repo refuses mutation as a migration blocker',
       () async {

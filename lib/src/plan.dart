@@ -259,6 +259,57 @@ final RegExp _commandSeparators = RegExp(r'&&|\|\||[;|&]');
 /// A shell comment: `#` at the start of a word runs to the end of the line.
 final RegExp _shellComment = RegExp(r'(^|\s)#.*$');
 
+/// `--emit-changed-config <path>` (or `=<path>`): the changed scope a job
+/// writes for the sweep and the grader that follow it. The path may be a
+/// quoted word, so a name with spaces is captured whole.
+final RegExp _emitChangedConfig = RegExp(
+  r'''--emit-changed-config(?:=|\s+)(?:"([^"]*)"|'([^']*)'|(\S+))''',
+);
+
+/// One shell word: a quoted string (captured without its quotes) or a bare
+/// run of non-space characters.
+final RegExp _shellWord = RegExp(r'''"([^"]*)"|'([^']*)'|(\S+)''');
+
+/// The commands of one `run:` block, in execution order: comments dropped,
+/// continuations joined, shell separators split.
+///
+/// A comment ends at the physical newline -- bash does not continue one --
+/// so it is dropped before a trailing backslash is read as a continuation:
+/// the command on the next line still runs.
+Iterable<String> _commandsOf(String run) sync* {
+  final joined = StringBuffer();
+  for (final rawLine in run.replaceAll('\r\n', '\n').split('\n')) {
+    final line = rawLine.replaceFirst(_shellComment, '');
+    final continued = line.endsWith(r'\');
+    joined.write(continued ? line.substring(0, line.length - 1) : line);
+    if (continued) continue;
+    for (final command in joined.toString().split(_commandSeparators)) {
+      yield command;
+    }
+    joined.clear();
+  }
+  final rest = joined.toString();
+  if (rest.isNotEmpty) {
+    for (final command in rest.split(_commandSeparators)) {
+      yield command;
+    }
+  }
+}
+
+/// True when [command] consumes one of the changed-scope config files the
+/// job emitted earlier: a sweep or grader that reads the emitted slice is
+/// changed-scope even without restating `--changed-only`.
+bool _consumesEmittedScope(String command, Set<String> emitted) {
+  if (emitted.isEmpty) return false;
+  for (final match in _shellWord.allMatches(command)) {
+    final word = match.group(1) ?? match.group(2) ?? match.group(3)!;
+    if (emitted.contains(word)) return true;
+    final eq = word.indexOf('=');
+    if (eq >= 0 && emitted.contains(word.substring(eq + 1))) return true;
+  }
+  return false;
+}
+
 /// Classifies the mutation work [job]'s steps run.
 ///
 /// The command text decides, never the job id alone: a job may be named
@@ -267,24 +318,30 @@ final RegExp _shellComment = RegExp(r'(^|\s)#.*$');
 /// -- the safe default is never an unbounded sweep -- and any full-scope
 /// command outweighs a changed one in the same job: each shell segment is
 /// classified on its own, and a comment is not a command. An aggregate grader
-/// only reads reports, so it is no sweep at all.
+/// only reads reports, and a tree-guard restore only cleans up, so neither is
+/// a sweep at all. A command that consumes the changed scope the job emitted
+/// earlier is a changed slice, the same as one carrying `--changed-only`.
 MutationScope mutationScopeOf(CiJob job) {
   var scope = MutationScope.none;
+  final emittedScope = <String>{};
   for (final step in job.steps) {
     final run = step.run;
     if (run == null) continue;
-    for (final line in run.split('\n')) {
-      final code = line.replaceFirst(_shellComment, '');
-      for (final command in code.split(_commandSeparators)) {
-        if (!_mutationCommands.any(command.contains)) continue;
-        // The certification decision reads evidence; it mutates nothing.
-        if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(command)) continue;
-        if (command.contains('--aggregate-shards')) continue;
-        if (!_changedSliceFlags.any(command.contains)) {
-          return MutationScope.full;
-        }
-        scope = MutationScope.changed;
+    for (final command in _commandsOf(run)) {
+      for (final match in _emitChangedConfig.allMatches(command)) {
+        emittedScope.add(match.group(1) ?? match.group(2) ?? match.group(3)!);
       }
+      if (!_mutationCommands.any(command.contains)) continue;
+      // The certification decision reads evidence; it mutates nothing.
+      if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(command)) continue;
+      // Restoring the tree a sweep mutated is cleanup, not a sweep.
+      if (RegExp(r'zmutation_gate\s+tree-guard\b').hasMatch(command)) continue;
+      if (command.contains('--aggregate-shards')) continue;
+      if (!_changedSliceFlags.any(command.contains) &&
+          !_consumesEmittedScope(command, emittedScope)) {
+        return MutationScope.full;
+      }
+      scope = MutationScope.changed;
     }
   }
   if (scope == MutationScope.none && job.isMutationSweep) {
