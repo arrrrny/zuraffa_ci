@@ -164,6 +164,49 @@ ${withLines.join('\n')}
               '$file ${entry.key}: Flutter must be on PATH before the first '
               'dart/flutter command',
         );
+
+        // flutter-action prepends Flutter's bundled Dart to PATH, and that
+        // Dart trails Dart stable between releases: a caller whose
+        // `environment.sdk` is newer than Flutter's would fail at
+        // `dart pub get` with the very version-solving error #184 fixes.
+        // Flutter still runs first for FLUTTER_ROOT (pub reads it to find
+        // the Flutter SDK); setup-dart then restores Dart stable, and
+        // `dart --version` records which SDK the gate runs.
+        if (file == 'reusable-dart.yml') {
+          final setupDart = steps.indexWhere(
+            (step) => ((step['uses'] as String?) ?? '').startsWith(
+              'dart-lang/setup-dart@',
+            ),
+          );
+          expect(
+            setupDart,
+            greaterThan(flutter),
+            reason:
+                '$file ${entry.key}: Dart stable must follow the Flutter '
+                'setup that prepends its bundled Dart to PATH',
+          );
+          final version = steps.indexWhere(
+            (step) => step['run'] == 'dart --version',
+          );
+          expect(
+            version,
+            greaterThan(setupDart),
+            reason: '$file ${entry.key}: assert the dart on PATH',
+          );
+          final pubGet = steps.indexWhere(
+            (step) => step['run'] == 'dart pub get',
+          );
+          expect(
+            pubGet,
+            greaterThan(version),
+            reason: '$file ${entry.key}: assert dart before resolving',
+          );
+          expect(
+            (steps[flutter]['with'] as Map<Object?, Object?>?)?['cache'],
+            isTrue,
+            reason: '$file ${entry.key}: the Flutter SDK is cached',
+          );
+        }
       }
     }
   });

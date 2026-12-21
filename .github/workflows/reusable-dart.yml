@@ -8,12 +8,16 @@ name: reusable-dart
 #       with:
 #         manifest-profile: kernel
 #
-# Both jobs set Flutter up (it ships Dart too) before the first
-# `dart pub get`: a package whose root pubspec declares
-# `environment.flutter` (the endorsed federated plugin root, so
-# `pub publish` accepts `flutter.plugin.platforms`) resolves only from
-# FLUTTER_ROOT or a `flutter` executable on PATH, and setup-dart alone
+# Both jobs set Flutter up before the first `dart pub get`: a package whose
+# root pubspec declares `environment.flutter` (the endorsed federated plugin
+# root, so `pub publish` accepts `flutter.plugin.platforms`) resolves only
+# from FLUTTER_ROOT or a `flutter` executable on PATH, and setup-dart alone
 # leaves it in version solving (issue #184, the same fix as #147).
+#
+# Flutter is followed by setup-dart: flutter-action also prepends the Dart
+# bundled with Flutter to PATH, and that Dart trails Dart stable between
+# releases, so a caller with a newer `environment.sdk` would hit the same
+# version-solving error. `dart --version` records which SDK the gate runs.
 #
 # The caller's repository declares zuraffa_ci in its dev_dependencies, so
 # `dart run zuraffa_ci:zci` resolves from its own package config.
@@ -49,6 +53,11 @@ jobs:
       - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
         with:
           channel: stable
+          cache: true
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart --version
       - run: dart pub get
       - run: dart analyze --fatal-infos
       - run: dart format --set-exit-if-changed .
@@ -68,5 +77,10 @@ jobs:
       - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
         with:
           channel: stable
+          cache: true
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart --version
       - run: dart pub get
       - run: dart test -j ${{ inputs.test-concurrency }}
