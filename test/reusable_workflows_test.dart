@@ -119,45 +119,52 @@ ${withLines.join('\n')}
     }
   });
 
-  test('the federated gate sets Flutter up before any SDK command', () {
-    // A federated Flutter workspace's members declare `flutter: sdk: flutter`,
-    // and pub resolves that SDK only from FLUTTER_ROOT or a `flutter`
-    // executable on PATH. A GitHub-hosted runner has neither, so setup-dart
-    // alone leaves both jobs in version solving before any gate executes
-    // (issue #147).
-    final doc = document('reusable-federated-plugin.yml');
-    final jobs = doc['jobs'] as Map<Object?, Object?>;
-    expect(jobs, isNotEmpty);
-    for (final entry in jobs.entries) {
-      final steps =
-          ((entry.value as Map<Object?, Object?>)['steps'] as List<Object?>)
-              .cast<Map<Object?, Object?>>();
-      final flutter = steps.indexWhere(
-        (step) => ((step['uses'] as String?) ?? '').startsWith(
-          'subosito/flutter-action@',
-        ),
-      );
-      expect(
-        flutter,
-        isNonNegative,
-        reason: '${entry.key}: no Flutter setup step',
-      );
-      final firstCommand = steps.indexWhere((step) {
-        final run = step['run'];
-        return run is String && RegExp(r'\b(dart|flutter) ').hasMatch(run);
-      });
-      expect(
-        firstCommand,
-        isNonNegative,
-        reason: '${entry.key}: runs no SDK command',
-      );
-      expect(
-        flutter,
-        lessThan(firstCommand),
-        reason:
-            '${entry.key}: Flutter must be on PATH before the first '
-            'dart/flutter command',
-      );
+  test('the Dart gates set Flutter up before any SDK command', () {
+    // A package whose root pubspec declares `environment.flutter` (the
+    // endorsed federated plugin root, so `pub publish` accepts
+    // `flutter.plugin.platforms`) and a federated Flutter workspace, whose
+    // members declare `flutter: sdk: flutter`, both resolve only from
+    // FLUTTER_ROOT or a `flutter` executable on PATH. A GitHub-hosted runner
+    // has neither, so setup-dart alone leaves the job in version solving
+    // before any gate executes (issues #147, #184).
+    for (final file in const [
+      'reusable-dart.yml',
+      'reusable-federated-plugin.yml',
+    ]) {
+      final doc = document(file);
+      final jobs = doc['jobs'] as Map<Object?, Object?>;
+      expect(jobs, isNotEmpty, reason: file);
+      for (final entry in jobs.entries) {
+        final steps =
+            ((entry.value as Map<Object?, Object?>)['steps'] as List<Object?>)
+                .cast<Map<Object?, Object?>>();
+        final flutter = steps.indexWhere(
+          (step) => ((step['uses'] as String?) ?? '').startsWith(
+            'subosito/flutter-action@',
+          ),
+        );
+        expect(
+          flutter,
+          isNonNegative,
+          reason: '$file ${entry.key}: no Flutter setup step',
+        );
+        final firstCommand = steps.indexWhere((step) {
+          final run = step['run'];
+          return run is String && RegExp(r'\b(dart|flutter) ').hasMatch(run);
+        });
+        expect(
+          firstCommand,
+          isNonNegative,
+          reason: '$file ${entry.key}: runs no SDK command',
+        );
+        expect(
+          flutter,
+          lessThan(firstCommand),
+          reason:
+              '$file ${entry.key}: Flutter must be on PATH before the first '
+              'dart/flutter command',
+        );
+      }
     }
   });
 

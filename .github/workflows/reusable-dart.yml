@@ -8,6 +8,13 @@ name: reusable-dart
 #       with:
 #         manifest-profile: kernel
 #
+# Both jobs set Flutter up (it ships Dart too) before the first
+# `dart pub get`: a package whose root pubspec declares
+# `environment.flutter` (the endorsed federated plugin root, so
+# `pub publish` accepts `flutter.plugin.platforms`) resolves only from
+# FLUTTER_ROOT or a `flutter` executable on PATH, and setup-dart alone
+# leaves it in version solving (issue #184, the same fix as #147).
+#
 # The caller's repository declares zuraffa_ci in its dev_dependencies, so
 # `dart run zuraffa_ci:zci` resolves from its own package config.
 
@@ -39,9 +46,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
         with:
-          sdk: stable
+          channel: stable
       - run: dart pub get
       - run: dart analyze --fatal-infos
       - run: dart format --set-exit-if-changed .
@@ -58,8 +65,8 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
         with:
-          sdk: stable
+          channel: stable
       - run: dart pub get
       - run: dart test -j ${{ inputs.test-concurrency }}
