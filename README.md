@@ -313,7 +313,7 @@ the first failure stops the chain:
 2. `dart analyze --fatal-infos`
 3. `zci manifest-check --profile app`
 4. `zfa audit`
-5. `zfa tdd verify`
+5. `zfa tdd verify --branch`
 6. `zfa proof check --app .` — the ZFA020 release X-Ray leak check: an
    `ext.zuraffa.*` registration or X-Ray diagnostic field outside the generated
    seam's `assert` guard fails here

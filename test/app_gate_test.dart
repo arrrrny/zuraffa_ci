@@ -122,7 +122,7 @@ void main() {
       <String>['dart', 'format', '--set-exit-if-changed', '.'],
       <String>['dart', 'analyze', '--fatal-infos'],
       <String>['zfa', 'audit'],
-      <String>['zfa', 'tdd', 'verify'],
+      <String>['zfa', 'tdd', 'verify', '--branch'],
       <String>['zfa', 'proof', 'check', '--app', '.'],
       <String>[
         'dart',
