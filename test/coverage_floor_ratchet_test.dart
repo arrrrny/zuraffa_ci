@@ -22,7 +22,7 @@
 ///   * some workflow actually runs the gate against the committed floor — a
 ///     number nothing checks is a comment with a decimal point;
 ///   * the fleet record (`doc/coverage-fleet.md`, in `zuraffa_ci`) accounts for
-///     every repository, including the one that is exempt and why.
+///     every repository, including any that is not gated yet and why.
 ///
 /// The gate's own behaviour is covered by `zuraffa_ci`'s suite; this test only
 /// judges this repository's committed half of the contract.
@@ -244,13 +244,14 @@ void main() {
             '$repo is missing from doc/coverage-fleet.md, so the record '
             'cannot answer "is 100% enforced everywhere?". Every repository is '
             'either gated with a measured percentage and a floor, or named as '
-            'exempt with the reason.',
+            'not gated yet with the reason.',
       );
     }
     expect(
       text,
       contains('zuraffa_flutter'),
-      reason: 'the exempted repository must be named, never skipped silently.',
+      reason:
+          'a repository that is not gated yet must be named, never skipped silently.',
     );
   });
 }
