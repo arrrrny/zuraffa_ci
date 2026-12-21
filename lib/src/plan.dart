@@ -259,25 +259,38 @@ final RegExp _commandSeparators = RegExp(r'&&|\|\||[;|&]');
 /// A shell comment: `#` at the start of a word runs to the end of the line.
 final RegExp _shellComment = RegExp(r'(^|\s)#.*$');
 
-/// A line continuation: a trailing backslash joins the next line into the
-/// same command, so a multi-line invocation is classified as one command.
-final RegExp _lineContinuation = RegExp(r'\\\r?\n');
-
 /// `--emit-changed-config <path>` (or `=<path>`): the changed scope a job
-/// writes for the sweep and the grader that follow it.
+/// writes for the sweep and the grader that follow it. The path may be a
+/// quoted word, so a name with spaces is captured whole.
 final RegExp _emitChangedConfig = RegExp(
-  r'--emit-changed-config(?:=|\s+)(\S+)',
+  r'''--emit-changed-config(?:=|\s+)(?:"([^"]*)"|'([^']*)'|(\S+))''',
 );
 
-/// The surrounding quotes of one shell word.
-final RegExp _wordQuotes = RegExp(r'''^["']+|["']+$''');
+/// One shell word: a quoted string (captured without its quotes) or a bare
+/// run of non-space characters.
+final RegExp _shellWord = RegExp(r'''"([^"]*)"|'([^']*)'|(\S+)''');
 
-/// The commands of one `run:` block, in execution order: continuations
-/// joined, comments dropped, shell separators split.
+/// The commands of one `run:` block, in execution order: comments dropped,
+/// continuations joined, shell separators split.
+///
+/// A comment ends at the physical newline -- bash does not continue one --
+/// so it is dropped before a trailing backslash is read as a continuation:
+/// the command on the next line still runs.
 Iterable<String> _commandsOf(String run) sync* {
-  for (final line in run.replaceAll(_lineContinuation, ' ').split('\n')) {
-    final code = line.replaceFirst(_shellComment, '');
-    for (final command in code.split(_commandSeparators)) {
+  final joined = StringBuffer();
+  for (final rawLine in run.replaceAll('\r\n', '\n').split('\n')) {
+    final line = rawLine.replaceFirst(_shellComment, '');
+    final continued = line.endsWith(r'\');
+    joined.write(continued ? line.substring(0, line.length - 1) : line);
+    if (continued) continue;
+    for (final command in joined.toString().split(_commandSeparators)) {
+      yield command;
+    }
+    joined.clear();
+  }
+  final rest = joined.toString();
+  if (rest.isNotEmpty) {
+    for (final command in rest.split(_commandSeparators)) {
       yield command;
     }
   }
@@ -288,11 +301,11 @@ Iterable<String> _commandsOf(String run) sync* {
 /// changed-scope even without restating `--changed-only`.
 bool _consumesEmittedScope(String command, Set<String> emitted) {
   if (emitted.isEmpty) return false;
-  for (final word in command.split(RegExp(r'\s+'))) {
-    final token = word.replaceAll(_wordQuotes, '');
-    if (emitted.contains(token)) return true;
-    final eq = token.indexOf('=');
-    if (eq >= 0 && emitted.contains(token.substring(eq + 1))) return true;
+  for (final match in _shellWord.allMatches(command)) {
+    final word = match.group(1) ?? match.group(2) ?? match.group(3)!;
+    if (emitted.contains(word)) return true;
+    final eq = word.indexOf('=');
+    if (eq >= 0 && emitted.contains(word.substring(eq + 1))) return true;
   }
   return false;
 }
@@ -316,7 +329,7 @@ MutationScope mutationScopeOf(CiJob job) {
     if (run == null) continue;
     for (final command in _commandsOf(run)) {
       for (final match in _emitChangedConfig.allMatches(command)) {
-        emittedScope.add(match.group(1)!.replaceAll(_wordQuotes, ''));
+        emittedScope.add(match.group(1) ?? match.group(2) ?? match.group(3)!);
       }
       if (!_mutationCommands.any(command.contains)) continue;
       // The certification decision reads evidence; it mutates nothing.
