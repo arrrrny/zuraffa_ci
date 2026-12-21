@@ -31,7 +31,7 @@ none of which an adapter re-implements:
 | `zorphy` (`zorphy/` package) | **9,577 / 9,991 = 95.86 %** (fleet-recorded; see the note) | **95.85** (`zorphy/coverage-floor.txt`) | yes | `ci.yaml` → `test` job | floor file |
 | `zuraffa_codegen` | **not measured yet — red suite, see the note** | none yet | yes (ready on the branch) | not wired yet | blocked |
 | `zuraffa` | **1,480 / 2,468 = 59.97 %** on macOS, **1,478 / 2,468 = 59.89 %** on `linux_x64` — both measured through the gate, see the note | **58.87** committed; **59.88** raises it in `zuraffa#2451` | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
-| `zuraffa_flutter` | **700 / 1,156 = 60.55 %** on `ubuntu-latest` (hosted run `50810021501`) and on `linux_x64` (local re-run) — see the note | **60.0** committed; the ratchet may raise it to **60.55** | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
+| `zuraffa_flutter` | **700 / 1,156 = 60.55 %** on macOS, on `ubuntu-latest` (hosted runs 50764183892 and 50810021501) and on `linux_x64` (local re-run), 2026-12-21 — see the note | **60.0** committed; **60.55** pinned in `arrrrny/zuraffa_flutter#107` (merged) | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
 | `zuraffa_ci` | **3,274 / 3,507 = 93.36 %** on `linux_x64` (re-measured through the gate after the duration-formatter dedupe; see the note) | **92.96** | yes (it runs its own `bin/zci.dart`) | `ci.yml` → `test` job | floor file |
 
 Every percentage above comes from a `zci coverage --json` run — `covered`,
@@ -182,7 +182,7 @@ Two rules, both mechanical:
 
 **No repository's coverage rests on an exclusion today.** Every run behind this
 record that produced a verdict reports `exempted: {lines: 0, files: []}` —
-`zuraffa` on both macOS and `linux_x64`, `zuraffa_flutter` on `ubuntu-latest` and `linux_x64`, and `zuraffa_ci` itself — so every
+`zuraffa` on both macOS and `linux_x64`, `zuraffa_flutter` on macOS, `ubuntu-latest` and `linux_x64`, and `zuraffa_ci` itself — so every
 executable line in their `lib/` counts. The engine does carry one default
 exemption, generator-input `$`-archetypes (build-time vocabulary whose
 hand-written bodies never execute, zuraffa_core#94), which it prints as
@@ -194,7 +194,13 @@ prints neither exemptions nor a percentage.
 ### `zuraffa_flutter`'s note
 
 `arrrrny/zuraffa_flutter#105` merged the gate onto master (`e2da03c`,
-2026-12-21), and the first master `ci.yaml` run after it (`50810021501`)
+2026-12-21): the `verify` job in `.github/workflows/ci.yaml` runs
+`bash scripts/check_coverage.sh --floor-file coverage-floor.txt`, and master
+carries `coverage-floor.txt` and the adapter. A branch run measured
+**700 / 1,156 executable lines = 60.55 %** on 2026-12-21 (`zuraffa_ci 1.5.1`,
+macOS host), and the enforcing platform measured the same
+**700 / 1,156 = 60.55 %** on `ubuntu-latest` (CI run 50764183892 at head
+`bec2f77`). The first master `ci.yaml` run after the merge (`50810021501`)
 passed the coverage step on `ubuntu-latest`:
 
 ```
@@ -205,13 +211,12 @@ coverage: pass — 60.55% >= required 60.0%
 The number is not macOS-specific: an independent `linux_x64` re-run of the
 same tree through `bash scripts/check_coverage.sh --floor-file
 coverage-floor.txt` (`zuraffa_ci 1.5.2`, this host) printed the same
-**700 / 1,156 = 60.55 %**, as did the macOS branch run before the merge.
-Unlike `zuraffa`, this package shows no per-OS spread. The root package
-carries an emitted `test/` tree, and the engine's Flutter runner
+**700 / 1,156 = 60.55 %**. Unlike `zuraffa`, this package shows no per-OS
+spread. `arrrrny/zuraffa_flutter#107` (merged 2026-12-21) pins the floor at
+**60.55** (the ubuntu measurement truncated to two decimals). The root
+package carries an emitted `test/` tree, and the engine's Flutter runner
 (`--runner auto` → `flutter test --coverage`) measures its relative lcov
-`SF:` paths since arrrrny/zuraffa_ci#64 closed. The committed floor is still
-the conservative **60.0**; the ratchet may raise it to **60.55** (the
-measurement truncated) in that repository, and this table moves with it.
+`SF:` paths since arrrrny/zuraffa_ci#64 closed.
 
 `test/coverage_floor_ratchet_test.dart` in this repository fails if
 `zuraffa_flutter` — or any other row — disappears from this file.
@@ -219,7 +224,7 @@ measurement truncated) in that repository, and this table moves with it.
 ## Reading this file
 
 "is 100 % enforced everywhere?" → six rows. Five carry a measured percentage and
-a floor enforced by a workflow step; one is blocked on a pre-existing red suite
-and says so instead of guessing. A row that grows a floor without a measured
-percentage, or a floor that moves down, is the failure this file exists to make
-visible.
+a floor enforced by a workflow step; one is blocked and says so instead of
+guessing: `zuraffa_codegen` on a pre-existing red suite. A row that grows a
+floor without a measured percentage, or a floor that moves down, is the failure
+this file exists to make visible.
