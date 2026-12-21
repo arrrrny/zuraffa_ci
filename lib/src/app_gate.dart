@@ -8,7 +8,7 @@
 /// 2. `dart analyze --fatal-infos`
 /// 3. `zci manifest-check --profile app` (the strict app profile)
 /// 4. `zfa audit`
-/// 5. `zfa tdd verify`
+/// 5. `zfa tdd verify --branch`
 /// 6. `zfa proof check --app .` - the ZFA020 release X-Ray leak check: an
 ///    `ext.zuraffa.*` registration or X-Ray diagnostic field outside the
 ///    generated seam's `assert` guard fails here
@@ -167,8 +167,8 @@ class AppGate {
     ),
     AppGateStep(
       id: 'tdd',
-      description: 'zfa tdd verify',
-      run: () => _process('zfa', <String>['tdd', 'verify']),
+      description: 'zfa tdd verify --branch',
+      run: () => _process('zfa', <String>['tdd', 'verify', '--branch']),
     ),
     AppGateStep(
       id: 'xray-020',
@@ -347,7 +347,7 @@ order, and the first failure stops the chain:
   2  analyze    dart analyze --fatal-infos
   3  manifest   zci manifest-check --profile app
   4  audit      zfa audit
-  5  tdd        zfa tdd verify
+  5  tdd        zfa tdd verify --branch
   6  xray-020   zfa proof check --app . - the ZFA020 release X-Ray leak check:
                 an ext.zuraffa.* registration or X-Ray diagnostic field outside
                 the generated seam's assert guard fails here
