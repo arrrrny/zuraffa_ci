@@ -31,7 +31,7 @@ none of which an adapter re-implements:
 | `zorphy` (`zorphy/` package) | **9,577 / 9,991 = 95.86 %** (fleet-recorded; see the note) | **95.85** (`zorphy/coverage-floor.txt`) | yes | `ci.yaml` → `test` job | floor file |
 | `zuraffa_codegen` | **not measured yet — red suite, see the note** | none yet | yes (ready on the branch) | not wired yet | blocked |
 | `zuraffa` | **1,480 / 2,468 = 59.97 %** on macOS, **1,478 / 2,468 = 59.89 %** on `linux_x64` — both measured through the gate, see the note | **58.87** committed; **59.88** raises it in `zuraffa#2451` | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
-| `zuraffa_flutter` | **700 / 1,156 = 60.55 %** on `ubuntu-latest` (hosted run `50810021501`) and on `linux_x64` (local re-run) — see the note | **60.0** committed; the measurement raises it to **60.55** | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
+| `zuraffa_flutter` | **700 / 1,156 = 60.55 %** on `ubuntu-latest` (hosted run `50810021501`) and on `linux_x64` (local re-run) — see the note | **60.0** committed; the ratchet may raise it to **60.55** | yes | `ci.yaml` → `verify` job, on `ubuntu-latest` | floor file |
 | `zuraffa_ci` | **3,274 / 3,507 = 93.36 %** on `linux_x64` (re-measured through the gate after the duration-formatter dedupe; see the note) | **92.96** | yes (it runs its own `bin/zci.dart`) | `ci.yml` → `test` job | floor file |
 
 Every percentage above comes from a `zci coverage --json` run — `covered`,
