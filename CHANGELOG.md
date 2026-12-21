@@ -1,3 +1,9 @@
+## 1.5.2
+
+- #182: the app-gate mutation step grades the repo's declared `mutation-scope.xml` (diff ∩ manifest, manifest commands) and only falls back to `--auto-scope` for repos without one.
+- #181: the tdd step runs `zfa tdd verify --branch`.
+- mutation_test 2.0.2, mutation_gate 0.18.2.
+
 ## [1.5.1] - 2026-12-20
 
 ### Changed
