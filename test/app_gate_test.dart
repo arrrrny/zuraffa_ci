@@ -58,20 +58,22 @@ void main() {
   String reported() => <String>[...lines, ...errors].join('\n');
 
   group('the mutation step grades the declared scope (zuraffa_ci#182)', () {
-    test('a repo with a manifest grades with --config mutation-scope.xml',
-        () async {
-      File(p.join(root.path, 'mutation-scope.xml'))
-        ..createSync(recursive: true)
-        ..writeAsStringSync('<mutations version="1.2"></mutations>');
-      expect(await gate().run(const <String>[]), 0);
-      final mutation = calls.last;
-      expect(mutation.take(2), ['dart', 'run']);
-      expect(mutation, contains('zuraffa_mutation_gate:zmutation_gate'));
-      expect(mutation, contains('--config'));
-      expect(mutation, contains('mutation-scope.xml'));
-      expect(mutation, isNot(contains('--auto-scope')));
-      expect(mutation, contains('--changed-only'));
-    });
+    test(
+      'a repo with a manifest grades with --config mutation-scope.xml',
+      () async {
+        File(p.join(root.path, 'mutation-scope.xml'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('<mutations version="1.2"></mutations>');
+        expect(await gate().run(const <String>[]), 0);
+        final mutation = calls.last;
+        expect(mutation.take(2), ['dart', 'run']);
+        expect(mutation, contains('zuraffa_mutation_gate:zmutation_gate'));
+        expect(mutation, contains('--config'));
+        expect(mutation, contains('mutation-scope.xml'));
+        expect(mutation, isNot(contains('--auto-scope')));
+        expect(mutation, contains('--changed-only'));
+      },
+    );
 
     test('a repo without a manifest falls back to --auto-scope', () async {
       expect(await gate().run(const <String>[]), 0);

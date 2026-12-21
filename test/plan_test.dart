@@ -579,5 +579,128 @@ void main() {
 
       expect(mutationScopeOf(job), MutationScope.changed);
     });
+
+    test('a sweep of an emitted changed config is changed scope', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation-diff', <String>[
+            'dart run zuraffa_mutation_gate:zmutation_gate "\${args[@]}" \\\n'
+                '  --emit-changed-config changed-scope.xml \\\n'
+                '  --base "\$BASE" --head HEAD',
+            'dart run mutation_test -f all -o mutation-out changed-scope.xml',
+            'dart run zuraffa_mutation_gate:zmutation_gate \\\n'
+                '  --config changed-scope.xml \\\n'
+                '  --report mutation-out/mutation-test.xunit.xml \\\n'
+                '  --require-report \\\n'
+                '  --min-kill-rate "\$MIN_KILL_RATE"',
+            'dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore',
+          ]),
+        ),
+        MutationScope.changed,
+        reason: 'the sweep consumes the changed scope emitted earlier',
+      );
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation-diff', <String>[
+            'zmutation_gate --emit-changed-config=changed-scope.xml',
+            'mutation_test --config=changed-scope.xml',
+          ]),
+        ),
+        MutationScope.changed,
+        reason: 'the = form names the same emitted scope',
+      );
+    });
+
+    test('a tree-guard restore is not a sweep', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'dart run zuraffa_mutation_gate:zmutation_gate tree-guard --restore',
+          ]),
+        ),
+        MutationScope.none,
+        reason: 'it restores the tree the sweep mutated; it mutates nothing',
+      );
+    });
+
+    test('a shard sweep of a shard config is still full scope', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation-shards', <String>[
+            'dart run zuraffa_mutation_gate:zmutation_gate \\\n'
+                '  --config "shard-\$SHARD.xml" --list-scope',
+            'dart run mutation_test -f all -o shard-out "shard-\$SHARD.xml"',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'a shard config was never emitted as a changed scope',
+      );
+    });
+
+    test('a continuation inside a comment does not swallow the next line', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'zmutation_gate --emit-changed-config changed-scope.xml',
+            '# explain \\\nzmutation_gate --run mutation-scope.xml',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'bash ends a comment at the newline; the sweep still runs',
+      );
+    });
+
+    test('a continuation split inside a flag still reads as one command', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'zmutation_gate --changed-\\\nonly',
+          ]),
+        ),
+        MutationScope.changed,
+      );
+    });
+
+    test('a trailing continuation still classifies its command', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('gate', <String>['zmutation_gate --run scope.xml \\']),
+        ),
+        MutationScope.full,
+      );
+    });
+
+    test('a quoted emitted path is matched whole, not by its first word', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'zmutation_gate --emit-changed-config "changed scope.xml"',
+            'zmutation_gate --run all.xml --label=changed',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'a label equal to the first word is not the emitted path',
+      );
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'zmutation_gate --emit-changed-config "changed scope.xml"',
+            'zmutation_gate --report "changed report" --run all.xml',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'the report shares only a word with the emitted path',
+      );
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            "zmutation_gate --emit-changed-config 'changed scope.xml'",
+            'mutation_test --config "changed scope.xml"',
+          ]),
+        ),
+        MutationScope.changed,
+        reason: 'the quoted path is consumed whole',
+      );
+    });
   });
 }
