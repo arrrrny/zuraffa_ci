@@ -34,7 +34,11 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      # `zfa tdd verify --branch` audits the commits between a base ref and
+      # HEAD; a depth-1 checkout has neither, so the tdd step exits 2.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
           sdk: stable

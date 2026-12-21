@@ -161,10 +161,32 @@ ${withLines.join('\n')}
     }
   });
 
+  test('the app pr-lane checks out full history for the tdd branch audit', () {
+    // `zfa tdd verify --branch` audits the commits between a base ref and
+    // HEAD: a depth-1 checkout has neither the base ref nor the branch
+    // history, so the tdd step exits 2 before the gate can run.
+    final doc = document('reusable-zuraffa-app.yml');
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    final lane = jobs['pr-lane'] as Map<Object?, Object?>;
+    final checkout = (lane['steps'] as List<Object?>)
+        .cast<Map<Object?, Object?>>()
+        .firstWhere(
+          (step) =>
+              ((step['uses'] as String?) ?? '').startsWith('actions/checkout@'),
+        );
+    final withOptions = checkout['with'] as Map<Object?, Object?>?;
+    expect(
+      withOptions?['fetch-depth'],
+      0,
+      reason: 'the tdd branch audit needs the base ref and the branch history',
+    );
+  });
+
   test('the app pr-lane installs the zfa CLI its gate invokes', () {
-    // `zci app-gate` runs `zfa audit`, `zfa tdd verify` and `zfa proof check`;
-    // `dart pub get` never puts a dependency's executables on PATH, so the
-    // lane must activate the CLI before the gate or the first zfa step dies.
+    // `zci app-gate` runs `zfa audit`, `zfa tdd verify --branch` and
+    // `zfa proof check`; `dart pub get` never puts a dependency's executables
+    // on PATH, so the lane must activate the CLI before the gate or the first
+    // zfa step dies.
     final doc = document('reusable-zuraffa-app.yml');
     final jobs = doc['jobs'] as Map<Object?, Object?>;
     final lane = jobs['pr-lane'] as Map<Object?, Object?>;

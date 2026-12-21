@@ -113,7 +113,7 @@ zci version
 ```
 
 `app-gate` is the strict v8 app chain (format, analyze, the app manifest profile,
-`zfa audit`, `zfa tdd verify`, the ZFA020 X-Ray guard, Flutter-aware coverage,
+`zfa audit`, `zfa tdd verify --branch`, the ZFA020 X-Ray guard, Flutter-aware coverage,
 the headless X-Ray E2E, optional `zfa test --matrix`, the changed-only mutation
 sweep). `init` scaffolds the caller workflow, the local-gate adapter and the
 hooksman hooks for a profile; its caller is pinned to `--ref` (or
