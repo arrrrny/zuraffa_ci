@@ -1,3 +1,12 @@
+## 1.5.3
+
+### Changed
+
+- Dependency refresh: `args` 2.7.0, `http` 1.7.0, `path` 1.9.1, `pub_semver`
+  2.2.1, `yaml` 3.1.4, `test` 1.34.0 and `zuraffa_mutation_gate` 0.18.4
+  (`api_summary` 1.3.1, `lints` 6.1.0 and `zuraffa_mutation_test` 2.0.2 were
+  already current).
+
 ## 1.5.2
 
 - #182: the app-gate mutation step grades the repo's declared `mutation-scope.xml` (diff ∩ manifest, manifest commands) and only falls back to `--auto-scope` for repos without one.
