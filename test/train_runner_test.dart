@@ -418,6 +418,111 @@ dependencies:
         );
       },
     );
+
+    test('the final poll attempt does not sleep', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_codegen/pubspec.yaml': '''
+name: zuraffa_codegen
+version: 8.0.0-dev.50
+dependencies:
+  zuraffa_core: ^8.0.0-dev.50
+''',
+      });
+      final pauses = <Duration>[];
+
+      await runner(
+        fs,
+        FakeIo(),
+        FakeRegistry(),
+        pause: (duration) async => pauses.add(duration),
+      ).run();
+
+      // Five polls, a pause only between them: after the last failed poll the
+      // dependency is given up on, so there is nothing left to wait for.
+      expect(pauses.length, 4);
+    });
+
+    for (final shape in <String, String>{
+      '2-space indentation': 'dependencies:\n  zuraffa_core: ^8.0.0-dev.50\n',
+      '4-space indentation': 'dependencies:\n    zuraffa_core: ^8.0.0-dev.50\n',
+      'a quoted key': 'dependencies:\n  "zuraffa_core": ^8.0.0-dev.50\n',
+      'comments around the entry':
+          'dependencies:\n'
+          '# the core package\n'
+          '  zuraffa_core: ^8.0.0-dev.50  # runtime\n',
+      'a dev dependency': 'dev_dependencies:\n  zuraffa_core: ^8.0.0-dev.50\n',
+      'a dependency override':
+          'dependency_overrides:\n  zuraffa_core: ^8.0.0-dev.50\n',
+    }.entries) {
+      test('a pubspec with ${shape.key} names its dependency', () async {
+        final fs = fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+          'zuraffa_codegen/pubspec.yaml':
+              'name: zuraffa_codegen\nversion: 8.0.0-dev.50\n${shape.value}',
+        });
+        final emitted = <String>[];
+
+        await runner(
+          fs,
+          FakeIo(),
+          FakeRegistry(),
+          emitted: emitted,
+          resolveAttempts: 1,
+        ).run();
+
+        expect(
+          emitted.join('\n'),
+          contains('gave up waiting for zuraffa_core 8.0.0-dev.50'),
+        );
+      });
+    }
+
+    test(
+      'a malformed pubspec declares no dependency instead of crashing',
+      () async {
+        final fs = fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+          'zuraffa_codegen/pubspec.yaml': '''
+name: zuraffa_codegen
+version: 8.0.0-dev.50
+dependencies:
+  zuraffa_core: [unclosed
+''',
+        });
+        final emitted = <String>[];
+
+        final summary = await runner(
+          fs,
+          FakeIo(),
+          FakeRegistry(),
+          emitted: emitted,
+        ).run();
+
+        expect(emitted.join('\n'), isNot(contains('waiting for')));
+        expect(summary.records, hasLength(2));
+      },
+    );
+
+    test('a section that is not a map declares no dependency', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_codegen/pubspec.yaml': '''
+name: zuraffa_codegen
+version: 8.0.0-dev.50
+dependencies: not-a-map
+''',
+      });
+      final emitted = <String>[];
+
+      await runner(fs, FakeIo(), FakeRegistry(), emitted: emitted).run();
+
+      expect(emitted.join('\n'), isNot(contains('waiting for')));
+    });
   });
 
   group('U18 workspace rounds', () {

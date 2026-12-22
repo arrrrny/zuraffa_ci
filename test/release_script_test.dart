@@ -448,6 +448,9 @@ void main() {
       // fails before the release flow grows a local full run.
       for (final source in <String>[
         'lib/src/train_runner.dart',
+        'lib/src/train/io.dart',
+        'lib/src/train/registry.dart',
+        'lib/src/train/trainer.dart',
         'lib/src/release_audit.dart',
         'lib/src/publish_check.dart',
         'scripts/release.sh',

@@ -67,6 +67,8 @@
     <file>lib/src/runner/job_executor.dart</file>
     <file>lib/src/runner/job_result.dart</file>
     <file>lib/src/runner/job_state.dart</file>
+    <file>lib/src/runner/step/group.dart</file>
+    <file>lib/src/runner/step/output.dart</file>
     <file>lib/src/runner/step_executor.dart</file>
     <file>lib/src/runner/step_process.dart</file>
     <file>lib/src/script_guard.dart</file>
@@ -75,6 +77,9 @@
     <file>lib/src/status.dart</file>
     <file>lib/src/strings.dart</file>
     <file>lib/src/sweep_progress.dart</file>
+    <file>lib/src/train/io.dart</file>
+    <file>lib/src/train/registry.dart</file>
+    <file>lib/src/train/trainer.dart</file>
     <file>lib/src/train_plan.dart</file>
     <file>lib/src/train_runner.dart</file>
     <file>lib/src/tuning.dart</file>
