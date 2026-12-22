@@ -437,17 +437,17 @@ packages:
     dependency: "direct dev"
     description:
       name: zuraffa_mutation_gate
-      sha256: "13519abcd12cbd425bc86cc22fc9de6e9ada638e059a92c8e9513afb2b1068e9"
+      sha256: af5d7d94e5a37d6204c7e4010dd5448eccd4f9309e90f7fbba3f5c620c022c7b
       url: "https://pub.dev"
     source: hosted
-    version: "0.18.4"
+    version: "0.18.5"
   zuraffa_mutation_test:
     dependency: "direct dev"
     description:
       name: zuraffa_mutation_test
-      sha256: ef5c69dbc41ebe477f81cac4bb27b6ec8d5cd242d97aeee4af774c7e1dc5f5e8
+      sha256: "7bbf1a45ffb87af8cca3df1375a1f24792d1af1e200ff440a618998987a34135"
       url: "https://pub.dev"
     source: hosted
-    version: "2.0.2"
+    version: "2.0.3"
 sdks:
   dart: ">=3.14.0 <4.0.0"

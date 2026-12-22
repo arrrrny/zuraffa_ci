@@ -1,3 +1,12 @@
+## 1.5.4
+
+### Changed
+
+- Dependency refresh: `zuraffa_mutation_gate` 0.18.5 and
+  `zuraffa_mutation_test` 2.0.3.
+- Train parsing reads a package's pubspec dependencies with `yaml`, and the
+  1k-LOC runners are split into part modules (#194).
+
 ## 1.5.3
 
 ### Changed
