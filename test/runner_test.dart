@@ -1795,7 +1795,10 @@ void main() {
       // A workflow step runs with GITHUB_ACTIONS=true, so package:test picks
       // its GitHub reporter: the failure is a `::group::❌ … (failed)` block
       // instead of an `[E]` progress line (zuraffa_ci#72). The classification
-      // must see the timeout in that shape as well.
+      // must see the timeout in that shape as well. The reporter is pinned:
+      // test 1.34.0 prefers `failures-only` when it detects an AI agent in the
+      // environment, even under GITHUB_ACTIONS, and this test is about the
+      // GitHub shape, not about that default.
       final root = await _packageRoot();
       final dir = Directory.systemTemp.createTempSync('zci_sleep_gh_');
       addTearDown(() {
@@ -1813,7 +1816,7 @@ void main() {
 ''');
       final process = await Process.run(
         'dart',
-        <String>['test', '--timeout=1s', file.path],
+        <String>['test', '--reporter=github', '--timeout=1s', file.path],
         workingDirectory: root,
         environment: <String, String>{
           ...Platform.environment,
