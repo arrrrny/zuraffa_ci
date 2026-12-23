@@ -371,6 +371,92 @@ void main() {
     expect(second, first);
   });
 
+  group('the report lines', () {
+    test(
+      'a starting shard prints its counter, or ?/? without a total',
+      () async {
+        writeShard(0, 'Resolving packages...\r');
+        writeShard(1, 'Found 956 mutations in 33 source files!\n');
+        final lines = <String>[];
+
+        await SweepProgress(
+          measureDir: dir.path,
+          emit: lines.add,
+        ).run(<String>[]);
+
+        final text = lines.join('\n');
+        expect(text, contains('shard 0  ?/?  STARTING'));
+        expect(text, contains('shard 1  0/956  STARTING'));
+      },
+    );
+
+    test('a stalled shard names its own shard directory', () async {
+      writeShard(3, liveLog(748, 956));
+      writeShard(4, '');
+      File(
+        p.join(dir.path, 'shard-3.log'),
+      ).setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 4)));
+      final lines = <String>[];
+
+      await SweepProgress(
+        measureDir: dir.path,
+        runnerAlive: (_) => false,
+        emit: lines.add,
+      ).run(<String>[]);
+
+      expect(lines.join('\n'), contains('shard-out-3/ (rerun to resume)'));
+      expect(lines.join('\n'), contains('shard 3  748/956  NOT RUNNING'));
+      // A shard that never counted has no total, so its counter is ?/?.
+      expect(lines.join('\n'), contains('shard 4  ?/?  NOT RUNNING'));
+    });
+
+    test('the undetected total is named when it is non-zero', () async {
+      writeShard(1, finishedLog(571));
+      writeReport(1, mutations: 571, undetected: 2);
+      final lines = <String>[];
+
+      await SweepProgress(
+        measureDir: dir.path,
+        emit: lines.add,
+      ).run(<String>[]);
+
+      expect(lines.join('\n'), contains('UNDETECTED 2'));
+    });
+  });
+
+  test('parseEta reads the components and rejects an empty one', () {
+    expect(parseEta('~1h 2m 3s'), 3723);
+    expect(parseEta('1h'), 3600);
+    expect(parseEta('1m'), 60);
+    expect(parseEta('1s'), 1);
+    expect(parseEta('5m'), 300);
+    expect(parseEta('0h 0m 5s'), 5);
+    expect(parseEta(''), isNull);
+    expect(parseEta('~0h 0m 0s'), isNull);
+  });
+
+  test(
+    'the probe matches the shard output directory of a live engine',
+    () async {
+      final process = await Process.start('sh', <String>[
+        '-c',
+        'while true; do sleep 1; done; # mutation_test '
+            '${p.join(dir.path, 'shard-out-7')}',
+      ]);
+      addTearDown(process.kill);
+      var alive = false;
+      for (var attempt = 0; attempt < 20 && !alive; attempt += 1) {
+        alive = sweepRunnerAlive(dir.path, 7);
+        if (!alive) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+
+      expect(alive, isTrue);
+      expect(sweepRunnerAlive(dir.path, 8), isFalse);
+    },
+  );
+
   group('the command', () {
     test('a missing measure directory is a usage error', () async {
       final lines = <String>[];
@@ -378,7 +464,22 @@ void main() {
       final code = await runSweepProgressCommand(<String>[], emit: lines.add);
 
       expect(code, 2);
-      expect(lines.single, contains('usage'));
+      expect(lines.single, 'usage: zci sweep-progress <measure-dir> [--json]');
+    });
+
+    test('a flag before the directory is not the directory', () async {
+      File(
+        p.join(dir.path, 'shard-0.log'),
+      ).writeAsStringSync('Total [(7/9)] ~1s\n');
+      final lines = <String>[];
+
+      final code = await runSweepProgressCommand(<String>[
+        '--json',
+        dir.path,
+      ], emit: lines.add);
+
+      expect(code, 0);
+      expect(lines.single, contains('"done":7'));
     });
 
     test('the positional directory is the sweep it reports', () async {
