@@ -978,6 +978,28 @@ dependencies:
       expect(code, 2);
     });
 
+    test(
+      'a --version-for pair with an empty version is a usage error',
+      () async {
+        final err = _CapturedStderr();
+
+        final code = await IOOverrides.runZoned(
+          () => runTrainCommand(
+            <String>['--version-for', 'zuraffa_core=', '--dry-run'],
+            fs: oneRepo(),
+            emit: (_) {},
+          ),
+          stderr: () => err,
+        );
+
+        expect(code, 2);
+        final text = err.buffer.toString();
+        expect(text, contains('--version-for expects'));
+        expect(text, contains('got "zuraffa_core="'));
+        await err.close();
+      },
+    );
+
     test('--version-for overrides one repo target', () async {
       final dir = Directory.systemTemp.createTempSync('train_cmd');
       addTearDown(() => dir.deleteSync(recursive: true));
@@ -1040,6 +1062,9 @@ dependencies:
         expect(text, contains('--version-for expects'));
         expect(text, contains('<repo>=<version>'));
         expect(text, contains('got "zuraffa_core"'));
+        // A usage error prints the usage right after the message, so the
+        // user sees the accepted options.
+        expect(text, contains('--dry-run'));
         await err.close();
       },
     );
