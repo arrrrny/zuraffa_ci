@@ -184,6 +184,10 @@ Future<int> runTrainCommand(
   for (final pair in args['version-for'] as List<String>) {
     final split = pair.indexOf('=');
     if (split <= 0) {
+      stderr.writeln(
+        'train: --version-for expects <repo>=<version>, '
+        'got "$pair"',
+      );
       return 2;
     }
     versionFor[pair.substring(0, split)] = pair.substring(split + 1);

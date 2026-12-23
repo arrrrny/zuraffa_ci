@@ -1015,6 +1015,9 @@ dependencies:
       final text = err.buffer.toString();
       expect(text, contains('train: '));
       expect(text, contains('nope'));
+      // A usage error prints the usage right after the message, so the user
+      // sees the accepted options.
+      expect(text, contains('--version-for'));
       await err.close();
     });
 
