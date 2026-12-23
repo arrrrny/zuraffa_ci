@@ -429,9 +429,9 @@ int? _tableValue(String markdown, String key) {
 /// The text after the counter's closing parenthesis.
 String? _etaAfter(String line) {
   final close = line.lastIndexOf(')');
-  if (close < 0 || close + 1 >= line.length) {
-    return null;
-  }
+  // `substring(length)` is the empty string, so an absent tail needs no
+  // separate length bound: the empty check below already answers null.
+  if (close < 0) return null;
   final eta = line.substring(close + 1).trim();
   return eta.isEmpty ? null : eta;
 }
