@@ -93,6 +93,20 @@
   </commands>
   <exclude>
     <!-- Equivalent-mutant proofs, each with the reason it cannot be killed. -->
+    <!-- ==== artifacts.dart ==== -->
+
+    <!-- The staging and retired directory names are transient: staging is
+         renamed onto the target and deleted in the finally, and the retired
+         copy is renamed and then deleted before upload returns. The suffix
+         they share is pid-microseconds-sequence and equally transient.
+         Neither name is ever read by a caller or a test, so a flipped
+         separator inside them changes nothing anyone can observe. The clash
+         suffix of a sanitised artifact name IS observable and is pinned by
+         test/artifacts_test.dart. -->
+    <regex pattern="final staging = Directory\(p\.join\(scratch\.path, 'upload-" />
+    <regex pattern="p\.join\(scratch\.path, 'retired-" />
+    <regex pattern="'\$pid-\$\{DateTime\.now\(\)\.microsecondsSinceEpoch\}-\$\{_sequence" />
+
     <!-- Both call sites normalise `_` to `-` only to look for the words
          `mutation` and `shard`, neither of which contains an underscore: the
          separator choice cannot change the answer. Each pattern is anchored

@@ -2302,6 +2302,51 @@ dev_dependencies:
       expect(off.reportText, contains('calibrated default 92.0'));
     });
 
+    test('a floor format error names the line and the range', () async {
+      // The second line is the offender: the message counts from one.
+      floorFile('linux 80.0\nlinux nope\n');
+      final host = Harness();
+
+      expect(
+        await host.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+        2,
+      );
+      expect(
+        host.reportText,
+        contains('line 2 ("linux nope")'),
+        reason: 'a format error names the line it read, 1-based',
+      );
+    });
+
+    test('a percentage outside 0..100 is a usage error', () async {
+      for (final value in <String>['-1', '101']) {
+        floorFile('linux $value\n');
+        final host = Harness();
+        expect(
+          await host.run(root, <String>['--floor-file', 'coverage-floor.txt']),
+          2,
+          reason: '$value is not a percentage',
+        );
+        expect(
+          host.reportText,
+          contains('is not a percentage between 0 and 100'),
+          reason: 'the message states the accepted range',
+        );
+      }
+    });
+
+    test('a tie for the highest floor keeps the first entry', () async {
+      // Neither host nor linux has an entry and no default is declared, so it
+      // grades against the highest: on a tie, the first declared one, not the
+      // last.
+      floorFile('darwin 80.0\nwindows 80.0\n');
+      final host = Harness(hostOs: 'linux');
+
+      await host.run(root, <String>['--floor-file', 'coverage-floor.txt']);
+
+      expect(host.reportText, contains('highest declared floor 80.0 (darwin)'));
+    });
+
     test('ambient off-platform env does not change a direct command', () async {
       final probe = Directory.systemTemp.createTempSync('zci_off_platform_');
       addTearDown(() => probe.deleteSync(recursive: true));
