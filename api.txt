@@ -4,9 +4,9 @@ executables:
   local_ci
   zci: local_ci
 package:zuraffa_ci/zuraffa_ci.dart:
-  engineVersionLine (static const getter: String = 'zuraffa_ci 1.5.4')
+  engineVersionLine (static const getter: String = 'zuraffa_ci 1.5.5')
   packageName (static const getter: String = 'zuraffa_ci')
-  packageVersion (static const getter: String = '1.5.4')
+  packageVersion (static const getter: String = '1.5.5')
   apiGoldenDiff (function: List<String> Function(String, String))
   evaluateCondition (function: bool? Function(String, ExpressionContext, {bool cancelled = false, bool failure = false, bool success = true}))
   executeJanitorPlan (function: Future<JanitorOutcome> Function(JanitorPlan, GitHubClient, {void Function(String)? audit, int concurrency = 4, void Function(JanitorFailure)? onFailure}))
