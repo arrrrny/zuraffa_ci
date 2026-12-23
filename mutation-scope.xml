@@ -107,6 +107,17 @@
     <regex pattern="p\.join\(scratch\.path, 'retired-" />
     <regex pattern="'\$pid-\$\{DateTime\.now\(\)\.microsecondsSinceEpoch\}-\$\{_sequence" />
 
+    <!-- ==== janitor/github.dart ==== -->
+
+    <!-- The error handler attached to the gh stdout read is unreachable: the
+         decoder tolerates malformed bytes, and a child that exits (or is
+         killed) closes its pipe normally, so `output` never completes with an
+         error. With no error to swallow, removing the handler changes nothing
+         anyone can observe. The bounded wait and the reap around it are pinned
+         by the hung-gh test. The pattern is the whole call: the mutation is
+         anchored at the `;` before it. -->
+    <regex pattern="unawaited\(output\.then\(\(_\) \{\}, onError: \(Object _\) \{\}\)\);" />
+
     <!-- Both call sites normalise `_` to `-` only to look for the words
          `mutation` and `shard`, neither of which contains an underscore: the
          separator choice cannot change the answer. Each pattern is anchored
