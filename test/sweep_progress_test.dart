@@ -392,6 +392,7 @@ void main() {
 
     test('a stalled shard names its own shard directory', () async {
       writeShard(3, liveLog(748, 956));
+      writeShard(4, '');
       File(
         p.join(dir.path, 'shard-3.log'),
       ).setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 4)));
@@ -405,6 +406,8 @@ void main() {
 
       expect(lines.join('\n'), contains('shard-out-3/ (rerun to resume)'));
       expect(lines.join('\n'), contains('shard 3  748/956  NOT RUNNING'));
+      // A shard that never counted has no total, so its counter is ?/?.
+      expect(lines.join('\n'), contains('shard 4  ?/?  NOT RUNNING'));
     });
 
     test('the undetected total is named when it is non-zero', () async {
