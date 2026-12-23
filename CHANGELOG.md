@@ -1,3 +1,11 @@
+## 1.5.7
+
+### Changed
+
+- Killed the mutation survivors across expression, sweep progress, the train
+  runner, the GitHub janitor surface, artifacts, the coverage floor and the
+  workspace, dropping the equivalent mutants instead of keeping them.
+
 ## 1.5.6
 
 ### Changed
