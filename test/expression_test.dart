@@ -276,8 +276,79 @@ void main() {
     expect(context.expand(r"${{ fromJSON('null') }}"), 'null');
     expect(context.expand(r'''${{ fromJSON('["a","b"]') }}'''), '["a","b"]');
     expect(context.expand(r'''${{ fromJSON('{"k":1}') }}'''), '{"k":1}');
+    // A JSON string is the string itself, not its JSON encoding.
+    expect(context.expand(r'''${{ fromJSON('"plain"') }}'''), 'plain');
     expect(context.expand(r"${{ toJSON('true') }}"), 'true');
     expect(context.expand(r"${{ toJSON('plain') }}"), '"plain"');
+  });
+
+  test('a push that names only a base branch still has a ref', () {
+    // The base branch is the fallback when no head is named: a flipped `&&`
+    // or `if` there drops it and github.ref disappears.
+    final push = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      eventName: 'push',
+      baseBranch: 'master',
+    );
+
+    expect(push.expand(r'${{ github.ref }}'), 'refs/heads/master');
+    expect(push.expand(r'${{ github.ref_name }}'), 'master');
+  });
+
+  test('a call name pins each range of its character class', () {
+    // The name class is [A-Za-z_][A-Za-z0-9_-]: each range is pinned by the
+    // character only it admits. A name that matches resolves its argument
+    // first, so the error names the argument; a name that does not match
+    // reports the whole expression instead.
+    for (final name in <String>['Bfunc', 'a1func', 'a-bfunc']) {
+      expect(
+        () => context.expand('\${{ $name(absent.value) }}'),
+        throwsA(
+          isA<UnsupportedExpression>().having(
+            (error) => error.expression,
+            'expression',
+            'absent.value',
+          ),
+        ),
+        reason: '$name must be treated as a function call',
+      );
+    }
+  });
+
+  test('a comma inside quotes stays inside one argument', () {
+    // The quote toggle is what makes the splitter ignore the comma: a quote
+    // that stops short-circuiting the depth check would split here.
+    expect(context.expand(r"${{ fromJSON('[1,2]') }}"), '[1,2]');
+  });
+
+  test('a nested call keeps its own arguments together', () {
+    // hashFiles takes any number of patterns. The comma after a nested call
+    // only splits when depth returned to 0, and a nested open only protects
+    // the comma when depth accumulated to 2.
+    expect(context.expand(r"${{ hashFiles(fromJSON('1'), 'b') }}"), '');
+    expect(
+      context.expand(r"${{ hashFiles(fromJSON(fromJSON('1')), 'b') }}"),
+      '',
+    );
+  });
+
+  test('only a fully quoted argument is a string literal', () {
+    // The literal branch needs both quotes and at least two characters: an
+    // unquoted, half-quoted or empty argument goes to the expression
+    // resolver instead.
+    expect(
+      () => context.expand(r'${{ fromJSON(ab) }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+    expect(
+      () => context.expand(r"${{ fromJSON(ab') }}"),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+    expect(
+      () => context.expand(r"${{ fromJSON('') }}"),
+      throwsA(isA<FormatException>()),
+    );
   });
 
   test('a malformed fromJSON argument is unsupported, not a crash', () {

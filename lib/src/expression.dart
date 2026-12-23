@@ -253,9 +253,8 @@ class ExpressionContext {
         if (arguments.length != 1) break;
         final decoded = jsonDecode(arguments.single);
         if (decoded is String) return decoded;
-        if (decoded is num || decoded is bool || decoded == null) {
-          return '$decoded';
-        }
+        // jsonEncode writes every other JSON value exactly as '$decoded'
+        // would (a num, a bool, null), so there is no second branch to flip.
         return jsonEncode(decoded);
       case 'toJSON':
         if (arguments.length != 1) break;
@@ -281,7 +280,11 @@ class ExpressionContext {
     var quoted = false;
     for (var i = 0; i < raw.length; i++) {
       final character = raw[i];
-      if (character == "'") quoted = !quoted;
+      if (character == "'") {
+        quoted = !quoted;
+        buffer.write(character);
+        continue;
+      }
       if (!quoted) {
         if (character == '(') depth += 1;
         if (character == ')') depth -= 1;
