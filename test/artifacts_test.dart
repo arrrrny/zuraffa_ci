@@ -440,9 +440,31 @@ void main() {
       reason: '`a/b` and `a_b` are different artifacts, not one directory',
     );
     expect(artifacts.names, contains('a_b'));
+    // The clash suffix is a digest of the original name: one separator
+    // flipped is still a unique directory, so only the shape pins it.
     expect(
-      artifacts.names.where((name) => name.startsWith('a_b-')),
-      hasLength(1),
+      artifacts.names.singleWhere((name) => name.startsWith('a_b-')),
+      matches(RegExp(r'^a_b-[0-9a-f]{12}$')),
+    );
+  });
+
+  test('a leftover in the scratch directory is kept', () {
+    write('shard-out/report-0.xml', '<report/>');
+    final scratch = Directory(p.join(store.path, '.tmp'))
+      ..createSync(recursive: true);
+    final leftover = File(p.join(scratch.path, 'leftover'))
+      ..writeAsStringSync('a crash left me here');
+
+    artifacts.upload(
+      name: 'mutation-shard-0',
+      paths: <String>['shard-out'],
+      repoRoot: repo.path,
+    );
+
+    expect(
+      leftover.existsSync(),
+      isTrue,
+      reason: 'the scratch directory is only removed when it is empty',
     );
   });
 }

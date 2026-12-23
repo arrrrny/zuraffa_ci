@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:zuraffa_ci/src/progress.dart';
+import 'package:zuraffa_ci/src/workspace_command.dart'
+    show pubspecDeclaresFlutter;
 import 'package:zuraffa_ci/zuraffa_ci.dart';
 
 void write(String root, String relative, String content) {
@@ -257,6 +259,26 @@ dev_dependencies:
       expect(
         rendered,
         contains('flutter test --concurrency=2 @packages/onlytest'),
+      );
+    });
+
+    test('flutter_test in dependencies alone still declares Flutter', () {
+      // Either key in either section is enough: `||` between the two lookups
+      // must stay a disjunction, not become "and not the second".
+      for (final section in <String>['dependencies', 'dev_dependencies']) {
+        expect(
+          pubspecDeclaresFlutter(<String, Object>{
+            section: <String, Object>{'flutter_test': 'any'},
+          }),
+          isTrue,
+          reason: '$section.flutter_test is a Flutter package',
+        );
+      }
+      expect(
+        pubspecDeclaresFlutter(<String, Object>{
+          'dependencies': <String, Object>{'http': 'any'},
+        }),
+        isFalse,
       );
     });
 
