@@ -46,6 +46,20 @@ class _AnsweringClient extends http.BaseClient {
       );
 }
 
+/// A client that records the request it was handed and answers an empty body.
+class _RecordingClient extends http.BaseClient {
+  http.BaseRequest? request;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    this.request = request;
+    return http.StreamedResponse(
+      Stream<List<int>>.value(utf8.encode('{}')),
+      200,
+    );
+  }
+}
+
 /// A transport that replays a script of [GitHubReply]s and thrown failures,
 /// so a retry policy is observable without a network or a real back-off.
 class _ScriptedTransport implements GitHubTransport {
@@ -390,6 +404,10 @@ void main() {
       final gh = File('${fakeBin.path}/gh')
         ..writeAsStringSync(
           '#!/bin/sh\n'
+          // A TERM-ignoring child is what proves the escalation: SIGTERM
+          // alone would leave it alive, so only the SIGKILL after the abort
+          // grace period can reap it.
+          "trap '' TERM\n"
           'echo \$\$ > "\$GH_PID_FILE"\n'
           'while kill -0 "\$PPID" 2>/dev/null; do sleep 0.2; done\n',
         );
@@ -702,5 +720,175 @@ void main() {
       isoSeconds(DateTime.parse('2026-09-15T10:00:00+02:00')),
       '2026-09-15T08:00:00Z',
     );
+  });
+
+  group('the wire pins', () {
+    test(
+      'the transport sends the token and the GitHub media headers',
+      () async {
+        final recording = _RecordingClient();
+        final transport = HttpGitHubTransport(token: 'tok', client: recording);
+
+        await transport.send(GitHubRequest('GET', '/user'));
+
+        final headers = recording.request!.headers;
+        expect(headers['Authorization'], 'Bearer tok');
+        expect(headers['Accept'], 'application/vnd.github+json');
+        expect(headers['X-GitHub-Api-Version'], '2022-11-28');
+        expect(headers['User-Agent'], 'zuraffa_ci');
+      },
+    );
+
+    test('the defaults bound the wait, the back-off and the floor', () {
+      final transport = HttpGitHubTransport(
+        token: 't',
+        client: _AnsweringClient(),
+      );
+      addTearDown(transport.close);
+
+      expect(transport.timeout, const Duration(seconds: 60));
+      final client = GitHubClient(transport);
+      expect(client.rateFloor, 500);
+      expect(client.maxBackoff, const Duration(seconds: 60));
+    });
+
+    test('one rate header updates its half and keeps the other', () async {
+      final remainingOnly = _scripted(<Object>[
+        GitHubReply(
+          statusCode: 200,
+          headers: <String, String>{'x-ratelimit-remaining': '42'},
+        ),
+      ]);
+      remainingOnly.client.rate = RateSnapshot(
+        remaining: 1000,
+        resetAt: DateTime.utc(2030),
+      );
+      await remainingOnly.client.call(GitHubRequest('GET', '/x'));
+      expect(remainingOnly.client.rate.remaining, 42);
+      expect(remainingOnly.client.rate.resetAt, DateTime.utc(2030));
+
+      final resetOnly = _scripted(<Object>[
+        GitHubReply(
+          statusCode: 200,
+          headers: <String, String>{'x-ratelimit-reset': '1780000030'},
+        ),
+      ]);
+      resetOnly.client.rate = const RateSnapshot(remaining: 1000);
+      await resetOnly.client.call(GitHubRequest('GET', '/x'));
+      expect(resetOnly.client.rate.remaining, 1000);
+      expect(
+        resetOnly.client.rate.resetAt,
+        DateTime.fromMillisecondsSinceEpoch(1780000030 * 1000, isUtc: true),
+      );
+    });
+
+    test('a 403 body naming a rate limit is a rate limit', () {
+      for (final body in <String>[
+        'rate limit exceeded',
+        'secondary rate-limit',
+        'abuse detection',
+      ]) {
+        expect(
+          GitHubReply(statusCode: 403, body: body).rateLimited,
+          isTrue,
+          reason: body,
+        );
+      }
+    });
+
+    test('the rate-floor message names the budget and the reset', () {
+      expect(
+        RateFloorReached(12, null, 500).toString(),
+        'rate floor reached: 12 request(s) left, floor 500',
+      );
+      expect(
+        RateFloorReached(12, DateTime.utc(2026, 12, 11, 12), 500).toString(),
+        'rate floor reached: 12 request(s) left, floor 500, '
+        'resets 2026-12-11T12:00:00.000Z',
+      );
+    });
+
+    test('a long error body is cut at 200 characters', () {
+      final message = GitHubFailure(
+        GitHubRequest('GET', '/x'),
+        GitHubReply(statusCode: 500, body: List.filled(300, 'y').join()),
+      ).message;
+
+      expect(message, 'HTTP 500: ${List.filled(200, 'y').join()}…');
+    });
+
+    test('a retry-after wins over the reset header it arrived with', () async {
+      final built = _scripted(<Object>[
+        GitHubReply(
+          statusCode: 429,
+          headers: <String, String>{
+            'retry-after': '7',
+            'x-ratelimit-reset': '1780000030',
+          },
+        ),
+        GitHubReply(statusCode: 200),
+      ]);
+
+      await built.client.call(GitHubRequest('GET', '/x'));
+
+      expect(built.sleeps, <Duration>[const Duration(seconds: 7)]);
+    });
+
+    test('a page that overholds total_count stops the walk', () async {
+      // The server's total_count can lag the page it just answered; the walk
+      // must stop as soon as the held items reach it, not only on equality.
+      final fixture =
+          jsonDecode(
+                File(
+                  'test/fixtures/janitor/runs_zuraffa.json',
+                ).readAsStringSync(),
+              )
+              as Map<String, Object?>;
+      final page = (fixture['workflow_runs'] as List<Object?>).take(4).toList();
+      final built = build(
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zuraffa/actions/runs': jsonReply(
+              <String, Object?>{'total_count': 1, 'workflow_runs': page},
+            ),
+          },
+        ),
+      );
+
+      final runs = await built.client.listRuns('arrrrny/zuraffa');
+
+      expect(runs, hasLength(4));
+      expect(built.transport.requests, hasLength(1));
+    });
+
+    test('the gh fallback asks for the token and reads its exit', () async {
+      // The fake gh only answers `auth token` on stdout with exit 0: an empty
+      // argv or a non-zero exit must not read as a token.
+      final fakeBin = Directory.systemTemp.createTempSync('zuraffa_ci_gh_ok_');
+      addTearDown(() => fakeBin.deleteSync(recursive: true));
+      final gh = File('${fakeBin.path}/gh')
+        ..writeAsStringSync(
+          '#!/bin/sh\n'
+          'if [ "\$1" = auth ] && [ "\$2" = token ]; then\n'
+          '  echo fake-token\n'
+          '  exit 0\n'
+          'fi\n'
+          'echo "unexpected args: \$*" >&2\n'
+          'exit 1\n',
+        );
+      Process.runSync('chmod', <String>['+x', gh.path]);
+
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        <String>['run', 'test/fixtures/gh_hang_probe.dart'],
+        environment: <String, String>{
+          ...Platform.environment,
+          'PATH': '${fakeBin.path}:${Platform.environment['PATH'] ?? ''}',
+        },
+      );
+
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout, contains('token=fake-token'));
+    });
   });
 }
