@@ -1,3 +1,10 @@
+## 1.5.6
+
+### Changed
+
+- Dependency refresh: `zuraffa_mutation_gate` 0.18.7 and
+  `zuraffa_mutation_test` 2.0.5.
+
 ## 1.5.5
 
 ### Changed

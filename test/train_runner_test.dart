@@ -13,6 +13,24 @@ import 'package:test/test.dart';
 import 'package:zuraffa_ci/src/train_plan.dart';
 import 'package:zuraffa_ci/src/train_runner.dart';
 
+/// A `stderr` that only records, so a usage error's message can be asserted.
+class _CapturedStderr implements Stdout {
+  final StringBuffer buffer = StringBuffer();
+
+  @override
+  void write(Object? object) => buffer.write(object);
+
+  @override
+  void writeln([Object? object = '']) => buffer.writeln(object);
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('test capture carries writes only');
+}
+
 /// A `TrainIo` that records what the runner asked for and answers from maps.
 class FakeIo implements TrainIo {
   final List<String> calls = <String>[];
@@ -866,7 +884,162 @@ dependencies:
       expect(text, contains('zuraffa_core'));
       expect(text, contains('8.0.0-dev.50'));
       expect(text, contains('left out: zorphy'));
+      // The table is fixed-width: a padRight width flipped to a negative
+      // leaves the string unpadded and every column after it shifts left.
+      final header = lines.first;
+      expect(header.indexOf('KIND'), 5 + 32);
+      expect(header.indexOf('VERSION'), 5 + 32 + 14);
+      final row = lines.firstWhere((line) => line.contains('zuraffa_core'));
+      expect(row.indexOf('8.0.0-dev.50'), 5 + 32 + 14);
     });
+
+    test('--help names every option with its exact help', () async {
+      final lines = <String>[];
+
+      final code = await runTrainCommand(
+        <String>['--help'],
+        fs: oneRepo(),
+        emit: lines.add,
+      );
+
+      expect(code, 0);
+      final usage = lines.join('\n');
+      for (final help in <String>[
+        'The fleet target version, e.g. 8.0.0-dev.51.',
+        'A per-repo version, as <repo>=<version>. Repeatable.',
+        'Directory holding the checkouts. Default: ~/Developer, ~/releases.',
+        'Comma-separated repo name prefixes.',
+      ]) {
+        expect(usage, contains(help));
+      }
+    });
+
+    test('the roots default to HOME/Developer and HOME/releases', () async {
+      final lines = <String>[];
+
+      final code = await runTrainCommand(
+        <String>['--list'],
+        fs: FakeFs(<String, String>{
+          '/home/u/Developer/zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+          '/home/u/Developer/zuraffa_core/.git/HEAD': 'ref\n',
+          '/home/u/releases/zorphy/pubspec.yaml':
+              'name: zorphy\nversion: 3.9.5\n',
+          '/home/u/releases/zorphy/.git/HEAD': 'ref\n',
+        }),
+        environment: <String, String>{'HOME': '/home/u'},
+        emit: lines.add,
+      );
+
+      expect(code, 0);
+      final text = lines.join('\n');
+      expect(text, contains('zuraffa_core'));
+      expect(text, contains('zorphy'));
+    });
+
+    test(
+      'the log directory defaults under HOME/sweep-logs/fleet-train',
+      () async {
+        final home = Directory.systemTemp.createTempSync('train_home');
+        addTearDown(() => home.deleteSync(recursive: true));
+        // A mutant that mis-joins the default writes its logs next to the
+        // checkout instead: clean that stray up however the run ends.
+        addTearDown(() {
+          final stray = Directory('sweep-logs');
+          if (stray.existsSync()) stray.deleteSync(recursive: true);
+        });
+
+        final code = await runTrainCommand(
+          <String>['--root', '/ws'],
+          fs: oneRepo(),
+          io: FakeIo(),
+          registry: FakeRegistry(),
+          environment: <String, String>{'HOME': home.path},
+          emit: (_) {},
+        );
+
+        expect(code, 0);
+        expect(
+          Directory(
+            p.join(home.path, 'sweep-logs', 'fleet-train'),
+          ).existsSync(),
+          isTrue,
+        );
+      },
+    );
+
+    test('a --version-for pair with an empty repo is a usage error', () async {
+      final code = await runTrainCommand(
+        <String>['--version-for', '=1.0.0', '--dry-run'],
+        fs: oneRepo(),
+        emit: (_) {},
+      );
+
+      expect(code, 2);
+    });
+
+    test('--version-for overrides one repo target', () async {
+      final dir = Directory.systemTemp.createTempSync('train_cmd');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final lines = <String>[];
+
+      final code = await runTrainCommand(
+        <String>[
+          '--root',
+          '/ws',
+          '--log-dir',
+          dir.path,
+          '--version-for',
+          'zuraffa_core=9.9.9',
+          '--dry-run',
+        ],
+        fs: oneRepo(),
+        io: FakeIo(),
+        registry: FakeRegistry(),
+        emit: lines.add,
+      );
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('would: zuraffa_core -> 9.9.9'));
+    });
+
+    test('a parse error names the option on stderr', () async {
+      final err = _CapturedStderr();
+
+      final code = await IOOverrides.runZoned(
+        () => runTrainCommand(<String>['--nope'], fs: oneRepo(), emit: (_) {}),
+        stderr: () => err,
+      );
+
+      expect(code, 2);
+      final text = err.buffer.toString();
+      expect(text, contains('train: '));
+      expect(text, contains('nope'));
+      await err.close();
+    });
+
+    test(
+      'a malformed --version-for names the expected form on stderr',
+      () async {
+        final err = _CapturedStderr();
+
+        final code = await IOOverrides.runZoned(
+          () => runTrainCommand(
+            <String>['--version-for', 'zuraffa_core'],
+            fs: oneRepo(),
+            emit: (_) {},
+          ),
+          stderr: () => err,
+        );
+
+        expect(code, 2);
+        final text = err.buffer.toString();
+        expect(text, contains('--version-for expects'));
+        expect(text, contains('<repo>=<version>'));
+        expect(text, contains('got "zuraffa_core"'));
+        await err.close();
+      },
+    );
 
     test('a dry run exits 0 and writes nothing', () async {
       final dir = Directory.systemTemp.createTempSync('train_cmd');
