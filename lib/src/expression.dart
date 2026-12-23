@@ -253,8 +253,11 @@ class ExpressionContext {
         if (arguments.length != 1) break;
         final decoded = jsonDecode(arguments.single);
         if (decoded is String) return decoded;
-        // jsonEncode writes every other JSON value exactly as '$decoded'
-        // would (a num, a bool, null), so there is no second branch to flip.
+        // jsonEncode writes every finite JSON value exactly as '$decoded'
+        // would (a num, a bool, null), but it rejects a non-finite double:
+        // `1e400` is a valid JSON number that decodes to Infinity, and
+        // GitHub's JSON.parse yields Infinity there too.
+        if (decoded is num && !decoded.isFinite) return '$decoded';
         return jsonEncode(decoded);
       case 'toJSON':
         if (arguments.length != 1) break;

@@ -278,6 +278,10 @@ void main() {
     expect(context.expand(r'''${{ fromJSON('{"k":1}') }}'''), '{"k":1}');
     // A JSON string is the string itself, not its JSON encoding.
     expect(context.expand(r'''${{ fromJSON('"plain"') }}'''), 'plain');
+    // A JSON number can overflow to a non-finite double: jsonEncode rejects
+    // Infinity, so the string form is kept (GitHub's JSON.parse also yields
+    // Infinity for 1e400).
+    expect(context.expand(r"${{ fromJSON('1e400') }}"), 'Infinity');
     expect(context.expand(r"${{ toJSON('true') }}"), 'true');
     expect(context.expand(r"${{ toJSON('plain') }}"), '"plain"');
   });
@@ -348,6 +352,12 @@ void main() {
     expect(
       () => context.expand(r"${{ fromJSON('') }}"),
       throwsA(isA<FormatException>()),
+    );
+    // One quote is one character: the floor is >= 2, or the literal branch
+    // calls substring(1, 0) and dies with a RangeError.
+    expect(
+      () => context.expand(r"${{ fromJSON(') }}"),
+      throwsA(isA<UnsupportedExpression>()),
     );
   });
 
