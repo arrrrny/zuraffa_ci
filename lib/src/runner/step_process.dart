@@ -424,7 +424,7 @@ class StepProcess {
             // unreadable sample proves nothing and leaves the clock alone.
             if (beat.cpuAdvancing ?? false) activity.reset();
             onHeartbeat?.call(beat);
-          } catch (_) {
+          } on Object {
             // An unreadable sample proves nothing; a heartbeat is evidence,
             // never a verdict, so it must not decide the run either.
           } finally {

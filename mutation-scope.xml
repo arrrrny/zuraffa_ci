@@ -76,6 +76,9 @@
     <file>lib/src/secrets.dart</file>
     <file>lib/src/sha256.dart</file>
     <file>lib/src/status.dart</file>
+    <file>lib/src/status/document.dart</file>
+    <file>lib/src/status/probe.dart</file>
+    <file>lib/src/status/process.dart</file>
     <file>lib/src/strings.dart</file>
     <file>lib/src/sweep_progress.dart</file>
     <file>lib/src/train/io.dart</file>
