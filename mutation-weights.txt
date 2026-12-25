@@ -70,7 +70,9 @@ lib/src/train_plan.dart 82
 lib/src/train_runner.dart 47
 lib/src/tuning.dart 45
 lib/src/version.dart 18
-lib/src/workflow_loader.dart 172
+lib/src/workflow_loader.dart 1
+lib/src/workflow_loader/loader.dart 77
+lib/src/workflow_loader/parsing.dart 94
 lib/src/workspace.dart 32
 lib/src/workspace_command.dart 198
 # mutant-line lib/src/actions.dart 13 1
