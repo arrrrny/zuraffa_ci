@@ -145,6 +145,28 @@ void main() {
       );
       expect(output(), contains('scanned=1'));
     });
+
+    test('a ? glob root matches files with one character per ?', () async {
+      write('scratch/lib/a.dart', fileWithLines(3));
+      write('scratch/lib/b.dart', fileWithLines(3));
+      expect(
+        await run(<String>['--roots', 'scratch/lib/?.dart']),
+        0,
+        reason: output(),
+      );
+      expect(output(), contains('scanned=2'));
+    });
+
+    test('a ? glob root matches exactly one character per ?', () async {
+      write('scratch/lib/a.dart', fileWithLines(3));
+      write('scratch/lib/ab.dart', fileWithLines(3));
+      expect(
+        await run(<String>['--roots', 'scratch/lib/?.dart']),
+        0,
+        reason: output(),
+      );
+      expect(output(), contains('scanned=1'));
+    });
   });
 
   group('exit 2: fail closed on config errors and empty scans', () {
@@ -204,6 +226,8 @@ void main() {
         2,
         reason: output(),
       );
+      expect(output(), contains('is missing'));
+      expect(output(), isNot(contains('or unreadable')));
     });
 
     test('a malformed allowlist exits 2', () async {
@@ -214,6 +238,7 @@ void main() {
         2,
         reason: output(),
       );
+      expect(output(), contains('is malformed'));
     });
 
     test('--help exits 0 and mentions the ceiling', () async {

@@ -217,15 +217,15 @@ class FileLengthCheck {
     final allowlistPath = args['allowlist'] as String?;
     final List<_AllowlistEntry> allowlist = <_AllowlistEntry>[];
     if (allowlistPath != null) {
-      final entries = _readAllowlist(p.join(root, allowlistPath));
-      if (entries == null) {
+      final read = _readAllowlist(p.join(root, allowlistPath));
+      if (read.error != null) {
         emit(
-          'file-length-check: allowlist "$allowlistPath" is missing or '
-          'unreadable\n\n${_usage(parser)}',
+          'file-length-check: allowlist "$allowlistPath" is ${read.error}\n\n'
+          '${_usage(parser)}',
         );
         return 2;
       }
-      allowlist.addAll(entries);
+      allowlist.addAll(read.entries);
     }
 
     final scan = _scan(rootTokens, excludePatterns);
@@ -413,6 +413,26 @@ class FileLengthCheck {
   ) {
     if (index == segments.length) return [current];
     final segment = segments[index];
+    if (segment.contains('?')) {
+      // A `?` pattern matches one non-`/` character per `?` (see glob.dart),
+      // and — unlike `*`, which expands directories only — a pattern with `?`
+      // also matches a file when it is the last segment, so a root like
+      // `lib/?.dart` finds the file it names.
+      final results = <String>[];
+      final children = Directory(current).listSync()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      final isLast = index == segments.length - 1;
+      for (final child in children) {
+        if (!matchesGlob(segment, p.basename(child.path))) continue;
+        if (isLast) {
+          // A file root is scanned too (`_collectDartFiles` handles files).
+          results.add(child.path);
+        } else if (child is Directory) {
+          results.addAll(_expandGlobDirs(segments, index + 1, child.path));
+        }
+      }
+      return results;
+    }
     if (segment != '*' && segment != '**') {
       final next = p.join(current, segment);
       if (FileSystemEntity.typeSync(next) != FileSystemEntityType.directory) {
@@ -457,20 +477,26 @@ class FileLengthCheck {
       .where((part) => part.isNotEmpty)
       .toList();
 
-  List<_AllowlistEntry>? _readAllowlist(String path) {
+  ({List<_AllowlistEntry> entries, String? error}) _readAllowlist(String path) {
     final file = File(path);
-    if (!file.existsSync()) return null;
+    if (!file.existsSync()) {
+      return (entries: <_AllowlistEntry>[], error: 'missing');
+    }
     final entries = <_AllowlistEntry>[];
     for (final raw in file.readAsLinesSync()) {
       final line = raw.trim();
       if (line.isEmpty || line.startsWith('#')) continue;
       final parts = line.split(RegExp(r'\s+'));
-      if (parts.length != 2) return null;
+      if (parts.length != 2) {
+        return (entries: const <_AllowlistEntry>[], error: 'malformed');
+      }
       final count = int.tryParse(parts[1]);
-      if (count == null) return null;
+      if (count == null) {
+        return (entries: const <_AllowlistEntry>[], error: 'malformed');
+      }
       entries.add(_AllowlistEntry(parts[0], count));
     }
-    return entries;
+    return (entries: entries, error: null);
   }
 
   String _renderText(FileLengthReport report) {
