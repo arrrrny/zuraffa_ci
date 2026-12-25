@@ -97,7 +97,7 @@ class ProgressHistory {
       if (!file.existsSync()) return <String, Object?>{};
       final decoded = jsonDecode(file.readAsStringSync());
       return decoded is Map<String, Object?> ? decoded : <String, Object?>{};
-    } catch (_) {
+    } on Object {
       return <String, Object?>{};
     }
   }
@@ -124,7 +124,7 @@ class ProgressHistory {
       final tmp = File('${file.path}.$pid.tmp');
       tmp.writeAsStringSync(jsonEncode(entries));
       tmp.renameSync(file.path);
-    } catch (_) {
+    } on Object {
       // A history that cannot be written is not worth failing a verdict over.
     }
   }
@@ -346,7 +346,7 @@ class ProgressReporter {
   void _safeEmit(ProgressEvent event) {
     try {
       _emit(event);
-    } catch (_) {
+    } on Object {
       // Progress is best-effort: a closed pipe or a full disk is not a verdict.
     }
   }
