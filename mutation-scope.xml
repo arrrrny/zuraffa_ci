@@ -92,6 +92,8 @@
     <file>lib/src/tuning.dart</file>
     <file>lib/src/version.dart</file>
     <file>lib/src/workflow_loader.dart</file>
+    <file>lib/src/workflow_loader/loader.dart</file>
+    <file>lib/src/workflow_loader/parsing.dart</file>
     <file>lib/src/workspace.dart</file>
     <file>lib/src/workspace_command.dart</file>
     <file>lib/src/workspace_command/command.dart</file>
