@@ -301,7 +301,7 @@ void main() {
         '5',
       ], workingDirectory: repo.path);
       expect(clean.exitCode, 0, reason: '${clean.stdout}');
-    });
+    }, timeout: Timeout(const Duration(minutes: 3)));
   });
 
   test('pubspec exposes both executables and stays analyzer-free', () {

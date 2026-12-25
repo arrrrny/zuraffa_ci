@@ -22,6 +22,7 @@ lib/src/coverage/reuse.dart 34
 lib/src/coverage/suite.dart 88
 lib/src/coverage/suite_output.dart 14
 lib/src/expression.dart 291
+lib/src/file_length_check.dart 197
 lib/src/glob.dart 14
 lib/src/hooks/command.dart 132
 lib/src/init.dart 170

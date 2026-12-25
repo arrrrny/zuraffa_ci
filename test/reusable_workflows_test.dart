@@ -277,6 +277,73 @@ ${withLines.join('\n')}
       );
     }
   });
+
+  test(
+    'the file-length-check gate runs by default and opts out at 0',
+    () async {
+      // Pins issue #202 point 3: the reusable workflows expose the 600-LOC
+      // gate as a step that runs with the default and is skipped only on the
+      // explicit opt-out (max-file-lines: 0), through the real plan/condition
+      // machinery (not just YAML presence).
+      for (final entry in <String, bool>{
+        '0': false, // explicit opt-out
+        '600': true, // explicit ceiling
+        'default': true, // omitted -> the input default 600 runs the gate
+      }.entries) {
+        final dir = Directory.systemTemp.createTempSync('zuraffa_ci_mfl_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final wf = Directory(p.join(dir.path, '.github', 'workflows'))
+          ..createSync(recursive: true);
+        File(
+          p.join(wf.path, 'reusable-dart.yml'),
+        ).writeAsStringSync(File(path('reusable-dart.yml')).readAsStringSync());
+        final withLine = entry.key == 'default'
+            ? ''
+            : '      max-file-lines: ${entry.key}\n';
+        File(p.join(wf.path, 'caller.yml')).writeAsStringSync('''
+name: caller
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    uses: ./.github/workflows/reusable-dart.yml
+    with:
+$withLine''');
+        final workflows = WorkflowLoader(dir.path).loadForEvent('pull_request');
+        expect(workflows, hasLength(1), reason: entry.key);
+        final plan = PlanBuilder(
+          includeMutationSweeps: false,
+        ).build(workflows).single;
+        final job = plan.jobs.firstWhere((j) => j.job.id.contains('analyze'));
+        final expectedInput = entry.key == 'default' ? '600' : entry.key;
+        expect(
+          job.inputs['max-file-lines'],
+          expectedInput,
+          reason: '${entry.key}: the input is bound (default 600 when omitted)',
+        );
+        final step = job.job.steps.firstWhere(
+          (s) =>
+              s.ifCondition != null &&
+              s.ifCondition!.contains('max-file-lines'),
+        );
+        final ctx = ExpressionContext(
+          repoRoot: Directory.current.path,
+          runnerTemp: Directory.systemTemp.createTempSync('zci_ctx_'),
+          inputs: job.inputs,
+        );
+        final runs = evaluateCondition(step.ifCondition!, ctx) ?? false;
+        expect(
+          runs,
+          entry.value,
+          reason:
+              'max-file-lines=${entry.key} should '
+              '${entry.value ? 'run' : 'skip'} the file-length-check step',
+        );
+      }
+    },
+  );
 }
 
 /// Every `uses:` value in a parsed workflow document, at any depth.

@@ -193,6 +193,33 @@ package:zuraffa_ci/zuraffa_ci.dart:
     record (getter: LcovRecord)
     uncovered (getter: int)
     uncoveredLines (getter: List<int>)
+  FileLengthCheck (class extends Object):
+    new (constructor: FileLengthCheck Function({void Function(String)? emit, required String root}))
+    emit (getter: void Function(String))
+    root (getter: String)
+    run (method: Future<int> Function(List<String>))
+  FileLengthIssue (class extends Object):
+    new (constructor: FileLengthIssue Function({int? baseline, required FileLengthKind kind, required int limit, required int lines, required String path}))
+    baseline (getter: int?)
+    kind (getter: FileLengthKind)
+    limit (getter: int)
+    lines (getter: int)
+    path (getter: String)
+    toString (method: String Function())
+  FileLengthKind (enum):
+    allowlistOverBaseline (enum constant: FileLengthKind)
+    allowlistShrunk (enum constant: FileLengthKind)
+    allowlistStale (enum constant: FileLengthKind)
+    exceeded (enum constant: FileLengthKind)
+    values (static const getter: List<FileLengthKind>)
+  FileLengthReport (class extends Object):
+    new (constructor: FileLengthReport Function({required List<String> excluded, required List<FileLengthIssue> issues, required int maxLines, required List<String> roots, required List<String> scanned}))
+    excluded (getter: List<String>)
+    issues (getter: List<FileLengthIssue>)
+    maxLines (getter: int)
+    ok (getter: bool)
+    roots (getter: List<String>)
+    scanned (getter: List<String>)
   GitHubClient (class extends Object):
     new (constructor: GitHubClient Function(GitHubTransport, {int maxAttempts = 4, Duration maxBackoff = Duration(seconds: 60), DateTime Function()? now, int rateFloor = 500, Future<void> Function(Duration)? sleep}))
     maxAttempts (getter: int)
