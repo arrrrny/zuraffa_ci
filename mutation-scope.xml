@@ -19,6 +19,7 @@
     <file>lib/src/app_gate.dart</file>
     <file>lib/src/artifacts.dart</file>
     <file>lib/src/cleanup.dart</file>
+    <file>lib/src/file_length_check.dart</file>
     <file>lib/src/cli.dart</file>
     <file>lib/src/cli/git.dart</file>
     <file>lib/src/cli/options.dart</file>

@@ -76,10 +76,13 @@ jobs:
   # do not fit thirty-four 170-mutant shards (176 per shard), so the matrix
   # grew to thirty-eight (~158 per shard).
   #
-  # `--shard-budget 170` is the cap one slice can finish: the 2026-12-17 master
+  # `--shard-budget 180` is the cap one slice can finish: the 2026-12-17 master
   # run (49911492332) measured 90.5-91.7 s/mutant sustained (~100 s on the
-  # slowest shard), so 170 mutants is ~4.7 h at the high end against the
-  # 350-minute job timeout -- ~65 minutes of headroom. Without the budget the
+  # slowest shard), so 180 mutants is ~5 h at the high end against the
+  # 350-minute job timeout -- ~50 minutes of headroom. The budget rose from
+  # 170 when the scope grew by file_length_check.dart (197 mutants, #202):
+  # 34 shards at 180 still cover the 74-file / 5870-mutant scope. Without the
+  # budget the
   # heaviest file is one indivisible slice whatever the shard count:
   # expression.dart carries 291 mutants (~8.1 h at 100 s), runner/
   # step_process.dart 245, coverage/exemptions.dart 231. A file heavier than the
@@ -110,7 +113,7 @@ jobs:
           dart run zuraffa_mutation_gate:zmutation_gate
           --run mutation-scope.xml
           --shard ${{ matrix.shard }}/38
-          --shard-budget 170
+          --shard-budget 180
           --weights mutation-weights.txt
           --out mutation-out/shard-${{ matrix.shard }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

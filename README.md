@@ -184,6 +184,46 @@ The dual-host ruling (issue #25) exempts `dart_web_scraper`, `dws_contract`,
 the publish side: they may declare `publish_to: https://pub.zuzu.dev`, but must
 still consume `zorphy*`/`zuraffa*` from pub.dev.
 
+## `zci file-length-check`
+
+The strict 600-LOC ceiling on every hand-written `.dart` file (issue #202),
+with a ratchet allowlist for staged adoption. A deterministic physical
+line-count scan — POSIX `wc -l` strict, i.e. the count is the number of
+newline characters, so a file without a trailing newline counts one line
+fewer than it has visual lines.
+
+```
+zci file-length-check [--max-lines N] [--roots csv] [--exclude glob ...]
+                      [--allowlist path] [--format text|json]
+```
+
+- `--max-lines <int>` — the ceiling, default `600`. Exit `2` when `< 1` or
+  not an integer (fail closed).
+- `--roots <csv>` — roots or globs relative to the repository root, default
+  `lib` (e.g. `lib,packages/*/lib`). A literal root that does not exist
+  exits `2`. A single file root is accepted.
+- `--exclude <glob>` — extra globs to skip (repeatable). The generated-output
+  excludes are **always** active and cannot be removed: `**/*.g.dart`,
+  `**/*.zorphy.dart`, `**/*.zorphy2.dart`, `**/*.g.theme.dart`,
+  `**/*.freezed.dart`, `**/oss_licenses.dart`. Nothing hand-written is
+  silently excluded.
+- `--allowlist <path>` — a ratchet allowlist, one `<path> <baseline-lines>`
+  per line (paths relative to the repository root, forward slashes; `#`
+  comments and blank lines ignored). It only ever shrinks: an entry that is
+  stale (file gone), that is now `<= --max-lines` (the file no longer needs
+  it — prune it), or whose file grew past its recorded baseline, all exit
+  `1`. A file over the ceiling that is allowlisted within its baseline passes.
+- `--format text|json` — deterministic, sorted output with no timestamps or
+  absolute paths (paths are repository-relative).
+
+Exit codes: `0` pass, `1` a file exceeds the ceiling or the allowlist is
+stale/shrunk/over-baseline, `2` a config error or zero non-excluded files
+matched (fails closed — never a silent pass).
+
+The reusable workflows expose the gate as an optional `max-file-lines` input
+(default `600`, `0` opts the step out) — see
+[Reusable workflows](#reusable-workflows).
+
 ## `zci janitor`
 
 An account-level cleanup of an owner's Actions history, in one command. A
@@ -451,10 +491,32 @@ minimal `permissions:` (contents: read) and SHA-pinned actions:
 
 | workflow | lane |
 |---|---|
-| `reusable-dart.yml` | pure-Dart packages: analyze, format, manifest-check, test |
-| `reusable-flutter.yml` | Flutter packages: flutter analyze, format, manifest-check, flutter test |
-| `reusable-federated-plugin.yml` | the federated manifest profile plus `workspace all` |
+| `reusable-dart.yml` | pure-Dart packages: analyze, format, manifest-check, the 600-LOC `file-length-check` gate, test |
+| `reusable-flutter.yml` | Flutter packages: flutter analyze, format, manifest-check, the 600-LOC gate, flutter test |
+| `reusable-federated-plugin.yml` | the federated manifest profile, the 600-LOC gate, plus `workspace all` |
 | `reusable-zuraffa-app.yml` | the v8 app: a headless Linux pure-Dart PR lane and a macOS Flutter/FFI/X-Ray UI/golden lane |
+
+### Caller snippet and rollout
+
+Enable the gate from any caller by calling the reusable workflow and passing
+`max-file-lines` (default `600`; `0` opts the step out explicitly):
+
+```yaml
+jobs:
+  gate:
+    uses: arrrrny/zuraffa_ci/.github/workflows/reusable-dart.yml@<sha>
+    with:
+      manifest-profile: ecosystem-dart
+      max-file-lines: 600
+```
+
+Roll it out across every `zuraffa*` repo and `zorphy`. For a repo still
+splitting oversized files (e.g. `zuraffa_ui`'s 35), adopt with a ratchet
+allowlist that records each oversized file's current line count, and let it
+only shrink: as a file is split below the ceiling, remove its entry — the
+gate fails on any entry that goes stale, drops to `<= --max-lines`, or grows
+past its baseline, so the allowlist can never rot. The allowlist format is
+one `<path> <baseline-lines>` per line, relative to the repo root.
 
 `test/reusable_workflows_test.dart` pins each one: `workflow_call`-only
 trigger, least-privilege permissions, a 40-hex commit pin on every

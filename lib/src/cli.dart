@@ -10,6 +10,7 @@ import 'api_golden.dart';
 import 'app_gate.dart';
 import 'cleanup.dart';
 import 'coverage/command.dart';
+import 'file_length_check.dart';
 import 'hooks/command.dart';
 import 'init.dart';
 import 'model.dart';
@@ -75,6 +76,8 @@ Future<int> runLocalCi(List<String> arguments) async {
         } finally {
           manifestCheck.close();
         }
+      case 'file-length-check':
+        return FileLengthCheck(root: root).run(arguments.sublist(1));
       case 'publish-check':
         return PublishCheck(root: root).run(arguments.sublist(1));
       case 'janitor':
