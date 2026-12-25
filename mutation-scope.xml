@@ -19,15 +19,16 @@
     <file>lib/src/app_gate.dart</file>
     <file>lib/src/artifacts.dart</file>
     <file>lib/src/cleanup.dart</file>
+    <file>lib/src/file_length_check.dart</file>
     <file>lib/src/cli.dart</file>
     <file>lib/src/cli/git.dart</file>
     <file>lib/src/cli/options.dart</file>
     <file>lib/src/cli/settings.dart</file>
-    <file>lib/src/coverage/args.dart</file>
-    <file>lib/src/coverage/bootstrap.dart</file>
     <file>lib/src/command_progress.dart</file>
     <file>lib/src/command_progress/command_runner.dart</file>
     <file>lib/src/command_progress/profiles_and_counter.dart</file>
+    <file>lib/src/coverage/args.dart</file>
+    <file>lib/src/coverage/bootstrap.dart</file>
     <file>lib/src/coverage/command.dart</file>
     <file>lib/src/coverage/exemptions.dart</file>
     <file>lib/src/coverage/floor.dart</file>
@@ -72,11 +73,17 @@
     <file>lib/src/runner/step/group.dart</file>
     <file>lib/src/runner/step/output.dart</file>
     <file>lib/src/runner/step_executor.dart</file>
+    <file>lib/src/runner/step_executor/artifacts.dart</file>
+    <file>lib/src/runner/step_executor/local_action.dart</file>
+    <file>lib/src/runner/step_executor/run_step.dart</file>
     <file>lib/src/runner/step_process.dart</file>
     <file>lib/src/script_guard.dart</file>
     <file>lib/src/secrets.dart</file>
     <file>lib/src/sha256.dart</file>
     <file>lib/src/status.dart</file>
+    <file>lib/src/status/document.dart</file>
+    <file>lib/src/status/probe.dart</file>
+    <file>lib/src/status/process.dart</file>
     <file>lib/src/strings.dart</file>
     <file>lib/src/sweep_progress.dart</file>
     <file>lib/src/train/io.dart</file>
@@ -89,6 +96,9 @@
     <file>lib/src/workflow_loader.dart</file>
     <file>lib/src/workspace.dart</file>
     <file>lib/src/workspace_command.dart</file>
+    <file>lib/src/workspace_command/command.dart</file>
+    <file>lib/src/workspace_command/helpers.dart</file>
+    <file>lib/src/workspace_command/model.dart</file>
   </files>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>

@@ -8,6 +8,8 @@ export 'src/artifacts.dart' show LocalArtifactStore;
 export 'src/cleanup.dart' show CleanupRegistry;
 export 'src/cli.dart' show runLocalCi;
 export 'src/coverage/command.dart' show CoverageCommand;
+export 'src/file_length_check.dart'
+    show FileLengthCheck, FileLengthIssue, FileLengthKind, FileLengthReport;
 export 'src/coverage/exemptions.dart'
     show ExemptRange, ExemptionException, ExemptionPolicy, maskNonCode;
 export 'src/coverage/lcov.dart'
