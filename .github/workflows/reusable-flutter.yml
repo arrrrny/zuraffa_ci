@@ -25,6 +25,10 @@ on:
         description: The package root, for a monorepo caller.
         type: string
         default: .
+      max-file-lines:
+        description: The 600-LOC ceiling applied by file-length-check (0 opts out).
+        type: number
+        default: 600
 
 permissions:
   contents: read
@@ -47,6 +51,11 @@ jobs:
       - run: >-
           dart run zuraffa_ci:zci manifest-check
           --profile ${{ inputs.manifest-profile }}
+      - name: file-length-check (600-LOC ceiling)
+        if: inputs.max-file-lines != '0'
+        run: >-
+          dart run zuraffa_ci:zci file-length-check
+          --max-lines "${{ inputs.max-file-lines }}"
 
   test:
     needs: analyze
