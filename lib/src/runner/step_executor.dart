@@ -139,6 +139,7 @@ class _StepExecutor {
         // A failing composite step records itself in [state]; the loop keeps
         // going so `if: always()` / `if: failure()` steps after it still run.
         await _runLocalAction(
+          this,
           step,
           declaredEnv: declaredEnv,
           callerContext: context,
@@ -176,6 +177,7 @@ class _StepExecutor {
       }
       if (step.isUploadArtifact) {
         final staged = _stageArtifact(
+          this,
           step,
           context,
           state.notes,
@@ -190,6 +192,7 @@ class _StepExecutor {
       }
       if (step.isDownloadArtifact) {
         final restored = _restoreArtifact(
+          this,
           step,
           context,
           state.notes,
@@ -270,6 +273,7 @@ class _StepExecutor {
       }
 
       final result = await _runStep(
+        this,
         jobLabel: planned.label,
         name: step.name,
         script: script,
@@ -395,224 +399,5 @@ class _StepExecutor {
       );
     }
     return !state.failed || failedBefore;
-  }
-
-  /// Expands one `uses: ./.github/actions/...` step.
-  Future<bool> _runLocalAction(
-    CiStep step, {
-    required Map<String, String> declaredEnv,
-    required ExpressionContext callerContext,
-    required Map<String, String> inputs,
-    required int depth,
-    required List<String> actionStack,
-    required bool inheritedAdvisory,
-    String? callerWorkingDirectory,
-  }) async {
-    final uses = step.uses!;
-    final action = loadCompositeAction(workspace.root, uses);
-    if (action == null) {
-      final note =
-          '${step.name}: `$uses` is a local non-composite action, cannot run locally';
-      state.notes.add(note);
-      state.gaps.add(note);
-      return true;
-    }
-    if (depth >= LocalCiRunner.maxActionDepth) {
-      throw CiConfigError(
-        'composite action nesting exceeds ${LocalCiRunner.maxActionDepth}: '
-        '${<String>[...actionStack, action.directory].join(' -> ')}',
-      );
-    }
-    if (actionStack.contains(action.directory)) {
-      throw CiConfigError(
-        'composite action cycle: '
-        '${<String>[...actionStack, action.directory].join(' -> ')}',
-      );
-    }
-
-    final merged = <String, String>{};
-    for (final entry in action.inputs.entries) {
-      final supplied = step.withInputs[entry.key];
-      merged[entry.key] = supplied == null
-          ? entry.value
-          : runner._expandOrKeep(supplied, callerContext);
-    }
-    for (final entry in step.withInputs.entries) {
-      merged.putIfAbsent(
-        entry.key,
-        () => runner._expandOrKeep(entry.value, callerContext),
-      );
-    }
-
-    final advisory =
-        inheritedAdvisory ||
-        LocalCiRunner._resolveContinueOnError(
-          step.continueOnError,
-          callerContext,
-        );
-    final resolvedWorkingDirectory = step.workingDirectory == null
-        ? callerWorkingDirectory
-        : p.normalize(
-            p.join(
-              callerWorkingDirectory ?? workspace.root,
-              runner._expandOrKeep(step.workingDirectory!, callerContext),
-            ),
-          );
-    if (resolvedWorkingDirectory != null &&
-        !inside(workspace.root, resolvedWorkingDirectory)) {
-      throw CiConfigError(
-        'working-directory escapes the workspace: '
-        '${step.workingDirectory}',
-      );
-    }
-
-    final ok = await execute(
-      action.steps,
-      declaredEnv: declaredEnv,
-      inheritedWorkingDirectory: resolvedWorkingDirectory,
-      inputs: merged,
-      actionPath: action.directory,
-      depth: depth + 1,
-      actionStack: <String>[...actionStack, action.directory],
-      inheritedAdvisory: advisory,
-    );
-
-    if (action.outputs.isNotEmpty) {
-      final outputContext = job._context(
-        state: state,
-        declaredEnv: declaredEnv,
-        inputs: merged,
-        actionPath: action.directory,
-      );
-      final resolved = <String, String>{
-        for (final entry in action.outputs.entries)
-          entry.key: runner._expandOrKeep(entry.value, outputContext),
-      };
-      if (step.id != null) {
-        state.stepOutputs[step.id!] = <String, String>{
-          ...?state.stepOutputs[step.id!],
-          ...resolved,
-        };
-      }
-    }
-
-    return ok || advisory;
-  }
-
-  Future<StepResult> _runStep({
-    required String jobLabel,
-    required String name,
-    required String script,
-    required String cwd,
-    required Map<String, String> env,
-    String? shell,
-    bool advisory = false,
-    int? timeout,
-    int? testTimeout,
-  }) async {
-    final progress = runner.progress;
-    progress?.stepStarted(jobLabel, name);
-    // The CPU-activity feed protects the idle watchdog, not the progress
-    // display: arm it whenever the watchdog is (0 disables it), so a run with
-    // `--progress none` still survives a silent CPU-busy step (#131).
-    final heartbeatInterval = runner.idleTimeoutSeconds == 0
-        ? progress?.heartbeatInterval
-        : progress?.heartbeatInterval ?? const Duration(seconds: 30);
-    final result =
-        await StepProcess(
-          runnerTemp: runner.runnerTemp,
-          masker: runner.masker,
-          emit: runner._emit,
-          verbose: runner.verbose,
-          allowClean: runner.allowClean,
-          testConcurrency: runner.testConcurrency,
-          testTimeout: testTimeout == null ? null : '${testTimeout}s',
-          idleTimeoutSeconds: runner.idleTimeoutSeconds,
-          // Progress reads the same stream the recorded output does, but splits
-          // its records on `\r` too: a test runner's counters arrive that way.
-          onRecord: progress?.record,
-          heartbeatInterval: heartbeatInterval,
-          heartbeatSampleWindow:
-              progress?.heartbeatSampleWindow ?? const Duration(seconds: 1),
-          onHeartbeat: progress == null
-              ? null
-              : (beat) => progress.heartbeat(
-                  silence: beat.silence,
-                  cpuBefore: beat.cpuBefore,
-                  cpuAfter: beat.cpuAfter,
-                ),
-        ).run(
-          name: name,
-          script: script,
-          cwd: cwd,
-          env: env,
-          shell: shell,
-          advisory: advisory,
-          timeout: timeout,
-        );
-    progress?.stepFinished(jobLabel, name, passed: result.passed);
-    return result;
-  }
-
-  /// Stages an `actions/upload-artifact` step. Returns false only when the step
-  /// names files and none exist, which is the failure GitHub reports too.
-  bool _stageArtifact(
-    CiStep step,
-    ExpressionContext context,
-    List<String> notes,
-    List<String> gaps, {
-    required String root,
-  }) {
-    final name = runner._expandOrKeep(
-      step.withInputs['name'] ?? 'artifact',
-      context,
-    );
-    final path = runner._expandOrKeep(step.withInputs['path'] ?? '', context);
-    final staged = runner.artifacts.upload(
-      name: name,
-      paths: path.split('\n'),
-      repoRoot: root,
-      // `${{ runner.temp }}` is the job temp dir, a sibling of the workspace
-      // (inside it under `--merge-with`), so it is an allowed artifact root.
-      allowedRoots: <String>[context.runnerTemp.path],
-    );
-    if (staged.isEmpty) {
-      notes.add('${step.name}: nothing to upload for "$name"');
-      gaps.add('${step.name}: nothing to upload for "$name"');
-      return false;
-    }
-    notes.add('${step.name}: staged ${staged.length} file(s) as "$name"');
-    return true;
-  }
-
-  /// Restores an `actions/download-artifact` step into its `path:`.
-  bool _restoreArtifact(
-    CiStep step,
-    ExpressionContext context,
-    List<String> notes,
-    List<String> gaps, {
-    required String cwd,
-  }) {
-    final name = step.withInputs['name'];
-    final pattern = step.withInputs['pattern'];
-    final destination = runner._expandOrKeep(
-      step.withInputs['path'] ?? '.',
-      context,
-    );
-    final restored = runner.artifacts.download(
-      repoRoot: cwd,
-      destination: destination,
-      name: name == null ? null : runner._expandOrKeep(name, context),
-      pattern: pattern == null ? null : runner._expandOrKeep(pattern, context),
-    );
-    if (restored.isEmpty) {
-      notes.add('${step.name}: no artifact matched');
-      gaps.add('${step.name}: no artifact matched');
-      return false;
-    }
-    notes.add(
-      '${step.name}: restored ${restored.length} artifact(s) into $destination',
-    );
-    return true;
   }
 }
