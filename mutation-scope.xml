@@ -26,6 +26,8 @@
     <file>lib/src/coverage/args.dart</file>
     <file>lib/src/coverage/bootstrap.dart</file>
     <file>lib/src/command_progress.dart</file>
+    <file>lib/src/command_progress/command_runner.dart</file>
+    <file>lib/src/command_progress/profiles_and_counter.dart</file>
     <file>lib/src/coverage/command.dart</file>
     <file>lib/src/coverage/exemptions.dart</file>
     <file>lib/src/coverage/floor.dart</file>
@@ -158,7 +160,7 @@
          loop) and is pinned by the vacuous-pass JSON test. -->
     <regex pattern="final percent = lines == 0 \? 100\.0 : \(covered / lines\) \* 100;\n\s*for \(final line in measurement\.exempted\)" />
 
-    <!-- ==== command_progress.dart ==== -->
+    <!-- ==== command_progress (split into command_progress/ parts) ==== -->
 
     <!-- `_observe`'s generic case ends with this guard: the case body is only
          the `if`, a Dart switch case does not fall through, and nothing follows
