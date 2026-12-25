@@ -88,6 +88,10 @@
     <file>lib/src/train/registry.dart</file>
     <file>lib/src/train/trainer.dart</file>
     <file>lib/src/train_plan.dart</file>
+    <file>lib/src/train_plan/discovery.dart</file>
+    <file>lib/src/train_plan/fs.dart</file>
+    <file>lib/src/train_plan/models.dart</file>
+    <file>lib/src/train_plan/versions.dart</file>
     <file>lib/src/train_runner.dart</file>
     <file>lib/src/tuning.dart</file>
     <file>lib/src/version.dart</file>
