@@ -267,6 +267,41 @@ void main() {
     test('coverage with an unknown flag is a usage error', () async {
       expect(await runLocalCi(<String>['coverage', '--not-a-flag']), 2);
     });
+
+    test('file-length-check dispatches through the zci entrypoint and honours '
+        'the ceiling', () async {
+      // The dispatch case in runLocalCi maps 'file-length-check' to
+      // FileLengthCheck; a real scan through the process proves the wiring
+      // (and kills mutants that drop or mistype the dispatch case).
+      final repo = Directory.systemTemp.createTempSync('zuraffa_ci_dispatch_');
+      addTearDown(() => repo.deleteSync(recursive: true));
+      Directory(p.join(repo.path, 'lib')).createSync(recursive: true);
+      final dart = Platform.resolvedExecutable;
+      final script = p.join(Directory.current.path, 'bin', 'zci.dart');
+
+      // An oversized file is reported and exits 1.
+      File(p.join(repo.path, 'lib', 'big.dart')).writeAsStringSync('x\n' * 10);
+      final failed = await Process.run(dart, <String>[
+        'run',
+        script,
+        'file-length-check',
+        '--max-lines',
+        '5',
+      ], workingDirectory: repo.path);
+      expect(failed.exitCode, 1, reason: '${failed.stdout}');
+      expect(failed.stdout, contains('lib/big.dart'));
+
+      // A clean tree exits 0.
+      File(p.join(repo.path, 'lib', 'big.dart')).writeAsStringSync('x\n' * 3);
+      final clean = await Process.run(dart, <String>[
+        'run',
+        script,
+        'file-length-check',
+        '--max-lines',
+        '5',
+      ], workingDirectory: repo.path);
+      expect(clean.exitCode, 0, reason: '${clean.stdout}');
+    }, timeout: Timeout(const Duration(minutes: 3)));
   });
 
   test('pubspec exposes both executables and stays analyzer-free', () {
