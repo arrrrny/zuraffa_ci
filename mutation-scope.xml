@@ -87,6 +87,16 @@
     <file>lib/src/workflow_loader.dart</file>
     <file>lib/src/workspace.dart</file>
     <file>lib/src/workspace_command.dart</file>
+      <file>lib/src/train_plan_graph.dart</file>
+      <file>lib/src/train_plan_plan.dart</file>
+      <file>lib/src/expression_condition.dart</file>
+      <file>lib/src/command_progress_state.dart</file>
+      <file>lib/src/status_render.dart</file>
+      <file>lib/src/status_probe.dart</file>
+      <file>lib/src/workspace_command_impl.dart</file>
+      <file>lib/src/workflow_loader_parsing.dart</file>
+      <file>lib/src/publish_check_verifier.dart</file>
+      <file>lib/src/runner/step_executor_artifacts.dart</file>
   </files>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>

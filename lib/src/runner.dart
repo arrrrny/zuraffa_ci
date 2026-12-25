@@ -26,6 +26,7 @@ export 'runner/step_process.dart' show StepResult;
 
 part 'runner/job_executor.dart';
 part 'runner/step_executor.dart';
+part 'runner/step_executor_artifacts.dart';
 
 /// Runs jobs in dependency order, carrying `needs` outputs between them.
 class LocalCiRunner {
