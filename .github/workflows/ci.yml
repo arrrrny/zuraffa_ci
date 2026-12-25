@@ -65,16 +65,16 @@ jobs:
       - run: dart pub get
       - run: bash scripts/local_ci.sh --job analyze --job test
 
-  # 100% mutation gate, in thirty-four mass-weighted shards. Each shard uploads
+  # 100% mutation gate, in thirty-eight mass-weighted shards. Each shard uploads
   # its report; the aggregate job grades the union against the scope manifest.
   #
   # The budget is the sweep's, not a guess: the gate runs the whole test suite
   # once per mutant (no coverage is loaded on purpose). mutation-weights.txt
-  # was re-measured on 2026-12-20 (`--measure-weights`, zuraffa_mutation_gate
-  # 0.18.1): 5641 mutants across 68 files, with the per-line census and span
-  # rows a budget-aware split reads. A stale table balances stale mass; 5641
-  # mutants do not fit thirty-two 170-mutant shards (176 per shard), so the
-  # matrix grew to thirty-four (166 per shard).
+  # was re-measured (`--measure-weights`, zuraffa_mutation_gate 0.18.8):
+  # 5995 mutants across 83 files, with the per-line census and span rows a
+  # budget-aware split reads. A stale table balances stale mass; 5995 mutants
+  # do not fit thirty-four 170-mutant shards (176 per shard), so the matrix
+  # grew to thirty-eight (~158 per shard).
   #
   # `--shard-budget 180` is the cap one slice can finish: the 2026-12-17 master
   # run (49911492332) measured 90.5-91.7 s/mutant sustained (~100 s on the
@@ -101,7 +101,8 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
                 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-                32, 33]
+                32, 33,
+                34, 35, 36, 37]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
@@ -111,7 +112,7 @@ jobs:
       - run: >-
           dart run zuraffa_mutation_gate:zmutation_gate
           --run mutation-scope.xml
-          --shard ${{ matrix.shard }}/34
+          --shard ${{ matrix.shard }}/38
           --shard-budget 180
           --weights mutation-weights.txt
           --out mutation-out/shard-${{ matrix.shard }}
@@ -137,4 +138,4 @@ jobs:
       - run: >-
           dart run zuraffa_mutation_gate:zmutation_gate
           --aggregate-shards mutation-out
-          --shards 34
+          --shards 38

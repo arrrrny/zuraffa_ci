@@ -101,6 +101,10 @@
     <file>lib/src/workspace_command/command.dart</file>
     <file>lib/src/workspace_command/helpers.dart</file>
     <file>lib/src/workspace_command/model.dart</file>
+    <file>lib/src/expression_condition.dart</file>
+    <file>lib/src/publish_check_verifier.dart</file>
+    <file>lib/src/train_plan_graph.dart</file>
+    <file>lib/src/train_plan_plan.dart</file>
   </files>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
