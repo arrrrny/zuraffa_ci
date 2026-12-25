@@ -1,4 +1,109 @@
-part of 'status.dart';
+part of '../status.dart';
+
+/// What a probe concluded about one running step.
+enum OperationVerdict {
+  /// Alive and writing output within the heartbeat.
+  aliveProgressing,
+
+  /// Alive, silent for longer than the heartbeat, but consuming CPU.
+  aliveQuiet,
+
+  /// Alive, silent, and consuming no CPU: the shape of a hang.
+  suspectedHang,
+
+  /// The process is gone and reported success.
+  done,
+
+  /// The process is gone and reported a failure.
+  failed,
+
+  /// Not alive and nothing recorded its outcome.
+  unknown,
+}
+
+/// One polled snapshot of a running (or finished) step.
+class OperationStatus {
+  OperationStatus({
+    required this.pid,
+    required this.alive,
+    required this.verdict,
+    this.phase,
+    this.elapsed,
+    this.cpu,
+    this.lastOutputAge,
+    this.done,
+    this.total,
+    this.etaSeconds,
+    this.exitCode,
+  });
+
+  /// The process the snapshot describes.
+  final int pid;
+
+  /// Whether the process was alive when polled.
+  final bool alive;
+
+  /// The probe's conclusion.
+  final OperationVerdict verdict;
+
+  /// The step's phase name, when the caller knows it.
+  final String? phase;
+
+  /// How long the step has been running, when it can be read.
+  final Duration? elapsed;
+
+  /// CPU time the process has consumed.
+  final Duration? cpu;
+
+  /// How long since the step last wrote output.
+  final Duration? lastOutputAge;
+
+  /// Units of work finished, when the caller knows a total.
+  final int? done;
+
+  /// Units of work planned.
+  final int? total;
+
+  /// Best-effort remaining time, when a denominator exists.
+  final int? etaSeconds;
+
+  /// The step's exit code, when it has already finished.
+  final int? exitCode;
+
+  /// The wire form of the snapshot.
+  Map<String, Object?> toJson() => <String, Object?>{
+    'pid': pid,
+    'alive': alive,
+    'verdict': verdict.name,
+    'phase': phase,
+    'elapsedSeconds': elapsed?.inSeconds,
+    'cpuSeconds': cpu?.inSeconds,
+    'lastOutputAgeSeconds': lastOutputAge?.inSeconds,
+    'done': done,
+    'total': total,
+    'etaSeconds': etaSeconds,
+    'exitCode': exitCode,
+  };
+
+  /// The one-line human form.
+  String render() {
+    final age = lastOutputAge;
+    final eta = etaSeconds;
+    final spent = elapsed;
+    final burned = cpu;
+    final parts = <String>[
+      alive ? 'alive' : 'not running',
+      ?phase,
+      if (done != null && total != null) '$done/$total',
+      if (spent != null) 'elapsed ${renderSeconds(spent.inSeconds)}',
+      if (burned != null) 'cpu ${renderSeconds(burned.inSeconds)}',
+      if (age != null) 'last output ${renderSeconds(age.inSeconds)} ago',
+      if (eta != null) 'eta ${renderSeconds(eta)}',
+      verdict.name,
+    ];
+    return parts.join('  ');
+  }
+}
 
 /// Renders a status document `zci run` wrote, in this command's own vocabulary.
 ///

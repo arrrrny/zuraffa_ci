@@ -1,4 +1,70 @@
-part of 'command_progress.dart';
+part of '../command_progress.dart';
+
+/// The command shapes this command can read counters from.
+enum CommandProfile {
+  /// `dart test [--reporter expanded]`: `+12 -1: name`, `All tests passed!`.
+  dartTest,
+
+  /// `flutter test`: the same reporter through the Flutter tool.
+  flutterTest,
+
+  /// `dart analyze`: silent until `No issues found!` / `N issues found.`
+  dartAnalyze,
+
+  /// `flutter analyze`: the same report through the Flutter tool.
+  flutterAnalyze,
+
+  /// `dart run build_runner build`: `[INFO]` lines, `Succeeded after …`.
+  buildRunner,
+
+  /// `dart pub get` / `flutter pub get`: resolution lines.
+  pub,
+
+  /// `zci` / `local_ci` / a `…/local_ci.sh` wrapper: `▶ workflow :: job`,
+  /// `  ✓ step (1.2s)`, `  ✗ step (exit 1, 1.2s)` and the total line.
+  localCi,
+
+  /// Anything else: bytes and silence, which still answer alive/hung.
+  generic,
+}
+
+/// The profile that matches [command]'s argv.
+CommandProfile profileFor(List<String> command) {
+  final words = <String>[
+    for (final word in command)
+      if (!word.startsWith('-')) word,
+  ];
+  if (words.isNotEmpty) {
+    final first = p.basename(words.first);
+    if (first == 'zci' || first == 'local_ci') {
+      return CommandProfile.localCi;
+    }
+  }
+  if (words.any((word) => p.basename(word) == 'local_ci.sh')) {
+    return CommandProfile.localCi;
+  }
+  if (words.length >= 3 && words[1] == 'run') {
+    // `dart run build_runner build`
+    if (words[2].startsWith('build_runner')) {
+      return CommandProfile.buildRunner;
+    }
+    return CommandProfile.generic;
+  }
+  if (words.length >= 2) {
+    final tool = words[0];
+    final sub = words[1];
+    if (sub == 'test') {
+      if (tool == 'dart') return CommandProfile.dartTest;
+      if (tool == 'flutter') return CommandProfile.flutterTest;
+    }
+    if (sub == 'analyze') {
+      if (tool == 'dart') return CommandProfile.dartAnalyze;
+      if (tool == 'flutter') return CommandProfile.flutterAnalyze;
+    }
+    if (sub == 'pub') return CommandProfile.pub;
+  }
+  return CommandProfile.generic;
+}
 
 /// What one command's output says about how far it has got.
 ///
@@ -167,108 +233,3 @@ class _TextSink implements Sink<String> {
   @override
   void close() {}
 }
-
-/// One running command, as the wrapper needs to see it.
-abstract class RunHandle {
-  /// The process' stdout chunks, as they arrive.
-  Stream<List<int>> get stdout;
-
-  /// The process' stderr chunks, as they arrive.
-  Stream<List<int>> get stderr;
-
-  /// The process' exit code, once it has finished.
-  Future<int> get exitCode;
-
-  /// The operating-system process id, for the CPU sample.
-  int get pid;
-
-  /// Asks the process to stop.
-  void terminate();
-
-  /// Stops the process without asking.
-  void kill();
-}
-
-/// Starts [command], for real.
-typedef SpawnFn =
-    Future<RunHandle> Function(
-      List<String> command, {
-      String? workingDirectory,
-    });
-
-/// The real spawn: a child process with piped output.
-class LocalRunHandle implements RunHandle {
-  LocalRunHandle(this._process);
-
-  final Process _process;
-
-  @override
-  Stream<List<int>> get stdout => _process.stdout;
-
-  @override
-  Stream<List<int>> get stderr => _process.stderr;
-
-  @override
-  Future<int> get exitCode => _process.exitCode;
-
-  @override
-  int get pid => _process.pid;
-
-  @override
-  void terminate() => _process.kill(ProcessSignal.sigterm);
-
-  @override
-  void kill() => _process.kill(ProcessSignal.sigkill);
-}
-
-/// The default spawn, which runs the command on this machine.
-Future<RunHandle> spawnLocal(
-  List<String> command, {
-  String? workingDirectory,
-}) async {
-  final process = await Process.start(
-    command.first,
-    command.sublist(1),
-    workingDirectory: workingDirectory,
-  );
-  return LocalRunHandle(process);
-}
-
-/// Writes [document] to [path] by rename, so a reader sees one whole document.
-void _writeAtomically(String path, String document) {
-  final file = File(path);
-  final parent = file.parent;
-  if (parent.path != '.' && !parent.existsSync()) {
-    parent.createSync(recursive: true);
-  }
-  final tmp = File('$path.$pid.tmp');
-  tmp.writeAsStringSync(document);
-  tmp.renameSync(path);
-}
-
-/// Reads a status document, or null when it is absent or unparseable.
-String? readStatusFile(String path) {
-  final file = File(path);
-  if (!file.existsSync()) {
-    return null;
-  }
-  final text = file.readAsStringSync();
-  try {
-    jsonDecode(text);
-  } on FormatException {
-    return null;
-  }
-  return text;
-}
-
-int? _positiveInt(String? raw, {required int fallback}) {
-  if (raw == null) {
-    return fallback;
-  }
-  final value = int.tryParse(raw);
-  return value == null || value < 1 ? null : value;
-}
-
-/// The log path a run wrote, for the human line.
-String describeLog(String? logPath) =>
-    logPath == null ? 'no log' : p.normalize(logPath);

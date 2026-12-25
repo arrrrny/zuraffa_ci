@@ -1,4 +1,4 @@
-part of 'status.dart';
+part of '../status.dart';
 
 /// Reads a `--pid` liveness without signalling the process.
 ///
@@ -89,6 +89,32 @@ Duration? parseCpuTime(String value) {
     seconds = seconds * 60 + parsed;
   }
   return Duration(days: days, milliseconds: (seconds * 1000).round());
+}
+
+/// One row of the process table: a process, its parent, its state and the CPU
+/// time it has consumed.
+class ProcessSample {
+  const ProcessSample({
+    required this.pid,
+    required this.parentPid,
+    required this.state,
+    required this.cpu,
+  });
+
+  /// The process id.
+  final int pid;
+
+  /// The parent process id.
+  final int parentPid;
+
+  /// `ps` state flags, e.g. `Ss`, `R+`, `Z`.
+  final String state;
+
+  /// The CPU time `ps` reported, or null when it did not parse.
+  final Duration? cpu;
+
+  /// Whether this row is a zombie: exited and not yet reaped.
+  bool get isZombie => state.startsWith('Z');
 }
 
 /// Parses `ps -A -o pid=,ppid=,stat=,time=` output.

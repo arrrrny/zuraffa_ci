@@ -1,4 +1,4 @@
-part of 'workflow_loader.dart';
+part of '../workflow_loader.dart';
 
 /// `concurrency:` is a bare group name or a map carrying `group:`.
 String? _parseConcurrencyGroup(Object? node) {
@@ -81,6 +81,45 @@ String _combinationSlug(Map<String, String> combination) => combination.entries
           '${entry.key}-${entry.value.replaceAll(RegExp(r'[^A-Za-z0-9_.]'), '_')}',
     )
     .join('-');
+
+/// Parses a `steps:` list. Shared by workflows and composite actions, so a
+/// composite step is exactly a workflow step.
+List<CiStep> _parseSteps(
+  Object? node, {
+  String? defaultWorkingDirectory,
+  String? defaultShell,
+}) {
+  final steps = <CiStep>[];
+  final stepsNode = _asList(node) ?? const <Object?>[];
+  var index = 0;
+  for (final stepNode in stepsNode) {
+    final stepMap = _asMap(stepNode);
+    index += 1;
+    if (stepMap == null) continue;
+    final run = stepMap['run']?.toString();
+    final uses = stepMap['uses']?.toString();
+    steps.add(
+      CiStep(
+        name:
+            stepMap['name']?.toString() ??
+            (run == null
+                ? uses ?? 'step $index'
+                : firstLine(run, maxLength: 60, empty: "")),
+        run: run,
+        uses: uses,
+        workingDirectory:
+            stepMap['working-directory']?.toString() ?? defaultWorkingDirectory,
+        env: _parseEnv(stepMap['env']),
+        withInputs: _parseEnv(stepMap['with']),
+        shell: stepMap['shell']?.toString() ?? defaultShell,
+        id: stepMap['id']?.toString(),
+        ifCondition: stepMap['if']?.toString(),
+        continueOnError: _parseContinueOnError(stepMap['continue-on-error']),
+      ),
+    );
+  }
+  return steps;
+}
 
 /// A copy of [job] retargeted for a reusable workflow expansion.
 ///
