@@ -1,3 +1,18 @@
+## 1.5.8
+
+### Changed
+
+- Split the oversized `lib/src` files (`workspace_command.dart`,
+  `command_progress.dart`, `step_executor.dart`, `status.dart`,
+  `workflow_loader.dart`) into cohesive <=600-LOC part files and registered
+  them in the mutation scope, weights and census (#203/#205/#209/#210/#211).
+- Added the `file_length_check` (--max-lines 600) with its ratchet allowlist
+  and wired it into the reusable workflows (#205).
+- Removed the five accidental early returns in `train_runner_test.dart` and
+  restored `analyze --fatal-infos` green (#201/#204).
+- Dependency refresh: `zuraffa_mutation_gate` 0.19.0 and
+  `zuraffa_mutation_test` 2.0.7.
+
 ## 1.5.7
 
 ### Changed

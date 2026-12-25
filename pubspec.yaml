@@ -3,7 +3,7 @@ description: >-
   Reproduce a repository's GitHub Actions pull-request CI locally: parse the
   workflows, run the same commands in the same directories, and report a
   per-job verdict with timings.
-version: 1.5.7
+version: 1.5.8
 repository: https://github.com/arrrrny/zuraffa_ci
 issue_tracker: https://github.com/arrrrny/zuraffa_ci/issues
 
@@ -25,6 +25,6 @@ dev_dependencies:
   api_summary: ^1.3.1
   lints: ^6.1.0
   test: ^1.34.0
-  zuraffa_mutation_gate: ^0.18.7
-  zuraffa_mutation_test: ^2.0.6
+  zuraffa_mutation_gate: ^0.19.0
+  zuraffa_mutation_test: ^2.0.7
 
