@@ -351,17 +351,11 @@ List<String> _findUnexportedPrimaryBarrelLines(
       '${type.libraryUri}#${type.name}',
   };
 
-  // A type named only by non-alias signatures is considered exported when the
-  // primary barrel exports a direct identity `typedef` alias for it. A bare
-  // `typedef LeakedAlias = proto.AliasTarget;` still reports `AliasTarget`
-  // unless an alias is not the only declaration referencing it.
-  final nonAliasKeys = {
-    for (final type in _signatureTypes(
-      declarations.where((d) => d is! ApiTypeAlias),
-      _isUnrestricted,
-    ))
-      '${type.libraryUri}#${type.name}',
-  };
+  // An identity `typedef` alias in the primary barrel exports its target, so a
+  // brand-mapped alias (`typedef ZfaTheme = ShadTheme`) satisfies the
+  // primary-barrel export requirement on its own: callers can name the target
+  // through the alias, so no separate non-alias declaration is needed (#243).
+  // A bare alias is an export, not a leak.
 
   final seenKeys = <String>{};
   final lines = <String>[];
@@ -375,7 +369,7 @@ List<String> _findUnexportedPrimaryBarrelLines(
         !Uri.parse(libraryUri).isIn(summary.name)) {
       continue;
     }
-    if (nonAliasKeys.contains(key) && aliasedTargetKeys.contains(key)) {
+    if (aliasedTargetKeys.contains(key)) {
       continue;
     }
     if (!stableKeys.contains(key) && exportingLibraries.containsKey(key)) {
