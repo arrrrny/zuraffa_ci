@@ -1420,6 +1420,64 @@ dependencies:
     });
   });
 
+  group('dual-host dependencies are not zuzu overrides', () {
+    const zuzu = 'https://pub.zuzu.dev';
+
+    Future<int> runRegistry(String profile) =>
+        check().run(<String>['--profile', profile]);
+
+    test(
+      'a dualHostAllowedNames dependency hosted on pub.zuzu.dev passes',
+      () async {
+        write(root.path, 'pubspec.yaml', '''
+name: demo
+publish_to: $zuzu
+dependencies:
+  zuraffa_browser_core:
+    hosted: $zuzu
+    version: ^1.0.0
+''');
+
+        expect(await runRegistry('kernel'), 0, reason: output());
+        expect(output(), isNot(contains('zuzu-override-of-pubdev-package')));
+      },
+    );
+
+    test('a non-exempt pub.dev-only dependency hosted on pub.zuzu.dev still '
+        'fails', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+publish_to: $zuzu
+dependencies:
+  zuraffa_core:
+    hosted: $zuzu
+    version: ^1.0.0
+''');
+
+      expect(await runRegistry('kernel'), 1);
+      expect(output(), contains('zuzu-override-of-pubdev-package'));
+      expect(
+        output(),
+        contains("pub.dev-only package 'zuraffa_core' is hosted on"),
+      );
+    });
+
+    test(
+      'a dualHostAllowedNames package in dependency_overrides passes',
+      () async {
+        write(root.path, 'pubspec.yaml', '''
+name: demo
+publish_to: $zuzu
+dependency_overrides:
+  zuraffa_browser_core: 1.0.0
+''');
+
+        expect(await runRegistry('kernel'), 0, reason: output());
+        expect(output(), isNot(contains('zuzu-override-of-pubdev-package')));
+      },
+    );
+  });
+
   group('live registry probe', () {
     test('the live probe timeout defaults to ten seconds', () {
       expect(
