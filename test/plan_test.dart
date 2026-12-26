@@ -597,6 +597,18 @@ void main() {
       );
     });
 
+    test('a compile with a global flag before the subcommand is not a sweep (#241)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('build', <String>[
+            'dart --enable-vm-service compile exe bin/mutation_test.dart',
+          ]),
+        ),
+        MutationScope.none,
+        reason: 'dart global flags precede compile; the step still builds, never runs a mutation (#241)',
+      );
+    });
+
     test('the repro build job compiles mutation binaries but sweeps nothing (#232)', () {
       File(p.join(repo.path, '.github', 'workflows', 'dart.yml'))
           .writeAsStringSync('''

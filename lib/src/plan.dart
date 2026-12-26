@@ -327,7 +327,9 @@ bool _consumesEmittedScope(String command, Set<String> emitted) {
 /// full sweep (#232). A job whose every command compiles a binary is not a
 /// mutation sweep either.
 bool _isCompileOfMutation(String command) {
-  if (!RegExp(r'^\s*dart\s+compile\b').hasMatch(command)) return false;
+  if (!RegExp(r'^\s*dart(?:\s+--[^\s]+)*\s+compile\b').hasMatch(command)) {
+    return false;
+  }
   // The compiled source is the `.dart` argument; a mutation marker in it
   // means this step builds, never runs, the mutation.
   for (final match in _shellWord.allMatches(command)) {
