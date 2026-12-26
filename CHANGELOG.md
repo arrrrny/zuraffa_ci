@@ -1,3 +1,13 @@
+## 1.5.10
+
+### Changed
+
+- `api_summary` now flattens inherited and mixin-carried members by walking
+  `element.thisType.interfaceMembers` (zuraffa_ci#238, PR #239), fixing the
+  lossy extraction that reported 12 of 103 `HostWebViewAdapter` members.
+  Published to pub.dev so zuraffa_webview#285 can consume the fixed tool,
+  unblocking the #285 api.txt golden refresh and PR #283 re-gate/merge.
+
 ## 1.5.9
 
 ### Changed
