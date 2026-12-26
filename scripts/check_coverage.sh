@@ -69,7 +69,12 @@ done
 # default covers the standalone/documented bare invocation and is deduped above
 # so the two never double-count. Remove BOTH this default and the ci.yml
 # exemption when the vendor goes away — see AGENTS.md non-negotiable 3.
-if ! printf '%s\n' "${EXEMPT_FILES[@]}" | grep -qxF 'api_summary/**'; then
+# Guard the expansion with the array count so an empty EXEMPT_FILES never
+# expands under `set -u` on bash < 4.4 (macOS system bash 3.2 aborts on any
+# element expansion of an empty array; the prepend has the same hazard).
+if [ "${#EXEMPT_FILES[@]}" -eq 0 ]; then
+    EXEMPT_FILES=('api_summary/**')
+elif ! printf '%s\n' "${EXEMPT_FILES[@]}" | grep -qxF 'api_summary/**'; then
     EXEMPT_FILES=('api_summary/**' "${EXEMPT_FILES[@]}")
 fi
 
