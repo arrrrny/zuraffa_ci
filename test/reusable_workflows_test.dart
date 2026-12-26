@@ -343,6 +343,154 @@ $withLine''');
       }
     },
   );
+
+  test('the test job takes a configurable timeout and carries the coverage floor in one suite run', () async {
+    // Pins issue #224: the reusable test job's timeout is the test-timeout
+    // input (default 20, today's cap) and a caller can enforce a coverage
+    // floor (coverage-min) in the test job's single suite run — the coverage
+    // gate drives the suite and exits 1 when the floor is not met (3 when the
+    // suite itself fails) — so a heavy full-call
+    // neither dies at the 20-minute cap nor runs the suite twice.
+    Future<Map<String, Object?>> planFor(Map<String, String> withInputs) async {
+      final dir = Directory.systemTemp.createTempSync('zuraffa_ci_224_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final wf = Directory(p.join(dir.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(
+        p.join(wf.path, 'reusable-dart.yml'),
+      ).writeAsStringSync(File(path('reusable-dart.yml')).readAsStringSync());
+      final withLines = withInputs.entries
+          .map((e) => '      ${e.key}: ${e.value}')
+          .join('\n');
+      File(p.join(wf.path, 'caller.yml')).writeAsStringSync('''
+name: caller
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    uses: ./.github/workflows/reusable-dart.yml
+    with:
+$withLines''');
+      final workflows = WorkflowLoader(dir.path).loadForEvent('pull_request');
+      expect(workflows, hasLength(1), reason: 'the caller loads');
+      final plan = PlanBuilder(includeMutationSweeps: false)
+          .build(workflows)
+          .single;
+      final testJob = plan.jobs.firstWhere(
+        (j) => j.job.id.contains('test') && !j.job.id.contains('analyze'),
+      );
+      final ctx = ExpressionContext(
+        repoRoot: Directory.current.path,
+        runnerTemp: Directory.systemTemp.createTempSync('zci_ctx_'),
+        inputs: testJob.inputs,
+      );
+      bool runs(String needle) => testJob.job.steps.any(
+        (s) =>
+            (s.run ?? '').contains(needle) &&
+            (s.ifCondition == null ||
+                (evaluateCondition(s.ifCondition!, ctx) ?? false)),
+      );
+      String? stepRun(String needle) {
+        for (final s in testJob.job.steps) {
+          if ((s.run ?? '').contains(needle) &&
+              (s.ifCondition == null ||
+                  (evaluateCondition(s.ifCondition!, ctx) ?? false))) {
+            return s.run;
+          }
+        }
+        return null;
+      }
+
+      // The raw document: the plan does not resolve job-level expressions, so
+      // the job cap is pinned here.
+      final doc = loadYaml(
+        File(p.join(root, '.github', 'workflows', 'reusable-dart.yml'))
+            .readAsStringSync(),
+      ) as Map<Object?, Object?>;
+      final job =
+          (doc['jobs'] as Map<Object?, Object?>)['test']
+              as Map<Object?, Object?>;
+      final call = (doc['on'] ?? doc[true]) as Map<Object?, Object?>;
+      final inputs =
+          (call['workflow_call'] as Map<Object?, Object?>)['inputs']
+              as Map<Object?, Object?>;
+      Object? inputDefault(String name) {
+        final input = inputs[name];
+        return input is Map ? input['default'] : null;
+      }
+
+      return <String, Object?>{
+        'timeoutExpr': job['timeout-minutes'],
+        'testTimeoutDefault': inputDefault('test-timeout'),
+        'coverageMinDefault': inputDefault('coverage-min'),
+        'boundTestTimeout': testJob.inputs['test-timeout'],
+        'boundCoverageMin': testJob.inputs['coverage-min'],
+        'coverage': runs('zci coverage'),
+        'coverageRun': stepRun('zci coverage'),
+        'plainTest': runs('dart test -j'),
+      };
+    }
+
+    // The heavy full-call: a 300-minute cap and a 90% floor, one suite run.
+    final heavy = await planFor({'test-timeout': '300', 'coverage-min': '90'});
+    expect(
+      heavy['timeoutExpr'],
+      r'${{ inputs.test-timeout }}',
+      reason: 'the test job cap is the test-timeout input',
+    );
+    expect(
+      heavy['boundTestTimeout'],
+      '300',
+      reason: 'test-timeout: 300 is bound',
+    );
+    expect(
+      heavy['coverage'],
+      isTrue,
+      reason: 'coverage-min: 90 runs the coverage gate',
+    );
+    expect(
+      heavy['plainTest'],
+      isFalse,
+      reason: 'the coverage run replaces the plain suite — no double run',
+    );
+    expect(
+      heavy['boundCoverageMin'],
+      '90',
+      reason: 'coverage-min: 90 is bound',
+    );
+    expect(
+      heavy['coverageRun'],
+      contains(r'--min ${{ inputs.coverage-min }}'),
+      reason: 'the coverage step forwards --min from the input',
+    );
+    expect(
+      heavy['coverageRun'],
+      contains(r'--test-concurrency ${{ inputs.test-concurrency }}'),
+      reason: 'the coverage step forwards --test-concurrency from the input',
+    );
+
+    // The default caller: today's 20-minute cap and a plain suite, no floor.
+    final defaults = await planFor(<String, String>{});
+    expect(
+      defaults['testTimeoutDefault'],
+      20,
+      reason: 'the default timeout is today’s 20',
+    );
+    expect(defaults['coverageMinDefault'], 0, reason: 'no floor by default');
+    expect(
+      defaults['boundTestTimeout'],
+      '20',
+      reason: 'the default is bound when omitted',
+    );
+    expect(defaults['coverage'], isFalse, reason: 'no floor by default');
+    expect(
+      defaults['plainTest'],
+      isTrue,
+      reason: 'the default runs the plain suite',
+    );
+  });
 }
 
 /// Every `uses:` value in a parsed workflow document, at any depth.
