@@ -33,6 +33,14 @@ on:
         description: The `dart test -j` cap (the shared-host fleet cap is 2).
         type: number
         default: 2
+      test-timeout:
+        description: The test job's timeout-minutes; a heavy suite passes a larger cap (the default is today's 20).
+        type: number
+        default: 20
+      coverage-min:
+        description: The line-coverage floor enforced in the test job's single suite run (0 opts out to a plain dart test run, no coverage).
+        type: number
+        default: 0
       working-directory:
         description: The package root, for a monorepo caller.
         type: string
@@ -77,7 +85,7 @@ jobs:
   test:
     needs: analyze
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.test-timeout }}
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
@@ -92,4 +100,16 @@ jobs:
           sdk: stable
       - run: dart --version
       - run: dart pub get
-      - run: dart test -j ${{ inputs.test-concurrency }}
+      # One suite run, two verdicts: with a floor, the coverage gate drives the
+      # suite and exits 3 when it is red, so the floor is enforced in the same
+      # run and the suite is not run twice; without one (the default), the
+      # plain suite runs as today.
+      - name: test
+        if: inputs.coverage-min == '0'
+        run: dart test -j ${{ inputs.test-concurrency }}
+      - name: test with the coverage floor
+        if: inputs.coverage-min != '0'
+        run: >-
+          dart run zuraffa_ci:zci coverage
+          --min ${{ inputs.coverage-min }}
+          --test-concurrency ${{ inputs.test-concurrency }}
