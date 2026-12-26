@@ -348,7 +348,8 @@ $withLine''');
     // Pins issue #224: the reusable test job's timeout is the test-timeout
     // input (default 20, today's cap) and a caller can enforce a coverage
     // floor (coverage-min) in the test job's single suite run — the coverage
-    // gate drives the suite and exits 3 when it is red — so a heavy full-call
+    // gate drives the suite and exits 1 when the floor is not met (3 when the
+    // suite itself fails) — so a heavy full-call
     // neither dies at the 20-minute cap nor runs the suite twice.
     Future<Map<String, Object?>> planFor(Map<String, String> withInputs) async {
       final dir = Directory.systemTemp.createTempSync('zuraffa_ci_224_');
@@ -391,6 +392,17 @@ $withLines''');
             (s.ifCondition == null ||
                 (evaluateCondition(s.ifCondition!, ctx) ?? false)),
       );
+      String? stepRun(String needle) {
+        for (final s in testJob.job.steps) {
+          if ((s.run ?? '').contains(needle) &&
+              (s.ifCondition == null ||
+                  (evaluateCondition(s.ifCondition!, ctx) ?? false))) {
+            return s.run;
+          }
+        }
+        return null;
+      }
+
       // The raw document: the plan does not resolve job-level expressions, so
       // the job cap is pinned here.
       final doc = loadYaml(
@@ -416,6 +428,7 @@ $withLines''');
         'boundTestTimeout': testJob.inputs['test-timeout'],
         'boundCoverageMin': testJob.inputs['coverage-min'],
         'coverage': runs('zci coverage'),
+        'coverageRun': stepRun('zci coverage'),
         'plainTest': runs('dart test -j'),
       };
     }
@@ -441,6 +454,21 @@ $withLines''');
       heavy['plainTest'],
       isFalse,
       reason: 'the coverage run replaces the plain suite — no double run',
+    );
+    expect(
+      heavy['boundCoverageMin'],
+      '90',
+      reason: 'coverage-min: 90 is bound',
+    );
+    expect(
+      heavy['coverageRun'],
+      contains(r'--min ${{ inputs.coverage-min }}'),
+      reason: 'the coverage step forwards --min from the input',
+    );
+    expect(
+      heavy['coverageRun'],
+      contains(r'--test-concurrency ${{ inputs.test-concurrency }}'),
+      reason: 'the coverage step forwards --test-concurrency from the input',
     );
 
     // The default caller: today's 20-minute cap and a plain suite, no floor.

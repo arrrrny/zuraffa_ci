@@ -101,9 +101,9 @@ jobs:
       - run: dart --version
       - run: dart pub get
       # One suite run, two verdicts: with a floor, the coverage gate drives the
-      # suite and exits 3 when it is red, so the floor is enforced in the same
-      # run and the suite is not run twice; without one (the default), the
-      # plain suite runs as today.
+      # suite and exits 1 when the floor is not met (3 when the suite itself
+      # fails), so the floor is enforced in the same run and the suite is not
+      # run twice; without one (the default), the plain suite runs as today.
       - name: test
         if: inputs.coverage-min == '0'
         run: dart test -j ${{ inputs.test-concurrency }}
