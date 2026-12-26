@@ -514,11 +514,11 @@ final class _ApiBuilder {
             }
             if (element is EnumElement && !member.isFactory) continue;
             constructors.add(_buildExecutable(member, status: status));
+            ownMemberNames.add(member.apiName);
           case ExecutableElement():
             methods.add(_buildExecutable(member, status: status));
+            ownMemberNames.add(member.apiName);
         }
-        final ownName = member.name;
-        if (ownName != null) ownMemberNames.add(ownName);
       }
 
       // Flatten the members the class inherits through its superclass, mixins
@@ -536,8 +536,10 @@ final class _ApiBuilder {
           if (member is ConstructorElement)
             continue; // constructors stay own-only
           if (name.startsWith('_')) continue; // match the existing private-skip
-          if (ownMemberNames.contains(name))
-            continue; // own (or more-derived) wins
+          final memberApiName =
+              member.apiName; // rendered identity ('=' for setters)
+          if (ownMemberNames.contains(memberApiName))
+            continue; // own (or more-derived) wins, by rendered identity
           final declaring = member.enclosingElement;
           if (declaring is ClassElement &&
               declaring.name == 'Object' &&

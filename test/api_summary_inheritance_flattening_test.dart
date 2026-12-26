@@ -50,6 +50,25 @@ class Adopter extends Base with MixA, MixB<String> implements Iface {
 
   void _privateHelper() {}
 }
+
+// Accessor-kind collisions: the class declares one kind under a name the other
+// kind carries from a mixin. The naive name-based dedup must not drop the
+// inherited accessor of the other kind.
+mixin SetterKind {
+  set foo(String value) {}
+}
+
+class GetterDeclarer with SetterKind {
+  int get foo => 2;
+}
+
+mixin GetterKind {
+  int get baz => 1;
+}
+
+class SetterDeclarer with GetterKind {
+  set baz(int value) {}
+}
 """;
 
 const String _fixturePubspec = """
@@ -99,10 +118,14 @@ String classBlock(String text, String className) {
 void main() {
   late final String text;
   late final String adopter;
+  late final String getterDeclarer;
+  late final String setterDeclarer;
 
   setUpAll(() async {
     text = await summarizeFixture();
     adopter = classBlock(text, 'Adopter');
+    getterDeclarer = classBlock(text, 'GetterDeclarer');
+    setterDeclarer = classBlock(text, 'SetterDeclarer');
   });
 
   group('flattening inherited members onto the declaring class', () {
@@ -174,6 +197,38 @@ void main() {
 
     test('own members are still present', () {
       expect(adopter, contains('ownMethod'));
+    });
+  });
+
+  group('accessor-kind collisions are not dropped', () {
+    test('own getter does not drop an inherited setter of the other kind', () {
+      expect(getterDeclarer, contains('foo (getter: int)'));
+      expect(getterDeclarer, contains('foo= (setter: String)'));
+      final getterLines = getterDeclarer
+          .split('\n')
+          .where((l) => l.trim().startsWith('foo ('))
+          .length;
+      final setterLines = getterDeclarer
+          .split('\n')
+          .where((l) => l.trim().startsWith('foo= ('))
+          .length;
+      expect(getterLines, 1, reason: 'own getter foo must not be doubled');
+      expect(setterLines, 1, reason: 'inherited setter foo= must appear once');
+    });
+
+    test('own setter does not drop an inherited getter of the other kind', () {
+      expect(setterDeclarer, contains('baz= (setter: int)'));
+      expect(setterDeclarer, contains('baz (getter: int)'));
+      final setterLines = setterDeclarer
+          .split('\n')
+          .where((l) => l.trim().startsWith('baz= ('))
+          .length;
+      final getterLines = setterDeclarer
+          .split('\n')
+          .where((l) => l.trim().startsWith('baz ('))
+          .length;
+      expect(setterLines, 1, reason: 'own setter baz= must not be doubled');
+      expect(getterLines, 1, reason: 'inherited getter baz must appear once');
     });
   });
 }
