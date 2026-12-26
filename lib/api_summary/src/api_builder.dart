@@ -500,6 +500,7 @@ final class _ApiBuilder {
     final methods = <ApiExecutable>[];
 
     if (includeMembers) {
+      final ownMemberNames = <String>{};
       for (final member in element.children) {
         if (member.name?.startsWith('_') ?? false) continue;
 
@@ -513,8 +514,39 @@ final class _ApiBuilder {
             }
             if (element is EnumElement && !member.isFactory) continue;
             constructors.add(_buildExecutable(member, status: status));
+            ownMemberNames.add(member.apiName);
           case ExecutableElement():
             methods.add(_buildExecutable(member, status: status));
+            ownMemberNames.add(member.apiName);
+        }
+      }
+
+      // Flatten the members the class inherits through its superclass, mixins
+      // and interfaces onto the declaring class, with their types substituted
+      // against the class's own type arguments. A member the class already
+      // declares (or a more-derived carrier) wins by name and is not doubled;
+      // private members are skipped; and the members dart:core's Object
+      // contributes (==, toString, hashCode, noSuchMethod, runtimeType, ...) are
+      // not surfaced as inherited members of a subclass.
+      if (element is ClassElement) {
+        for (final member in element.thisType.interfaceMembers.values) {
+          final name = member.name;
+          if (name == null || name.isEmpty)
+            continue; // unnamed / constructor-like
+          if (member is ConstructorElement)
+            continue; // constructors stay own-only
+          if (name.startsWith('_')) continue; // match the existing private-skip
+          final memberApiName =
+              member.apiName; // rendered identity ('=' for setters)
+          if (ownMemberNames.contains(memberApiName))
+            continue; // own (or more-derived) wins, by rendered identity
+          final declaring = member.enclosingElement;
+          if (declaring is ClassElement &&
+              declaring.name == 'Object' &&
+              declaring.library.uri.toString() == 'dart:core') {
+            continue; // no dart:core Object members on subclasses
+          }
+          methods.add(_buildExecutable(member, status: status));
         }
       }
     }
