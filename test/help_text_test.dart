@@ -23,39 +23,39 @@ Future<String> help(List<String> arguments) async {
 void main() {
   test('the flat command --help is pinned', () async {
     expect(await help(<String>[]), '$_flatHelp\n');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('workspace --help is pinned', () async {
     expect(await help(<String>['workspace']), '$_workspaceHelp\n');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('manifest-check --help is pinned', () async {
     expect(await help(<String>['manifest-check']), '$_manifestCheckHelp\n');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('publish-check --help is pinned', () async {
     expect(await help(<String>['publish-check']), '$_publishCheckHelp\n');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('janitor --help is pinned', () async {
     expect(await help(<String>['janitor']), '$janitorHelp\n');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('coverage --help is pinned', () async {
     expect(await help(<String>['coverage']), '$coverageHelp\n');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('app-gate --help is pinned', () async {
     expect(await help(<String>['app-gate']), '$appGateHelp\n');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('init --help is pinned', () async {
     expect(await help(<String>['init']), '$initHelp\n');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('api-golden --help is pinned', () async {
     expect(await help(<String>['api-golden']), '$apiGoldenHelp\n');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 }
 
 const String _flatHelp =

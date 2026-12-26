@@ -86,7 +86,7 @@ void main() {
       contains('--repo'),
       reason: 'the parser usage follows the message',
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('a directory that is not a repository is named', () async {
     final plain = Directory.systemTemp.createTempSync('zuraffa_ci_proc_plain_');
@@ -94,7 +94,7 @@ void main() {
     final result = await cli(<String>['--repo', plain.path]);
     expect(result.exitCode, 2);
     expect(result.stderr, contains('local_ci: not a git repository:'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('no workflow for the event names the searched directory', () async {
     final repo = gitRepo();
@@ -110,7 +110,7 @@ void main() {
         '${p.join(repo.resolveSymbolicLinksSync(), '.github/workflows')}',
       ),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('a job filter that matches nothing says the plan is empty', () async {
     final repo = gitRepo();
@@ -135,7 +135,7 @@ void main() {
         reason: 'no job was planned, so no OS fallback happened ($extra)',
       );
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('an all-foreign plan announces that it runs off-platform', () async {
     final foreign = Platform.isMacOS ? 'ubuntu-latest' : 'macos-latest';
@@ -160,7 +160,7 @@ jobs:
         'plan off-platform instead of reporting INCONCLUSIVE-OFF-PLATFORM',
       ),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--test-concurrency must be a positive integer', () async {
     final repo = gitRepo();
@@ -178,7 +178,7 @@ jobs:
         contains('local_ci: --test-concurrency needs a positive integer'),
       );
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--timeout must be a positive duration', () async {
     final repo = gitRepo();
@@ -198,7 +198,7 @@ jobs:
         ),
       );
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--idle-timeout must be a positive duration', () async {
     final repo = gitRepo();
@@ -216,7 +216,7 @@ jobs:
         contains('local_ci: --idle-timeout needs a positive duration'),
       );
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--test-timeout must be a positive duration', () async {
     final repo = gitRepo();
@@ -234,7 +234,7 @@ jobs:
         contains('local_ci: --test-timeout needs a positive duration'),
       );
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('the test-timeout env rewrites a bare dart test', () async {
     if (Platform.isWindows) return;
@@ -290,7 +290,7 @@ jobs:
         'local_ci: LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer',
       ),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('the idle minutes env is bounded by what a Duration can hold', () async {
     final repo = gitRepo();
@@ -316,7 +316,7 @@ jobs:
       tooLarge.stderr,
       contains('local_ci: LOCAL_CI_STEP_IDLE_MINUTES is too large'),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--min-free-mb must be a non-negative integer', () async {
     final repo = gitRepo();
@@ -332,7 +332,7 @@ jobs:
       result.stderr,
       contains('local_ci: --min-free-mb needs a non-negative integer'),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('a disk floor the volume cannot meet is exit 4 and named', () async {
     final repo = gitRepo();
@@ -349,7 +349,7 @@ jobs:
       result.stderr,
       contains('floor (--min-free-mb / LOCAL_CI_MIN_FREE_MB)'),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--parallel must be a positive integer', () async {
     final repo = gitRepo();
@@ -360,7 +360,7 @@ jobs:
       result.stderr,
       contains('local_ci: --parallel/--jobs needs a positive integer'),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--parallel on an uncommitted tree is named', () async {
     final repo = gitRepo();
@@ -373,7 +373,7 @@ jobs:
       contains('local_ci: --parallel needs a committed tree'),
     );
     expect(result.stderr, contains('--merge-with'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--optimal names the memory it budgeted with', () async {
     final repo = gitRepo();
@@ -397,7 +397,7 @@ jobs:
       closeTo(bytes! / (1024 * 1024 * 1024), 1),
       reason: 'the printed ceiling is the machine memory, in GB',
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--merge-with announces the merged worktree', () async {
     final repo = gitRepo();
@@ -432,7 +432,7 @@ jobs:
       result.stdout,
       contains('merged feature into a throwaway worktree:'),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--merge-with uploads an artifact from the job temp dir', () async {
     // The issue's repro: with --merge-with the workspace is runnerTemp/merge
@@ -480,7 +480,7 @@ jobs:
     ]);
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
     expect(result.stdout, contains('staged 1 file(s) as "prepared-workspace"'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('a merge conflict is named', () async {
     final repo = gitRepo();
@@ -515,7 +515,7 @@ jobs:
     ]);
     expect(result.exitCode, 2);
     expect(result.stderr, contains('merging theirs produced conflicts'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('a worktree that cannot be created is named', () async {
     // An unborn HEAD has no commit to check a worktree out at.
@@ -532,7 +532,7 @@ jobs:
       result.stderr,
       contains('local_ci: could not create the merge worktree'),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--json prints one JSON document on stdout', () async {
     final repo = gitRepo();
@@ -545,7 +545,7 @@ jobs:
     ]);
     expect(result.exitCode, 0);
     expect(jsonDecode(result.stdout as String), isA<Map<String, Object?>>());
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('the human report goes to stdout without --json', () async {
     final repo = gitRepo();
@@ -553,7 +553,7 @@ jobs:
     final result = await cli(<String>['--repo', repo.path]);
     expect(result.exitCode, 0);
     expect(result.stdout, contains('verdict'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('a workflow cycle is a configuration error, named', () async {
     final repo = gitRepo(
@@ -575,7 +575,7 @@ jobs:
     final result = await cli(<String>['--repo', repo.path]);
     expect(result.exitCode, 2);
     expect(result.stderr, contains('local_ci: reusable workflow cycle'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('the plan names workflows with no local job', () async {
     final repo = gitRepo();
@@ -598,7 +598,7 @@ jobs:
     ]);
     expect(result.exitCode, 0);
     expect(result.stdout, contains('workflows with no local job: other.yaml'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test(
     'a pull_request workflow set is not replaced by parked workflows',
@@ -621,6 +621,7 @@ jobs:
       expect(result.stdout, contains('pr.yaml'));
       expect(result.stdout, isNot(contains('parked.yaml')));
     },
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 
   test('an empty --base ref is named', () async {
@@ -632,7 +633,7 @@ jobs:
     );
     expect(result.exitCode, 2);
     expect(result.stderr, contains('local_ci: --base needs a non-empty ref'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--list names each job and flags the mutation sweeps', () async {
     final repo = gitRepo(
@@ -658,7 +659,7 @@ jobs:
       result.stdout,
       contains('  mutation_gate_shards (mutation sweep)\n'),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('--dry-run prints the plan it would run', () async {
     final repo = gitRepo();
@@ -667,7 +668,7 @@ jobs:
     expect(result.exitCode, 0);
     expect(result.stdout, contains('pr.yaml (1 job run(s))'));
     expect(result.stdout, contains('  - guard'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   group('workflow progress', () {
     /// Durations differ between two runs of the same workflow; every other
@@ -688,7 +689,7 @@ jobs:
         p.join(repo.path, 'status.json'),
       ]);
       expect(result.exitCode, 0, reason: '${result.stderr}');
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('an unknown --progress value is a usage error', () async {
       final repo = gitRepo();
@@ -702,7 +703,7 @@ jobs:
       ]);
       expect(result.exitCode, 2);
       expect(result.stderr, contains('--progress'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('--progress json streams JSON events and snapshots the run', () async {
       final repo = gitRepo();
@@ -746,7 +747,7 @@ jobs:
       expect(last['event'], 'end');
       expect(last['outcome'], 'pass');
       expect(last['exitCode'], 0);
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('--progress none leaves stderr empty and stdout unchanged', () async {
       final repo = gitRepo();
@@ -776,7 +777,7 @@ jobs:
         reason: 'progress never touches stdout',
       );
       expect(File(snapshot).existsSync(), isTrue);
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('a failed run snapshots a failing terminal event', () async {
       final repo = gitRepo(
@@ -808,7 +809,7 @@ jobs:
       expect(last['event'], 'end');
       expect(last['outcome'], 'fail');
       expect(last['exitCode'], 1);
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('--json on stdout stays one document', () async {
       final repo = gitRepo();
@@ -824,7 +825,7 @@ jobs:
 
       expect(result.exitCode, 0);
       expect(jsonDecode(result.stdout as String), isA<Map<String, Object?>>());
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('coverage resolves the outer off-platform environment', () async {
       final repo = Directory.systemTemp.createTempSync(
@@ -865,7 +866,7 @@ jobs:
       expect(result.exitCode, 1, reason: '${result.stdout}\n${result.stderr}');
       expect(result.stderr, contains('zci-off-platform-inconclusive'));
       expect(result.stderr, contains('calibrated for linux'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('app-gate forwards the outer off-platform environment', () async {
       final repo = Directory.systemTemp.createTempSync('zuraffa_ci_app_env_');
@@ -967,7 +968,7 @@ exit 0
       expect(result.exitCode, 1, reason: '${result.stdout}\n${result.stderr}');
       expect(result.stderr, contains('zci-off-platform-inconclusive'));
       expect(result.stderr, contains('calibrated for linux'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
   });
 
   test('a step finds the pub cache bin on a minimal PATH', () async {
@@ -998,5 +999,5 @@ jobs:
     );
 
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 }

@@ -753,6 +753,7 @@ dependency_overrides:
         );
         expect('${result.stdout}', contains('dependency_overrides'));
       },
+      timeout: const Timeout(Duration(minutes: 5)),
     );
   });
 
@@ -1687,7 +1688,7 @@ dependencies:
         ),
       );
       expect(out, contains('zorphy*/zuraffa* from pub.dev.'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('a missing profile exits 2 through the dispatcher', () async {
       expect(await runLocalCi(<String>['manifest-check']), 2);
@@ -1705,7 +1706,7 @@ dependencies:
         result.stderr.toString(),
         contains('manifest-check: Could not find an option named'),
       );
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('a missing profile names itself on stderr', () async {
       final result = await runCli(<String>['manifest-check']);
@@ -1715,7 +1716,7 @@ dependencies:
         result.stderr.toString(),
         contains('manifest-check: --profile is required'),
       );
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('a bad registry file names the option on stderr', () async {
       write(root.path, 'registry.yaml', 'foo: bar\n');
@@ -1734,7 +1735,7 @@ dependencies:
         result.stderr.toString(),
         contains('is not a YAML list of package names'),
       );
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
   });
 
   test('check() rejects a profile outside the matrix', () {

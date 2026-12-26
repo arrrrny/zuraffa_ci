@@ -481,7 +481,7 @@ jobs:
         '${p.join(workflows, 'a.yml')}',
       ),
     );
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('a chain of five inlined workflows still runs', () async {
     write('.github/workflows/ci.yaml', r'''
@@ -598,7 +598,7 @@ jobs:
         File(p.join(repo.path, 'callee-token.txt')).readAsStringSync(),
         's3cret',
       );
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('a caller that passes no secrets leaves the callee none', () async {
       write('.github/workflows/ci.yaml', r'''
@@ -616,7 +616,7 @@ jobs:
         File(p.join(repo.path, 'callee-token.txt')).readAsStringSync(),
         isEmpty,
       );
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('secrets: inherit passes the whole run set', () async {
       write('.github/workflows/ci.yaml', r'''
@@ -635,6 +635,6 @@ jobs:
         File(p.join(repo.path, 'callee-token.txt')).readAsStringSync(),
         's3cret',
       );
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
   });
 }

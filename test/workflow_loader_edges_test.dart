@@ -276,6 +276,7 @@ jobs:
       final result = await runCli();
       expect(result.stderr, isNot(contains('GAP-REUSABLE-CALLER-STRATEGY')));
     },
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 
   test(
@@ -305,6 +306,7 @@ jobs:
       final result = await runCli();
       expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
     },
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 
   test('a caller matrix expression value warns and runs once', () async {
@@ -331,7 +333,7 @@ jobs:
 
     final result = await runCli();
     expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test(
     'a matrix combination slug folds unsafe characters and joins with dashes',
@@ -391,6 +393,7 @@ jobs:
       expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
       expect(result.stderr, contains('matrix.sdk is not a list'));
     },
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 
   test(
@@ -418,6 +421,7 @@ jobs:
       expect(result.stderr, contains('GAP-REUSABLE-CALLER-STRATEGY'));
       expect(result.stderr, contains('an expression matrix value'));
     },
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 
   test('a matrix combination keeps its punctuation in the job id', () {

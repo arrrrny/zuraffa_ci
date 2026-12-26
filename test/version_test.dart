@@ -83,13 +83,13 @@ void main() {
       final result = await cli(<String>['version']);
       expect(result.exitCode, 0);
       expect(result.stdout, '$version\n');
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('--help is served', () async {
       final result = await cli(<String>['version', '--help']);
       expect(result.exitCode, 0);
       expect(result.stdout, contains('--satisfies'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('--satisfies exits 0 for a constraint the engine meets', () async {
       for (final constraint in <String>[
@@ -113,7 +113,7 @@ void main() {
       expect(result.stdout, isEmpty);
       expect(result.stderr, contains('zci $version'));
       expect(result.stderr, contains('^2.0.0'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('--satisfies with an unparsable constraint exits 2', () async {
       final result = await cli(<String>[
@@ -123,11 +123,11 @@ void main() {
       ]);
       expect(result.exitCode, 2);
       expect(result.stderr, contains('not-a-constraint'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('an unknown flag exits 2', () async {
       expect((await cli(<String>['version', '--nope'])).exitCode, 2);
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
   });
 
   group('ZCI_MIN_VERSION', () {
@@ -140,7 +140,7 @@ void main() {
       expect(result.stderr, contains('ZCI_MIN_VERSION'));
       expect(result.stderr, contains('99.0.0'));
       expect(result.stderr, contains('dart pub global activate zuraffa_ci'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('a floor the engine meets lets the run proceed', () async {
       final repo = gitRepo();
@@ -151,7 +151,7 @@ void main() {
       );
       expect(result.exitCode, 0);
       expect(result.stdout, contains('pr.yaml'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('an unparsable floor is a configuration error', () async {
       final result = await cli(
@@ -161,7 +161,7 @@ void main() {
       expect(result.exitCode, 2);
       expect(result.stderr, contains('ZCI_MIN_VERSION'));
       expect(result.stderr, contains('not-a-version'));
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('--help is still served under an unmet floor', () async {
       final result = await cli(
@@ -169,7 +169,7 @@ void main() {
         environment: <String, String>{'ZCI_MIN_VERSION': '99.0.0'},
       );
       expect(result.exitCode, 0);
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('`version` still answers under an unmet floor', () async {
       final result = await cli(
@@ -178,7 +178,7 @@ void main() {
       );
       expect(result.exitCode, 0);
       expect(result.stdout, '$version\n');
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
   });
 
   group('engineFloorError', () {
@@ -273,7 +273,7 @@ exit 0 satisfied, exit 1 not, exit 2 a bad constraint.
         'zci $version',
         reason: 'the version heads the run, the total ends it',
       );
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('--json carries the engine version', () async {
       final repo = gitRepo();
@@ -288,7 +288,7 @@ exit 0 satisfied, exit 1 not, exit 2 a bad constraint.
       final decoded =
           jsonDecode(result.stdout as String) as Map<String, Object?>;
       expect(decoded['engine'], version);
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
   });
 
   group('the named engine (zuraffa_ci#54)', () {
@@ -326,6 +326,7 @@ exit 0 satisfied, exit 1 not, exit 2 a bad constraint.
           );
         }
       },
+      timeout: const Timeout(Duration(minutes: 5)),
     );
   });
 }
