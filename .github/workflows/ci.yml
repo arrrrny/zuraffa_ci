@@ -84,8 +84,9 @@ jobs:
   # stays 180 for the current 91-file / 6061-mutant scope. Without the
   # budget the
   # heaviest file is one indivisible slice whatever the shard count:
-  # expression.dart carries 291 mutants (~8.1 h at 100 s), runner/
-  # step_process.dart 245, coverage/exemptions.dart 231. A file heavier than the
+  # coverage/exemptions.dart carries 231 mutants (~6.4 h at 100 s),
+  # file_length_check.dart 197, expression.dart 151 (~4.2 h at 100 s),
+  # runner/step_process.dart 102. A file heavier than the
   # budget is divided into line
   # ranges from the census and the emitted shard manifest narrows it with a
   # `<lines>` whitelist; the plan refuses to cut a multi-line mutant.
