@@ -321,9 +321,30 @@ bool _consumesEmittedScope(String command, Set<String> emitted) {
 /// only reads reports, and a tree-guard restore only cleans up, so neither is
 /// a sweep at all. A command that consumes the changed scope the job emitted
 /// earlier is a changed slice, the same as one carrying `--changed-only`.
+///
+/// A compile is not a run: `dart compile exe bin/mutation_test.dart` builds
+/// the binary and executes no mutation, so it must not classify its job as a
+/// full sweep (#232). A job whose every command compiles a binary is not a
+/// mutation sweep either.
+bool _isCompileOfMutation(String command) {
+  if (!RegExp(r'^\s*dart(?:\s+--[^\s]+)*\s+compile\b').hasMatch(command)) {
+    return false;
+  }
+  // The compiled source is the `.dart` argument; a mutation marker in it
+  // means this step builds, never runs, the mutation.
+  for (final match in _shellWord.allMatches(command)) {
+    final word = match.group(1) ?? match.group(2) ?? match.group(3)!;
+    if (word.endsWith('.dart') && _mutationCommands.any(word.contains)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 MutationScope mutationScopeOf(CiJob job) {
   var scope = MutationScope.none;
   final emittedScope = <String>{};
+  var sawNonCompileCommand = false;
   for (final step in job.steps) {
     final run = step.run;
     if (run == null) continue;
@@ -331,6 +352,9 @@ MutationScope mutationScopeOf(CiJob job) {
       for (final match in _emitChangedConfig.allMatches(command)) {
         emittedScope.add(match.group(1) ?? match.group(2) ?? match.group(3)!);
       }
+      // A compile of a mutation binary builds it; it runs no mutation (#232).
+      if (_isCompileOfMutation(command)) continue;
+      sawNonCompileCommand = true;
       if (!_mutationCommands.any(command.contains)) continue;
       // The certification decision reads evidence; it mutates nothing.
       if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(command)) continue;
@@ -344,7 +368,9 @@ MutationScope mutationScopeOf(CiJob job) {
       scope = MutationScope.changed;
     }
   }
-  if (scope == MutationScope.none && job.isMutationSweep) {
+  if (scope == MutationScope.none &&
+      job.isMutationSweep &&
+      sawNonCompileCommand) {
     return MutationScope.full;
   }
   return scope;
