@@ -1,3 +1,13 @@
+## 1.5.10
+
+### Fixed
+
+- `api_summary` mixin flattening (zuraffa_ci PR #239): mixin-carried members
+  are now emitted into the declaring class in the generated API surface, so a
+  class like `HostWebViewAdapter` (103 members, not 12) survives
+  `dart run zuraffa_ci:api_summary`. Published so zuraffa_webview#285 can
+  refresh its `api.txt` golden faithfully instead of the lossy 12-member form.
+
 ## 1.5.9
 
 ### Changed
