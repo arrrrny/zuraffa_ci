@@ -12,18 +12,16 @@ void main() {
     repo = Directory.systemTemp.createTempSync('zuraffa_ci_plan_');
     final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
       ..createSync(recursive: true);
-    File(
-      p.join(workflows.path, 'pr_ci.yaml'),
-    ).writeAsStringSync(File('test/fixtures/pr_ci.yaml').readAsStringSync());
+    File(p.join(workflows.path, 'pr_ci.yaml'))
+        .writeAsStringSync(File('test/fixtures/pr_ci.yaml').readAsStringSync());
     workflow = WorkflowLoader(repo.path).loadAll().single;
   });
 
   tearDown(() => repo.deleteSync(recursive: true));
 
   test('the mutation sweep is left out by default and named in the notes', () {
-    final plan = PlanBuilder(
-      includeMutationSweeps: false,
-    ).buildForWorkflow(workflow);
+    final plan = PlanBuilder(includeMutationSweeps: false)
+        .buildForWorkflow(workflow);
     final ids = plan.jobs.map((job) => job.job.id).toList();
 
     expect(ids, isNot(contains('mutation_gate_shards')));
@@ -34,9 +32,8 @@ void main() {
   });
 
   test('--include-mutation adds every shard of the sweep', () {
-    final plan = PlanBuilder(
-      includeMutationSweeps: true,
-    ).buildForWorkflow(workflow);
+    final plan = PlanBuilder(includeMutationSweeps: true)
+        .buildForWorkflow(workflow);
     final shards = plan.jobs.where(
       (job) => job.job.id == 'mutation_gate_shards',
     );
@@ -52,9 +49,8 @@ void main() {
   });
 
   test('a matrix job expands to one plan entry per combination', () {
-    final plan = PlanBuilder(
-      includeMutationSweeps: false,
-    ).buildForWorkflow(workflow);
+    final plan = PlanBuilder(includeMutationSweeps: false)
+        .buildForWorkflow(workflow);
     final matrixEntries = plan.jobs.where((job) => job.job.id == 'matrix_job');
 
     expect(matrixEntries, hasLength(2));
@@ -65,9 +61,8 @@ void main() {
   });
 
   test('a needs target is ordered before its dependent', () {
-    final plan = PlanBuilder(
-      includeMutationSweeps: false,
-    ).buildForWorkflow(workflow);
+    final plan = PlanBuilder(includeMutationSweeps: false)
+        .buildForWorkflow(workflow);
     final guardIndex = plan.jobs.indexWhere((job) => job.job.id == 'guard');
     final matrixIndex = plan.jobs.indexWhere(
       (job) => job.job.id == 'matrix_job',
@@ -116,9 +111,8 @@ void main() {
       jobs: <String, CiJob>{...workflow.jobs, 'mutation_gate': grader},
     );
 
-    final plan = PlanBuilder(
-      includeMutationSweeps: false,
-    ).buildForWorkflow(withGrader);
+    final plan = PlanBuilder(includeMutationSweeps: false)
+        .buildForWorkflow(withGrader);
 
     expect(
       plan.jobs.map((job) => job.job.id),
@@ -145,9 +139,8 @@ void main() {
   });
 
   test('cost hints separate the hours-long sweeps from the fast gates', () {
-    final plan = PlanBuilder(
-      includeMutationSweeps: true,
-    ).buildForWorkflow(workflow);
+    final plan = PlanBuilder(includeMutationSweeps: true)
+        .buildForWorkflow(workflow);
     final sweep = plan.jobs.firstWhere(
       (job) => job.job.id == 'mutation_gate_shards',
     );
@@ -347,9 +340,8 @@ void main() {
       },
     );
 
-    final plan = PlanBuilder(
-      includeMutationSweeps: false,
-    ).buildForWorkflow(cyclic);
+    final plan = PlanBuilder(includeMutationSweeps: false)
+        .buildForWorkflow(cyclic);
 
     expect(plan.jobs.map((job) => job.job.id).toList()..sort(), <String>[
       'a',
@@ -368,9 +360,8 @@ void main() {
       },
     );
 
-    final plan = PlanBuilder(
-      includeMutationSweeps: false,
-    ).buildForWorkflow(ordered);
+    final plan = PlanBuilder(includeMutationSweeps: false)
+        .buildForWorkflow(ordered);
 
     expect(plan.jobs.map((job) => job.job.id).toList(), <String>['lib', 'app']);
   });
@@ -391,18 +382,16 @@ void main() {
       },
     );
 
-    final plan = PlanBuilder(
-      includeMutationSweeps: false,
-    ).buildForWorkflow(empty);
+    final plan = PlanBuilder(includeMutationSweeps: false)
+        .buildForWorkflow(empty);
 
     expect(plan.jobs, isEmpty);
     expect(plan.notes, <String>['noop: skipped (no runnable step)']);
   });
 
   test('the sweep-skip note names the exact flag', () {
-    final plan = PlanBuilder(
-      includeMutationSweeps: false,
-    ).buildForWorkflow(workflow);
+    final plan = PlanBuilder(includeMutationSweeps: false)
+        .buildForWorkflow(workflow);
 
     expect(
       plan.notes,

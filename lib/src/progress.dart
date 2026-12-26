@@ -261,14 +261,13 @@ String renderPlain(ProgressEvent event) {
 class ProgressReporter {
   ProgressReporter({
     required this.operation,
-    required Duration Function() clock,
-    required void Function(ProgressEvent) emit,
+    required this._clock,
+    required this._emit,
     this.minInterval = const Duration(seconds: 5),
     this.heartbeatInterval = const Duration(seconds: 30),
     this.displayThreshold = Duration.zero,
     this.previousRun,
-  }) : _clock = clock,
-       _emit = emit;
+  });
 
   final String operation;
   final Duration Function() _clock;

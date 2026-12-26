@@ -153,8 +153,7 @@ order, and the first failure stops the chain:
     --progress-file=<path>    Also write the latest status snapshot to this path.
 -h, --help                    ''';
 
-const String initHelp =
-    r'''Usage: zci init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app> [--dir <path>] [--ref <sha|tag>]
+const String initHelp = r'''Usage: zci init --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app> [--dir <path>] [--ref <sha|tag>]
                 [--default-branch <name>] [--force] [--dry-run] [--mutation]
                 [--mutation-ref <ref>]
 
@@ -201,8 +200,7 @@ nothing.
     --mutation-ref      The zuraffa_mutation_gate ref its shared mutation workflows are called at. Required with --mutation; there is no moving-branch default.
 -h, --help              ''';
 
-const String apiGoldenHelp =
-    r'''Usage: zci api-golden check [--package-path <path>] [--normalize|--strict]
+const String apiGoldenHelp = r'''Usage: zci api-golden check [--package-path <path>] [--normalize|--strict]
        zci api-golden write [--package-path <path>]
 
 Grades a committed api.txt golden by the API contract it records instead of

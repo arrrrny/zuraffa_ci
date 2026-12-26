@@ -123,18 +123,16 @@ analyze/test jobs through `scripts/local_ci.sh`, and a 100% mutation gate
 ```bash
 ./scripts/local_ci.sh                 # the same CI, locally (mutation is changed-scope)
 dart test -j 2                        # the suite (concurrency is capped on purpose)
-dart run api_summary --check          # the public API matches the api.txt golden
+dart run zuraffa_ci:api_summary --check  # the public API matches the api.txt golden
 # the full mutation sweep is hosted-only (the certification caller);
 # a local sweep is a changed slice:
 dart run zuraffa_mutation_gate:zmutation_gate --changed-only
 ```
 
-Development needs **Dart 3.14+**: the committed `pubspec.lock` resolves
-`xml 7` through the dev-only `zuraffa_mutation_gate` and `zuraffa_mutation_test`,
-and that package's SDK floor is 3.14. `environment.sdk` is `^3.8.0`:
-that is the floor of the dev toolchain this package is gated with
-(`lints 6`), and every runtime dependency supports it; the lock is a dev
-artifact and the dev toolchain is what needs the newer SDK.
+Requires **Dart 3.14+**: `environment.sdk` is `^3.14.0` (matching the
+committed `pubspec.lock`, `xml 7`, and the temporarily vendored `api_summary`
+under `lib/api_summary/` carrying the `dart-lang/tools#3009` patch until
+upstream publishes; run `dart run zuraffa_ci:api_summary --check`).
 
 ## `zci manifest-check`
 

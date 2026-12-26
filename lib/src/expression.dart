@@ -172,9 +172,8 @@ class ExpressionContext {
         return '1';
     }
 
-    final needs = RegExp(
-      r'^needs\.([A-Za-z0-9_-]+)\.outputs\.(.+)$',
-    ).firstMatch(expression);
+    final needs = RegExp(r'^needs\.([A-Za-z0-9_-]+)\.outputs\.(.+)$')
+        .firstMatch(expression);
     if (needs != null) {
       final jobId = needs.group(1)!;
       final key = needs.group(2)!;
@@ -185,9 +184,8 @@ class ExpressionContext {
       return outputs[key]!;
     }
 
-    final steps = RegExp(
-      r'^steps\.([A-Za-z0-9_-]+)\.outputs\.(.+)$',
-    ).firstMatch(expression);
+    final steps = RegExp(r'^steps\.([A-Za-z0-9_-]+)\.outputs\.(.+)$')
+        .firstMatch(expression);
     if (steps != null) {
       final stepId = steps.group(1)!;
       final key = steps.group(2)!;
@@ -246,9 +244,9 @@ class ExpressionContext {
   /// Expands one function call. The argument list is split at top-level
   /// commas, so a nested call keeps its own arguments together.
   String _callFunction(String name, String rawArguments) {
-    final arguments = _splitArguments(
-      rawArguments,
-    ).map((argument) => _resolveArgument(argument)).toList();
+    final arguments = _splitArguments(rawArguments)
+        .map((argument) => _resolveArgument(argument))
+        .toList();
     switch (name) {
       case 'fromJSON':
         if (arguments.length != 1) break;

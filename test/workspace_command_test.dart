@@ -95,9 +95,8 @@ dependencies:
   demo_platform_interface: ^1.0.0
 ''');
     // Not a package: no pubspec. Never discovered.
-    Directory(
-      p.join(root.path, 'packages', 'empty'),
-    ).createSync(recursive: true);
+    Directory(p.join(root.path, 'packages', 'empty'))
+        .createSync(recursive: true);
     // Not a conventional federated directory. Never discovered.
     write(root.path, 'unrelated/pubspec.yaml', 'name: unrelated\n');
   }
@@ -478,9 +477,8 @@ dev_dependencies:
         }
 
         expect(
-          await command(
-            runProcess: slow,
-          ).run(<String>['format', '--parallel', '2']),
+          await command(runProcess: slow)
+              .run(<String>['format', '--parallel', '2']),
           0,
         );
         // b starts while a still runs; c waits for a, which it depends on.
@@ -530,9 +528,8 @@ dev_dependencies:
 
         // Serial: the first package fails, nothing else starts.
         expect(
-          await command(
-            runProcess: failing,
-          ).run(<String>['format', '--parallel', '1']),
+          await command(runProcess: failing)
+              .run(<String>['format', '--parallel', '1']),
           3,
         );
         expect(started, <String>['demo']);
@@ -542,9 +539,8 @@ dev_dependencies:
         started.clear();
         completed = 0;
         expect(
-          await command(
-            runProcess: failing,
-          ).run(<String>['format', '--parallel', '2']),
+          await command(runProcess: failing)
+              .run(<String>['format', '--parallel', '2']),
           3,
         );
         expect(started, containsAll(<String>['demo', 'a']));

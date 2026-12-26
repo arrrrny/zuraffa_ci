@@ -1,6 +1,12 @@
 include: package:lints/recommended.yaml
 
 analyzer:
+  # Temporarily vendored `api_summary` (dart-lang/tools#3009 patch) lives
+  # under `lib/api_summary/` until upstream publishes. Exclude it from
+  # strict zuraffa_ci-only lints that upstream does not enable.
+  exclude:
+    - lib/api_summary/**
+    - bin/api_summary.dart
   language:
     strict-casts: true
     strict-inference: true

@@ -22,9 +22,8 @@ void main() {
     ]) {
       Process.runSync('git', <String>['-C', repo.path, ...arguments]);
     }
-    File(
-      p.join(repo.path, 'pubspec.yaml'),
-    ).writeAsStringSync('name: demo\nversion: 1.0.0\n');
+    File(p.join(repo.path, 'pubspec.yaml'))
+        .writeAsStringSync('name: demo\nversion: 1.0.0\n');
     Process.runSync('git', <String>['-C', repo.path, 'add', '-A']);
     Process.runSync('git', <String>['-C', repo.path, 'commit', '-qm', 'base']);
   });
@@ -132,9 +131,8 @@ exec zci hooks run pre-push "\$@"
     );
 
     test('a foreign hook is refused unless --force', () async {
-      File(
-        hookPath('pre-commit'),
-      ).writeAsStringSync('#!/bin/sh\necho custom\n');
+      File(hookPath('pre-commit'))
+          .writeAsStringSync('#!/bin/sh\necho custom\n');
 
       expect(await command().run(<String>['install']), 1);
       expect(errors.join('\n'), contains('not zci-managed'));
@@ -372,9 +370,8 @@ exec zci hooks run pre-push "\$@"
       final lib = Directory(p.join(repo.path, 'lib'))..createSync();
       File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
       File(p.join(lib.path, 'b.dart')).writeAsStringSync('int b() => 2;\n');
-      File(
-        p.join(lib.path, 'untracked.dart'),
-      ).writeAsStringSync('int c() => 3;\n');
+      File(p.join(lib.path, 'untracked.dart'))
+          .writeAsStringSync('int c() => 3;\n');
       Process.runSync('git', <String>[
         '-C',
         repo.path,
@@ -595,9 +592,8 @@ exec zci hooks run pre-push "\$@"
 
     test('STACK_REBASE_OK=1 in the environment bypasses the check', () async {
       expect(
-        await command(
-          environment: <String, String>{'STACK_REBASE_OK': '1'},
-        ).run(<String>['run', 'pre-push']),
+        await command(environment: <String, String>{'STACK_REBASE_OK': '1'})
+            .run(<String>['run', 'pre-push']),
         0,
       );
       expect(

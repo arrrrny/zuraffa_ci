@@ -112,26 +112,23 @@ void main() {
       expect(finding.isFailure, isFalse);
     });
 
-    test(
-      'a published version whose commit is on no branch is offBranch',
-      () async {
-        // The zuraffa_ci 1.3.0 shape: the registry has it, the branch never did.
-        final audit = auditFor(
-          masterAnswers(tagCommit: 'd720b60'),
-          failures: {'merge-base --is-ancestor d720b60 origin/master': 1},
-          versions: {
-            'zuraffa_a': ['1.0.0'],
-          },
-        );
+    test('a published version whose commit is on no branch is offBranch', () async {
+      // The zuraffa_ci 1.3.0 shape: the registry has it, the branch never did.
+      final audit = auditFor(
+        masterAnswers(tagCommit: 'd720b60'),
+        failures: {'merge-base --is-ancestor d720b60 origin/master': 1},
+        versions: {
+          'zuraffa_a': ['1.0.0'],
+        },
+      );
 
-        final finding = await audit.auditRepo('zuraffa_a', fetch: false);
+      final finding = await audit.auditRepo('zuraffa_a', fetch: false);
 
-        expect(finding.verdict, ReleaseVerdict.offBranch);
-        expect(finding.detail, contains('cannot see the release'));
-        expect(finding.detail, contains('v1.0.0'));
-        expect(finding.isFailure, isTrue);
-      },
-    );
+      expect(finding.verdict, ReleaseVerdict.offBranch);
+      expect(finding.detail, contains('cannot see the release'));
+      expect(finding.detail, contains('v1.0.0'));
+      expect(finding.isFailure, isTrue);
+    });
 
     test('an untagged release audits HEAD against the branch', () async {
       final audit = auditFor(

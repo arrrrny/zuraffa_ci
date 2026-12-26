@@ -12,21 +12,21 @@ void main() {
 
   setUp(() {
     repo = Directory.systemTemp.createTempSync('zuraffa_ci_wfe_');
-    Directory(
-      p.join(repo.path, '.github', 'workflows'),
-    ).createSync(recursive: true);
+    Directory(p.join(repo.path, '.github', 'workflows'))
+        .createSync(recursive: true);
     Process.runSync('git', <String>['-C', repo.path, 'init', '-q']);
   });
 
   tearDown(() => repo.deleteSync(recursive: true));
 
-  void write(String name, String contents) => File(
-    p.join(repo.path, '.github', 'workflows', name),
-  ).writeAsStringSync(contents);
+  void write(String name, String contents) =>
+      File(p.join(repo.path, '.github', 'workflows', name))
+          .writeAsStringSync(contents);
 
-  CiWorkflow load([String file = 'w.yaml']) => WorkflowLoader(
-    repo.path,
-  ).loadAll().firstWhere((workflow) => workflow.file == file);
+  CiWorkflow load([String file = 'w.yaml']) =>
+      WorkflowLoader(repo.path)
+          .loadAll()
+          .firstWhere((workflow) => workflow.file == file);
 
   Future<ProcessResult> runCli() => Process.run(
     Platform.resolvedExecutable,
@@ -172,39 +172,36 @@ jobs:
     expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
   });
 
-  test(
-    'a local uses: outside .github/workflows is refused, even if it exists',
-    () {
-      // The prefix check is on the exact `.github/workflows/` spelling: a sibling
-      // directory whose name merely looks like it must not be accepted.
-      File(p.join(repo.path, '.github*workflows', 'callee.yml'))
-        ..parent.createSync(recursive: true)
-        ..writeAsStringSync('''
+  test('a local uses: outside .github/workflows is refused, even if it exists', () {
+    // The prefix check is on the exact `.github/workflows/` spelling: a sibling
+    // directory whose name merely looks like it must not be accepted.
+    File(p.join(repo.path, '.github*workflows', 'callee.yml'))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('''
 on: [workflow_call]
 jobs:
   inner:
     runs-on: ubuntu-latest
     steps: [{run: echo hi}]
 ''');
-      write('caller.yaml', '''
+    write('caller.yaml', '''
 on: [pull_request]
 jobs:
   call:
     uses: ./.github*workflows/callee.yml
 ''');
 
-      expect(
-        () => load('caller.yaml'),
-        throwsA(
-          isA<CiConfigError>().having(
-            (error) => error.message,
-            'message',
-            contains('only supported for .github/workflows'),
-          ),
+    expect(
+      () => load('caller.yaml'),
+      throwsA(
+        isA<CiConfigError>().having(
+          (error) => error.message,
+          'message',
+          contains('only supported for .github/workflows'),
         ),
-      );
-    },
-  );
+      ),
+    );
+  });
 
   test('reusable workflow nesting is bounded at five and names the chain', () {
     write('caller.yaml', '''

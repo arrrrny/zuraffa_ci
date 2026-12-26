@@ -727,9 +727,10 @@ garbage
           sleep: (_) async {},
         );
 
-    Future<int?> eta(int done, int total, Duration elapsed) => etaProbe(
-      (_) async => elapsed,
-    ).probe(pid: 42, done: done, total: total).then((s) => s.etaSeconds);
+    Future<int?> eta(int done, int total, Duration elapsed) =>
+        etaProbe((_) async => elapsed)
+            .probe(pid: 42, done: done, total: total)
+            .then((s) => s.etaSeconds);
 
     test('is derived from the throughput when a denominator exists', () async {
       expect(await eta(2, 10, const Duration(seconds: 10)), 40);

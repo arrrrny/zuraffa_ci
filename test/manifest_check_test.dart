@@ -278,9 +278,8 @@ part 'other.g.dart';
     test('an unreadable source file does not abort the scan', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
       write(root.path, 'lib/a.dart', 'final token = CancelToken();\n');
-      File(
-        p.join(root.path, 'lib', 'binary.dart'),
-      ).writeAsBytesSync(<int>[0xff, 0xfe, 0x00]);
+      File(p.join(root.path, 'lib', 'binary.dart'))
+          .writeAsBytesSync(<int>[0xff, 0xfe, 0x00]);
 
       expect(await check().run(<String>['--profile', 'kernel']), 1);
       expect(output(), contains('CancelToken'));
@@ -1438,9 +1437,8 @@ dependencies:
       });
 
       expect(
-        await check(
-          client: client,
-        ).run(<String>['--profile', 'kernel', '--live']),
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
         1,
       );
       expect(output(), contains('dual-host-drift'));
@@ -1459,9 +1457,8 @@ dependencies:
       });
 
       expect(
-        await check(
-          client: client,
-        ).run(<String>['--profile', 'kernel', '--live']),
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
         0,
         reason: output(),
       );
@@ -1473,9 +1470,8 @@ dependencies:
       final client = MockClient((_) async => http.Response('', 404));
 
       expect(
-        await check(
-          client: client,
-        ).run(<String>['--profile', 'kernel', '--live']),
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
         0,
         reason: output(),
       );
@@ -1488,9 +1484,8 @@ dependencies:
       });
 
       expect(
-        await check(
-          client: client,
-        ).run(<String>['--profile', 'kernel', '--live']),
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
         0,
         reason: output(),
       );
@@ -1527,9 +1522,8 @@ dependencies:
       });
 
       expect(
-        await check(
-          client: client,
-        ).run(<String>['--profile', 'kernel', '--live']),
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
         0,
         reason: output(),
       );
@@ -1546,9 +1540,8 @@ dependencies:
       });
 
       expect(
-        await check(
-          client: client,
-        ).run(<String>['--profile', 'kernel', '--live']),
+        await check(client: client)
+            .run(<String>['--profile', 'kernel', '--live']),
         0,
         reason: output(),
       );
@@ -1596,9 +1589,11 @@ dependencies:
     });
   });
 
-  test('this package keeps zero package:analyzer dependency', () {
+  test('this package carries analyzer only for vendored api_summary', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
-    expect(pubspec, isNot(contains('analyzer')));
+    // Temporary while upstream dart-lang/tools#3009 awaits release.
+    expect(pubspec, contains('api_summary: api_summary'));
+    expect(pubspec, contains('analyzer:'));
   });
 
   test('the scanner is clean on its own source', () async {
@@ -2101,9 +2096,8 @@ dependencies:
 
     test('a platform interface without an api.txt golden fails', () async {
       cleanTree();
-      File(
-        p.join(root.path, 'packages/demo_platform_interface/api.txt'),
-      ).deleteSync();
+      File(p.join(root.path, 'packages/demo_platform_interface/api.txt'))
+          .deleteSync();
 
       expect(await runProfile(), 1);
       expect(output(), contains('has no api.txt golden'));

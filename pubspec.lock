@@ -10,21 +10,13 @@ packages:
     source: hosted
     version: "112.0.0"
   analyzer:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: analyzer
       sha256: "6efeb296e805e7e4b67d1685193ffb6a34eb39486b16bdfc8e38b31e59ccb946"
       url: "https://pub.dev"
     source: hosted
     version: "14.8.0"
-  api_summary:
-    dependency: "direct dev"
-    description:
-      name: api_summary
-      sha256: a4441eaaef100560f0d371d8afd437ac8b650500774bfde7675e59b2ea30d94c
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.3.1"
   args:
     dependency: "direct main"
     description:
@@ -58,7 +50,7 @@ packages:
     source: hosted
     version: "0.2.0"
   cli_util:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: cli_util
       sha256: d074d976edc0137e8730a064b22c8e5ea25c7ef7dde32bd94ab736934fb815f5
@@ -66,7 +58,7 @@ packages:
     source: hosted
     version: "0.6.2"
   collection:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: collection
       sha256: "2f5709ae4d3d59dd8f7cd309b4e023046b57d8a6c82130785d2b0e5868084e76"
@@ -221,10 +213,10 @@ packages:
     dependency: transitive
     description:
       name: petitparser
-      sha256: e26319313eacfffd9bd6050936e8f737348774320a1413df686c5568abfa14f8
+      sha256: c57b021ad4ce3cb6a3bb9b8d7dbd204b4d4326456c06557255dc11d454ed2db5
       url: "https://pub.dev"
     source: hosted
-    version: "7.3.0"
+    version: "7.4.0"
   pool:
     dependency: transitive
     description:
@@ -413,10 +405,10 @@ packages:
     dependency: transitive
     description:
       name: xml
-      sha256: e50aca797a31e0cc84de6fad87088c28adc6ea9f0cc41528c4218024e2253f59
+      sha256: cf6694fa75b6b9c360a29240471fd6395ce4516fec8fc9666fed7ab9918ee32b
       url: "https://pub.dev"
     source: hosted
-    version: "7.2.0"
+    version: "7.4.0"
   yaml:
     dependency: "direct main"
     description:
@@ -426,7 +418,7 @@ packages:
     source: hosted
     version: "3.1.4"
   yaml_edit:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: yaml_edit
       sha256: "07c9e63ba42519745182b88ca12264a7ba2484d8239958778dfe4d44fe760488"

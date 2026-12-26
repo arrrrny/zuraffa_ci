@@ -413,9 +413,8 @@ void main() {
     Directory(p.join(root.path, '.git')).createSync();
     File(p.join(root.path, '.git', 'config')).writeAsStringSync('hidden');
     Directory(p.join(root.path, 'sub', '.git')).createSync(recursive: true);
-    File(
-      p.join(root.path, 'sub', '.git', 'config'),
-    ).writeAsStringSync('nested');
+    File(p.join(root.path, 'sub', '.git', 'config'))
+        .writeAsStringSync('nested');
 
     expect(
       hashing.expand(r"${{ hashFiles('**') }}"),
@@ -484,9 +483,8 @@ void main() {
     File(p.join(root.path, 'real.txt')).writeAsStringSync('real');
     final external = File(p.join(outside.path, 'external.txt'))
       ..writeAsStringSync('external');
-    Link(
-      p.join(root.path, 'broken.txt'),
-    ).createSync(p.join(root.path, 'missing.txt'));
+    Link(p.join(root.path, 'broken.txt'))
+        .createSync(p.join(root.path, 'missing.txt'));
     Link(p.join(root.path, 'cycle')).createSync(root.path);
     Link(p.join(root.path, 'linked')).createSync(outside.path);
 

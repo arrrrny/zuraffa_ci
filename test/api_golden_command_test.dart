@@ -149,9 +149,8 @@ $redLine
 
     setUp(() {
       root = Directory.systemTemp.createTempSync('zci_api_golden_test_');
-      File(
-        p.join(root.path, 'pubspec.yaml'),
-      ).writeAsStringSync('name: example\n');
+      File(p.join(root.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: example\n');
       File(p.join(root.path, 'api.txt')).writeAsStringSync(apiGolden);
     });
 
@@ -322,9 +321,8 @@ $redLine
 
     test('--package-path resolves against the root', () async {
       final nested = Directory(p.join(root.path, 'sub'))..createSync();
-      File(
-        p.join(nested.path, 'pubspec.yaml'),
-      ).writeAsStringSync('name: example\n');
+      File(p.join(nested.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: example\n');
       File(p.join(nested.path, 'api.txt')).writeAsStringSync(apiGolden);
       final harness = Harness();
       expect(
@@ -344,9 +342,8 @@ $redLine
 
     test('--package-path is normalized before it is used', () async {
       final nested = Directory(p.join(root.path, 'sub'))..createSync();
-      File(
-        p.join(nested.path, 'pubspec.yaml'),
-      ).writeAsStringSync('name: example\n');
+      File(p.join(nested.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: example\n');
       File(p.join(nested.path, 'api.txt')).writeAsStringSync(apiGolden);
       final harness = Harness();
       expect(
@@ -446,9 +443,8 @@ $redLine
 
     setUp(() {
       root = Directory.systemTemp.createTempSync('zci_api_golden_test_');
-      File(
-        p.join(root.path, 'pubspec.yaml'),
-      ).writeAsStringSync('name: example\n');
+      File(p.join(root.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: example\n');
     });
 
     tearDown(() => root.deleteSync(recursive: true));

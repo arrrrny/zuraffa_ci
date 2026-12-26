@@ -159,17 +159,14 @@ void main() {
   });
 
   group('the window', () {
-    test(
-      'a zero window reaches every completed run that is not a branch head',
-      () {
-        // The same fixture with --older-than 0: 496 is now old enough to be dead
-        // weight, and it goes; 470 and 580 stay, because they are heads.
-        final swept = builtZero();
-        expect(refs(swept.deletes), contains('arrrrny/zuraffa#496'));
-        expect(refs(swept.deletes), hasLength(6));
-        expect(swept.kept, 9);
-      },
-    );
+    test('a zero window reaches every completed run that is not a branch head', () {
+      // The same fixture with --older-than 0: 496 is now old enough to be dead
+      // weight, and it goes; 470 and 580 stay, because they are heads.
+      final swept = builtZero();
+      expect(refs(swept.deletes), contains('arrrrny/zuraffa#496'));
+      expect(refs(swept.deletes), hasLength(6));
+      expect(swept.kept, 9);
+    });
   });
 
   group('the cap', () {
@@ -429,11 +426,9 @@ void main() {
       final failure = JanitorFailure(built.cancels.first, 403, 'denied');
       outcome.failures.add(failure);
 
-      final payload =
-          jsonDecode(
-                renderJanitorJson(plan: built, outcome: outcome, dryRun: false),
-              )
-              as Map<String, Object?>;
+      final payload = jsonDecode(
+        renderJanitorJson(plan: built, outcome: outcome, dryRun: false),
+      ) as Map<String, Object?>;
 
       expect(payload['failures'], <Map<String, Object?>>[
         <String, Object?>{

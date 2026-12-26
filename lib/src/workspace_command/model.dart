@@ -1,21 +1,19 @@
 part of '../workspace_command.dart';
 
 /// Runs one external command and returns its result.
-typedef ProcessStep =
-    Future<ProcessResult> Function(
-      String executable,
-      List<String> arguments,
-      String workingDirectory,
-    );
+typedef ProcessStep = Future<ProcessResult> Function(
+  String executable,
+  List<String> arguments,
+  String workingDirectory,
+);
 
 /// [ProcessStep] with a sink for the child's output as it arrives.
-typedef StreamingProcessStep =
-    Future<ProcessResult> Function(
-      String executable,
-      List<String> arguments,
-      String workingDirectory, {
-      void Function(String line)? onLine,
-    });
+typedef StreamingProcessStep = Future<ProcessResult> Function(
+  String executable,
+  List<String> arguments,
+  String workingDirectory, {
+  void Function(String line)? onLine,
+});
 
 /// One package a workspace run may touch.
 class WorkspacePackage {

@@ -22,11 +22,10 @@ abstract class RunHandle {
 }
 
 /// Starts [command], for real.
-typedef SpawnFn =
-    Future<RunHandle> Function(
-      List<String> command, {
-      String? workingDirectory,
-    });
+typedef SpawnFn = Future<RunHandle> Function(
+  List<String> command, {
+  String? workingDirectory,
+});
 
 /// The real spawn: a child process with piped output.
 class LocalRunHandle implements RunHandle {

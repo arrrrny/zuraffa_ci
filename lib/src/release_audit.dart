@@ -30,8 +30,10 @@ import 'process.dart';
 
 /// Runs git in one working directory. The audit needs only this shape, so a
 /// test supplies scripted results instead of spawning processes.
-typedef GitStep =
-    Future<ProcessResult> Function(String workingDirectory, List<String> args);
+typedef GitStep = Future<ProcessResult> Function(
+  String workingDirectory,
+  List<String> args,
+);
 
 /// What the audit concluded about one repository.
 enum ReleaseVerdict {

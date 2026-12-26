@@ -334,9 +334,8 @@ void main() {
   group('the default ref', () {
     test('is ZCI_WORKFLOW_REF when the environment sets it', () async {
       expect(
-        await init(
-          environment: <String, String>{'ZCI_WORKFLOW_REF': 'abc1234'},
-        ).run(<String>['--profile', 'kernel', '--dir', target.path]),
+        await init(environment: <String, String>{'ZCI_WORKFLOW_REF': 'abc1234'})
+            .run(<String>['--profile', 'kernel', '--dir', target.path]),
         0,
       );
 
@@ -348,9 +347,8 @@ void main() {
 
     test('fails closed when the environment has no ref', () async {
       expect(
-        await init(
-          environment: <String, String>{},
-        ).run(<String>['--profile', 'kernel', '--dir', target.path]),
+        await init(environment: <String, String>{})
+            .run(<String>['--profile', 'kernel', '--dir', target.path]),
         2,
       );
 
@@ -361,9 +359,8 @@ void main() {
 
     test('an empty ZCI_WORKFLOW_REF is no ref', () async {
       expect(
-        await init(
-          environment: <String, String>{'ZCI_WORKFLOW_REF': ''},
-        ).run(<String>['--profile', 'kernel', '--dir', target.path]),
+        await init(environment: <String, String>{'ZCI_WORKFLOW_REF': ''})
+            .run(<String>['--profile', 'kernel', '--dir', target.path]),
         2,
       );
 

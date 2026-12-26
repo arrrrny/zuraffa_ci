@@ -326,27 +326,24 @@ void main() {
   });
 
   group('execution', () {
-    test(
-      '--yes performs the plan and writes one audit line per mutation',
-      () async {
-        final harness = Harness();
-        expect(await harness.run(<String>['--yes', '--concurrency', '1']), 0);
+    test('--yes performs the plan and writes one audit line per mutation', () async {
+      final harness = Harness();
+      expect(await harness.run(<String>['--yes', '--concurrency', '1']), 0);
 
-        expect(harness.api.mutations, hasLength(7));
-        expect(
-          harness.report,
-          containsAll(<String>[
-            'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)',
-            'cancel arrrrny/zorphy#493 (CI Gate, chore/docs, superseded by 494)',
-            'delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)',
-            'delete arrrrny/zuraffa#499 (CI Gate, 2026-09-01T09:00:00Z)',
-            'delete arrrrny/zuraffa#460 (CI Gate, 2026-07-01T08:00:00Z)',
-            'delete arrrrny/zorphy#590 (CI Gate, 2026-10-01T06:00:00Z)',
-            'delete arrrrny/zorphy#570 (CI Gate, 2026-08-01T09:00:00Z)',
-          ]),
-        );
-      },
-    );
+      expect(harness.api.mutations, hasLength(7));
+      expect(
+        harness.report,
+        containsAll(<String>[
+          'cancel arrrrny/zuraffa#490 (CI Gate, feat/x, superseded by 491)',
+          'cancel arrrrny/zorphy#493 (CI Gate, chore/docs, superseded by 494)',
+          'delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)',
+          'delete arrrrny/zuraffa#499 (CI Gate, 2026-09-01T09:00:00Z)',
+          'delete arrrrny/zuraffa#460 (CI Gate, 2026-07-01T08:00:00Z)',
+          'delete arrrrny/zorphy#590 (CI Gate, 2026-10-01T06:00:00Z)',
+          'delete arrrrny/zorphy#570 (CI Gate, 2026-08-01T09:00:00Z)',
+        ]),
+      );
+    });
 
     test('--yes --json reports the counts it performed', () async {
       final harness = Harness();

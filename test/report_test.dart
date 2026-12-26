@@ -156,15 +156,13 @@ void main() {
 
   group('renderJson', () {
     test('carries the verdict, the timings and the plan', () {
-      final decoded =
-          jsonDecode(
-                renderJson(
-                  repoRoot: '/repo',
-                  results: <JobResult>[result(jobId: 'analyze', seconds: 12)],
-                  plans: <WorkflowPlan>[],
-                ),
-              )
-              as Map<String, Object?>;
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[result(jobId: 'analyze', seconds: 12)],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
 
       expect(decoded['repo'], '/repo');
       expect(decoded['passed'], isTrue);
@@ -177,35 +175,27 @@ void main() {
     });
 
     test('a red job makes the run not passed', () {
-      final decoded =
-          jsonDecode(
-                renderJson(
-                  repoRoot: '/repo',
-                  results: <JobResult>[result(jobId: 'test', exitCode: 2)],
-                  plans: <WorkflowPlan>[],
-                ),
-              )
-              as Map<String, Object?>;
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[result(jobId: 'test', exitCode: 2)],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
 
       expect(decoded['passed'], isFalse);
     });
 
     test('a continue-on-error failure does not make the run not passed', () {
-      final decoded =
-          jsonDecode(
-                renderJson(
-                  repoRoot: '/repo',
-                  results: <JobResult>[
-                    result(
-                      jobId: 'advisory',
-                      exitCode: 2,
-                      continueOnError: true,
-                    ),
-                  ],
-                  plans: <WorkflowPlan>[],
-                ),
-              )
-              as Map<String, Object?>;
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[
+            result(jobId: 'advisory', exitCode: 2, continueOnError: true),
+          ],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
 
       expect(
         decoded['passed'],
@@ -215,32 +205,30 @@ void main() {
     });
 
     test('a skipped step carries its reason, a run step carries no key', () {
-      final decoded =
-          jsonDecode(
-                renderJson(
-                  repoRoot: '/repo',
-                  results: <JobResult>[
-                    result(jobId: 'mixed'),
-                    JobResult(
-                      workflowFile: 'ci.yaml',
-                      jobId: 'skipped',
-                      matrix: const <String, String>{},
-                      notes: const <String>[],
-                      seconds: 0,
-                      steps: <StepResult>[
-                        StepResult(
-                          name: 'skipped step',
-                          seconds: 0,
-                          exitCode: null,
-                          skippedReason: 'if: false',
-                        ),
-                      ],
-                    ),
-                  ],
-                  plans: <WorkflowPlan>[],
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[
+            result(jobId: 'mixed'),
+            JobResult(
+              workflowFile: 'ci.yaml',
+              jobId: 'skipped',
+              matrix: const <String, String>{},
+              notes: const <String>[],
+              seconds: 0,
+              steps: <StepResult>[
+                StepResult(
+                  name: 'skipped step',
+                  seconds: 0,
+                  exitCode: null,
+                  skippedReason: 'if: false',
                 ),
-              )
-              as Map<String, Object?>;
+              ],
+            ),
+          ],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
 
       final jobs = decoded['jobs'] as List<Object?>;
       final ran = (jobs[0] as Map<String, Object?>)['steps'] as List<Object?>;
@@ -251,18 +239,16 @@ void main() {
     });
 
     test('an all-off-platform run is inconclusive, not a pass', () {
-      final decoded =
-          jsonDecode(
-                renderJson(
-                  repoRoot: '/repo',
-                  results: <JobResult>[
-                    result(jobId: 'mac', offPlatform: true),
-                    result(jobId: 'windows', offPlatform: true),
-                  ],
-                  plans: <WorkflowPlan>[],
-                ),
-              )
-              as Map<String, Object?>;
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[
+            result(jobId: 'mac', offPlatform: true),
+            result(jobId: 'windows', offPlatform: true),
+          ],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
 
       expect(
         decoded['passed'],
@@ -272,24 +258,22 @@ void main() {
     });
 
     Map<String, Object?> stepJson(StepResult step) {
-      final decoded =
-          jsonDecode(
-                renderJson(
-                  repoRoot: '/repo',
-                  results: <JobResult>[
-                    JobResult(
-                      workflowFile: 'ci.yaml',
-                      jobId: 'test',
-                      matrix: const <String, String>{},
-                      notes: const <String>[],
-                      seconds: step.seconds,
-                      steps: <StepResult>[step],
-                    ),
-                  ],
-                  plans: <WorkflowPlan>[],
-                ),
-              )
-              as Map<String, Object?>;
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[
+            JobResult(
+              workflowFile: 'ci.yaml',
+              jobId: 'test',
+              matrix: const <String, String>{},
+              notes: const <String>[],
+              seconds: step.seconds,
+              steps: <StepResult>[step],
+            ),
+          ],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
       final job =
           (decoded['jobs'] as List<Object?>).single as Map<String, Object?>;
       return (job['steps'] as List<Object?>).single as Map<String, Object?>;

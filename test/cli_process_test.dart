@@ -53,9 +53,8 @@ Directory gitRepo({String? workflow, bool commit = true}) {
   git(<String>['config', 'user.name', 'agent']);
   final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
     ..createSync(recursive: true);
-  File(
-    p.join(workflows.path, 'pr.yaml'),
-  ).writeAsStringSync(workflow ?? simpleWorkflow());
+  File(p.join(workflows.path, 'pr.yaml'))
+      .writeAsStringSync(workflow ?? simpleWorkflow());
   File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('one\n');
   if (commit) {
     git(<String>['add', '-A']);
@@ -100,9 +99,8 @@ void main() {
   test('no workflow for the event names the searched directory', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    Directory(
-      p.join(repo.path, '.github', 'workflows'),
-    ).deleteSync(recursive: true);
+    Directory(p.join(repo.path, '.github', 'workflows'))
+        .deleteSync(recursive: true);
     final result = await cli(<String>['--repo', repo.path]);
     expect(result.exitCode, 2);
     expect(
@@ -567,14 +565,13 @@ jobs:
 ''',
     );
     addTearDown(() => repo.deleteSync(recursive: true));
-    File(p.join(repo.path, '.github', 'workflows', 'b.yaml')).writeAsStringSync(
-      r'''
+    File(p.join(repo.path, '.github', 'workflows', 'b.yaml'))
+        .writeAsStringSync(r'''
 on: [workflow_call]
 jobs:
   back:
     uses: ./.github/workflows/pr.yaml
-''',
-    );
+''');
     final result = await cli(<String>['--repo', repo.path]);
     expect(result.exitCode, 2);
     expect(result.stderr, contains('local_ci: reusable workflow cycle'));
@@ -583,9 +580,8 @@ jobs:
   test('the plan names workflows with no local job', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
-    File(
-      p.join(repo.path, '.github', 'workflows', 'other.yaml'),
-    ).writeAsStringSync('''
+    File(p.join(repo.path, '.github', 'workflows', 'other.yaml'))
+        .writeAsStringSync('''
 on: [pull_request]
 jobs:
   other:
@@ -609,9 +605,8 @@ jobs:
     () async {
       final repo = gitRepo();
       addTearDown(() => repo.deleteSync(recursive: true));
-      File(
-        p.join(repo.path, '.github', 'workflows', 'parked.yaml'),
-      ).writeAsStringSync('''
+      File(p.join(repo.path, '.github', 'workflows', 'parked.yaml'))
+          .writeAsStringSync('''
 name: parked
 on:
   workflow_dispatch:
@@ -838,18 +833,14 @@ jobs:
       addTearDown(() => repo.deleteSync(recursive: true));
       Directory(p.join(repo.path, 'lib')).createSync();
       Directory(p.join(repo.path, 'test')).createSync();
-      File(
-        p.join(repo.path, 'lib', 'demo.dart'),
-      ).writeAsStringSync('int answer() {\n  return 42;\n}\n');
-      File(
-        p.join(repo.path, 'pubspec.yaml'),
-      ).writeAsStringSync('name: coverage_env\nversion: 1.0.0\n');
-      File(
-        p.join(repo.path, 'coverage-floor.txt'),
-      ).writeAsStringSync('100.0\n');
-      File(
-        p.join(repo.path, 'lcov.info'),
-      ).writeAsStringSync('SF:lib/demo.dart\nDA:2,0\nend_of_record\n');
+      File(p.join(repo.path, 'lib', 'demo.dart'))
+          .writeAsStringSync('int answer() {\n  return 42;\n}\n');
+      File(p.join(repo.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: coverage_env\nversion: 1.0.0\n');
+      File(p.join(repo.path, 'coverage-floor.txt'))
+          .writeAsStringSync('100.0\n');
+      File(p.join(repo.path, 'lcov.info'))
+          .writeAsStringSync('SF:lib/demo.dart\nDA:2,0\nend_of_record\n');
 
       final result = await Process.run(
         Platform.resolvedExecutable,
@@ -881,15 +872,12 @@ jobs:
       addTearDown(() => repo.deleteSync(recursive: true));
       Directory(p.join(repo.path, 'lib')).createSync();
       Directory(p.join(repo.path, 'test')).createSync();
-      File(
-        p.join(repo.path, 'lib', 'demo.dart'),
-      ).writeAsStringSync('int answer() {\n  return 42;\n}\n');
-      File(
-        p.join(repo.path, 'pubspec.yaml'),
-      ).writeAsStringSync('name: app_env\nversion: 1.0.0\n');
-      File(
-        p.join(repo.path, 'test', 'demo_test.dart'),
-      ).writeAsStringSync('void main() {}\n');
+      File(p.join(repo.path, 'lib', 'demo.dart'))
+          .writeAsStringSync('int answer() {\n  return 42;\n}\n');
+      File(p.join(repo.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: app_env\nversion: 1.0.0\n');
+      File(p.join(repo.path, 'test', 'demo_test.dart'))
+          .writeAsStringSync('void main() {}\n');
       File(p.join(repo.path, '.dart_tool', 'package_config.json'))
         ..parent.createSync(recursive: true)
         ..writeAsStringSync('''

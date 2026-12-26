@@ -94,9 +94,9 @@ void main() {
       // The sweep is hours long: a matrix that disagrees with `--shard n/N`
       // or with the aggregate's `--shards N` is only discovered after every
       // shard has run, as a red aggregate over a complete sweep.
-      final workflow =
-          loadYaml(File('$root/.github/workflows/ci.yml').readAsStringSync())
-              as Map<Object?, Object?>;
+      final workflow = loadYaml(
+        File('$root/.github/workflows/ci.yml').readAsStringSync(),
+      ) as Map<Object?, Object?>;
       final jobs = workflow['jobs'] as Map<Object?, Object?>;
 
       final mutation = jobs['mutation'] as Map<Object?, Object?>;
@@ -119,9 +119,8 @@ void main() {
               .firstWhere((run) => run.contains(needle));
 
       final sweep = runOf(mutation, '--run mutation-scope.xml');
-      final swept = RegExp(
-        r'--shard \$\{\{ matrix\.shard \}\}/(\d+)',
-      ).firstMatch(sweep);
+      final swept = RegExp(r'--shard \$\{\{ matrix\.shard \}\}/(\d+)')
+          .firstMatch(sweep);
       expect(swept, isNotNull, reason: 'the sweep must shard by the matrix');
       expect(int.parse(swept!.group(1)!), shards.length);
 
@@ -138,9 +137,9 @@ void main() {
       // killed and uploads no report, and the aggregate goes red as a missing
       // shard. `--shard-budget` is what divides a heavy file; without it the
       // heaviest file is an indivisible slice whatever the shard count.
-      final workflow =
-          loadYaml(File('$root/.github/workflows/ci.yml').readAsStringSync())
-              as Map<Object?, Object?>;
+      final workflow = loadYaml(
+        File('$root/.github/workflows/ci.yml').readAsStringSync(),
+      ) as Map<Object?, Object?>;
       final jobs = workflow['jobs'] as Map<Object?, Object?>;
       final mutation = jobs['mutation'] as Map<Object?, Object?>;
 

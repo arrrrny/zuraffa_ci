@@ -160,9 +160,8 @@ class HttpGitHubTransport implements GitHubTransport {
       // `send` bounds the headers only: the body arrives as a stream after
       // them, and a connection that stalls mid-body would hang fromStream
       // forever, so the same bound wraps the whole body read.
-      final response = await http.Response.fromStream(
-        streamed,
-      ).timeout(timeout);
+      final response = await http.Response.fromStream(streamed)
+          .timeout(timeout);
       return GitHubReply(
         statusCode: response.statusCode,
         headers: response.headers,

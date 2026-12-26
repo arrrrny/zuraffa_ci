@@ -884,9 +884,8 @@ jobs:
       final events = <ProgressEvent>[];
       final progress = RunProgress(emit: events.add)..start(jobs: 1);
 
-      await semanticsRunner(
-        progress: progress,
-      ).runPlan(semanticsPlan('skipped'));
+      await semanticsRunner(progress: progress)
+          .runPlan(semanticsPlan('skipped'));
 
       expect(events.last.detail, contains('settled: skipped'));
     });
@@ -895,9 +894,8 @@ jobs:
       final events = <ProgressEvent>[];
       final progress = RunProgress(emit: events.add)..start(jobs: 1);
 
-      final results = await semanticsRunner(
-        progress: progress,
-      ).runPlan(semanticsPlan('advisory_job'));
+      final results = await semanticsRunner(progress: progress)
+          .runPlan(semanticsPlan('advisory_job'));
 
       expect(results.single.blocking, isFalse);
       expect(events.last.detail, contains('settled: failed'));
@@ -964,9 +962,8 @@ jobs:
     });
 
     test('a toolchain action fails loudly when the tool is missing', () async {
-      final results = await semanticsRunner(
-        hasExecutable: (_) => false,
-      ).runPlan(semanticsPlan('toolchain'));
+      final results = await semanticsRunner(hasExecutable: (_) => false)
+          .runPlan(semanticsPlan('toolchain'));
 
       expect(results.single.status, 'FAIL');
       expect(
@@ -1132,9 +1129,9 @@ jobs:
       );
 
       expect(
-        File(
-          p.join(semanticsRepo.path, 'off-env.txt'),
-        ).readAsStringSync().trim(),
+        File(p.join(semanticsRepo.path, 'off-env.txt'))
+            .readAsStringSync()
+            .trim(),
         'zp=macos',
       );
     });
@@ -1147,9 +1144,9 @@ jobs:
         );
 
         expect(
-          File(
-            p.join(semanticsRepo.path, 'dart-args.txt'),
-          ).readAsStringSync().trim(),
+          File(p.join(semanticsRepo.path, 'dart-args.txt'))
+              .readAsStringSync()
+              .trim(),
           'test --timeout 90s',
         );
       },
@@ -1158,14 +1155,13 @@ jobs:
     test(
       'a declared per-test timeout wins over the off-platform default',
       () async {
-        await semanticsRunner(
-          testTimeoutSeconds: 120,
-        ).runPlan(semanticsPlan('timeout_rewrite', runOffPlatform: true));
+        await semanticsRunner(testTimeoutSeconds: 120)
+            .runPlan(semanticsPlan('timeout_rewrite', runOffPlatform: true));
 
         expect(
-          File(
-            p.join(semanticsRepo.path, 'dart-args.txt'),
-          ).readAsStringSync().trim(),
+          File(p.join(semanticsRepo.path, 'dart-args.txt'))
+              .readAsStringSync()
+              .trim(),
           'test --timeout 120s',
         );
       },
@@ -1177,9 +1173,9 @@ jobs:
       );
 
       expect(
-        File(
-          p.join(semanticsRepo.path, 'dart-args.txt'),
-        ).readAsStringSync().trim(),
+        File(p.join(semanticsRepo.path, 'dart-args.txt'))
+            .readAsStringSync()
+            .trim(),
         'test',
       );
     });
@@ -1202,9 +1198,8 @@ jobs:
     });
 
     test('if: always() after a failed need sees that need’s outputs', () async {
-      await semanticsRunner(
-        keepGoing: true,
-      ).runPlan(semanticsPlanAll(<String>{'failing', 'needs_output'}));
+      await semanticsRunner(keepGoing: true)
+          .runPlan(semanticsPlanAll(<String>{'failing', 'needs_output'}));
 
       expect(
         File(p.join(semanticsRepo.path, 'needs-output-ran.txt')).existsSync(),
@@ -1224,9 +1219,8 @@ jobs:
     test(
       'an expression continue-on-error is expanded per matrix combination',
       () async {
-        final results = await semanticsRunner(
-          keepGoing: true,
-        ).runPlan(semanticsPlan('advisory_matrix'));
+        final results = await semanticsRunner(keepGoing: true)
+            .runPlan(semanticsPlan('advisory_matrix'));
 
         expect(results, hasLength(2));
         expect(
@@ -1352,9 +1346,8 @@ jobs:
       gitTemp = Directory.systemTemp.createTempSync('zuraffa_ci_part_');
       final workflows = Directory(p.join(gitRepo.path, '.github', 'workflows'))
         ..createSync(recursive: true);
-      File(
-        p.join(workflows.path, 'ci.yaml'),
-      ).writeAsStringSync(parallelWorkflowYaml);
+      File(p.join(workflows.path, 'ci.yaml'))
+          .writeAsStringSync(parallelWorkflowYaml);
       final action = Directory(
         p.join(gitRepo.path, '.github', 'actions', 'mark'),
       )..createSync(recursive: true);
@@ -1443,9 +1436,8 @@ runs:
       // marker lands while gate_one is still sleeping.
       final marker = Directory.systemTemp.createTempSync('zuraffa_ci_gate_');
       addTearDown(() => marker.deleteSync(recursive: true));
-      File(
-        p.join(gitRepo.path, '.github', 'workflows', 'gate.yaml'),
-      ).writeAsStringSync('''
+      File(p.join(gitRepo.path, '.github', 'workflows', 'gate.yaml'))
+          .writeAsStringSync('''
 name: gate fixture
 on: [pull_request]
 env:
@@ -1467,9 +1459,9 @@ jobs:
       - name: take the group
         run: touch "\$MARKER/gate-two"
 ''');
-      final gateWorkflow = WorkflowLoader(
-        gitRepo.path,
-      ).loadAll().firstWhere((workflow) => workflow.file == 'gate.yaml');
+      final gateWorkflow = WorkflowLoader(gitRepo.path)
+          .loadAll()
+          .firstWhere((workflow) => workflow.file == 'gate.yaml');
 
       final results = await parallelRunner().runPlan(
         PlanBuilder(
@@ -1482,9 +1474,8 @@ jobs:
     });
 
     test('a serial run uses the repository itself', () async {
-      final results = await parallelRunner(
-        parallelism: 1,
-      ).runPlan(parallelPlan(<String>{'first'}));
+      final results = await parallelRunner(parallelism: 1)
+          .runPlan(parallelPlan(<String>{'first'}));
 
       expect(results.single.status, 'PASS');
       expect(File(p.join(gitRepo.path, 'produced.txt')).existsSync(), isTrue);
@@ -1983,8 +1974,7 @@ Directory _nestedPackageRoot(String root) {
   }
   final toolDir = Directory(p.join(nested.path, '.dart_tool'))
     ..createSync(recursive: true);
-  File(
-    p.join(root, '.dart_tool', 'package_config.json'),
-  ).copySync(p.join(toolDir.path, 'package_config.json'));
+  File(p.join(root, '.dart_tool', 'package_config.json'))
+      .copySync(p.join(toolDir.path, 'package_config.json'));
   return nested;
 }

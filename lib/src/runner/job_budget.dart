@@ -6,10 +6,9 @@ library;
 class JobBudget {
   JobBudget(
     this.timeoutMinutes, {
-    required DateTime startedAt,
+    required this._startedAt,
     DateTime Function()? now,
-  }) : _startedAt = startedAt,
-       _now = now ?? DateTime.now;
+  }) : _now = now ?? DateTime.now;
 
   /// The job's declared `timeout-minutes`.
   final int timeoutMinutes;

@@ -250,8 +250,7 @@ void main() {
     expect(
       text,
       contains('zuraffa_flutter'),
-      reason:
-          'a repository that is not gated yet must be named, never skipped silently.',
+      reason: 'a repository that is not gated yet must be named, never skipped silently.',
     );
   });
 }

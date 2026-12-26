@@ -223,9 +223,9 @@ jobs:
         run: echo kept
 ''');
 
-    final workflow = WorkflowLoader(
-      repo.path,
-    ).loadForEvent('pull_request').single;
+    final workflow = WorkflowLoader(repo.path)
+        .loadForEvent('pull_request')
+        .single;
     final diff = workflow.jobs['call__diff']!;
     expect(diff.needs, contains('call__guard'));
     expect(diff.ifCondition, contains('needs.call__guard.outputs.base'));
@@ -298,9 +298,9 @@ jobs:
       - run: echo build
 ''');
 
-    final workflow = WorkflowLoader(
-      repo.path,
-    ).loadForEvent('pull_request').single;
+    final workflow = WorkflowLoader(repo.path)
+        .loadForEvent('pull_request')
+        .single;
     expect(
       workflow.jobs.keys,
       containsAll(<String>['call__prep', 'call__build']),
@@ -334,9 +334,9 @@ jobs:
       - run: echo greet
 ''');
 
-    final workflow = WorkflowLoader(
-      repo.path,
-    ).loadForEvent('pull_request').single;
+    final workflow = WorkflowLoader(repo.path)
+        .loadForEvent('pull_request')
+        .single;
     expect(
       workflow.jobs['after']!.needs,
       containsAll(<String>['setup', 'call__greet']),
@@ -551,9 +551,9 @@ jobs:
 
   group('caller secrets', () {
     Future<void> runWithSecrets(Map<String, String> secrets) async {
-      final workflow = WorkflowLoader(
-        repo.path,
-      ).loadForEvent('pull_request').single;
+      final workflow = WorkflowLoader(repo.path)
+          .loadForEvent('pull_request')
+          .single;
       final plan = PlanBuilder(
         includeMutationSweeps: false,
         // The fixture targets the host OS (`hostRunner()`), so the plan must

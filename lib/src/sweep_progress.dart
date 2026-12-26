@@ -438,9 +438,8 @@ String? _etaAfter(String line) {
 
 /// `~1h 2m 3s` as seconds, or null when it does not parse.
 int? parseEta(String eta) {
-  final match = RegExp(
-    r'^(?:~)?(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$',
-  ).firstMatch(eta.trim());
+  final match = RegExp(r'^(?:~)?(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$')
+      .firstMatch(eta.trim());
   if (match == null) {
     return null;
   }

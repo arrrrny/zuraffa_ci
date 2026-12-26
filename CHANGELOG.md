@@ -1,3 +1,19 @@
+## 1.5.9
+
+### Changed
+
+- Temporarily vendored `api_summary` under `lib/api_summary/` and
+  `bin/api_summary.dart` (`dart run zuraffa_ci:api_summary`) carrying the
+  [dart-lang/tools#3009](https://github.com/dart-lang/tools/pull/3009) fix for
+  [dart-lang/tools#3008](https://github.com/dart-lang/tools/issues/3008)
+  (library-private `extends`/`with`/`on` clauses and identity `typedef`
+  aliases in primary-barrel checks) until upstream publishes.
+- Upgraded `environment.sdk` to `^3.14.0`, updated `pubspec.lock`
+  (`petitparser` 7.4.0, `xml` 7.4.0), applied Dart 3.14 initializing formals
+  and formatting, and synced `lib/src/version.dart` with `pubspec.yaml`.
+- Added direct `analyzer`, `cli_util`, `collection`, and `yaml_edit`
+  dependencies required by the vendored `api_summary` copy.
+
 ## 1.5.8
 
 ### Changed

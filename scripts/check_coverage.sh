@@ -23,7 +23,7 @@
 #   * it names every uncovered line, and treats a red suite as no verdict at all.
 #
 # Usage:
-#   bash scripts/check_coverage.sh [--min <percent>] [--floor-file <path>] [--lcov <path>]
+#   bash scripts/check_coverage.sh [--min <percent>] [--floor-file <path>] [--lcov <path>] [--exempt-file <glob>]...
 #
 # `--min` defaults to 100 unless `--floor-file` is given. The committed floor is
 # `coverage-floor.txt`; CI reads it through the gate itself,
@@ -42,9 +42,10 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MIN=""
 FLOOR_FILE=""
 LCOV="coverage/lcov.info"
+EXEMPT_FILES=()
 while [ $# -gt 0 ]; do
     case "$1" in
-        --min|--floor-file|--lcov)
+        --min|--floor-file|--lcov|--exempt-file)
             # A missing value is a usage error (exit 2), not an unbound
             # variable abort: the header promises 2 for usage.
             [ $# -ge 2 ] || { echo "check_coverage: $1 needs a value" >&2; exit 2; }
@@ -52,6 +53,7 @@ while [ $# -gt 0 ]; do
                 --min) MIN="$2" ;;
                 --floor-file) FLOOR_FILE="$2" ;;
                 --lcov) LCOV="$2" ;;
+                --exempt-file) EXEMPT_FILES+=("$2") ;;
             esac
             shift 2 ;;
         -h|--help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -70,6 +72,11 @@ if [ -n "$MIN" ]; then
     args+=(--min "$MIN")
 elif [ -n "$FLOOR_FILE" ]; then
     args+=(--floor-file "$FLOOR_FILE")
+fi
+if [ "${#EXEMPT_FILES[@]}" -gt 0 ]; then
+    for pattern in "${EXEMPT_FILES[@]}"; do
+        args+=(--exempt-file "$pattern")
+    done
 fi
 
 if [ ! -f "$ROOT_DIR/bin/zci.dart" ]; then

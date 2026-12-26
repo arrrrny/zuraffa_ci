@@ -33,9 +33,8 @@ Map<String, String> parseKeyValues(String contents) {
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
     if (line.isEmpty) continue;
-    final heredoc = RegExp(
-      r'^([A-Za-z_][A-Za-z0-9_]*?)<<(.+)$',
-    ).firstMatch(line);
+    final heredoc = RegExp(r'^([A-Za-z_][A-Za-z0-9_]*?)<<(.+)$')
+        .firstMatch(line);
     if (heredoc != null) {
       final key = heredoc.group(1)!;
       final delimiter = heredoc.group(2)!;

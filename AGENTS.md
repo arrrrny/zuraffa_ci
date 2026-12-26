@@ -56,12 +56,16 @@ changed-scope pre-check.
    written in English.
 2. **TDD.** A behaviour change starts with a failing test. Add the test first,
    keep the red output, then write the smallest change that makes it pass.
-3. **The lightweight dependency floor.** Runtime dependencies stay at
-   `args`, `path`, `yaml`, `pub_semver` and `http`. There is **zero
-   `package:analyzer`** in this package: `zci` reads workflow YAML and the
-   repository's manifests as data, so it stays fast to install and can run in
-   a checkout that has no analyzer snapshot. A new dependency must justify why
-   the floor cannot express the need.
+3. **The lightweight dependency floor.** Runtime dependencies normally stay at
+   `args`, `path`, `yaml`, `pub_semver` and `http` with zero
+   `package:analyzer`: `zci` reads workflow YAML and the repository's manifests
+   as data, so it stays fast to install and can run in a checkout that has no
+   analyzer snapshot. **Temporary exception:** while upstream
+   [dart-lang/tools#3009](https://github.com/dart-lang/tools/pull/3009) awaits
+   release, `api_summary` is vendored under `lib/api_summary/` and
+   `bin/api_summary.dart` (adding `analyzer`, `cli_util`, `collection`, and
+   `yaml_edit` to `dependencies`). Remove it once upstream publishes. A new
+   dependency must otherwise justify why the floor cannot express the need.
 4. **`dart analyze --fatal-infos` clean, `dart format --set-exit-if-changed`
    clean, `dart test -j 2` green on every commit.** The concurrency cap is
    mandatory: this package is developed on a host that also runs the forklift

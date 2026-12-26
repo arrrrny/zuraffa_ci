@@ -153,8 +153,7 @@ sip_cli: `zci workspace pub:get -- --enforce-lockfile` runs
     --progress-file=<path>    Also write the latest status snapshot to this path.
 -h, --help                    ''';
 
-const String _manifestCheckHelp =
-    r'''Usage: zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
+const String _manifestCheckHelp = r'''Usage: zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
 
 Scans every pubspec.yaml and lib/ source under the current directory with pure
 YAML + text matching (no package:analyzer).
@@ -205,8 +204,7 @@ package name instead.
     --live        Probe pub.zuzu.dev for every scanned package name.
 -h, --help        ''';
 
-const String _publishCheckHelp =
-    r'''Usage: zci publish-check --package <name[@version]> [--package …] [options]
+const String _publishCheckHelp = r'''Usage: zci publish-check --package <name[@version]> [--package …] [options]
 
 Runs `dart pub publish --dry-run` in a clean git worktree at HEAD (a dirty tree
 is refused, so uncommitted or untracked drift cannot slip into a release).

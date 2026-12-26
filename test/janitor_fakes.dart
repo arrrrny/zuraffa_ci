@@ -183,11 +183,9 @@ class FixtureApi {
 Map<String, List<WorkflowRun>> fixtureRuns() {
   final runs = <String, List<WorkflowRun>>{};
   for (final repo in <String>['zuraffa', 'zorphy']) {
-    final body =
-        jsonDecode(
-              File('test/fixtures/janitor/runs_$repo.json').readAsStringSync(),
-            )
-            as Map<String, Object?>;
+    final body = jsonDecode(
+      File('test/fixtures/janitor/runs_$repo.json').readAsStringSync(),
+    ) as Map<String, Object?>;
     final list = body['workflow_runs'];
     runs['arrrrny/$repo'] = <WorkflowRun>[
       if (list is List<Object?>)

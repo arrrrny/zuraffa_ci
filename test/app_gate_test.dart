@@ -173,21 +173,24 @@ void main() {
     expect(reported(), contains('app-gate: OK'));
   });
 
-  test('--skip removes a step and --matrix adds one before the sweep', () async {
-    expect(await gate().run(<String>['--skip', 'audit', '--matrix']), 0);
+  test(
+    '--skip removes a step and --matrix adds one before the sweep',
+    () async {
+      expect(await gate().run(<String>['--skip', 'audit', '--matrix']), 0);
 
-    final ids = calls.map((call) => call.join(' ')).toList();
-    expect(ids, isNot(contains('zfa audit')));
-    expect(ids, contains('zfa test --matrix'));
-    expect(
-      ids.indexOf('zfa test --matrix'),
-      lessThan(
-        ids.indexOf(
-          'dart run zuraffa_mutation_gate:zmutation_gate --auto-scope --changed-only',
+      final ids = calls.map((call) => call.join(' ')).toList();
+      expect(ids, isNot(contains('zfa audit')));
+      expect(ids, contains('zfa test --matrix'));
+      expect(
+        ids.indexOf('zfa test --matrix'),
+        lessThan(
+          ids.indexOf(
+            'dart run zuraffa_mutation_gate:zmutation_gate --auto-scope --changed-only',
+          ),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 
   test('the X-Ray E2E runs only when the suite exists', () async {
     expect(await gate().run(<String>[]), 0);

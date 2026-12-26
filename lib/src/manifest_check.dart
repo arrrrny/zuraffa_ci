@@ -127,8 +127,7 @@ class ManifestCheck {
   /// Production dependencies no ecosystem package may carry.
   static const Map<String, String> bannedDependencies = <String, String>{
     'zuraffa': "use 'zuraffa_core' instead of 'zuraffa'",
-    'get_it':
-        'get_it is banned; wire dependencies via compile-time AppCompositionFactory and ZfaModule',
+    'get_it': 'get_it is banned; wire dependencies via compile-time AppCompositionFactory and ZfaModule',
     'provider': "provider is banned; use zuraffa_core's state",
     'flutter_test': 'flutter_test belongs in dev_dependencies, not production',
   };
@@ -146,8 +145,7 @@ class ManifestCheck {
   static const Map<String, String> appBannedDependencies = <String, String>{
     'go_router':
         'go_router is the v7 router; use the generated Zuraffa navigation',
-    'get_it':
-        'get_it is banned; wire dependencies via compile-time AppCompositionFactory and ZfaModule',
+    'get_it': 'get_it is banned; wire dependencies via compile-time AppCompositionFactory and ZfaModule',
     'provider': "provider is banned; use zuraffa_core's state",
     'hive_ce_generator':
         'hive_ce_generator is banned; zorphy owns the persistence types',

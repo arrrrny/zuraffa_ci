@@ -837,13 +837,9 @@ void main() {
     test('a page that overholds total_count stops the walk', () async {
       // The server's total_count can lag the page it just answered; the walk
       // must stop as soon as the held items reach it, not only on equality.
-      final fixture =
-          jsonDecode(
-                File(
-                  'test/fixtures/janitor/runs_zuraffa.json',
-                ).readAsStringSync(),
-              )
-              as Map<String, Object?>;
+      final fixture = jsonDecode(
+        File('test/fixtures/janitor/runs_zuraffa.json').readAsStringSync(),
+      ) as Map<String, Object?>;
       final page = (fixture['workflow_runs'] as List<Object?>).take(4).toList();
       final built = build(
         api: FixtureApi(

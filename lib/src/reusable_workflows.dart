@@ -81,8 +81,9 @@ class ReusableWorkflowRef {
 }
 
 /// Reads one pinned reusable workflow, or null when it cannot be read.
-typedef ReusableWorkflowFetch =
-    Future<String?> Function(ReusableWorkflowRef ref);
+typedef ReusableWorkflowFetch = Future<String?> Function(
+  ReusableWorkflowRef ref,
+);
 
 /// Fetch budget for one workflow file.
 const Duration _fetchTimeout = Duration(seconds: 30);

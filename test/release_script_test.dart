@@ -32,9 +32,8 @@ Directory packageRoot() {
   final root = Directory.systemTemp.createTempSync('zuraffa_ci_release_');
   File('pubspec.yaml').copySync(p.join(root.path, 'pubspec.yaml'));
   Directory(p.join(root.path, 'lib', 'src')).createSync(recursive: true);
-  File(
-    p.join('lib', 'src', 'version.dart'),
-  ).copySync(p.join(root.path, 'lib', 'src', 'version.dart'));
+  File(p.join('lib', 'src', 'version.dart'))
+      .copySync(p.join(root.path, 'lib', 'src', 'version.dart'));
   return root;
 }
 
@@ -82,9 +81,8 @@ Directory stubDart(Directory root, File log) {
 /// The gate adapter the script calls relative to `--root`.
 void stubLocalCi(Directory root) {
   Directory(p.join(root.path, 'scripts')).createSync();
-  File(
-    p.join(root.path, 'scripts', 'local_ci.sh'),
-  ).writeAsStringSync('#!/usr/bin/env bash\nexit 0\n');
+  File(p.join(root.path, 'scripts', 'local_ci.sh'))
+      .writeAsStringSync('#!/usr/bin/env bash\nexit 0\n');
 }
 
 /// The host environment with [bin] first on PATH.
@@ -220,9 +218,8 @@ void main() {
         contains('version: 2.3.4'),
       );
       expect(
-        File(
-          p.join(root.path, 'lib', 'src', 'version.dart'),
-        ).readAsStringSync(),
+        File(p.join(root.path, 'lib', 'src', 'version.dart'))
+            .readAsStringSync(),
         contains("engineVersion = '2.3.4'"),
       );
       expect(log.readAsLinesSync(), contains('pub get --enforce-lockfile'));

@@ -422,30 +422,27 @@ void main() {
   });
 
   group('the bootstrap', () {
-    test(
-      'lives outside the checkout and leaves the tree byte-identical',
-      () async {
-        // `dart test --coverage` records only COMPILED files, so a lib source no
-        // test imports is absent from the report and would pass vacuously. The
-        // bootstrap closes that hole — and it must not edit the tree it measures.
-        final before = snapshot(root);
-        await harness.run(root, <String>['--min', '0']);
-        final after = snapshot(root);
+    test('lives outside the checkout and leaves the tree byte-identical', () async {
+      // `dart test --coverage` records only COMPILED files, so a lib source no
+      // test imports is absent from the report and would pass vacuously. The
+      // bootstrap closes that hole — and it must not edit the tree it measures.
+      final before = snapshot(root);
+      await harness.run(root, <String>['--min', '0']);
+      final after = snapshot(root);
 
-        expect(after, before, reason: 'the checkout must be byte-identical');
-        expect(harness.bootstrapPath, isNotNull);
-        expect(
-          p.isWithin(root.path, harness.bootstrapPath!),
-          isFalse,
-          reason: 'the bootstrap must live in a temp dir, not the checkout',
-        );
-        expect(
-          File(harness.bootstrapPath!).existsSync(),
-          isFalse,
-          reason: 'and it must be gone afterwards',
-        );
-      },
-    );
+      expect(after, before, reason: 'the checkout must be byte-identical');
+      expect(harness.bootstrapPath, isNotNull);
+      expect(
+        p.isWithin(root.path, harness.bootstrapPath!),
+        isFalse,
+        reason: 'the bootstrap must live in a temp dir, not the checkout',
+      );
+      expect(
+        File(harness.bootstrapPath!).existsSync(),
+        isFalse,
+        reason: 'and it must be gone afterwards',
+      );
+    });
 
     test('imports every non-generated, non-part lib source', () async {
       await harness.run(root, <String>['--min', '0']);
@@ -1429,9 +1426,8 @@ void main() {
     test('a lib/ with no source is a VACUOUS pass, said out loud', () async {
       final empty = Directory.systemTemp.createTempSync('zci_cov_empty_');
       addTearDown(() => empty.deleteSync(recursive: true));
-      File(
-        p.join(empty.path, 'pubspec.yaml'),
-      ).writeAsStringSync('name: empty\nversion: 1.0.0\n');
+      File(p.join(empty.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: empty\nversion: 1.0.0\n');
       Directory(p.join(empty.path, 'lib')).createSync();
       Directory(p.join(empty.path, 'test')).createSync();
 
@@ -1768,9 +1764,8 @@ end_of_record
     });
 
     test('a non-string package name is a usage error, never a crash', () async {
-      File(
-        p.join(root.path, 'pubspec.yaml'),
-      ).writeAsStringSync('name: 42\nversion: 1.0.0\n');
+      File(p.join(root.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: 42\nversion: 1.0.0\n');
       expect(await harness.run(root, <String>[]), 2);
       expect(harness.reportText, contains('no package name'));
     });
@@ -1955,121 +1950,111 @@ dev_dependencies:
       expect(harness.reportText, contains('pre-existing'));
     });
 
-    test(
-      'the overwrite diagnostic requires a changed Flutter checkout report',
-      () async {
-        for (final flutterWritesCheckout in <bool>[true, false]) {
-          root.deleteSync(recursive: true);
-          root = fixturePackage(flutter: true);
-          final checkoutReport = File(
-            p.join(root.path, 'coverage', 'lcov.info'),
-          )..parent.createSync(recursive: true);
-          checkoutReport.writeAsStringSync('pre-existing report\n');
-          harness = Harness(
-            lcovText: lcov(root),
-            flutterWritesCheckout: flutterWritesCheckout,
-          );
+    test('the overwrite diagnostic requires a changed Flutter checkout report', () async {
+      for (final flutterWritesCheckout in <bool>[true, false]) {
+        root.deleteSync(recursive: true);
+        root = fixturePackage(flutter: true);
+        final checkoutReport = File(p.join(root.path, 'coverage', 'lcov.info'))
+          ..parent.createSync(recursive: true);
+        checkoutReport.writeAsStringSync('pre-existing report\n');
+        harness = Harness(
+          lcovText: lcov(root),
+          flutterWritesCheckout: flutterWritesCheckout,
+        );
 
-          final code = await harness.run(root, <String>[
-            '--min',
-            '0',
-            '--runner',
-            'flutter',
-            '--lcov',
-            'artifacts/lcov.info',
-          ]);
+        final code = await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--runner',
+          'flutter',
+          '--lcov',
+          'artifacts/lcov.info',
+        ]);
 
-          expect(
-            code,
-            0,
-            reason:
-                'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
-          );
-          expect(
-            harness.reportText.contains('flutter test overwrote its lcov.info'),
-            flutterWritesCheckout,
-            reason:
-                'only the legacy writer changes the checkout report\n${harness.reportText}',
-          );
-        }
-      },
-    );
+        expect(
+          code,
+          0,
+          reason:
+              'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
+        );
+        expect(
+          harness.reportText.contains('flutter test overwrote its lcov.info'),
+          flutterWritesCheckout,
+          reason:
+              'only the legacy writer changes the checkout report\n${harness.reportText}',
+        );
+      }
+    });
 
-    test(
-      'a Flutter --lcov aliases its checkout report and keeps the requested output',
-      () async {
-        for (final flutterWritesCheckout in <bool>[true, false]) {
-          root.deleteSync(recursive: true);
-          root = fixturePackage(flutter: true);
-          final requested = File(p.join(root.path, 'coverage', 'lcov.info'));
-          expect(requested.parent.existsSync(), isFalse);
-          final expected = lcov(root);
-          harness = Harness(
-            lcovText: expected,
-            flutterWritesCheckout: flutterWritesCheckout,
-          );
+    test('a Flutter --lcov aliases its checkout report and keeps the requested output', () async {
+      for (final flutterWritesCheckout in <bool>[true, false]) {
+        root.deleteSync(recursive: true);
+        root = fixturePackage(flutter: true);
+        final requested = File(p.join(root.path, 'coverage', 'lcov.info'));
+        expect(requested.parent.existsSync(), isFalse);
+        final expected = lcov(root);
+        harness = Harness(
+          lcovText: expected,
+          flutterWritesCheckout: flutterWritesCheckout,
+        );
 
-          final code = await harness.run(root, <String>[
-            '--min',
-            '0',
-            '--runner',
-            'flutter',
-            '--lcov',
-            'coverage/lcov.info',
-          ]);
+        final code = await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--runner',
+          'flutter',
+          '--lcov',
+          'coverage/lcov.info',
+        ]);
 
-          expect(
-            code,
-            0,
-            reason:
-                'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
-          );
-          expect(requested.existsSync(), isTrue);
-          expect(requested.readAsStringSync(), expected);
-          expect(harness.reportText, isNot(contains('was not produced')));
-        }
-      },
-    );
+        expect(
+          code,
+          0,
+          reason:
+              'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
+        );
+        expect(requested.existsSync(), isTrue);
+        expect(requested.readAsStringSync(), expected);
+        expect(harness.reportText, isNot(contains('was not produced')));
+      }
+    });
 
-    test(
-      'normalized Flutter --lcov aliases preserve the report and existing files',
-      () async {
-        for (final flutterWritesCheckout in <bool>[true, false]) {
-          root.deleteSync(recursive: true);
-          root = fixturePackage(flutter: true);
-          final coverage = Directory(p.join(root.path, 'coverage'))
-            ..createSync(recursive: true);
-          final keep = File(p.join(coverage.path, 'keep.txt'))
-            ..writeAsStringSync('mine\n');
-          final expected = lcov(root);
-          harness = Harness(
-            lcovText: expected,
-            flutterWritesCheckout: flutterWritesCheckout,
-          );
+    test('normalized Flutter --lcov aliases preserve the report and existing files', () async {
+      for (final flutterWritesCheckout in <bool>[true, false]) {
+        root.deleteSync(recursive: true);
+        root = fixturePackage(flutter: true);
+        final coverage = Directory(p.join(root.path, 'coverage'))
+          ..createSync(recursive: true);
+        final keep = File(p.join(coverage.path, 'keep.txt'))
+          ..writeAsStringSync('mine\n');
+        final expected = lcov(root);
+        harness = Harness(
+          lcovText: expected,
+          flutterWritesCheckout: flutterWritesCheckout,
+        );
 
-          final code = await harness.run(root, <String>[
-            '--min',
-            '0',
-            '--runner',
-            'flutter',
-            '--lcov',
-            p.join(root.path, 'coverage', '.', 'lcov.info'),
-          ]);
+        final code = await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--runner',
+          'flutter',
+          '--lcov',
+          p.join(root.path, 'coverage', '.', 'lcov.info'),
+        ]);
 
-          expect(
-            code,
-            0,
-            reason:
-                'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
-          );
-          expect(
-            File(p.join(coverage.path, 'lcov.info')).readAsStringSync(),
-            expected,
-          );
-          expect(keep.readAsStringSync(), 'mine\n');
-        }
-      },
-    );
+        expect(
+          code,
+          0,
+          reason:
+              'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
+        );
+        expect(
+          File(p.join(coverage.path, 'lcov.info')).readAsStringSync(),
+          expected,
+        );
+        expect(keep.readAsStringSync(), 'mine\n');
+      }
+    });
 
     test(
       'a red Flutter suite removes an undelivered requested report',
@@ -2092,80 +2077,74 @@ dev_dependencies:
       },
     );
 
-    test(
-      'cleanup preserves unrelated files beside the requested report',
-      () async {
-        for (final flutterWritesCheckout in <bool>[true, false]) {
-          root.deleteSync(recursive: true);
-          root = fixturePackage(flutter: true);
-          final requested = File(p.join(root.path, 'coverage', 'lcov.info'));
-          harness = Harness(
-            flutterWritesCheckout: flutterWritesCheckout,
-            afterFlutterWrite: (_) {
-              File(p.join(root.path, 'coverage', 'other.tmp'))
-                ..parent.createSync(recursive: true)
-                ..writeAsStringSync('keep me\n');
-            },
-          );
+    test('cleanup preserves unrelated files beside the requested report', () async {
+      for (final flutterWritesCheckout in <bool>[true, false]) {
+        root.deleteSync(recursive: true);
+        root = fixturePackage(flutter: true);
+        final requested = File(p.join(root.path, 'coverage', 'lcov.info'));
+        harness = Harness(
+          flutterWritesCheckout: flutterWritesCheckout,
+          afterFlutterWrite: (_) {
+            File(p.join(root.path, 'coverage', 'other.tmp'))
+              ..parent.createSync(recursive: true)
+              ..writeAsStringSync('keep me\n');
+          },
+        );
 
-          final code = await harness.run(root, <String>[
-            '--min',
-            '0',
-            '--runner',
-            'flutter',
-            '--lcov',
-            'coverage/lcov.info',
-          ]);
+        final code = await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--runner',
+          'flutter',
+          '--lcov',
+          'coverage/lcov.info',
+        ]);
 
-          expect(
-            code,
-            0,
-            reason:
-                'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
-          );
-          expect(requested.existsSync(), isTrue);
-          expect(
-            File(p.join(root.path, 'coverage', 'other.tmp')).readAsStringSync(),
-            'keep me\n',
-          );
-        }
-      },
-    );
+        expect(
+          code,
+          0,
+          reason:
+              'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
+        );
+        expect(requested.existsSync(), isTrue);
+        expect(
+          File(p.join(root.path, 'coverage', 'other.tmp')).readAsStringSync(),
+          'keep me\n',
+        );
+      }
+    });
 
-    test(
-      'a stale checkout report is not accepted as new Flutter output',
-      () async {
-        for (final flutterWritesCheckout in <bool>[true, false]) {
-          root.deleteSync(recursive: true);
-          root = fixturePackage(flutter: true);
-          final existing = File(p.join(root.path, 'coverage', 'lcov.info'))
-            ..parent.createSync(recursive: true)
-            ..writeAsStringSync(lcov(root));
-          final before = existing.readAsStringSync();
-          harness = Harness(
-            writeLcov: false,
-            flutterWritesCheckout: flutterWritesCheckout,
-          );
+    test('a stale checkout report is not accepted as new Flutter output', () async {
+      for (final flutterWritesCheckout in <bool>[true, false]) {
+        root.deleteSync(recursive: true);
+        root = fixturePackage(flutter: true);
+        final existing = File(p.join(root.path, 'coverage', 'lcov.info'))
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync(lcov(root));
+        final before = existing.readAsStringSync();
+        harness = Harness(
+          writeLcov: false,
+          flutterWritesCheckout: flutterWritesCheckout,
+        );
 
-          final code = await harness.run(root, <String>[
-            '--min',
-            '0',
-            '--runner',
-            'flutter',
-            '--lcov',
-            'coverage/lcov.info',
-          ]);
+        final code = await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--runner',
+          'flutter',
+          '--lcov',
+          'coverage/lcov.info',
+        ]);
 
-          expect(
-            code,
-            2,
-            reason:
-                'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
-          );
-          expect(existing.readAsStringSync(), before);
-        }
-      },
-    );
+        expect(
+          code,
+          2,
+          reason:
+              'flutterWritesCheckout=$flutterWritesCheckout\n${harness.reportText}',
+        );
+        expect(existing.readAsStringSync(), before);
+      }
+    });
 
     test('a flutter run that writes no lcov is a usage error', () async {
       harness = Harness(writeLcov: false);
@@ -3021,9 +3000,8 @@ void main() {
         expect(second.calls, isEmpty, reason: 'the suite was not re-run');
         expect(second.reportText, contains('reusing the previous measurement'));
 
-        File(
-          p.join(root.path, 'lib', 'src', 'a.dart'),
-        ).writeAsStringSync('int a() => 11;\n');
+        File(p.join(root.path, 'lib', 'src', 'a.dart'))
+            .writeAsStringSync('int a() => 11;\n');
         final third = Harness(cacheDir: cache);
         expect(
           await third.run(root, <String>['--min', '50', '--reuse-coverage']),
@@ -3177,9 +3155,8 @@ void main() {
 
         // Custom --lib path is forwarded to --report-on.
         Directory(p.join(root.path, 'pkg', 'lib')).createSync(recursive: true);
-        File(
-          p.join(root.path, 'pkg', 'lib', 'x.dart'),
-        ).writeAsStringSync('int x() => 1;\n');
+        File(p.join(root.path, 'pkg', 'lib', 'x.dart'))
+            .writeAsStringSync('int x() => 1;\n');
         final custom = Harness(lcovText: '');
         expect(
           await custom.run(root, <String>['--lib', 'pkg/lib', '--min', '0']),
@@ -3452,9 +3429,8 @@ void main() {
       final root = fixturePackage();
       addTearDown(() => root.deleteSync(recursive: true));
       File(p.join(root.path, 'existing.info')).writeAsStringSync(lcov(root));
-      File(
-        p.join(root.path, 'coverage-floor.txt'),
-      ).writeAsStringSync('darwin 80.0\n');
+      File(p.join(root.path, 'coverage-floor.txt'))
+          .writeAsStringSync('darwin 80.0\n');
 
       final harness = Harness(hostOs: 'linux');
       expect(
@@ -3550,34 +3526,27 @@ void main() {
       }
     });
 
-    test(
-      '--batch-size refuses a custom dart_test.yaml filename instead of a subset',
-      () async {
-        final root = fixturePackage();
-        addTearDown(() => root.deleteSync(recursive: true));
-        File(
-          p.join(root.path, 'test', 'b_spec.dart'),
-        ).writeAsStringSync('void main() {}\n');
-        File(
-          p.join(root.path, 'dart_test.yaml'),
-        ).writeAsStringSync('filename: "*_spec.dart"\n');
+    test('--batch-size refuses a custom dart_test.yaml filename instead of a subset', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(p.join(root.path, 'test', 'b_spec.dart'))
+          .writeAsStringSync('void main() {}\n');
+      File(p.join(root.path, 'dart_test.yaml'))
+          .writeAsStringSync('filename: "*_spec.dart"\n');
 
-        final harness = Harness();
-        expect(await harness.run(root, <String>['--batch-size', '1']), 2);
-        expect(harness.calls, isEmpty);
-        expect(harness.reportText, contains('*_spec.dart'));
-      },
-    );
+      final harness = Harness();
+      expect(await harness.run(root, <String>['--batch-size', '1']), 2);
+      expect(harness.calls, isEmpty);
+      expect(harness.reportText, contains('*_spec.dart'));
+    });
 
     test('--batch-size follows dart_test.yaml include for filename', () async {
       final root = fixturePackage();
       addTearDown(() => root.deleteSync(recursive: true));
-      File(
-        p.join(root.path, 'dart_test.yaml'),
-      ).writeAsStringSync('include: test_settings.yaml\n');
-      File(
-        p.join(root.path, 'test_settings.yaml'),
-      ).writeAsStringSync('filename: "test_*.dart"\n');
+      File(p.join(root.path, 'dart_test.yaml'))
+          .writeAsStringSync('include: test_settings.yaml\n');
+      File(p.join(root.path, 'test_settings.yaml'))
+          .writeAsStringSync('filename: "test_*.dart"\n');
 
       final harness = Harness();
       expect(await harness.run(root, <String>['--batch-size', '1']), 2);
@@ -3588,9 +3557,8 @@ void main() {
     test('--batch-size accepts the default filename written out', () async {
       final root = fixturePackage();
       addTearDown(() => root.deleteSync(recursive: true));
-      File(
-        p.join(root.path, 'dart_test.yaml'),
-      ).writeAsStringSync('filename: "*_test.dart"\n');
+      File(p.join(root.path, 'dart_test.yaml'))
+          .writeAsStringSync('filename: "*_test.dart"\n');
 
       final harness = Harness();
       expect(
@@ -3619,130 +3587,124 @@ void main() {
       expect(harness.reportText, contains('cannot list'));
     });
 
-    test(
-      '--batch-size chunks tests, isolates bootstrap, deletes raw dirs, and merges lcov',
-      () async {
-        final root = fixturePackage();
-        addTearDown(() => root.deleteSync(recursive: true));
-        File(
-          p.join(root.path, 'test', 'b_test.dart'),
-        ).writeAsStringSync('void main() {}\n');
-        File(
-          p.join(root.path, 'test', 'c_test.dart'),
-        ).writeAsStringSync('void main() {}\n');
-        final outLcov = p.join(root.path, 'merged.info');
-        final abs = root.resolveSymbolicLinksSync();
-        final aPath = p.join(abs, 'lib', 'src', 'a.dart');
-        final bPath = p.join(abs, 'lib', 'src', 'b.dart');
+    test('--batch-size chunks tests, isolates bootstrap, deletes raw dirs, and merges lcov', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(p.join(root.path, 'test', 'b_test.dart'))
+          .writeAsStringSync('void main() {}\n');
+      File(p.join(root.path, 'test', 'c_test.dart'))
+          .writeAsStringSync('void main() {}\n');
+      final outLcov = p.join(root.path, 'merged.info');
+      final abs = root.resolveSymbolicLinksSync();
+      final aPath = p.join(abs, 'lib', 'src', 'a.dart');
+      final bPath = p.join(abs, 'lib', 'src', 'b.dart');
 
-        final rawDirsAtFormat = <String>[];
-        final rawDirsExistAfterNextStart = <bool>[];
-        final testInvocations = <List<String>>[];
-        final report = <String>[];
-        final emitted = <String>[];
-        final cache = Directory.systemTemp.createTempSync('zci_batch_cache_');
-        addTearDown(() => cache.deleteSync(recursive: true));
-        var batchIndex = 0;
+      final rawDirsAtFormat = <String>[];
+      final rawDirsExistAfterNextStart = <bool>[];
+      final testInvocations = <List<String>>[];
+      final report = <String>[];
+      final emitted = <String>[];
+      final cache = Directory.systemTemp.createTempSync('zci_batch_cache_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+      var batchIndex = 0;
 
-        final code =
-            await CoverageCommand(
-              root: root.path,
-              makeCacheDir: () => cache,
-              makeWorkdir: () =>
-                  Directory.systemTemp.createTempSync('zci_batch_work_'),
-              report: report.add,
-              emit: emitted.add,
-              runProcess: (executable, argv, directory) async {
-                if (executable == 'dart' && argv.first == 'test') {
-                  if (rawDirsAtFormat.isNotEmpty) {
-                    rawDirsExistAfterNextStart.add(
-                      Directory(rawDirsAtFormat.last).existsSync(),
-                    );
-                  }
-                  testInvocations.add(argv);
-                  final covDir = argv
-                      .firstWhere((a) => a.startsWith('--coverage='))
-                      .substring('--coverage='.length);
-                  Directory(covDir).createSync(recursive: true);
-                  File(p.join(covDir, 'hit.vm.json')).writeAsStringSync(
-                    rawHitMap(<Object?>[
-                      <String, Object?>{
-                        'source': 'package:demo/src/a.dart',
-                        'hits': <Object?>[1, 1],
-                      },
-                      <String, Object?>{
-                        'source': 'package:coverage/src/hitmap.dart',
-                        'hits': <Object?>[1, 1],
-                      },
-                    ]),
+      final code =
+          await CoverageCommand(
+            root: root.path,
+            makeCacheDir: () => cache,
+            makeWorkdir: () =>
+                Directory.systemTemp.createTempSync('zci_batch_work_'),
+            report: report.add,
+            emit: emitted.add,
+            runProcess: (executable, argv, directory) async {
+              if (executable == 'dart' && argv.first == 'test') {
+                if (rawDirsAtFormat.isNotEmpty) {
+                  rawDirsExistAfterNextStart.add(
+                    Directory(rawDirsAtFormat.last).existsSync(),
                   );
-                  return ProcessResult(0, 0, '', '');
                 }
-                if (executable == 'dart' &&
-                    argv.contains('coverage:format_coverage')) {
-                  final inDir = argv
-                      .firstWhere((a) => a.startsWith('--in='))
-                      .substring('--in='.length);
-                  final out = argv
-                      .firstWhere((a) => a.startsWith('--out='))
-                      .substring('--out='.length);
-                  rawDirsAtFormat.add(inDir);
-                  expect(argv, contains('--package=${root.absolute.path}'));
-                  expect(argv.any((a) => a.startsWith('--packages=')), isTrue);
-                  expect(argv, contains('--report-on=lib'));
-                  batchIndex += 1;
-                  final content = switch (batchIndex) {
-                    1 => 'SF:$aPath\nDA:1,1\nDA:2,0\nDA:3,0\nend_of_record\n',
-                    2 => 'SF:$aPath\nDA:1,0\nDA:2,2\nDA:3,0\nend_of_record\n',
-                    _ =>
-                      'SF:$aPath\nDA:1,0\nDA:2,0\nDA:3,1\nend_of_record\n'
-                          'SF:$bPath\nDA:1,1\nDA:2,1\nend_of_record\n',
-                  };
-                  File(out)
-                    ..parent.createSync(recursive: true)
-                    ..writeAsStringSync(content);
-                  return ProcessResult(0, 0, '', '');
-                }
-                return ProcessResult(2, 64, '', 'unexpected command');
-              },
-            ).run(<String>[
-              '--min',
-              '100',
-              '--batch-size',
-              '2',
-              '--lcov',
-              outLcov,
-              '--json',
-            ]);
+                testInvocations.add(argv);
+                final covDir = argv
+                    .firstWhere((a) => a.startsWith('--coverage='))
+                    .substring('--coverage='.length);
+                Directory(covDir).createSync(recursive: true);
+                File(p.join(covDir, 'hit.vm.json')).writeAsStringSync(
+                  rawHitMap(<Object?>[
+                    <String, Object?>{
+                      'source': 'package:demo/src/a.dart',
+                      'hits': <Object?>[1, 1],
+                    },
+                    <String, Object?>{
+                      'source': 'package:coverage/src/hitmap.dart',
+                      'hits': <Object?>[1, 1],
+                    },
+                  ]),
+                );
+                return ProcessResult(0, 0, '', '');
+              }
+              if (executable == 'dart' &&
+                  argv.contains('coverage:format_coverage')) {
+                final inDir = argv
+                    .firstWhere((a) => a.startsWith('--in='))
+                    .substring('--in='.length);
+                final out = argv
+                    .firstWhere((a) => a.startsWith('--out='))
+                    .substring('--out='.length);
+                rawDirsAtFormat.add(inDir);
+                expect(argv, contains('--package=${root.absolute.path}'));
+                expect(argv.any((a) => a.startsWith('--packages=')), isTrue);
+                expect(argv, contains('--report-on=lib'));
+                batchIndex += 1;
+                final content = switch (batchIndex) {
+                  1 => 'SF:$aPath\nDA:1,1\nDA:2,0\nDA:3,0\nend_of_record\n',
+                  2 => 'SF:$aPath\nDA:1,0\nDA:2,2\nDA:3,0\nend_of_record\n',
+                  _ =>
+                    'SF:$aPath\nDA:1,0\nDA:2,0\nDA:3,1\nend_of_record\n'
+                        'SF:$bPath\nDA:1,1\nDA:2,1\nend_of_record\n',
+                };
+                File(out)
+                  ..parent.createSync(recursive: true)
+                  ..writeAsStringSync(content);
+                return ProcessResult(0, 0, '', '');
+              }
+              return ProcessResult(2, 64, '', 'unexpected command');
+            },
+          ).run(<String>[
+            '--min',
+            '100',
+            '--batch-size',
+            '2',
+            '--lcov',
+            outLcov,
+            '--json',
+          ]);
 
-        expect(code, 0, reason: report.join('\n'));
-        expect(testInvocations, hasLength(3));
-        expect(
-          testInvocations[0].sublist(testInvocations[0].length - 2),
-          <String>['test/a_test.dart', 'test/b_test.dart'],
-        );
-        expect(testInvocations[1].last, 'test/c_test.dart');
-        expect(
-          testInvocations[2].last,
-          endsWith('_zci_coverage_bootstrap_test.dart'),
-        );
-        expect(rawDirsExistAfterNextStart, everyElement(isFalse));
-        final json = jsonDecode(emitted.single) as Map<String, Object?>;
-        expect(json['covered'], 5);
-        expect(json['lines'], 5);
-        expect(File(outLcov).existsSync(), isTrue);
-        expect(File(outLcov).readAsStringSync(), contains('DA:2,2'));
-      },
-    );
+      expect(code, 0, reason: report.join('\n'));
+      expect(testInvocations, hasLength(3));
+      expect(
+        testInvocations[0].sublist(testInvocations[0].length - 2),
+        <String>['test/a_test.dart', 'test/b_test.dart'],
+      );
+      expect(testInvocations[1].last, 'test/c_test.dart');
+      expect(
+        testInvocations[2].last,
+        endsWith('_zci_coverage_bootstrap_test.dart'),
+      );
+      expect(rawDirsExistAfterNextStart, everyElement(isFalse));
+      final json = jsonDecode(emitted.single) as Map<String, Object?>;
+      expect(json['covered'], 5);
+      expect(json['lines'], 5);
+      expect(File(outLcov).existsSync(), isTrue);
+      expect(File(outLcov).readAsStringSync(), contains('DA:2,2'));
+    });
 
     test(
       '--batch-size stops at the first red batch and returns exit 3',
       () async {
         final root = fixturePackage();
         addTearDown(() => root.deleteSync(recursive: true));
-        File(
-          p.join(root.path, 'test', 'b_test.dart'),
-        ).writeAsStringSync('void main() {}\n');
+        File(p.join(root.path, 'test', 'b_test.dart'))
+            .writeAsStringSync('void main() {}\n');
         var testCalls = 0;
         final report = <String>[];
 
@@ -3771,108 +3733,98 @@ void main() {
       },
     );
 
-    test(
-      '--batch-size merges flutter batches including coverage/lcov.info fallback',
-      () async {
-        final root = fixturePackage(flutter: true);
-        addTearDown(() => root.deleteSync(recursive: true));
-        File(
-          p.join(root.path, 'test', 'b_test.dart'),
-        ).writeAsStringSync('void main() {}\n');
-        final abs = root.resolveSymbolicLinksSync();
-        final aPath = p.join(abs, 'lib', 'src', 'a.dart');
-        var call = 0;
-        final emitted = <String>[];
+    test('--batch-size merges flutter batches including coverage/lcov.info fallback', () async {
+      final root = fixturePackage(flutter: true);
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(p.join(root.path, 'test', 'b_test.dart'))
+          .writeAsStringSync('void main() {}\n');
+      final abs = root.resolveSymbolicLinksSync();
+      final aPath = p.join(abs, 'lib', 'src', 'a.dart');
+      var call = 0;
+      final emitted = <String>[];
 
-        final code =
-            await CoverageCommand(
-              root: root.path,
-              makeWorkdir: () =>
-                  Directory.systemTemp.createTempSync('zci_fbatch_'),
-              report: (_) {},
-              emit: emitted.add,
-              runProcess: (executable, argv, directory) async {
-                expect(executable, 'flutter');
-                call += 1;
-                if (call == 1) {
-                  // Simulate older Flutter writing into checkout coverage/lcov.info.
-                  File(p.join(root.path, 'coverage', 'lcov.info'))
-                    ..parent.createSync(recursive: true)
-                    ..writeAsStringSync(
-                      'SF:$aPath\nDA:1,1\nDA:2,0\nend_of_record\n',
-                    );
-                } else {
-                  final out = argv[argv.indexOf('--coverage-path') + 1];
-                  File(out)
-                    ..parent.createSync(recursive: true)
-                    ..writeAsStringSync(
-                      'SF:$aPath\nDA:1,0\nDA:2,1\nend_of_record\n',
-                    );
-                }
-                return ProcessResult(0, 0, '', '');
-              },
-            ).run(<String>[
-              '--min',
-              '100',
-              '--batch-size',
-              '2',
-              '--lcov',
-              'coverage/lcov.info',
-              '--json',
-            ]);
+      final code =
+          await CoverageCommand(
+            root: root.path,
+            makeWorkdir: () =>
+                Directory.systemTemp.createTempSync('zci_fbatch_'),
+            report: (_) {},
+            emit: emitted.add,
+            runProcess: (executable, argv, directory) async {
+              expect(executable, 'flutter');
+              call += 1;
+              if (call == 1) {
+                // Simulate older Flutter writing into checkout coverage/lcov.info.
+                File(p.join(root.path, 'coverage', 'lcov.info'))
+                  ..parent.createSync(recursive: true)
+                  ..writeAsStringSync(
+                    'SF:$aPath\nDA:1,1\nDA:2,0\nend_of_record\n',
+                  );
+              } else {
+                final out = argv[argv.indexOf('--coverage-path') + 1];
+                File(out)
+                  ..parent.createSync(recursive: true)
+                  ..writeAsStringSync(
+                    'SF:$aPath\nDA:1,0\nDA:2,1\nend_of_record\n',
+                  );
+              }
+              return ProcessResult(0, 0, '', '');
+            },
+          ).run(<String>[
+            '--min',
+            '100',
+            '--batch-size',
+            '2',
+            '--lcov',
+            'coverage/lcov.info',
+            '--json',
+          ]);
 
-        expect(code, 0);
-        expect(call, 2);
-        final requested = File(p.join(root.path, 'coverage', 'lcov.info'));
-        expect(requested.existsSync(), isTrue);
-        expect(requested.readAsStringSync(), contains('DA:2,1'));
-        final json = jsonDecode(emitted.single) as Map<String, Object?>;
-        expect(json['covered'], 2);
-        expect(json['lines'], 2);
-      },
-    );
+      expect(code, 0);
+      expect(call, 2);
+      final requested = File(p.join(root.path, 'coverage', 'lcov.info'));
+      expect(requested.existsSync(), isTrue);
+      expect(requested.readAsStringSync(), contains('DA:2,1'));
+      final json = jsonDecode(emitted.single) as Map<String, Object?>;
+      expect(json['covered'], 2);
+      expect(json['lines'], 2);
+    });
 
-    test(
-      'a later Flutter batch cannot reuse the previous batch report',
-      () async {
-        final root = fixturePackage(flutter: true);
-        addTearDown(() => root.deleteSync(recursive: true));
-        File(
-          p.join(root.path, 'test', 'b_test.dart'),
-        ).writeAsStringSync('void main() {}\n');
-        final abs = root.resolveSymbolicLinksSync();
-        final aPath = p.join(abs, 'lib', 'src', 'a.dart');
-        File(p.join(root.path, 'coverage', 'lcov.info'))
-          ..parent.createSync(recursive: true)
-          ..writeAsStringSync('stale before the run\n');
-        var call = 0;
-        final report = <String>[];
+    test('a later Flutter batch cannot reuse the previous batch report', () async {
+      final root = fixturePackage(flutter: true);
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(p.join(root.path, 'test', 'b_test.dart'))
+          .writeAsStringSync('void main() {}\n');
+      final abs = root.resolveSymbolicLinksSync();
+      final aPath = p.join(abs, 'lib', 'src', 'a.dart');
+      File(p.join(root.path, 'coverage', 'lcov.info'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('stale before the run\n');
+      var call = 0;
+      final report = <String>[];
 
-        final code = await CoverageCommand(
-          root: root.path,
-          makeWorkdir: () => Directory.systemTemp.createTempSync('zci_fbatch_'),
-          report: report.add,
-          runProcess: (executable, argv, directory) async {
-            expect(executable, 'flutter');
-            call += 1;
-            if (call == 1) {
-              File(p.join(root.path, 'coverage', 'lcov.info'))
-                ..parent.createSync(recursive: true)
-                ..writeAsStringSync(
-                  'SF:$aPath\nDA:1,1\nDA:2,0\nend_of_record\n',
-                );
-            }
-            // The second and bootstrap batches model an SDK that writes no new
-            // report. Their output must not be filled from batch one's leftover.
-            return ProcessResult(0, 0, '', '');
-          },
-        ).run(<String>['--min', '0', '--batch-size', '2']);
+      final code = await CoverageCommand(
+        root: root.path,
+        makeWorkdir: () => Directory.systemTemp.createTempSync('zci_fbatch_'),
+        report: report.add,
+        runProcess: (executable, argv, directory) async {
+          expect(executable, 'flutter');
+          call += 1;
+          if (call == 1) {
+            File(p.join(root.path, 'coverage', 'lcov.info'))
+              ..parent.createSync(recursive: true)
+              ..writeAsStringSync('SF:$aPath\nDA:1,1\nDA:2,0\nend_of_record\n');
+          }
+          // The second and bootstrap batches model an SDK that writes no new
+          // report. Their output must not be filled from batch one's leftover.
+          return ProcessResult(0, 0, '', '');
+        },
+      ).run(<String>['--min', '0', '--batch-size', '2']);
 
-        expect(code, 2, reason: report.join('\n'));
-        expect(call, 2);
-        expect(report.join('\n'), contains('wrote no coverage/lcov.info'));
-      },
-    );
+      expect(code, 2, reason: report.join('\n'));
+      expect(call, 2);
+      expect(report.join('\n'), contains('wrote no coverage/lcov.info'));
+    });
   });
 
   group('coverage resolver package scope (#165)', () {
@@ -3924,9 +3876,8 @@ void main() {
     test(
       'consumer package JSON is not parsed to build the scoped map',
       () async {
-        File(
-          p.join(root.path, '.dart_tool', 'package_config.json'),
-        ).writeAsStringSync('{not json');
+        File(p.join(root.path, '.dart_tool', 'package_config.json'))
+            .writeAsStringSync('{not json');
 
         expect(await harness.run(root, <String>['--min', '0']), 0);
         final measured =
@@ -4109,9 +4060,8 @@ void main() {
           if (link.existsSync()) link.deleteSync();
           linkDir.deleteSync(recursive: true);
         });
-        final throughLink = Uri.file(
-          p.join(link.path, 'lib', 'src', 'a.dart'),
-        ).toString();
+        final throughLink = Uri.file(p.join(link.path, 'lib', 'src', 'a.dart'))
+            .toString();
         final throughReal = Uri.file(
           p.join(root.resolveSymbolicLinksSync(), 'lib', 'src', 'a.dart'),
         ).toString();

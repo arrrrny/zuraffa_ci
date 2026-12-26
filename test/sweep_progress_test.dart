@@ -468,9 +468,8 @@ void main() {
     });
 
     test('a flag before the directory is not the directory', () async {
-      File(
-        p.join(dir.path, 'shard-0.log'),
-      ).writeAsStringSync('Total [(7/9)] ~1s\n');
+      File(p.join(dir.path, 'shard-0.log'))
+          .writeAsStringSync('Total [(7/9)] ~1s\n');
       final lines = <String>[];
 
       final code = await runSweepProgressCommand(<String>[
@@ -483,9 +482,8 @@ void main() {
     });
 
     test('the positional directory is the sweep it reports', () async {
-      File(
-        p.join(dir.path, 'shard-0.log'),
-      ).writeAsStringSync('Total [(7/9)] ~1s\n');
+      File(p.join(dir.path, 'shard-0.log'))
+          .writeAsStringSync('Total [(7/9)] ~1s\n');
       final lines = <String>[];
 
       final code = await runSweepProgressCommand(<String>[

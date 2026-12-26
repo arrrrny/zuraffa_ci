@@ -73,9 +73,8 @@ CommandProfile profileFor(List<String> command) {
 /// until the suite finishes — the defect this command exists to remove.
 class CommandCounter {
   CommandCounter(this.profile) {
-    _decoder = const Utf8Decoder(
-      allowMalformed: true,
-    ).startChunkedConversion(_TextSink(_read));
+    _decoder = const Utf8Decoder(allowMalformed: true)
+        .startChunkedConversion(_TextSink(_read));
   }
 
   /// How this command's output is read.

@@ -244,14 +244,13 @@ jobs:
   ci:
     uses: $remoteUses
 ''');
-      final workflow = WorkflowLoader(
-        repo.path,
-      ).loadForEvent('pull_request').single;
+      final workflow = WorkflowLoader(repo.path)
+          .loadForEvent('pull_request')
+          .single;
       final job = workflow.jobs['ci']!;
       expect(job.unresolvedReusableWorkflow, remoteUses);
-      final plan = PlanBuilder(
-        includeMutationSweeps: false,
-      ).buildForWorkflow(workflow);
+      final plan = PlanBuilder(includeMutationSweeps: false)
+          .buildForWorkflow(workflow);
       expect(plan.jobs, isEmpty);
       expect(plan.notes.single, contains(remoteUses));
       expect(plan.notes.single, contains('not fetched'));
@@ -264,9 +263,9 @@ jobs:
   ci:
     uses: $remoteUses
 ''');
-      final workflow = WorkflowLoader(
-        repo.path,
-      ).loadForEvent('pull_request').single;
+      final workflow = WorkflowLoader(repo.path)
+          .loadForEvent('pull_request')
+          .single;
       final builder = PlanBuilder(includeMutationSweeps: false);
       expect(builder.build(<CiWorkflow>[workflow]), isEmpty);
       expect(builder.notes.join('\n'), contains('ci.yml'));
@@ -366,8 +365,10 @@ jobs:
       expect(fetched, <String>[refA, refB]);
     });
 
-    test('a failed fetch is a named gap, and the rest still resolves', () async {
-      write('.github/workflows/ci.yml', '''
+    test(
+      'a failed fetch is a named gap, and the rest still resolves',
+      () async {
+        write('.github/workflows/ci.yml', '''
 on: [pull_request]
 jobs:
   first:
@@ -375,17 +376,16 @@ jobs:
   second:
     uses: $refB
 ''');
-      final gaps = <String>[];
-      final resolved = await resolveRemoteReusableWorkflows(
-        repoRoot: repo.path,
-        fetch: (ref) async => ref.key == refA
-            ? null
-            : 'on: [workflow_call]\njobs:\n  ok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n',
-        onGap: gaps.add,
-      );
-      expect(resolved.keys, <String>[refB]);
-      expect(gaps.single, contains(refA));
-    });
+        final gaps = <String>[];
+        final resolved = await resolveRemoteReusableWorkflows(
+          repoRoot: repo.path,
+          fetch: (ref) async => ref.key == refA ? null : 'on: [workflow_call]\njobs:\n  ok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n',
+          onGap: gaps.add,
+        );
+        expect(resolved.keys, <String>[refB]);
+        expect(gaps.single, contains(refA));
+      },
+    );
 
     test('nesting stops at the cap', () async {
       write('.github/workflows/ci.yml', '''

@@ -76,9 +76,8 @@ void main() {
       addTearDown(() => caller.deleteSync(recursive: true));
       final workflows = Directory(p.join(caller.path, '.github', 'workflows'))
         ..createSync(recursive: true);
-      File(
-        p.join(workflows.path, file),
-      ).writeAsStringSync(File(path(file)).readAsStringSync());
+      File(p.join(workflows.path, file))
+          .writeAsStringSync(File(path(file)).readAsStringSync());
 
       final doc = document(file);
       final on = (doc['on'] ?? doc[true]) as Map<Object?, Object?>;
@@ -313,9 +312,9 @@ jobs:
 $withLine''');
         final workflows = WorkflowLoader(dir.path).loadForEvent('pull_request');
         expect(workflows, hasLength(1), reason: entry.key);
-        final plan = PlanBuilder(
-          includeMutationSweeps: false,
-        ).build(workflows).single;
+        final plan = PlanBuilder(includeMutationSweeps: false)
+            .build(workflows)
+            .single;
         final job = plan.jobs.firstWhere((j) => j.job.id.contains('analyze'));
         final expectedInput = entry.key == 'default' ? '600' : entry.key;
         expect(

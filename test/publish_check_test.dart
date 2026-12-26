@@ -191,9 +191,8 @@ workspace:
       }
 
       expect(
-        await check(
-          gitProcess: gitFake,
-        ).run(<String>['--package', 'demo', '--version', '1.0.0']),
+        await check(gitProcess: gitFake)
+            .run(<String>['--package', 'demo', '--version', '1.0.0']),
         0,
       );
       expect(
@@ -238,9 +237,8 @@ workspace:
 
     test('a failing dry-run fails the check', () async {
       expect(
-        await check(
-          exitCode: 1,
-        ).run(<String>['--package', 'demo', '--version', '1.0.0']),
+        await check(exitCode: 1)
+            .run(<String>['--package', 'demo', '--version', '1.0.0']),
         1,
       );
       expect(output(), contains('Package validation found'));
@@ -459,14 +457,12 @@ workspace:
         if (arguments.length >= 2 &&
             arguments[0] == 'pub' &&
             arguments[1] == 'get') {
-          capturedPubspec = File(
-            p.join(directory, 'pubspec.yaml'),
-          ).readAsStringSync();
+          capturedPubspec = File(p.join(directory, 'pubspec.yaml'))
+              .readAsStringSync();
         }
         if (arguments.isNotEmpty && arguments[0] == 'analyze') {
-          capturedProbe = File(
-            p.join(directory, 'lib', 'probe.dart'),
-          ).readAsStringSync();
+          capturedProbe = File(p.join(directory, 'lib', 'probe.dart'))
+              .readAsStringSync();
         }
         return ProcessResult(calls.length, 0, 'OK', '');
       }
@@ -806,9 +802,8 @@ workspace:
               arguments[1] == 'get') {
             final packageRoot = Directory(p.join(root.path, 'vendure_root'))
               ..createSync(recursive: true);
-            Directory(
-              p.join(packageRoot.path, 'lib'),
-            ).createSync(recursive: true);
+            Directory(p.join(packageRoot.path, 'lib'))
+                .createSync(recursive: true);
             for (final file in <String>[
               'vendure.dart',
               'widgets.dart',
@@ -819,20 +814,16 @@ workspace:
             }
             // Neither a generated file nor a directory named `*.dart` is an
             // entrypoint a consumer may import.
-            File(
-              p.join(packageRoot.path, 'lib', 'generated.g.dart'),
-            ).writeAsStringSync('');
-            File(
-              p.join(packageRoot.path, 'lib', 'generated.zorphy.dart'),
-            ).writeAsStringSync('');
-            Directory(
-              p.join(packageRoot.path, 'lib', 'folder.dart'),
-            ).createSync();
+            File(p.join(packageRoot.path, 'lib', 'generated.g.dart'))
+                .writeAsStringSync('');
+            File(p.join(packageRoot.path, 'lib', 'generated.zorphy.dart'))
+                .writeAsStringSync('');
+            Directory(p.join(packageRoot.path, 'lib', 'folder.dart'))
+                .createSync();
             // A directory whose name ends in .dart: not a source, so it must
             // never become an export.
-            Directory(
-              p.join(packageRoot.path, 'lib', 'nested.dart'),
-            ).createSync();
+            Directory(p.join(packageRoot.path, 'lib', 'nested.dart'))
+                .createSync();
             File(p.join(packageRoot.path, 'pubspec.yaml')).writeAsStringSync('''
 name: vendure
 version: 1.0.0
@@ -840,9 +831,8 @@ dependencies:
   flutter:
     sdk: flutter
 ''');
-            Directory(
-              p.join(directory, '.dart_tool'),
-            ).createSync(recursive: true);
+            Directory(p.join(directory, '.dart_tool'))
+                .createSync(recursive: true);
             File(
               p.join(directory, '.dart_tool', 'package_config.json'),
             ).writeAsStringSync(
@@ -853,9 +843,8 @@ dependencies:
                   // by name, never by position.
                   <String, Object>{
                     'name': 'other',
-                    'rootUri': Directory(
-                      p.join(root.path, 'other_root'),
-                    ).uri.toString(),
+                    'rootUri': Directory(p.join(root.path, 'other_root')).uri
+                        .toString(),
                     'packageUri': 'lib/',
                   },
                   <String, Object>{
@@ -868,9 +857,8 @@ dependencies:
             );
           }
           if (arguments.isNotEmpty && arguments[0] == 'analyze') {
-            capturedProbe = File(
-              p.join(directory, 'lib', 'probe.dart'),
-            ).readAsStringSync();
+            capturedProbe = File(p.join(directory, 'lib', 'probe.dart'))
+                .readAsStringSync();
           }
           return ProcessResult(calls.length, 0, 'OK', '');
         }

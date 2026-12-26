@@ -960,9 +960,8 @@ dependencies:
 
         expect(code, 0);
         expect(
-          Directory(
-            p.join(home.path, 'sweep-logs', 'fleet-train'),
-          ).existsSync(),
+          Directory(p.join(home.path, 'sweep-logs', 'fleet-train'))
+              .existsSync(),
           isTrue,
         );
       },
@@ -1184,9 +1183,8 @@ dependencies:
           'echo err-line >&2\n'
           'exit 7\n',
         );
-      File(
-        p.join(dir.path, 'noisy.sh'),
-      ).writeAsStringSync(script.readAsStringSync());
+      File(p.join(dir.path, 'noisy.sh'))
+          .writeAsStringSync(script.readAsStringSync());
       Process.runSync('chmod', <String>['+x', script.path]);
       final log = p.join(dir.path, 'run.log');
 
@@ -1361,9 +1359,8 @@ touch "$marker"
 exit 0
 ''');
 
-        final attempt = await ioWith(
-          bin,
-        ).publish(dir.path, p.join(dir.path, 'publish.log'));
+        final attempt = await ioWith(bin)
+            .publish(dir.path, p.join(dir.path, 'publish.log'));
 
         expect(attempt.exitCode, 3);
         expect(attempt.succeeded, isFalse);
@@ -1394,9 +1391,8 @@ echo "Package already exists on the registry" >&2
 exit 1
 ''');
 
-      final attempt = await ioWith(
-        bin,
-      ).publish(dir.path, p.join(dir.path, 'publish.log'));
+      final attempt = await ioWith(bin)
+          .publish(dir.path, p.join(dir.path, 'publish.log'));
 
       expect(attempt.exitCode, 1);
       expect(attempt.alreadyExists, isTrue);
@@ -1404,9 +1400,8 @@ exit 1
     });
 
     test('a successful publish needs no already-exists scan', () async {
-      final attempt = await ioWith(
-        fakeDart('exit 0'),
-      ).publish(dir.path, p.join(dir.path, 'publish.log'));
+      final attempt = await ioWith(fakeDart('exit 0'))
+          .publish(dir.path, p.join(dir.path, 'publish.log'));
 
       expect(attempt.succeeded, isTrue);
       expect(attempt.alreadyExists, isFalse);

@@ -40,19 +40,14 @@ import 'runs.dart';
 /// cancel or delete, 2 usage, 3 the rate floor stopped the run early.
 class JanitorCommand {
   JanitorCommand({
-    http.Client? httpClient,
-    GitHubTransport? transport,
-    Future<String?> Function()? resolveToken,
-    DateTime Function()? now,
-    Future<void> Function(Duration duration)? sleep,
+    this._httpClient,
+    this._transport,
+    this._resolveToken,
+    this._now,
+    this._sleep,
     void Function(String line)? report,
     void Function(String document)? emit,
-  }) : _httpClient = httpClient,
-       _transport = transport,
-       _resolveToken = resolveToken,
-       _now = now,
-       _sleep = sleep,
-       _report = report ?? stderr.writeln,
+  }) : _report = report ?? stderr.writeln,
        _emit = emit ?? stdout.writeln;
 
   /// The HTTP client a live transport sends with; tests leave it null.

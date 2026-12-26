@@ -34,10 +34,9 @@ void main() {
           ? 'windows-latest'
           : 'ubuntu-latest';
       File(p.join(workflows.path, 'pr_ci.yaml')).writeAsStringSync(
-        File('test/fixtures/pr_ci.yaml').readAsStringSync().replaceAll(
-          'runs-on: ubuntu-latest',
-          'runs-on: $hostRunner',
-        ),
+        File('test/fixtures/pr_ci.yaml')
+            .readAsStringSync()
+            .replaceAll('runs-on: ubuntu-latest', 'runs-on: $hostRunner'),
       );
     });
 
@@ -304,13 +303,12 @@ void main() {
     }, timeout: Timeout(const Duration(minutes: 3)));
   });
 
-  test('pubspec exposes both executables and stays analyzer-free', () {
+  test('pubspec exposes executables and includes vendored api_summary', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
 
     expect(pubspec, contains('zci: local_ci'));
     expect(pubspec, contains('local_ci: local_ci'));
-    expect(pubspec, isNot(contains('package:analyzer')));
-    expect(pubspec, isNot(contains('analyzer:')));
+    expect(pubspec, contains('api_summary: api_summary'));
   });
 
   test(

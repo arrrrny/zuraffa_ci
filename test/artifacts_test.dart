@@ -46,9 +46,8 @@ void main() {
       reason: 'the least common ancestor of one directory is the directory',
     );
     expect(
-      File(
-        p.join(store.path, 'mutation-shard-0', 'nested', 'extra.txt'),
-      ).existsSync(),
+      File(p.join(store.path, 'mutation-shard-0', 'nested', 'extra.txt'))
+          .existsSync(),
       isTrue,
     );
   });
