@@ -71,17 +71,17 @@ jobs:
   # The budget is the sweep's, not a guess: the gate runs the whole test suite
   # once per mutant (no coverage is loaded on purpose). mutation-weights.txt
   # was re-measured (`--measure-weights`, zuraffa_mutation_gate 0.18.8):
-  # 5995 mutants across 83 files, with the per-line census and span rows a
-  # budget-aware split reads. A stale table balances stale mass; 5995 mutants
-  # do not fit thirty-four 170-mutant shards (176 per shard), so the matrix
-  # grew to thirty-eight (~158 per shard).
+  # 6061 mutants across 91 files, with the per-line census and span rows a
+  # budget-aware split reads. A stale table balances stale mass; 6061 mutants
+  # do not fit thirty-four 170-mutant shards (~178 per shard), so the matrix
+  # grew to thirty-eight (~160 per shard; 38 x 180 = 6840 of capacity).
   #
   # `--shard-budget 180` is the cap one slice can finish: the 2026-12-17 master
   # run (49911492332) measured 90.5-91.7 s/mutant sustained (~100 s on the
   # slowest shard), so 180 mutants is ~5 h at the high end against the
   # 350-minute job timeout -- ~50 minutes of headroom. The budget rose from
-  # 170 when the scope grew by file_length_check.dart (197 mutants, #202):
-  # 34 shards at 180 still cover the 74-file / 5870-mutant scope. Without the
+  # 170 when the scope grew by file_length_check.dart (197 mutants, #202) and
+  # stays 180 for the current 91-file / 6061-mutant scope. Without the
   # budget the
   # heaviest file is one indivisible slice whatever the shard count:
   # expression.dart carries 291 mutants (~8.1 h at 100 s), runner/
