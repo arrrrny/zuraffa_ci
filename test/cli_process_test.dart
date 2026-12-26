@@ -318,6 +318,51 @@ jobs:
     );
   });
 
+  test('a repeated transient git failure on the repo probe still resolves the '
+      'repo', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final shimDir = Directory.systemTemp.createTempSync('zuraffa_ci_gitshim_');
+    addTearDown(() => shimDir.deleteSync(recursive: true));
+    final counter = File(p.join(shimDir.path, 'failed'));
+    final realGit = Process.runSync('sh', <String>[
+      '-c',
+      'command -v git',
+    ]).stdout.toString().trim();
+    const template = r'''#!/usr/bin/env bash
+args="$*"
+n=$(cat "@COUNTER@" 2>/dev/null || echo 0)
+if [[ "$args" == *"rev-parse --show-toplevel"* ]] && [ "$n" -lt 2 ]; then
+  echo $((n + 1)) > "@COUNTER@"
+  echo "transient git failure (shim)" >&2
+  exit 1
+fi
+exec "@REALGIT@" "$@"
+''';
+    File(p.join(shimDir.path, 'git')).writeAsStringSync(
+      template
+          .replaceAll('@COUNTER@', counter.path)
+          .replaceAll('@REALGIT@', realGit),
+    );
+    Process.runSync('chmod', <String>['+x', p.join(shimDir.path, 'git')]);
+
+    final result = await cli(
+      <String>['--repo', repo.path, '--dry-run'],
+      environment: <String, String>{
+        ...Platform.environment,
+        'PATH': '${shimDir.path}:${Platform.environment['PATH'] ?? ''}',
+      },
+    );
+
+    expect(
+      result.exitCode,
+      0,
+      reason:
+          'the repo probe must survive repeated transient git failures: '
+          '${result.stderr}',
+    );
+  });
+
   test('--min-free-mb must be a non-negative integer', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));

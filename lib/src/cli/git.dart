@@ -42,12 +42,15 @@ Future<Directory?> _mergeWorktree(
 }
 
 String? _resolveRepoRoot(String candidate) {
-  final result = _gitSync(candidate, const <String>[
-    'rev-parse',
-    '--show-toplevel',
-  ]);
-  if (result == null || result.isEmpty) return null;
-  return result;
+  for (var attempt = 0; attempt < 5; attempt++) {
+    final result = _gitSync(candidate, const <String>[
+      'rev-parse',
+      '--show-toplevel',
+    ]);
+    if (result != null && result.isNotEmpty) return result;
+    if (attempt < 4) sleep(const Duration(milliseconds: 100));
+  }
+  return null;
 }
 
 /// GitHub's `base_ref` is the branch NAME (`master`), while `--base` names a
