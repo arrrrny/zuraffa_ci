@@ -61,6 +61,18 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# The temporarily vendored api_summary (dart-lang/tools#3009 patch) is excluded
+# from the coverage floor until upstream publishes and the vendor is removed.
+# Scoped to lib/api_summary/** — the engine matches --exempt-file globs against
+# paths relative to lib/ (ExemptionPolicy.filePatterns), so this glob cannot
+# reach any other source. ci.yml passes the exemption explicitly too; this
+# default covers the standalone/documented bare invocation and is deduped above
+# so the two never double-count. Remove BOTH this default and the ci.yml
+# exemption when the vendor goes away — see AGENTS.md non-negotiable 3.
+if ! printf '%s\n' "${EXEMPT_FILES[@]}" | grep -qxF 'api_summary/**'; then
+    EXEMPT_FILES=('api_summary/**' "${EXEMPT_FILES[@]}")
+fi
+
 command -v dart >/dev/null 2>&1 || { echo "check_coverage: dart is required" >&2; exit 2; }
 
 if [ -z "$MIN" ] && [ -z "$FLOOR_FILE" ] && [ -f "$ROOT_DIR/coverage-floor.txt" ]; then
