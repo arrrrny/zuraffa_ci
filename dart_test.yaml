@@ -1,0 +1,5 @@
+# Match the fleet guard (AGENTS.md) and give subprocess-heavy integration tests
+# (cli_process_test.dart, workflow execution, worktrees) headroom above the 30s
+# default on shared/loaded hosts without loosening any test assertion.
+concurrency: 2
+timeout: 120s
