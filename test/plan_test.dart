@@ -543,6 +543,89 @@ void main() {
       );
     });
 
+    test('a compile of a mutation binary is not a mutation sweep (#232)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('build', <String>[
+            'dart compile exe bin/mutation_test.dart',
+            'dart compile exe bin/zuraffa_mutation_test.dart',
+          ]),
+        ),
+        MutationScope.none,
+        reason: 'dart compile builds the binary; it runs no mutation (#232)',
+      );
+    });
+
+    test(
+      'a mutation-named job that only compiles a binary is not a sweep (#232)',
+      () {
+        expect(
+          mutationScopeOf(
+            mutationJob('mutation', <String>[
+              'dart compile exe bin/mutation_test.dart',
+            ]),
+          ),
+          MutationScope.none,
+          reason: 'compiling is not sweeping (#232)',
+        );
+      },
+    );
+
+    test('a compile beside a real sweep still runs full (#232)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'dart compile exe bin/mutation_test.dart',
+            'zuraffa_mutation_test --run mutation-scope.xml',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'the sweep step still classifies the job (#232)',
+      );
+    });
+
+    test('a compile of a non-mutation binary is not skipped (#232)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('build', <String>[
+            'dart compile exe bin/app.dart',
+            'dart test -j 2',
+          ]),
+        ),
+        MutationScope.none,
+        reason: 'a plain compile and test are not mutation work (#232)',
+      );
+    });
+
+    test('the repro build job compiles mutation binaries but sweeps nothing (#232)', () {
+      File(p.join(repo.path, '.github', 'workflows', 'dart.yml'))
+          .writeAsStringSync('''
+name: dart
+on:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compile binary
+        run: |
+          dart compile exe bin/mutation_test.dart
+          dart compile exe bin/zuraffa_mutation_test.dart
+''');
+      final workflow = WorkflowLoader(repo.path)
+          .loadAll()
+          .firstWhere((w) => w.file.endsWith('dart.yml'));
+      final plan = PlanBuilder(includeMutationSweeps: false)
+          .buildForWorkflow(workflow);
+      final build = plan.jobs.single;
+      expect(build.job.id, 'build');
+      expect(
+        mutationScopeOf(build.job),
+        MutationScope.none,
+        reason: 'the dart.yml build job compiles; it runs no sweep (#232)',
+      );
+    });
+
     test('the certification decision is not a sweep', () {
       expect(
         mutationScopeOf(
