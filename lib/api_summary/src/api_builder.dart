@@ -500,6 +500,7 @@ final class _ApiBuilder {
     final methods = <ApiExecutable>[];
 
     if (includeMembers) {
+      final ownMemberNames = <String>{};
       for (final member in element.children) {
         if (member.name?.startsWith('_') ?? false) continue;
 
@@ -515,6 +516,35 @@ final class _ApiBuilder {
             constructors.add(_buildExecutable(member, status: status));
           case ExecutableElement():
             methods.add(_buildExecutable(member, status: status));
+        }
+        final ownName = member.name;
+        if (ownName != null) ownMemberNames.add(ownName);
+      }
+
+      // Flatten the members the class inherits through its superclass, mixins
+      // and interfaces onto the declaring class, with their types substituted
+      // against the class's own type arguments. A member the class already
+      // declares (or a more-derived carrier) wins by name and is not doubled;
+      // private members are skipped; and the members dart:core's Object
+      // contributes (==, toString, hashCode, noSuchMethod, runtimeType, ...) are
+      // not surfaced as inherited members of a subclass.
+      if (element is ClassElement) {
+        for (final member in element.thisType.interfaceMembers.values) {
+          final name = member.name;
+          if (name == null || name.isEmpty)
+            continue; // unnamed / constructor-like
+          if (member is ConstructorElement)
+            continue; // constructors stay own-only
+          if (name.startsWith('_')) continue; // match the existing private-skip
+          if (ownMemberNames.contains(name))
+            continue; // own (or more-derived) wins
+          final declaring = member.enclosingElement;
+          if (declaring is ClassElement &&
+              declaring.name == 'Object' &&
+              declaring.library.uri.toString() == 'dart:core') {
+            continue; // no dart:core Object members on subclasses
+          }
+          methods.add(_buildExecutable(member, status: status));
         }
       }
     }
