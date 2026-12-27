@@ -26,6 +26,7 @@ export 'src/verify.dart'
         ApiSummaryFormat,
         ApiSummaryVerificationException,
         expectApiSummaryClean;
+export 'src/extensions.dart' show isFrameworkApiLibrary;
 
 /// Creates a canonical [ApiSummary] model of the public API of a package.
 ///

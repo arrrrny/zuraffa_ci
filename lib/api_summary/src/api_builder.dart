@@ -525,26 +525,33 @@ final class _ApiBuilder {
       // and interfaces onto the declaring class, with their types substituted
       // against the class's own type arguments. A member the class already
       // declares (or a more-derived carrier) wins by name and is not doubled;
-      // private members are skipped; and the members dart:core's Object
-      // contributes (==, toString, hashCode, noSuchMethod, runtimeType, ...) are
-      // not surfaced as inherited members of a subclass.
+      // private members are skipped; and members inherited from SDK/Flutter
+      // framework libraries are not surfaced as inherited members of a subclass
+      // (issue #250).
       if (element is ClassElement) {
         for (final member in element.thisType.interfaceMembers.values) {
           final name = member.name;
-          if (name == null || name.isEmpty)
+          if (name == null || name.isEmpty) {
             continue; // unnamed / constructor-like
-          if (member is ConstructorElement)
+          }
+          if (member is ConstructorElement) {
             continue; // constructors stay own-only
-          if (name.startsWith('_')) continue; // match the existing private-skip
+          }
+          if (name.startsWith('_')) {
+            continue; // match the existing private-skip
+          }
           final memberApiName =
               member.apiName; // rendered identity ('=' for setters)
-          if (ownMemberNames.contains(memberApiName))
+          if (ownMemberNames.contains(memberApiName)) {
             continue; // own (or more-derived) wins, by rendered identity
-          final declaring = member.enclosingElement;
-          if (declaring is ClassElement &&
-              declaring.name == 'Object' &&
-              declaring.library.uri.toString() == 'dart:core') {
-            continue; // no dart:core Object members on subclasses
+          }
+          // Framework/SDK inherited members (dart:core/dart:ui/..., the Flutter
+          // framework) are implementation details, not the package's own API:
+          // do not flatten them (issue #250). In-package and non-framework
+          // dependency bases still flatten (issue #238).
+          final declaringUri = member.enclosingElement?.library?.uri;
+          if (declaringUri != null && isFrameworkApiLibrary(declaringUri)) {
+            continue;
           }
           methods.add(_buildExecutable(member, status: status));
         }

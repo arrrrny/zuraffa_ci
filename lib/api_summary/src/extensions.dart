@@ -81,3 +81,18 @@ extension UriExtension on Uri {
     _ => false,
   };
 }
+
+/// Whether [uri] is an SDK or framework library whose inherited members are
+/// implementation details rather than a package's own API: any `dart:` library
+/// (dart:core, dart:ui, dart:collection, dart:async, ...) or the Flutter
+/// framework (`package:flutter/...`). Members inherited from these libraries
+/// must not be flattened into an API golden (issue #250); a package's own
+/// classes and its non-framework dependencies are still flattened (#238).
+bool isFrameworkApiLibrary(Uri uri) {
+  if (uri.scheme == 'dart') return true;
+  if (uri.scheme == 'package') {
+    final segments = uri.pathSegments;
+    return segments.isNotEmpty && segments.first == 'flutter';
+  }
+  return false;
+}
