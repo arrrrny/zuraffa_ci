@@ -347,6 +347,49 @@ packages:
 
       expect(await check().run(<String>['--profile', 'kernel']), 1);
     });
+
+    test(
+      'a root package self-header passes via the root pubspec.yaml',
+      () async {
+        // A root package is never in its own pubspec.lock (pub design), so a
+        // proof.v2 self-header on the root package must resolve from the root
+        // pubspec.yaml instead of being flagged as unresolved.
+        write(
+          root.path,
+          'pubspec.yaml',
+          'name: zuraffa_core\nversion: 1.2.3\n',
+        );
+        write(root.path, 'pubspec.lock', 'packages: {}\n');
+        write(
+          root.path,
+          'lib/gen.dart',
+          '// proof.v2 | abc123 | source:zuraffa'
+              '_core@1.2.3\n',
+        );
+
+        expect(await check().run(<String>['--profile', 'kernel']), 0);
+      },
+    );
+
+    test(
+      'a root package self-header with a stale version still fails',
+      () async {
+        write(
+          root.path,
+          'pubspec.yaml',
+          'name: zuraffa_core\nversion: 1.2.3\n',
+        );
+        write(root.path, 'pubspec.lock', 'packages: {}\n');
+        write(
+          root.path,
+          'lib/gen.dart',
+          '// proof.v2 | abc123 | source:zuraffa'
+              '_core@1.2.2\n',
+        );
+
+        expect(await check().run(<String>['--profile', 'kernel']), 1);
+      },
+    );
   });
 
   group('non-app zorphy_annotation floor and dependency_overrides', () {
@@ -1998,7 +2041,7 @@ workspace:
       );
 
       expect(await check().run(<String>['--profile', 'kernel']), 1);
-      expect(output(), contains('resolves zuraffa_core 2.0.0'));
+      expect(output(), contains('zuraffa_core resolves to 2.0.0'));
     });
   });
 
