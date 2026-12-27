@@ -33,6 +33,14 @@
 # ratchet that keeps every entry from going down. `doc/coverage-fleet.md` is the
 # record of every repository's measured percentage and floor.
 #
+# Default coverage exemption: `api_summary/**` is exempt from the measurement
+# AND from the completeness bootstrap — it is vendored code (temporary, while
+# dart-lang/tools#3009 awaits release) that is never gate-critical, and
+# bootstrapping it would compile code no verdict grades and blow the job's time
+# ceiling under host load (issue #255). Callers add exemptions with
+# --exempt-file; the default is not removable by flag — drop it when the
+# vendoring is removed.
+#
 # Exit codes: 0 pass (or nothing to cover yet), 1 below --min, 2 usage, 3 the
 # suite itself failed red.
 set -euo pipefail
@@ -42,7 +50,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MIN=""
 FLOOR_FILE=""
 LCOV="coverage/lcov.info"
-EXEMPT_FILES=()
+EXEMPT_FILES=("api_summary/**")
 while [ $# -gt 0 ]; do
     case "$1" in
         --min|--floor-file|--lcov|--exempt-file)
@@ -56,7 +64,7 @@ while [ $# -gt 0 ]; do
                 --exempt-file) EXEMPT_FILES+=("$2") ;;
             esac
             shift 2 ;;
-        -h|--help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "check_coverage: unknown argument: $1" >&2; exit 2 ;;
     esac
 done

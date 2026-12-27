@@ -35,6 +35,13 @@ changed-scope pre-check.
 - **Coverage is package-scoped.** The coverage resolver only lists the
   measured package's sources; it never enumerates dependency packages from
   `.dart_tool/package_config.json`.
+- **`check_coverage.sh` exempts `api_summary/**` by default.** The vendored
+  `api_summary` (temporary, while dart-lang/tools#3009 awaits release) is
+  never gate-critical, and the default covers both the measurement and the
+  completeness bootstrap, so a bare `bash scripts/check_coverage.sh
+  --floor-file coverage-floor.txt` stays under the CI job's time ceiling on
+  loaded hosts (issue #255). Callers add exemptions with `--exempt-file`; the
+  default is not removable by flag — drop it when the vendoring is removed.
 - **Hosted callers are latest-run.** A `zci init` caller is triggered by
   `pull_request` and the default-branch `push`, with one ref-scoped
   concurrency group and `cancel-in-progress: true`, so the newest run
