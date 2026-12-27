@@ -6349,3 +6349,57 @@ lib/src/train_plan_plan.dart 56
 # mutant-span lib/src/train_plan_plan.dart 212 212
 # mutant-span lib/src/train_plan_plan.dart 215 216
 # mutant-span lib/src/train_plan_plan.dart 217 217
+lib/src/proof/allowlist.dart 13
+# mutant-line lib/src/proof/allowlist.dart 31 1
+# mutant-line lib/src/proof/allowlist.dart 40 1
+# mutant-line lib/src/proof/allowlist.dart 47 1
+# mutant-line lib/src/proof/allowlist.dart 54 1
+# mutant-line lib/src/proof/allowlist.dart 60 1
+# mutant-line lib/src/proof/allowlist.dart 62 2
+# mutant-line lib/src/proof/allowlist.dart 69 5
+# mutant-line lib/src/proof/allowlist.dart 72 1
+# mutant-span lib/src/proof/allowlist.dart 31 31
+# mutant-span lib/src/proof/allowlist.dart 40 40
+# mutant-span lib/src/proof/allowlist.dart 47 47
+# mutant-span lib/src/proof/allowlist.dart 54 54
+# mutant-span lib/src/proof/allowlist.dart 60 60
+# mutant-span lib/src/proof/allowlist.dart 62 62
+# mutant-span lib/src/proof/allowlist.dart 69 69
+# mutant-span lib/src/proof/allowlist.dart 72 72
+lib/src/proof/command.dart 17
+# mutant-line lib/src/proof/command.dart 35 1
+# mutant-line lib/src/proof/command.dart 36 1
+# mutant-line lib/src/proof/command.dart 39 2
+# mutant-line lib/src/proof/command.dart 46 1
+# mutant-line lib/src/proof/command.dart 52 2
+# mutant-line lib/src/proof/command.dart 55 1
+# mutant-line lib/src/proof/command.dart 57 1
+# mutant-line lib/src/proof/command.dart 58 1
+# mutant-line lib/src/proof/command.dart 66 1
+# mutant-line lib/src/proof/command.dart 69 1
+# mutant-line lib/src/proof/command.dart 70 3
+# mutant-line lib/src/proof/command.dart 72 2
+# mutant-span lib/src/proof/command.dart 35 35
+# mutant-span lib/src/proof/command.dart 36 36
+# mutant-span lib/src/proof/command.dart 39 39
+# mutant-span lib/src/proof/command.dart 46 46
+# mutant-span lib/src/proof/command.dart 52 52
+# mutant-span lib/src/proof/command.dart 55 55
+# mutant-span lib/src/proof/command.dart 57 57
+# mutant-span lib/src/proof/command.dart 58 58
+# mutant-span lib/src/proof/command.dart 66 66
+# mutant-span lib/src/proof/command.dart 69 69
+# mutant-span lib/src/proof/command.dart 70 70
+# mutant-span lib/src/proof/command.dart 72 72
+lib/src/proof/exit_protocol.dart 1
+# mutant-line lib/src/proof/exit_protocol.dart 46 1
+# mutant-span lib/src/proof/exit_protocol.dart 46 46
+lib/src/proof/proof_check.dart 7
+# mutant-line lib/src/proof/proof_check.dart 48 1
+# mutant-line lib/src/proof/proof_check.dart 49 2
+# mutant-line lib/src/proof/proof_check.dart 71 2
+# mutant-line lib/src/proof/proof_check.dart 98 2
+# mutant-span lib/src/proof/proof_check.dart 48 48
+# mutant-span lib/src/proof/proof_check.dart 49 49
+# mutant-span lib/src/proof/proof_check.dart 71 71
+# mutant-span lib/src/proof/proof_check.dart 98 98

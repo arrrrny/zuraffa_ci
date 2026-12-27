@@ -46,6 +46,10 @@ export 'src/janitor/report.dart'
     show renderJanitorJson, renderJanitorPlan, renderJanitorSummary;
 export 'src/janitor/runs.dart' show WorkflowRun, isoSeconds;
 export 'src/manifest_check.dart' show ManifestCheck, ManifestViolation;
+export 'src/proof/allowlist.dart' show ProofAllowlist;
+export 'src/proof/command.dart' show ProofCheckCommand;
+export 'src/proof/exit_protocol.dart' show ExitProtocol;
+export 'src/proof/proof_check.dart' show ProofCheck, ProofResult;
 export 'src/publish_check.dart' show PublishCheck;
 export 'src/workspace_command.dart'
     show ProcessStep, StreamingProcessStep, WorkspaceCommand, WorkspacePackage;

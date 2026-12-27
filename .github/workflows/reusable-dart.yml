@@ -26,7 +26,7 @@ on:
   workflow_call:
     inputs:
       manifest-profile:
-        description: The manifest profile (kernel or ecosystem-dart).
+        description: The manifest profile (kernel, ecosystem-dart or app).
         type: string
         default: kernel
       test-concurrency:
@@ -113,3 +113,38 @@ jobs:
           dart run zuraffa_ci:zci coverage
           --min ${{ inputs.coverage-min }}
           --test-concurrency ${{ inputs.test-concurrency }}
+
+  # The proof gate (arrrrny/zuraffa#2508 criterion 1): runs `zfa proof check`
+  # -- the package chain, or the consumer-app hygiene for an app profile —
+  # and fails the job on any non-zero exit (the zfa ExitProtocol: 0 pass /
+  # 1 fail / 3 skew / 4 conflict) or an unproven allowlist entry. The tool is
+  # pinned to the released zuraffa_codegen the fleet resolves (8.0.0-dev.66),
+  # so every fleet repo proves with the same zfa. Per-repo exemptions live in
+  # .zfa/proof_allowlist.json, each entry carrying reason+issue+expires.
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        with:
+          channel: stable
+          cache: true
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart --version
+      - run: dart pub get
+      # Pin the zfa tool to the released zuraffa_codegen the fleet resolves.
+      - run: dart pub global activate zuraffa_codegen 8.0.0-dev.66
+      - run: echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+      # The proof gate: the package chain, or the consumer-app hygiene for an
+      # app profile. Non-zero exit (red / skew / conflict) or an unproven
+      # allowlist entry fails this job.
+      - name: zfa proof check
+        run: >-
+          dart run zuraffa_ci:zci proof-check
+          ${{ inputs.manifest-profile == 'app' && '--app .' || '' }}

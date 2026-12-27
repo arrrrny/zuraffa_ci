@@ -159,6 +159,14 @@ package:zuraffa_ci/zuraffa_ci.dart:
     exemptsFile (method: bool Function(String))
     rangesForFile (method: List<ExemptRange> Function(String))
     rangesIn (method: List<ExemptRange> Function(String))
+  ExitProtocol (class extends Object, abstract, final):
+    conflict (static const getter: int = 4)
+    fail (static const getter: int = 1)
+    names (static const getter: Map<int, String> = {0: 'pass', 1: 'fail', 3: 'skew', 4: 'conflict'})
+    pass (static const getter: int = 0)
+    skew (static const getter: int = 3)
+    failsJob (static method: bool Function(int))
+    name (static method: String Function(int))
   ExpressionContext (class extends Object):
     new (constructor: ExpressionContext Function({String? actionPath, String? baseBranch, String? commit, Map<String, String> env = {}, String? eventBefore, String? eventName, String? headBranch, Map<String, String> inputs = {}, Map<String, String> matrix = {}, Map<String, Map<String, String>> needsOutputs = {}, required String repoRoot, required Directory runnerTemp, Map<String, String> secrets = {}, Map<String, Map<String, String>> stepsOutputs = {}, Map<String, String> vars = {}, String? workflowFile}))
     actionPath (getter: String?)
@@ -538,6 +546,31 @@ package:zuraffa_ci/zuraffa_ci.dart:
     progress (enum constant: ProgressKind)
     start (enum constant: ProgressKind)
     values (static const getter: List<ProgressKind>)
+  ProofAllowlist (class extends Object):
+    allowlistPath (static const getter: String = '.zfa/proof_allowlist.json')
+    requiredFields (static const getter: List<String> = ['reason', 'issue', 'expires'])
+    read (static method: ProofAllowlist Function(String))
+    new (const constructor: ProofAllowlist Function({String? error, required bool valid}))
+    error (getter: String?)
+    valid (getter: bool)
+  ProofCheck (class extends Object):
+    new (constructor: ProofCheck Function({required String root, Future<ProcessResult> Function(List<String>, String)? runner, String zfaExecutable = 'zfa'}))
+    root (getter: String)
+    zfaExecutable (getter: String)
+    run (method: Future<ProofResult> Function({bool app = false, String appPath = '.'}))
+  ProofCheckCommand (class extends Object):
+    new (constructor: ProofCheckCommand Function({void Function(String)? emit, required String root}))
+    emit (getter: void Function(String))
+    root (getter: String)
+    run (method: Future<int> Function(List<String>))
+  ProofResult (class extends Object):
+    new (const constructor: ProofResult Function({String? allowlistError, required bool allowlistValid, required int exitCode, String report = ''}))
+    allowlistError (getter: String?)
+    allowlistValid (getter: bool)
+    exitCode (getter: int)
+    passesJob (getter: bool)
+    report (getter: String)
+    summary (getter: String)
   PublishCheck (class extends Object):
     new (constructor: PublishCheck Function({Client? client, void Function(String)? emit, Future<ProcessResult> Function(String, List<String>, String)? gitProcess, DateTime Function()? now, Duration pollInterval = Duration(seconds: 5), required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess, Future<void> Function(Duration)? sleep}))
     client (getter: Client)

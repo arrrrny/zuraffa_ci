@@ -60,6 +60,10 @@
     <file>lib/src/plan.dart</file>
     <file>lib/src/process.dart</file>
     <file>lib/src/progress.dart</file>
+    <file>lib/src/proof/allowlist.dart</file>
+    <file>lib/src/proof/command.dart</file>
+    <file>lib/src/proof/exit_protocol.dart</file>
+    <file>lib/src/proof/proof_check.dart</file>
     <file>lib/src/publish_check.dart</file>
     <file>lib/src/release_audit.dart</file>
     <file>lib/src/report.dart</file>
