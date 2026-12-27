@@ -307,22 +307,30 @@ String? _which(String name) {
 /// Builds the argv that starts [executable] with [arguments] in its own
 /// process group, so a deadline can take the whole tree down, and whether the
 /// child leads a group (kill the group on timeout rather than the bare pid).
-/// `setsid` covers the hosts that ship it; macOS alone ships neither `setsid`
+/// Pure: the host probes arrive as arguments so the decision is testable
+/// without touching PATH or Platform. Null means the host has no mechanism and
+/// the step runs ungrouped, so the timeout then kills only the direct child.
+///
+/// `setsid` covers the hosts that ship it. macOS alone ships neither `setsid`
 /// nor a process-group API in dart:io, so a `python3` setpgid helper stands
-/// in when present. Null means the host has no mechanism and the step runs
-/// ungrouped, so the timeout then kills only the direct child.
-({List<String> command, bool killGroup})? _groupCommand(
-  String executable,
-  List<String> arguments,
-) {
-  if (_hasSetsid) {
+/// in when present — but `os.setpgid` is Unix-only, so on Windows the helper
+/// is never used and the step runs ungrouped (the pre-fix behavior).
+({List<String> command, bool killGroup})? buildGroupCommand({
+  required bool hasSetsid,
+  required bool isWindows,
+  required String? python3,
+  required String executable,
+  required List<String> arguments,
+}) {
+  if (hasSetsid) {
     return (
       command: <String>['setsid', executable, ...arguments],
       killGroup: true,
     );
   }
-  final python3 = _which('python3');
-  if (python3 != null) {
+  // os.setpgid is Unix-only; never wrap a Windows step in the helper (it would
+  // die with AttributeError before execvp) — Windows runs ungrouped.
+  if (!isWindows && python3 != null) {
     const script =
         'import os,sys; os.setpgid(0,0); os.execvp(sys.argv[1], sys.argv[1:])';
     return (
@@ -331,6 +339,19 @@ String? _which(String name) {
     );
   }
   return null;
+}
+
+({List<String> command, bool killGroup})? _groupCommand(
+  String executable,
+  List<String> arguments,
+) {
+  return buildGroupCommand(
+    hasSetsid: _hasSetsid,
+    isWindows: Platform.isWindows,
+    python3: _which('python3'),
+    executable: executable,
+    arguments: arguments,
+  );
 }
 
 /// Resolves the bare name [executable] against [path] (a PATH-style string)
