@@ -23,6 +23,12 @@ void _checkSources(
       // The nearest lock decides: a nested package with its own lock must not
       // be graded against the monorepo root's resolution.
       final resolved = _resolvedZuraffaCore(root, file.parent.path);
+      // The banned-symbol scan runs on the comment-stripped text so an
+      // explanatory comment that names what the code does not use
+      // (zuraffa-generated zfa_scope.dart: 'with no package:provider or
+      // package:get_it dependency') is not flagged; the proof.v2 header scan
+      // keeps the raw text (issue #285).
+      final scanSource = _stripDartComments(content);
       if (content.contains('@Zorphy') && partDirective.hasMatch(content)) {
         violations.add(
           ManifestViolation(
@@ -33,11 +39,8 @@ void _checkSources(
           ),
         );
       }
-      // The banned-symbol scan runs on comment-free text: a doc comment that
-      // merely mentions a banned package name is not a violation (issue #269).
-      final code = _stripComments(content);
       for (var i = 0; i < ManifestCheck.bannedSymbols.length; i++) {
-        if (_bannedSymbolPatterns[i].hasMatch(code)) {
+        if (_bannedSymbolPatterns[i].hasMatch(scanSource)) {
           violations.add(
             ManifestViolation(
               path: relative,
@@ -179,86 +182,105 @@ final List<RegExp> _bannedSymbolPatterns = <RegExp>[
     RegExp('\\b${RegExp.escape(symbol)}\\b'),
 ];
 
-/// Strips line (`//`) and block (`/* ... */`) comments from [source].
+/// Replaces Dart comments with spaces so the banned-symbol scan cannot match
+/// comment text, leaving code intact.
 ///
-/// String literals are copied verbatim, so a `//` or `/*` inside one (a URL, an
-/// example string) never starts a comment and a banned symbol inside string
-/// data stays visible to the scanner. A comment is replaced by a single space,
-/// matching Dart's own lexer, where a comment separates tokens just as a space
-/// does, so stripping can never join two tokens into a new symbol.
-///
-/// The banned-symbol scan runs on the stripped text: a doc comment that merely
-/// mentions a banned package name is not a violation (issue #269).
-String _stripComments(String source) {
-  final buffer = StringBuffer();
-  var index = 0;
-  while (index < source.length) {
-    final char = source[index];
-    if (char == '/' &&
-        index + 1 < source.length &&
-        (source[index + 1] == '/' || source[index + 1] == '*')) {
-      final lineComment = source[index + 1] == '/';
-      index += 2;
-      while (index < source.length) {
-        final current = source[index];
-        if (lineComment) {
-          if (current == '\n') {
-            buffer.write('\n');
-            index++;
-            break;
-          }
-          index++;
-          continue;
-        }
-        if (current == '*' &&
-            index + 1 < source.length &&
-            source[index + 1] == '/') {
-          buffer.write(' ');
-          index += 2;
+/// Zuraffa-generated code carries explanatory comments that name what it
+/// deliberately does not use ("with no package:provider or package:get_it
+/// dependency"); scanning the raw text flagged them as violations on the
+/// zuraffa facades (issue #285). String and character literals are consumed
+/// verbatim so a `//` or `/*` inside one (a URL, for example) is not mistaken
+/// for comment syntax, and a comment is replaced by a space rather than
+/// removed so the tokens on either side are never joined into a new
+/// identifier.
+String _stripDartComments(String source) {
+  final out = StringBuffer(source.length);
+  final length = source.length;
+  var i = 0;
+  while (i < length) {
+    final c = source[i];
+    if (c == '/' && i + 1 < length && source[i + 1] == '/') {
+      // Line comment: blank to the newline, which the outer loop emits.
+      while (i < length && source[i] != '\n') {
+        out.write(' ');
+        i++;
+      }
+      continue;
+    }
+    if (c == '/' && i + 1 < length && source[i + 1] == '*') {
+      // Block comment: blank through the closer, keeping the newlines.
+      out.write('  ');
+      i += 2;
+      while (i < length) {
+        if (source[i] == '*' && i + 1 < length && source[i + 1] == '/') {
+          i += 2;
           break;
         }
-        if (current == '\n') buffer.write('\n');
-        index++;
+        out.write(source[i] == '\n' ? '\n' : ' ');
+        i++;
       }
       continue;
     }
-    if (char == '"' || char == '\'') {
-      final quote = char;
-      final isTriple =
-          index + 2 < source.length &&
-          source[index + 1] == quote &&
-          source[index + 2] == quote;
-      final terminator = isTriple ? '$quote$quote$quote' : quote;
-      buffer.write(terminator);
-      index += isTriple ? 3 : 1;
-      while (index < source.length) {
-        final current = source[index];
-        if (current == '\\') {
-          buffer.write(current);
-          if (index + 1 < source.length) buffer.write(source[index + 1]);
-          index += 2;
-          continue;
-        }
-        if (current == quote) {
-          if (isTriple) {
-            if (source.startsWith(terminator, index)) {
-              buffer.write(terminator);
-              index += 3;
-              break;
-            }
-          } else {
-            buffer.write(current);
-            index++;
-            break;
-          }
-        }
-        buffer.write(current);
-        index++;
-      }
+    if (c == '"' || c == "'") {
+      i = _consumeDartLiteral(source, i, out);
       continue;
     }
-    buffer.write(char);
-    index++;
+    out.write(c);
+    i++;
   }
-  return buffer.toString();
+  return out.toString();
+}
+
+/// Consumes the Dart literal starting at [start] - a single-quoted,
+/// double-quoted or triple-quoted string or char literal - writes it verbatim
+/// to [out], and returns the index just past it.
+///
+/// A comment marker inside the literal is data, not comment syntax, so the
+/// literal is never scanned for comments; backslash escapes are kept as
+/// pairs so an escaped quote does not terminate the literal early.
+int _consumeDartLiteral(String source, int start, StringBuffer out) {
+  final length = source.length;
+  final quote = source[start];
+  final triple =
+      start + 2 < length &&
+      source[start + 1] == quote &&
+      source[start + 2] == quote;
+  out.write(quote);
+  var i = start + 1;
+  if (triple) {
+    out.write(quote);
+    out.write(quote);
+    i = start + 3;
+  }
+  while (i < length) {
+    final ch = source[i];
+    if (ch == r'\') {
+      out.write(ch);
+      i++;
+      if (i < length) {
+        out.write(source[i]);
+        i++;
+      }
+      continue;
+    }
+    out.write(ch);
+    if (ch == quote) {
+      if (triple) {
+        if (i + 2 < length &&
+            source[i + 1] == quote &&
+            source[i + 2] == quote) {
+          out.write(quote);
+          out.write(quote);
+          i += 3;
+          break;
+        }
+        i++;
+        continue;
+      }
+      i++;
+      break;
+    }
+    i++;
+  }
+  return i;
 }
