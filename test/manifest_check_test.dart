@@ -2041,7 +2041,7 @@ workspace:
       );
 
       expect(await check().run(<String>['--profile', 'kernel']), 1);
-      expect(output(), contains('resolves zuraffa_core 2.0.0'));
+      expect(output(), contains('zuraffa_core resolves to 2.0.0'));
     });
   });
 

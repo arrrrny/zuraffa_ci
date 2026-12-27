@@ -60,7 +60,7 @@ void _checkSources(
               path: relative,
               message:
                   'proof.v2 header names zuraffa_core@$claimed but '
-                  'pubspec.lock resolves zuraffa_core $resolved',
+                  'zuraffa_core resolves to $resolved',
             ),
           );
         }
