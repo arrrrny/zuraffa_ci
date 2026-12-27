@@ -164,7 +164,7 @@ exec zci hooks run ${hook.name} "\$@"
   /// unless [force].
   Future<int> install({bool force = false}) async {
     final directory = await _hookDirectory();
-    if (directory == null) return 1;
+    if (directory == null) return 2;
     directory.createSync(recursive: true);
     for (final hook in hooks) {
       final file = File(p.join(directory.path, hook.name));
@@ -187,7 +187,7 @@ exec zci hooks run ${hook.name} "\$@"
   /// Removes only the hooks carrying the sentinel.
   Future<int> uninstall() async {
     final directory = await _hookDirectory();
-    if (directory == null) return 1;
+    if (directory == null) return 2;
     for (final hook in hooks) {
       final file = File(p.join(directory.path, hook.name));
       if (!file.existsSync()) continue;
@@ -204,7 +204,7 @@ exec zci hooks run ${hook.name} "\$@"
   /// Reports each hook as managed, foreign or absent.
   Future<int> status() async {
     final directory = await _hookDirectory();
-    if (directory == null) return 1;
+    if (directory == null) return 2;
     for (final hook in hooks) {
       final file = File(p.join(directory.path, hook.name));
       final state = !file.existsSync()

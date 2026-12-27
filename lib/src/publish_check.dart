@@ -291,7 +291,7 @@ class PublishCheck {
     ], root);
     if (status.exitCode != 0) {
       emit('publish-check: $root is not a git checkout');
-      return 1;
+      return 2;
     }
     final drift = status.stdout.toString().trimRight();
     if (drift.isNotEmpty) {
