@@ -938,66 +938,19 @@ jobs:
       '--package-path',
       dir.path,
     ], workingDirectory: repoRoot);
-    var goldenWorkaround = false;
-    if (rawGoldenWrite.exitCode == 0) {
-      checkEq(
-        (await Process.run(dartExe, <String>[
-          zciBin,
-          'api-golden',
-          'check',
-          '--package-path',
-          dir.path,
-        ], workingDirectory: repoRoot)).exitCode,
-        0,
-        'zci api-golden check exit 0',
-      );
-    } else {
-      // WORKAROUND(arrrrny/zuraffa_ci#273): ApiGoldenCommand invokes
-      // `dart run api_summary` instead of the vendored `zuraffa_ci:api_summary`
-      // executable (lib/src/api_golden.dart:174-181, 258-264).
-      check(
-        rawGoldenWrite.stdout.toString().contains('api_summary') ||
-            rawGoldenWrite.stderr.toString().contains('api_summary'),
-        'expected api_summary lookup failure, got: ${rawGoldenWrite.stdout}\n${rawGoldenWrite.stderr}',
-      );
-      goldenWorkaround = true;
-      final goldenCmd = ApiGoldenCommand(
-        root: repoRoot,
-        report: (_) {},
-        runProcess: (exe, args, cwd) {
-          if (exe == 'dart' &&
-              args.length >= 2 &&
-              args[0] == 'run' &&
-              args[1] == 'api_summary') {
-            return Process.run(dartExe, <String>[
-              clis.apiSummary,
-              ...args.sublist(2),
-            ], workingDirectory: cwd);
-          }
-          return Process.run(exe, args, workingDirectory: cwd);
-        },
-      );
-      checkEq(
-        await goldenCmd.run(<String>['write', '--package-path', dir.path]),
-        0,
-        'ApiGoldenCommand write via vendored api_summary',
-      );
-      checkEq(
-        await goldenCmd.run(<String>['check', '--package-path', dir.path]),
-        0,
-        'ApiGoldenCommand check via vendored api_summary',
-      );
-    }
-    final issues = <String>[if (goldenWorkaround) 'arrrrny/zuraffa_ci#273'];
-    if (issues.isNotEmpty) {
-      harness.workaround(
-        'REQ-17',
-        'Dispatcher & CLI Subprocesses (api-golden lookup)',
-        issues.join(', '),
-      );
-    } else {
-      harness.pass('REQ-17', 'Dispatcher & CLI Subprocesses (zci, local_ci)');
-    }
+    checkEq(rawGoldenWrite.exitCode, 0, 'zci api-golden write exit 0');
+    checkEq(
+      (await Process.run(dartExe, <String>[
+        zciBin,
+        'api-golden',
+        'check',
+        '--package-path',
+        dir.path,
+      ], workingDirectory: repoRoot)).exitCode,
+      0,
+      'zci api-golden check exit 0',
+    );
+    harness.pass('REQ-17', 'Dispatcher & CLI Subprocesses (zci, local_ci)');
   });
 }
 

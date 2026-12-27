@@ -88,6 +88,40 @@ void main() {
     );
   });
 
+  test('--json without --quiet keeps stdout a single JSON document', () async {
+    // zuraffa_ci#272: without --quiet the runner narration used to be written
+    // to stdout before the JSON document, so jsonDecode(stdout) threw. The
+    // regression asserts the stdout purity the issue requires.
+    final repo = gitRepo();
+    addTearDown(() => repo.delete(recursive: true));
+    final ProcessResult result = await Process.run(
+      Platform.resolvedExecutable,
+      <String>[
+        'run',
+        p.join(await packageRoot(), 'bin', 'local_ci.dart'),
+        '--repo',
+        repo.path,
+        '--json',
+      ],
+      workingDirectory: repo.path,
+    );
+    final String stdout = result.stdout as String;
+    expect(
+      result.exitCode,
+      0,
+      reason: 'the fixture workflow must pass: $stdout\n${result.stderr}',
+    );
+    final Object? decoded = jsonDecode(stdout);
+    expect(
+      decoded,
+      isA<Map<Object?, Object?>>(),
+      reason: 'stdout must be exactly one JSON document, got: $stdout',
+    );
+    final doc = decoded as Map<Object?, Object?>;
+    expect(doc['passed'], isTrue);
+    expect(doc['engine'], isNotNull);
+  });
+
   test('a directory that is not a repository is named', () async {
     final plain = Directory.systemTemp.createTempSync('zuraffa_ci_proc_plain_');
     addTearDown(() => plain.deleteSync(recursive: true));

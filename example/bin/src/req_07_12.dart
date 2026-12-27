@@ -716,29 +716,27 @@ Future<void> _req11HooksCommand(ExampleHarness harness) async {
     check(!preCommit.existsSync(), 'managed hook removed by uninstall');
   });
 
-  // Outside a git repo, check current behavior against AGENTS.md exit contract.
-  var hooksExitDrift = false;
+  // Outside a git repo, HooksCommand exits 2 per the AGENTS.md exit contract
+  // (fixed in arrrrny/zuraffa_ci#270).
   await withTempDir('zci_ex_req11_nogit_', (dir) async {
     final hooks = HooksCommand(root: dir.path, emit: (_) {}, emitError: (_) {});
-    final code = await hooks.run(<String>['status']);
-    // WORKAROUND(arrrrny/zuraffa_ci#270): HooksCommand returns exit 1 instead
-    // of 2 outside a git repository (lib/src/hooks/command.dart:161,182,200).
-    if (code == 1) {
-      hooksExitDrift = true;
-    } else {
-      checkEq(code, 2, 'hooks outside git repo exits 2');
-    }
-  });
-
-  if (hooksExitDrift) {
-    harness.workaround(
-      'REQ-11',
-      'Git Hooks Management (non-git exit 1 vs contract 2)',
-      'arrrrny/zuraffa_ci#270',
+    checkEq(
+      await hooks.run(<String>['status']),
+      2,
+      'hooks status outside git repo exits 2',
     );
-  } else {
-    harness.pass('REQ-11', 'Git Hooks Management');
-  }
+    checkEq(
+      await hooks.run(<String>['install']),
+      2,
+      'hooks install outside git repo exits 2',
+    );
+    checkEq(
+      await hooks.run(<String>['uninstall']),
+      2,
+      'hooks uninstall outside git repo exits 2',
+    );
+  });
+  harness.pass('REQ-11', 'Git Hooks Management');
 }
 
 Future<void> _req12ProofGateAndAllowlist(
@@ -873,16 +871,9 @@ exit "\${FAKE_ZFA_EXIT}"
     checkEq(await cmd.run(<String>['--help']), 0, 'proof-check --help');
     checkEq(await cmd.run(<String>['--unknown']), 2, 'proof-check bad flag');
 
-    // WORKAROUND(arrrrny/zuraffa_ci#271): ProofAllowlist.read only checks that
-    // `expires` is a non-empty string and does not reject past dates.
-    if (expiredValid) {
-      harness.workaround(
-        'REQ-12',
-        'Proof Gate & Allowlist (past expires accepted)',
-        'arrrrny/zuraffa_ci#271',
-      );
-    } else {
-      harness.pass('REQ-12', 'Proof Gate & Allowlist');
-    }
+    // ProofAllowlist.read rejects past and malformed expires
+    // (fixed in arrrrny/zuraffa_ci#271).
+    check(!expiredValid, 'ProofAllowlist.read rejects past expires');
+    harness.pass('REQ-12', 'Proof Gate & Allowlist');
   });
 }
