@@ -45,43 +45,35 @@ temporary directories, fake transports, fake `zfa` scripts, or loopback
 | REQ-08 | Coverage — Exemptions & Command | `CoverageCommand`, `ExemptRange`, `ExemptionException`, `ExemptionPolicy`, `maskNonCode` | Strips comments/strings before `^\$` match; unbalanced braces throw; exits `0`/`1`/`2`; bootstrap imports unimported `lib/` file | PASS |
 | REQ-09 | Janitor — Runs, Client & Transport | `WorkflowRun`, `isoSeconds`, `GitHubRequest`, `GitHubReply`, `GitHubTransport`, `HttpGitHubTransport`, `RateSnapshot`, `RateFloorReached`, `TransportFailure`, `GitHubFailure`, `GitHubClient`, `resolveGithubToken` | Paginated listing, rate-floor stop, malformed rate header tolerance, capped `retry-after`, loopback HTTP round trip, token lookup | PASS |
 | REQ-10 | Janitor — Planner, Executor, Reports & Command | `JanitorActionKind`, `JanitorAction`, `JanitorRepoPlan`, `JanitorPlan`, `planJanitor`, `forEachBounded`, `executeJanitorPlan`, `JanitorFailure`, `RepoOutcome`, `JanitorOutcome`, `renderJanitorPlan`, `renderJanitorSummary`, `renderJanitorJson`, `JanitorCommand` | Cancels only same-workflow superseded runs; keeps branch heads; bounded concurrency; cancel-before-delete; CLI `--dry-run`/`--yes`/`--json` | PASS |
-| REQ-11 | Git Hooks Management | `HookDefinition`, `HooksCommand` | Relative `core.hooksPath`, sentinel check, foreign preservation without `--force`, uninstall cleanup, non-git probe | WORKAROUND(#270) |
-| REQ-12 | Proof Gate & Allowlist | `ProofAllowlist`, `ExitProtocol`, `ProofCheck`, `ProofResult`, `ProofCheckCommand` | Valid/missing-field/malformed JSON allowlist, `ExitProtocol` codes, fake `zfa` subprocess (`--app .`, fail), past-expiry probe | WORKAROUND(#271) |
+| REQ-11 | Git Hooks Management | `HookDefinition`, `HooksCommand` | Relative `core.hooksPath`, sentinel check, foreign preservation without `--force`, uninstall cleanup, non-git probe | PASS |
+| REQ-12 | Proof Gate & Allowlist | `ProofAllowlist`, `ExitProtocol`, `ProofCheck`, `ProofResult`, `ProofCheckCommand` | Valid/missing-field/malformed JSON allowlist, `ExitProtocol` codes, fake `zfa` subprocess (`--app .`, fail), past-expiry probe | PASS |
 | REQ-13 | Manifest Check & File Length Check | `ManifestCheck`, `ManifestViolation`, `FileLengthCheck`, `FileLengthKind`, `FileLengthIssue`, `FileLengthReport` | Untracked vs tracked overrides, dual-host drift, reverse-registry leakage, app legacy deps, federated endorsements, POSIX `wc -l`, ratchet allowlist | PASS |
 | REQ-14 | Publish Check & Init Scaffolding | `PublishCheck`, `ZciInit` | Loopback registry live/404/500 checks; `--ref` & `--mutation-ref` enforcement, `--dry-run`, `--force`, `cancel-in-progress: true` | PASS |
 | REQ-15 | Workspace Orchestration & App Gate | `WorkspacePackage`, `WorkspaceCommand`, `ProcessStep`, `StreamingProcessStep`, `AppGateStep`, `AppGate` | Discovery, topological order, `format`/`analyze`/`test`/`all`/`pub-get`, exit propagation, `AppGate` stop-on-fail & `--skip` | PASS |
 | REQ-16 | API Golden Diff & Normalization | `ApiGoldenCommand`, `normalizeApiGolden`, `apiGoldenDiff` | Drops `environment:`/`dependencies:`, normalizes version pins, isolates renamed symbols, `--strict`, rejects `--allow-non-public-types` | PASS |
-| REQ-17 | Dispatcher & CLI Subprocesses (`zci`, `local_ci`) | `runLocalCi`, `bin/zci.dart`, `bin/local_ci.dart` | Version checks, executable mapping, `--list`/`--dry-run`/`--json`, subcommands, `ZCI_MIN_VERSION`, full-scope refusal, `api-golden` | WORKAROUND(#273) |
+| REQ-17 | Dispatcher & CLI Subprocesses (`zci`, `local_ci`) | `runLocalCi`, `bin/zci.dart`, `bin/local_ci.dart` | Version checks, executable mapping, `--list`/`--dry-run`/`--json`, subcommands, `ZCI_MIN_VERSION`, full-scope refusal, `api-golden` | PASS |
 | REQ-18 | Vendored `api_summary` CLI Subprocess | `bin/api_summary.dart` | `--help`, `--write`, `--check`, drift (`1`), `--format json`/`yaml`, `--omit-constant-values`, `--omit-dependency-constraints`, usage errors (`64`) | PASS |
 
 ## Known Gaps & Workarounds
 
-This PR also modifies `lib/src/cli.dart` (fixes #272). All remaining gaps
-are filed in `arrrrny/zuraffa_ci` and isolated inside `example/` with
-`WORKAROUND(...)` comments:
+No open workarounds remain in the example. The gaps below were fixed: their
+fixes landed in PRs #275/#276/#279, and this follow-up (issue #281) removed
+the `WORKAROUND(...)` scaffolding from `example/bin/src/`:
 
-- **[arrrrny/zuraffa_ci#270](https://github.com/arrrrny/zuraffa_ci/issues/270)** (`REQ-11`):
-  `HooksCommand` (`install`, `uninstall`, `status`) returns exit `1` instead of
-  `2` outside a git repository, diverging from the `AGENTS.md` exit-code
-  contract (`2` = not a git repository).
-  - Workaround in `bin/src/req_07_12.dart`: accepts exit `1` and reports
-    `[WORKAROUND arrrrny/zuraffa_ci#270]`.
-- **[arrrrny/zuraffa_ci#271](https://github.com/arrrrny/zuraffa_ci/issues/271)** (`REQ-12`):
-  `ProofAllowlist.read()` only checks that `expires` is a non-empty string and
-  does not reject past or invalid date strings (such as `"2020-01-01"`).
-  - Workaround in `bin/src/req_07_12.dart`: probes a past-expiry allowlist entry
-    and reports `[WORKAROUND arrrrny/zuraffa_ci#271]` when accepted.
-- **[arrrrny/zuraffa_ci#272](https://github.com/arrrrny/zuraffa_ci/issues/272)** (`REQ-17`): FIXED in this PR —
+- **[arrrrny/zuraffa_ci#270](https://github.com/arrrrny/zuraffa_ci/issues/270)** (`REQ-11`): FIXED —
+  `HooksCommand` (`install`, `uninstall`, `status`) exits `2` outside a git
+  repository per the `AGENTS.md` exit-code contract; `req_07_12.dart` asserts it.
+- **[arrrrny/zuraffa_ci#271](https://github.com/arrrrny/zuraffa_ci/issues/271)** (`REQ-12`): FIXED —
+  `ProofAllowlist.read()` parses `expires` as ISO-8601 and rejects past/malformed
+  dates; `req_07_12.dart` asserts it.
+- **[arrrrny/zuraffa_ci#273](https://github.com/arrrrny/zuraffa_ci/issues/273)** (`REQ-17`): FIXED —
+  `ApiGoldenCommand` invokes the vendored `zuraffa_ci:api_summary` executable;
+  `req_13_18.dart` asserts it.
+- **[arrrrny/zuraffa_ci#272](https://github.com/arrrrny/zuraffa_ci/issues/272)** (`REQ-17`): FIXED in PR #274 —
   `lib/src/cli.dart` now suppresses runner narration, per-event output and the
   engine header on stdout when `--json` is passed. The old workaround (probe
   raw `--json`, re-run with `--json --quiet`) was removed from
   `example/bin/src/req_13_18.dart`, which now parses raw `--json` directly.
-- **[arrrrny/zuraffa_ci#273](https://github.com/arrrrny/zuraffa_ci/issues/273)** (`REQ-17`):
-  `ApiGoldenCommand` invokes `dart run api_summary` instead of the vendored
-  `zuraffa_ci:api_summary` executable (`Could not find package "api_summary"`).
-  - Workaround in `bin/src/req_13_18.dart`: probes `zci api-golden write`, then
-    exercises `ApiGoldenCommand` with a `runProcess` wrapper forwarding
-    `dart run api_summary` to the compiled vendored binary.
 
 ## Notes on Intentional Contracts Confirmed During Verification
 
