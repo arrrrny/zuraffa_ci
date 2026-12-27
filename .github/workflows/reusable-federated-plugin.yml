@@ -48,7 +48,18 @@ jobs:
           channel: stable
       - run: dart pub get
       - run: dart analyze --fatal-infos
-      - run: dart format --set-exit-if-changed .
+      - name: Format gate (dart format; generated *.zorphy.dart excluded)
+        # The zorphy emitter emits generated *.zorphy.dart unformatted and
+        # regeneration via build_runner is a verified no-op, so the blanket
+        # format is red on them while hand-editing generated code is forbidden.
+        # Exclude them; the generator owns their formatting (issue #249).
+        run: |
+          export PATH="${PUB_CACHE:-$HOME/.pub-cache}/bin:$PATH"
+          # NUL-delimited plumbing: a tracked .dart path containing a space
+          # must not be word-split into a nonexistent path and silently
+          # skipped; -r makes the all-generated edge a clean no-op.
+          git ls-files -z '*.dart' | grep -zv '\.zorphy\.dart$' \
+            | xargs -0 -r dart format --output=none --set-exit-if-changed
       - run: dart run zuraffa_ci:zci manifest-check --profile federated-plugin
       - name: file-length-check (600-LOC ceiling)
         if: inputs.max-file-lines != '0'

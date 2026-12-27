@@ -491,6 +491,52 @@ $withLines''');
       reason: 'the default runs the plain suite',
     );
   });
+
+  test('the federated manifest job excludes generated *.zorphy.dart from its format gate', () {
+    // Issue #249: the blanket `dart format --set-exit-if-changed .` is red on a
+    // committed generated `*.zorphy.dart` — the zorphy emitter emits them
+    // unformatted, regeneration via build_runner is a verified no-op, and
+    // hand-editing generated code is forbidden. The gate must cover every
+    // hand-written .dart and skip the generated ones, mirroring zuraffa_ui's
+    // own format job.
+    final doc = document('reusable-federated-plugin.yml');
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    final manifest = jobs['manifest'] as Map<Object?, Object?>;
+    final steps = (manifest['steps'] as List<Object?>)
+        .cast<Map<Object?, Object?>>();
+    final formatStep = steps.firstWhere(
+      (step) =>
+          step['run'] is String &&
+          (step['run'] as String).contains('dart format'),
+    );
+    final run = formatStep['run'] as String;
+
+    // Not the bare blanket over the whole workspace (the reported red)...
+    expect(
+      run,
+      isNot('dart format --set-exit-if-changed .'),
+      reason: 'the manifest job must not blanket-format the workspace',
+    );
+    // ...it must exclude the generated *.zorphy.dart files.
+    expect(
+      run,
+      contains('zorphy'),
+      reason: 'the format gate must exclude generated *.zorphy.dart',
+    );
+    // ...it formats the tracked file list, never a bare directory target:
+    // a trailing `.` would re-include the generated *.zorphy.dart and
+    // restore the reported red (review nitpick 2).
+    expect(
+      run,
+      contains('git ls-files'),
+      reason: 'the format gate must format the tracked file list, not the workspace',
+    );
+    expect(
+      RegExp(r'(^|\s)\.(\s|$)').hasMatch(run),
+      isFalse,
+      reason: 'the format gate must not pass a bare directory target to dart format',
+    );
+  });
 }
 
 /// Every `uses:` value in a parsed workflow document, at any depth.
