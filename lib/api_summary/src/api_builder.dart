@@ -594,7 +594,14 @@ final class _ApiBuilder {
                 : null)
           : null,
       interfaces: element.interfaces.map(_describeType).toList(),
-      mixins: element.mixins.map(_describeType).toList(),
+      // Private mixins are implementation details: their public members are
+      // flattened onto the class above (interfaceMembers), but the mixin
+      // names must not leak into the summary (heritage clause or entries).
+      // Issue #257.
+      mixins: element.mixins
+          .where((m) => (m.element.name?.startsWith('_') ?? false) == false)
+          .map(_describeType)
+          .toList(),
       superclassConstraints: element is MixinElement
           ? element.superclassConstraints.map(_describeType).toList()
           : const [],
