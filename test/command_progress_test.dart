@@ -1013,4 +1013,65 @@ void main() {
       },
     );
   });
+
+  group('a red fixture through --log', () {
+    test(
+      'the failing test name and its error land in the log, not just counters',
+      () async {
+        // A red fixture: a real child that fails and prints a failure block
+        // naming a test with its Expected/Actual. It runs through the real
+        // `zci run` code path — a real spawn, real streams, a real --log file
+        // — so this guards the passthrough end to end: a red run's failure
+        // must reach the log, not only the counters in the status document.
+        // The fake-handle cases above prove bytes reach the log; this one
+        // proves a real red child's failure block lands there. (A real red
+        // `dart test` suite was run by hand against the same flag; see the PR.)
+        final dir = Directory.systemTemp.createTempSync(
+          'zci_run_red_fixture_261_',
+        );
+        addTearDown(() => dir.deleteSync(recursive: true));
+
+        final fixture = File(p.join(dir.path, 'red_fixture_261.dart'));
+        fixture.writeAsStringSync('''
+          import 'dart:io';
+
+          void main() {
+            print('00:01 +0 -1: issue261 fixture: the failing test');
+            print('Expected: <2>');
+            print('Actual: <1>');
+            exit(1);
+          }
+        ''');
+
+        final log = p.join(dir.path, 'run.log');
+        final status = p.join(dir.path, 'status.json');
+
+        final exitCode = await runCommand([
+          '--status',
+          status,
+          '--log',
+          log,
+          '--quiet',
+          '--',
+          Platform.resolvedExecutable,
+          fixture.path,
+        ]);
+
+        expect(exitCode, 1, reason: 'the fixture is red on purpose');
+
+        final logText = File(log).readAsStringSync();
+        expect(
+          logText,
+          contains('issue261 fixture: the failing test'),
+          reason: 'the failing test name must land in the log',
+        );
+        expect(
+          logText,
+          contains('Expected:'),
+          reason: 'the error output must land in the log',
+        );
+        expect(logText, contains('Actual:'));
+      },
+    );
+  });
 }
