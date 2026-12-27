@@ -63,7 +63,8 @@ void _checkRegistryLaw(
         for (final entry in entries.entries) {
           final dependency = entry.key;
           if (dependency is! String) continue;
-          if (ManifestCheck.isPubDevExclusive(dependency)) {
+          if (ManifestCheck.isPubDevExclusive(dependency) &&
+              !ManifestCheck.isDualHostAllowed(dependency)) {
             if (section == 'dependency_overrides') {
               violations.add(
                 ManifestViolation(
