@@ -120,6 +120,63 @@ void main() {
       );
     });
 
+    test('a malformed allowlist JSON fails the job', () async {
+      final directory = Directory.systemTemp.createTempSync('proof_test_');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      File(p.join(directory.path, '.zfa', 'proof_allowlist.json'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('{ not json');
+      final check = ProofCheck(root: directory.path, runner: _greenRunner());
+      final result = await check.run();
+      expect(result.allowlistValid, isFalse);
+      expect(
+        result.passesJob,
+        isFalse,
+        reason: 'an unreadable allowlist must fail',
+      );
+    });
+
+    test('an allowlist entry that is not an object fails the job', () async {
+      final directory = Directory.systemTemp.createTempSync('proof_test_');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      File(p.join(directory.path, '.zfa', 'proof_allowlist.json'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode({
+            'entries': {'lib/src/legacy.dart': 'not an object'},
+          }),
+        );
+      final check = ProofCheck(root: directory.path, runner: _greenRunner());
+      final result = await check.run();
+      expect(result.allowlistValid, isFalse);
+      expect(result.passesJob, isFalse);
+    });
+
+    test(
+      'an allowlist entry with a non-string expires fails the job',
+      () async {
+        final directory = Directory.systemTemp.createTempSync('proof_test_');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        File(p.join(directory.path, '.zfa', 'proof_allowlist.json'))
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync(
+            jsonEncode({
+              'entries': {
+                'lib/src/legacy.dart': {
+                  'reason': 'legacy debt',
+                  'issue': 'https://github.com/arrrrny/zuraffa/issues/1',
+                  'expires': 123,
+                },
+              },
+            }),
+          );
+        final check = ProofCheck(root: directory.path, runner: _greenRunner());
+        final result = await check.run();
+        expect(result.allowlistValid, isFalse);
+        expect(result.passesJob, isFalse);
+      },
+    );
+
     test('a well-formed allowlist passes with a green run', () async {
       final directory = Directory.systemTemp.createTempSync('proof_test_');
       addTearDown(() => directory.deleteSync(recursive: true));

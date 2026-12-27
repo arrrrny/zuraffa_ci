@@ -53,10 +53,7 @@ class ProofCheckCommand {
     emit(result.summary);
 
     if (!result.passesJob) {
-      stderr.writeln(
-        'proof-check: FAIL — ${result.summary}'
-        '${result.allowlistError != null ? '' : ''}',
-      );
+      stderr.writeln('proof-check: FAIL — ${result.summary}');
       return 1;
     }
     return 0;
@@ -68,7 +65,7 @@ Usage: zci proof-check [--app <path>]
 Runs `zfa proof check --json` (the package chain) or, with --app, `zfa proof
 check --app <path> --json` (consumer-app hygiene), validates a committed
 .zfa/proof_allowlist.json (every entry needs reason+issue+expires), and exits
-through the zfa ExitProtocol: 0 pass, 1 fail. The tool version is pinned by
+through the zfa ExitProtocol: 0 pass, 1 fail, and 2 on a usage error. The tool version is pinned by
 the caller (zuraffa_codegen 8.0.0-dev.66 in the reusable workflows).
 
 ${parser.usage}''';

@@ -26,7 +26,7 @@ on:
   workflow_call:
     inputs:
       manifest-profile:
-        description: The manifest profile (kernel or ecosystem-dart).
+        description: The manifest profile (kernel, ecosystem-dart or app).
         type: string
         default: kernel
       test-concurrency:

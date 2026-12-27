@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       manifest-profile:
-        description: The manifest profile (ecosystem-flutter).
+        description: The manifest profile (ecosystem-flutter or app).
         type: string
         default: ecosystem-flutter
       test-concurrency:
