@@ -55,8 +55,11 @@ jobs:
         # Exclude them; the generator owns their formatting (issue #249).
         run: |
           export PATH="${PUB_CACHE:-$HOME/.pub-cache}/bin:$PATH"
-          git ls-files '*.dart' | grep -v '\.zorphy\.dart$' \
-            | xargs dart format --output=none --set-exit-if-changed
+          # NUL-delimited plumbing: a tracked .dart path containing a space
+          # must not be word-split into a nonexistent path and silently
+          # skipped; -r makes the all-generated edge a clean no-op.
+          git ls-files -z '*.dart' | grep -zv '\.zorphy\.dart$' \
+            | xargs -0 -r dart format --output=none --set-exit-if-changed
       - run: dart run zuraffa_ci:zci manifest-check --profile federated-plugin
       - name: file-length-check (600-LOC ceiling)
         if: inputs.max-file-lines != '0'

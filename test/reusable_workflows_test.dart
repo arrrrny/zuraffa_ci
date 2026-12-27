@@ -523,6 +523,19 @@ $withLines''');
       contains('zorphy'),
       reason: 'the format gate must exclude generated *.zorphy.dart',
     );
+    // ...it formats the tracked file list, never a bare directory target:
+    // a trailing `.` would re-include the generated *.zorphy.dart and
+    // restore the reported red (review nitpick 2).
+    expect(
+      run,
+      contains('git ls-files'),
+      reason: 'the format gate must format the tracked file list, not the workspace',
+    );
+    expect(
+      RegExp(r'(^|\s)\.(\s|$)').hasMatch(run),
+      isFalse,
+      reason: 'the format gate must not pass a bare directory target to dart format',
+    );
   });
 }
 
