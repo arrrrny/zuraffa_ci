@@ -184,7 +184,15 @@ exec zci hooks run pre-push "\$@"
         emitError: errors.add,
       );
 
-      expect(await command.run(<String>['install']), 1);
+      expect(await command.run(<String>['install']), 2);
+      expect(errors.join('\n'), contains('not a git checkout'));
+
+      errors.clear();
+      expect(await command.run(<String>['uninstall']), 2);
+      expect(errors.join('\n'), contains('not a git checkout'));
+
+      errors.clear();
+      expect(await command.run(<String>['status']), 2);
       expect(errors.join('\n'), contains('not a git checkout'));
     });
 

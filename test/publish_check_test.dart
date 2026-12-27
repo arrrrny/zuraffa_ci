@@ -97,6 +97,30 @@ description: A demo package.
 
   String output() => lines.join('\n');
 
+  test('a non-git root is a usage error (2), not a step failure (1)', () async {
+    final nonGit = Directory.systemTemp.createTempSync('zuraffa_ci_nogit_');
+    addTearDown(() => nonGit.deleteSync(recursive: true));
+    final command = PublishCheck(
+      root: nonGit.path,
+      gitProcess: (executable, arguments, directory) async =>
+          ProcessResult(0, 128, '', 'fatal: not a git repository'),
+      runProcess: fakeRun,
+      client: MockClient((_) async => http.Response('', 404)),
+      emit: lines.add,
+      pollInterval: const Duration(seconds: 5),
+      sleep: (duration) async {},
+      now: () => clock,
+    );
+
+    final code = await command.checkAll(
+      packages: [(name: 'demo', version: '1.0.0')],
+    );
+
+    expect(code, 2);
+    expect(output(), contains('is not a git checkout'));
+    expect(calls, isEmpty, reason: 'no publish step may run without a repo');
+  });
+
   test('progress narrates the wait for a version to go live', () async {
     final client = MockClient((_) async => http.Response('not found', 404));
 
