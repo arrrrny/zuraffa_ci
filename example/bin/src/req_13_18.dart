@@ -818,24 +818,8 @@ jobs:
       '--json',
     ], workingDirectory: dir.path);
     checkEq(rawJsonRes.exitCode, 0, 'local_ci --json exit 0');
-    var jsonWorkaround = false;
-    Map<Object?, Object?> jsonDoc;
-    try {
-      jsonDoc =
-          jsonDecode(rawJsonRes.stdout.toString()) as Map<Object?, Object?>;
-    } on FormatException {
-      // WORKAROUND(arrrrny/zuraffa_ci#272): `local_ci --json` writes runner
-      // narration to stdout unless `--quiet` is also passed (lib/src/cli.dart:403,414).
-      jsonWorkaround = true;
-      final quietJsonRes = await Process.run(dartExe, <String>[
-        localCiBin,
-        '--json',
-        '--quiet',
-      ], workingDirectory: dir.path);
-      checkEq(quietJsonRes.exitCode, 0, 'local_ci --json --quiet exit 0');
-      jsonDoc =
-          jsonDecode(quietJsonRes.stdout.toString()) as Map<Object?, Object?>;
-    }
+    final jsonDoc =
+        jsonDecode(rawJsonRes.stdout.toString()) as Map<Object?, Object?>;
     checkEq(jsonDoc['engine'], packageVersion, 'local_ci --json engine');
     checkEq(jsonDoc['passed'], true, 'local_ci --json passed');
 
@@ -1005,13 +989,12 @@ jobs:
       );
     }
     final issues = <String>[
-      if (jsonWorkaround) 'arrrrny/zuraffa_ci#272',
       if (goldenWorkaround) 'arrrrny/zuraffa_ci#273',
     ];
     if (issues.isNotEmpty) {
       harness.workaround(
         'REQ-17',
-        'Dispatcher & CLI Subprocesses (local_ci --json needs --quiet; api-golden lookup)',
+        'Dispatcher & CLI Subprocesses (api-golden lookup)',
         issues.join(', '),
       );
     } else {
