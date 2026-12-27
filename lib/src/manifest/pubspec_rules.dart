@@ -9,6 +9,12 @@ void _checkBannedDependencies(
     if (dependencies is! YamlMap) continue;
     for (final banned in ManifestCheck.bannedDependencies.entries) {
       if (!dependencies.containsKey(banned.key)) continue;
+      // The zuraffa umbrella is the Layer-3 facade a zuraffa-family package
+      // legitimately builds on - zuraffa_flutter depends on it and its lib/
+      // imports package:zuraffa - so the zuraffa_core substitution rule is
+      // held for consumers outside the family, not for the family itself
+      // (issue #285).
+      if (banned.key == 'zuraffa' && _isZuraffaFamily(package.name)) continue;
       violations.add(
         ManifestViolation(
           path: package.path,
@@ -20,6 +26,11 @@ void _checkBannedDependencies(
     }
   }
 }
+
+/// Whether [name] is a zuraffa-family package - the umbrella and the facades
+/// generated on top of it - which build on the zuraffa umbrella by design.
+bool _isZuraffaFamily(String? name) =>
+    name != null && name.startsWith('zuraffa');
 
 /// The v8 app contract: no legacy v7 dependency survives in either section.
 ///
