@@ -547,6 +547,18 @@ jobs:
     expect(jsonDecode(result.stdout as String), isA<Map<String, Object?>>());
   });
 
+  test('--json without --quiet stays one JSON document on stdout', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result = await cli(<String>['--repo', repo.path, '--json']);
+    expect(result.exitCode, 0);
+    // zuraffa_ci#272: bare --json must not leak runner narration, per-event
+    // output or the engine header onto stdout, or stdout would hold more than
+    // the one JSON document and jsonDecode would throw.
+    final decoded = jsonDecode(result.stdout as String);
+    expect(decoded, isA<Map<String, Object?>>());
+  });
+
   test('the human report goes to stdout without --json', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));

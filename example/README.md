@@ -51,14 +51,14 @@ temporary directories, fake transports, fake `zfa` scripts, or loopback
 | REQ-14 | Publish Check & Init Scaffolding | `PublishCheck`, `ZciInit` | Loopback registry live/404/500 checks; `--ref` & `--mutation-ref` enforcement, `--dry-run`, `--force`, `cancel-in-progress: true` | PASS |
 | REQ-15 | Workspace Orchestration & App Gate | `WorkspacePackage`, `WorkspaceCommand`, `ProcessStep`, `StreamingProcessStep`, `AppGateStep`, `AppGate` | Discovery, topological order, `format`/`analyze`/`test`/`all`/`pub-get`, exit propagation, `AppGate` stop-on-fail & `--skip` | PASS |
 | REQ-16 | API Golden Diff & Normalization | `ApiGoldenCommand`, `normalizeApiGolden`, `apiGoldenDiff` | Drops `environment:`/`dependencies:`, normalizes version pins, isolates renamed symbols, `--strict`, rejects `--allow-non-public-types` | PASS |
-| REQ-17 | Dispatcher & CLI Subprocesses (`zci`, `local_ci`) | `runLocalCi`, `bin/zci.dart`, `bin/local_ci.dart` | Version checks, executable mapping, `--list`/`--dry-run`/`--json`, subcommands, `ZCI_MIN_VERSION`, full-scope refusal, `api-golden` | WORKAROUND(#272, #273) |
+| REQ-17 | Dispatcher & CLI Subprocesses (`zci`, `local_ci`) | `runLocalCi`, `bin/zci.dart`, `bin/local_ci.dart` | Version checks, executable mapping, `--list`/`--dry-run`/`--json`, subcommands, `ZCI_MIN_VERSION`, full-scope refusal, `api-golden` | WORKAROUND(#273) |
 | REQ-18 | Vendored `api_summary` CLI Subprocess | `bin/api_summary.dart` | `--help`, `--write`, `--check`, drift (`1`), `--format json`/`yaml`, `--omit-constant-values`, `--omit-dependency-constraints`, usage errors (`64`) | PASS |
 
 ## Known Gaps & Workarounds
 
-No package `lib/` code was modified. All discovered gaps are filed in
-`arrrrny/zuraffa_ci` and isolated inside `example/` with `WORKAROUND(...)`
-comments:
+This PR also modifies `lib/src/cli.dart` (fixes #272). All remaining gaps
+are filed in `arrrrny/zuraffa_ci` and isolated inside `example/` with
+`WORKAROUND(...)` comments:
 
 - **[arrrrny/zuraffa_ci#270](https://github.com/arrrrny/zuraffa_ci/issues/270)** (`REQ-11`):
   `HooksCommand` (`install`, `uninstall`, `status`) returns exit `1` instead of
@@ -71,11 +71,11 @@ comments:
   does not reject past or invalid date strings (such as `"2020-01-01"`).
   - Workaround in `bin/src/req_07_12.dart`: probes a past-expiry allowlist entry
     and reports `[WORKAROUND arrrrny/zuraffa_ci#271]` when accepted.
-- **[arrrrny/zuraffa_ci#272](https://github.com/arrrrny/zuraffa_ci/issues/272)** (`REQ-17`):
-  `local_ci --json` writes runner narration (`▶ ci.yml :: quick`, step output)
-  to `stdout` unless `--quiet` is also passed.
-  - Workaround in `bin/src/req_13_18.dart`: probes raw `--json`, catches the
-    non-JSON output, and re-runs with `--json --quiet`.
+- **[arrrrny/zuraffa_ci#272](https://github.com/arrrrny/zuraffa_ci/issues/272)** (`REQ-17`): FIXED in this PR —
+  `lib/src/cli.dart` now suppresses runner narration, per-event output and the
+  engine header on stdout when `--json` is passed. The old workaround (probe
+  raw `--json`, re-run with `--json --quiet`) was removed from
+  `example/bin/src/req_13_18.dart`, which now parses raw `--json` directly.
 - **[arrrrny/zuraffa_ci#273](https://github.com/arrrrny/zuraffa_ci/issues/273)** (`REQ-17`):
   `ApiGoldenCommand` invokes `dart run api_summary` instead of the vendored
   `zuraffa_ci:api_summary` executable (`Could not find package "api_summary"`).
