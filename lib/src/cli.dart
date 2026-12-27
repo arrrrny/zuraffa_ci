@@ -351,6 +351,9 @@ Future<int> runLocalCi(List<String> arguments) async {
     }
 
     final quiet = args['quiet'] as bool;
+    // With --json the stdout stream must carry exactly the JSON document, so
+    // both the runner verbosity and the per-event narration are off (zuraffa_ci#272).
+    final json = args['json'] as bool;
     // Secrets reach a local run through the environment only; a name that is
     // absent resolves to '' and its step is a neutral skip, never a gap.
     final secrets = resolveSecrets(Platform.environment);
@@ -400,7 +403,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       commit: _gitOutput(repoRoot, const <String>['rev-parse', 'HEAD']),
       eventName: event,
       eventBefore: eventBefore,
-      verbose: !quiet,
+      verbose: !(quiet || json),
       keepGoing: args['keep-going'] as bool,
       parallelism: parallelism,
       stepTimeoutSeconds: stepTimeout,
@@ -411,18 +414,18 @@ Future<int> runLocalCi(List<String> arguments) async {
       secrets: secrets,
       masker: masker,
       progress: runProgress,
-      onEvent: quiet ? null : stdout.writeln,
+      onEvent: (quiet || json) ? null : stdout.writeln,
     )..keepWorktrees = args['keep-worktree'] as bool;
 
     // The run header names the engine that produced every verdict below,
     // the way the total ends the run. --json carries it as a field instead.
-    if (!(args['json'] as bool)) stdout.writeln(engineHeader);
+    if (!json) stdout.writeln(engineHeader);
     final results = <JobResult>[];
     for (final plan in plans) {
       results.addAll(await runner.runPlan(plan));
     }
 
-    if (args['json'] as bool) {
+    if (json) {
       stdout.writeln(
         renderJson(
           repoRoot: runRoot,

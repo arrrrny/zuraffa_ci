@@ -1,0 +1,16 @@
+name: zuraffa_ci_example
+description: Runnable offline verification example for zuraffa_ci.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  http: ^1.7.0
+  path: ^1.9.1
+  yaml: ^3.1.4
+  zuraffa_ci:
+    path: ../
+
+dev_dependencies:
+  lints: ^6.1.0
