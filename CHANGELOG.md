@@ -1,3 +1,12 @@
+## 1.5.11
+
+### Fixed
+
+- `manifest_check` exempts `dualHostAllowedNames` (e.g. `zuraffa_browser_core`,
+  hosted on https://pub.zuzu.dev) from the `zuzu-override-of-pubdev-package`
+  rule (zuraffa_ci PR #234 / issue #233). Publishes the #234 exemption so
+  `zuraffa_browser#1398` can clear its manifest-check registry violation.
+
 ## 1.5.10
 
 ### Fixed
