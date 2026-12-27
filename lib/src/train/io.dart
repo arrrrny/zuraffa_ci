@@ -175,13 +175,18 @@ class LocalTrainIo implements TrainIo {
   ) async {
     final sink = File(log).openWrite(mode: FileMode.append);
     try {
-      final process = await _startStep(
+      final step = await _startStep(
         p.join(repo, script),
         args,
         workingDirectory: repo,
         environment: registry.isEmpty ? null : registry,
       );
-      return await _boundedExit(process, sink, scriptTimeout);
+      return await _boundedExit(
+        step.process,
+        sink,
+        scriptTimeout,
+        killGroup: step.killGroup,
+      );
     } finally {
       await sink.flush();
       await sink.close();
@@ -196,13 +201,18 @@ class LocalTrainIo implements TrainIo {
     final sink = File(log).openWrite(mode: FileMode.append);
     try {
       Future<int> run(List<String> command) async {
-        final process = await _startStep(
+        final step = await _startStep(
           command.first,
           command.sublist(1),
           workingDirectory: dir,
           environment: registry.isEmpty ? null : registry,
         );
-        return _boundedExit(process, sink, publishTimeout);
+        return _boundedExit(
+          step.process,
+          sink,
+          publishTimeout,
+          killGroup: step.killGroup,
+        );
       }
 
       final resolved = await run(<String>['dart', 'pub', 'get']);
@@ -284,33 +294,110 @@ final bool _hasSetsid = () {
   }
 }();
 
-/// Starts [executable] with [arguments], in its own process group where the
-/// host allows it.
-Future<Process> _startStep(
+/// Whether [name] resolves on this host's PATH.
+String? _which(String name) {
+  try {
+    final probe = Platform.isWindows ? 'where' : 'which';
+    return Process.runSync(probe, <String>[name]).exitCode == 0 ? name : null;
+  } on ProcessException {
+    return null;
+  }
+}
+
+/// Builds the argv that starts [executable] with [arguments] in its own
+/// process group, so a deadline can take the whole tree down, and whether the
+/// child leads a group (kill the group on timeout rather than the bare pid).
+/// `setsid` covers the hosts that ship it; macOS alone ships neither `setsid`
+/// nor a process-group API in dart:io, so a `python3` setpgid helper stands
+/// in when present. Null means the host has no mechanism and the step runs
+/// ungrouped, so the timeout then kills only the direct child.
+({List<String> command, bool killGroup})? _groupCommand(
+  String executable,
+  List<String> arguments,
+) {
+  if (_hasSetsid) {
+    return (
+      command: <String>['setsid', executable, ...arguments],
+      killGroup: true,
+    );
+  }
+  final python3 = _which('python3');
+  if (python3 != null) {
+    const script =
+        'import os,sys; os.setpgid(0,0); os.execvp(sys.argv[1], sys.argv[1:])';
+    return (
+      command: <String>[python3, '-c', script, executable, ...arguments],
+      killGroup: true,
+    );
+  }
+  return null;
+}
+
+/// Resolves the bare name [executable] against [path] (a PATH-style string)
+/// so an injected child PATH wins over the parent's for the executable — the
+/// process still inherits the full child environment, only the lookup moves
+/// into it. Answers null when [executable] is not a bare name, when
+/// [environment] carries no PATH, when the host is Windows, or when no
+/// executable by that name is found, leaving the usual resolution in place.
+String? _resolveInPath(String executable, String? path) {
+  if (path == null ||
+      Platform.isWindows ||
+      executable.contains('/') ||
+      executable.contains(':')) {
+    return null;
+  }
+  for (final dir in path.split(Platform.pathSeparator)) {
+    if (dir.isEmpty) continue;
+    final candidate = p.join(dir, executable);
+    if (!File(candidate).existsSync()) continue;
+    final probe = Process.runSync('/bin/sh', <String>[
+      '-c',
+      'test -x "\$1"',
+      'sh',
+      candidate,
+    ]);
+    if (probe.exitCode == 0) return candidate;
+  }
+  return null;
+}
+
+/// Starts [executable] with [arguments] under the injected [environment],
+/// resolving the executable through the child's own PATH and putting it in
+/// its own process group where the host allows, so a deadline takes the whole
+/// tree down. Answers the process and whether it leads a group.
+Future<({Process process, bool killGroup})> _startStep(
   String executable,
   List<String> arguments, {
   required String workingDirectory,
   Map<String, String>? environment,
-}) {
-  final command = <String>[if (_hasSetsid) 'setsid', executable, ...arguments];
-  return Process.start(
+}) async {
+  final resolved =
+      _resolveInPath(executable, environment?['PATH']) ?? executable;
+  final group = _groupCommand(resolved, arguments);
+  final command = group?.command ?? <String>[resolved, ...arguments];
+  final process = await Process.start(
     command.first,
     command.sublist(1),
     workingDirectory: workingDirectory,
     environment: environment,
   );
+  return (process: process, killGroup: group?.killGroup ?? false);
 }
 
 /// Runs [process] to its end, streaming its output into [sink], and kills it
-/// at [timeout].
+/// at [timeout] — the whole group when [killGroup] is set.
 ///
 /// Answers the process exit code, or 124 (the `timeout` convention) when the
-/// deadline fired and the process was killed. The step starts in its own
-/// process group where the host allows it (see [_hasSetsid]), so the kill
-/// takes its descendants too. A pipe a survivor still holds open is an
-/// output-drain failure, not a failed release: a process that already exited
-/// 0 answers 0.
-Future<int> _boundedExit(Process process, IOSink sink, Duration timeout) async {
+/// deadline fired and the process was killed. The step leads a process group
+/// where the host allows (see [_groupCommand]), so the kill takes its
+/// descendants too. A pipe a survivor still holds open is an output-drain
+/// failure, not a failed release: a process that already exited 0 answers 0.
+Future<int> _boundedExit(
+  Process process,
+  IOSink sink,
+  Duration timeout, {
+  bool killGroup = false,
+}) async {
   // `forEach` drains without closing the sink: `pipe` would close it, and the
   // sink is shared by both streams and the caller's finally.
   var draining = true;
@@ -329,7 +416,7 @@ Future<int> _boundedExit(Process process, IOSink sink, Duration timeout) async {
     // The direct child is the release script; `dart pub publish`, git and
     // their children are descendants, so signal the whole group.
     Process.killPid(
-      _hasSetsid ? -process.pid : process.pid,
+      killGroup ? -process.pid : process.pid,
       ProcessSignal.sigkill,
     );
     int? exit;
