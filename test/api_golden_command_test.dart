@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -333,8 +334,9 @@ $redLine
         ]),
         0,
       );
-      // The summary runs from the invocation root, where api_summary resolves
-      // (a consumer may keep it in a harness package), and names the package.
+      // The executable resolves from the invocation root (the vendored
+      // zuraffa_ci:api_summary, or a standalone api_summary), and names the
+      // package.
       expect(harness.invocation.last, '@${root.path}');
       expect(harness.invocation, contains('--package-path'));
       expect(harness.invocation, contains(nested.path));
@@ -524,5 +526,70 @@ $redLine
         expect(harness.report.single, apiGoldenHelp);
       }
     });
+  });
+
+  group('api_summary executable resolution', () {
+    late Directory root;
+
+    /// Writes [root]/.dart_tool/package_config.json naming [packages], the
+    /// way `dart run` resolves executables from the invocation root.
+    void writePackageConfig(List<String> packages) {
+      final dotDartTool = Directory(p.join(root.path, '.dart_tool'))
+        ..createSync();
+      File(p.join(dotDartTool.path, 'package_config.json')).writeAsStringSync(
+        jsonEncode({
+          'packages': [
+            for (final name in packages)
+              {
+                'name': name,
+                'rootUri': '../',
+                'packageUri': 'lib/',
+                'languageVersion': '3.0',
+              },
+          ],
+        }),
+      );
+    }
+
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('zci_api_golden_test_');
+      File(p.join(root.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: example\n');
+      File(p.join(root.path, 'api.txt')).writeAsStringSync(apiGolden);
+    });
+
+    tearDown(() => root.deleteSync(recursive: true));
+
+    test('invokes the vendored zuraffa_ci:api_summary when the root provides '
+        'zuraffa_ci', () async {
+      writePackageConfig(['zuraffa_ci']);
+      final harness = Harness();
+      expect(await harness.run(root.path, <String>['write']), 0);
+      expect(harness.calls.single[2], 'zuraffa_ci:api_summary');
+    });
+
+    test('invokes the standalone api_summary when the root provides only '
+        'api_summary', () async {
+      writePackageConfig(['api_summary']);
+      final harness = Harness();
+      expect(await harness.run(root.path, <String>['write']), 0);
+      expect(harness.calls.single[2], 'api_summary');
+    });
+
+    test('prefers zuraffa_ci when the root provides both', () async {
+      writePackageConfig(['api_summary', 'zuraffa_ci']);
+      final harness = Harness();
+      expect(await harness.run(root.path, <String>['write']), 0);
+      expect(harness.calls.single[2], 'zuraffa_ci:api_summary');
+    });
+
+    test(
+      'falls back to api_summary when the root carries no package config',
+      () async {
+        final harness = Harness();
+        expect(await harness.run(root.path, <String>['write']), 0);
+        expect(harness.calls.single[2], 'api_summary');
+      },
+    );
   });
 }

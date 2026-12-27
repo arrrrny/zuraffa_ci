@@ -2,6 +2,7 @@
 /// API contract it records instead of the resolved graph it embeds.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
@@ -94,7 +95,7 @@ class ApiGoldenCommand {
        _report = report ?? stdout.writeln;
 
   /// The directory a relative `--package-path` resolves against, and the
-  /// directory `dart run api_summary` resolves from.
+  /// directory the api_summary executable resolves from.
   ///
   /// It is the invocation directory, not the golden's package: a consumer may
   /// keep its `api_summary` dev dependency in a harness package (zuraffa_flutter
@@ -173,7 +174,7 @@ class ApiGoldenCommand {
       final freshPath = p.join(workdir.path, 'api.txt');
       final result = await runProcess('dart', <String>[
         'run',
-        'api_summary',
+        _apiSummaryExecutable(root),
         '--package-path',
         package,
         '--output',
@@ -257,7 +258,7 @@ class ApiGoldenCommand {
 
     final result = await runProcess('dart', <String>[
       'run',
-      'api_summary',
+      _apiSummaryExecutable(root),
       '--package-path',
       package,
       '--write',
@@ -273,6 +274,26 @@ class ApiGoldenCommand {
 
   String _resolvePackage(String packagePath) =>
       p.normalize(p.absolute(p.join(root, packagePath)));
+
+  /// The api_summary executable to run from [root]: the vendored
+  /// `zuraffa_ci:api_summary` when [root]'s package config provides the
+  /// `zuraffa_ci` package — the repo itself, or any consumer depending on it,
+  /// matching `.github/workflows/ci.yml` — otherwise the standalone
+  /// `api_summary` package a consumer may depend on instead, and that name
+  /// when the root carries no package config at all (the historical
+  /// behaviour, which fails loudly when neither exists).
+  String _apiSummaryExecutable(String root) {
+    final config = File(p.join(root, '.dart_tool', 'package_config.json'));
+    if (config.existsSync()) {
+      final map = jsonDecode(config.readAsStringSync()) as Map<String, dynamic>;
+      final names = (map['packages'] as List)
+          .map((pkg) => (pkg as Map<String, dynamic>)['name'] as String)
+          .toSet();
+      if (names.contains('zuraffa_ci')) return 'zuraffa_ci:api_summary';
+      if (names.contains('api_summary')) return 'api_summary';
+    }
+    return 'api_summary';
+  }
 
   /// The failure output, indented under the report line; a silent process
   /// adds nothing.
