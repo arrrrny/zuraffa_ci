@@ -353,6 +353,7 @@ void main() {
       })?
       spawn,
       List<String>? logs,
+      Duration sampleWindow = const Duration(),
     }) {
       return runCommand(
         arguments,
@@ -361,10 +362,36 @@ void main() {
         spawn: spawn ?? (command, {workingDirectory}) async => handle,
         now: () => clock,
         heartbeat: heartbeat,
-        sampleWindow: Duration.zero,
+        sampleWindow: sampleWindow,
         writeStatus: recorder.write,
         cpuTime: cpu ?? (_) async => const Duration(seconds: 2),
       );
+    }
+
+    /// The heartbeat is a real tick while this group drives a virtual clock, so
+    /// a fixed short real wait races the tick on a loaded host and can read a
+    /// stale verdict. Poll for the real condition instead; the verdict is
+    /// still asserted by the caller.
+    Future<void> waitUntil(
+      bool Function() condition,
+      String what, {
+      Duration timeout = const Duration(seconds: 20),
+    }) async {
+      final watch = Stopwatch()..start();
+      // The recorder's first document (the initial aliveProgressing publish)
+      // lands after an async spawn; polling .last before it exists throws.
+      while (recorder.documents.isEmpty) {
+        if (watch.elapsed > timeout) {
+          fail('timed out waiting for the first status write');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      while (!condition()) {
+        if (watch.elapsed > timeout) {
+          fail('timed out waiting for $what (last: ${recorder.last})');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
     }
 
     test('a command with no argv after -- is a usage error', () async {
@@ -514,7 +541,10 @@ void main() {
         );
 
         clock = clock.add(const Duration(seconds: 3));
-        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        await waitUntil(
+          () => recorder.last['verdict'] == 'aliveQuiet',
+          'aliveQuiet verdict',
+        );
 
         expect(recorder.last['verdict'], 'aliveQuiet');
         expect(recorder.last['cpuSeconds'], 5);
@@ -535,7 +565,10 @@ void main() {
         );
 
         clock = clock.add(const Duration(seconds: 3));
-        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        await waitUntil(
+          () => recorder.last['verdict'] == 'suspectedHang',
+          'suspectedHang verdict',
+        );
 
         expect(recorder.last['verdict'], 'suspectedHang');
 
@@ -562,7 +595,10 @@ void main() {
         );
 
         clock = clock.add(const Duration(seconds: 3));
-        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        await waitUntil(
+          () => recorder.last['verdict'] == 'aliveQuiet',
+          'aliveQuiet verdict',
+        );
 
         expect(recorder.last['verdict'], 'aliveQuiet');
         expect(recorder.last['cpuSeconds'], 1);
@@ -580,7 +616,10 @@ void main() {
       );
 
       clock = clock.add(const Duration(seconds: 3));
-      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await waitUntil(
+        () => recorder.last['verdict'] == 'aliveQuiet',
+        'aliveQuiet verdict',
+      );
 
       expect(recorder.last['verdict'], 'aliveQuiet');
 
@@ -593,21 +632,30 @@ void main() {
       () async {
         // The sample window is where a hang verdict used to be decided: a
         // command that printed during it was then labelled suspected-hang.
+        // Drive the window open and land the output inside it, so the verdict
+        // no longer depends on a fixed real wait racing the 1s heartbeat tick.
+        final sampling = Completer<void>();
+        var samples = 0;
         final future = run(
           <String>['--status', '/tmp/s.json', '--', 'bash', 'stepwise.sh'],
           heartbeat: const Duration(seconds: 1),
-          cpu: (_) async => const Duration(seconds: 3),
+          sampleWindow: const Duration(milliseconds: 500),
+          cpu: (_) async {
+            if (samples++ == 0) sampling.complete();
+            return const Duration(seconds: 3);
+          },
         );
 
         clock = clock.add(const Duration(seconds: 2));
-        await Future<void>.delayed(const Duration(milliseconds: 1100));
-        // Output arrives *after* the heartbeat fired and while it samples.
+        // The first tick is sampling with the window open once its first
+        // sample starts; land the output inside that window.
+        await sampling.future;
         await handle.say('step 2\n');
-
-        expect(
-          recorder.last['verdict'],
-          isNot('suspectedHang'),
-          reason: 'output arrived during the sample: the process is working',
+        await waitUntil(
+          () =>
+              recorder.last['verdict'] == 'aliveProgressing' &&
+              recorder.last['cpuSeconds'] != null,
+          'tick publishes aliveProgressing for in-sample output',
         );
 
         await handle.finish(0);
@@ -718,7 +766,15 @@ void main() {
         );
 
         clock = clock.add(const Duration(seconds: 3));
-        await Future<void>.delayed(const Duration(milliseconds: 1100));
+        // The tick must start sampling (and hit the gate) before the run ends;
+        // poll for it instead of a fixed real wait so load cannot slip past.
+        final settle = Stopwatch()..start();
+        while (samples == 0) {
+          if (settle.elapsed > const Duration(seconds: 15)) {
+            fail('heartbeat tick did not start sampling');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
         // The run ends while the heartbeat tick is still sampling.
         await handle.finish(0);
         await future;
