@@ -302,4 +302,64 @@ void main() {
       );
     });
   });
+
+  group('ProofAllowlist expiry', () {
+    /// Writes a one-entry allowlist with [expires] and reads it back.
+    ProofAllowlist readWith(String expires, {DateTime? now}) {
+      final directory = Directory.systemTemp.createTempSync('proof_allowlist_');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      File(p.join(directory.path, '.zfa', 'proof_allowlist.json'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode({
+            'entries': {
+              'lib/legacy.dart': {
+                'reason': 'temp',
+                'issue': 'https://github.com/arrrrny/zuraffa_ci/issues/1',
+                'expires': expires,
+              },
+            },
+          }),
+        );
+      return ProofAllowlist.read(directory.path, now: now);
+    }
+
+    test('accepts a future expiry', () {
+      final result = readWith('2030-01-01', now: DateTime(2026, 12, 27));
+      expect(result.valid, isTrue, reason: result.error ?? '');
+    });
+
+    test('accepts an expiry that is today (boundary inclusive)', () {
+      final result = readWith(
+        '2026-12-27',
+        now: DateTime(2026, 12, 27, 23, 59),
+      );
+      expect(result.valid, isTrue, reason: result.error ?? '');
+    });
+
+    test('rejects a past expiry, naming the entry and the expiry', () {
+      final result = readWith('2020-01-01', now: DateTime(2026, 12, 27));
+      expect(result.valid, isFalse);
+      expect(result.error, contains('lib/legacy.dart'));
+      expect(result.error, contains('2020-01-01'));
+    });
+
+    test(
+      'rejects a malformed expires date, naming the entry and the expiry',
+      () {
+        for (final bad in <String>[
+          'not-a-date',
+          '2020-13-01',
+          '2020-02-30',
+          '2020-1-01',
+          '2031-02-30',
+        ]) {
+          final result = readWith(bad, now: DateTime(2026, 12, 27));
+          expect(result.valid, isFalse, reason: '$bad should be rejected');
+          expect(result.error, contains('lib/legacy.dart'));
+          expect(result.error, contains(bad));
+        }
+      },
+    );
+  });
 }
