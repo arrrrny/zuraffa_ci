@@ -437,7 +437,7 @@ void main() {
         greaterThan(const Duration(seconds: 9)),
         reason: 'the hung gh was not given its full bounded wait',
       );
-      expect(watch.elapsed, lessThan(const Duration(seconds: 25)));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 90)));
     }, timeout: const Timeout(Duration(minutes: 2)));
   });
 

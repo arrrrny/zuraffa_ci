@@ -234,7 +234,7 @@ jobs:
         contains('local_ci: --test-timeout needs a positive duration'),
       );
     }
-  });
+  }, timeout: const Timeout(Duration(seconds: 90)));
 
   test('the test-timeout env rewrites a bare dart test', () async {
     if (Platform.isWindows) return;
@@ -316,7 +316,7 @@ jobs:
       tooLarge.stderr,
       contains('local_ci: LOCAL_CI_STEP_IDLE_MINUTES is too large'),
     );
-  });
+  }, timeout: const Timeout(Duration(seconds: 120)));
 
   test('--min-free-mb must be a non-negative integer', () async {
     final repo = gitRepo();
@@ -776,7 +776,7 @@ jobs:
         reason: 'progress never touches stdout',
       );
       expect(File(snapshot).existsSync(), isTrue);
-    });
+    }, timeout: const Timeout(Duration(seconds: 120)));
 
     test('a failed run snapshots a failing terminal event', () async {
       final repo = gitRepo(

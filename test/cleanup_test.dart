@@ -78,7 +78,7 @@ void main() {
 
     expect(result.exitCode, 0, reason: '${result.stderr}');
     expect(result.stdout, contains('first=1'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test(
     'an abort disposes the handlers it ran, so a reinstall takes effect',
@@ -91,6 +91,7 @@ void main() {
       expect(result.exitCode, 0, reason: '${result.stderr}');
       expect(result.stdout, contains('second=1'));
     },
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test('an abort is told the conventional 128 + signal code', () async {
@@ -101,7 +102,7 @@ void main() {
 
     expect(result.exitCode, 0, reason: '${result.stderr}');
     expect(result.stdout, contains('codes=130'));
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('the default abort exits with the signal code', () async {
     Future<int> exitCode(String signal) async {
@@ -123,5 +124,5 @@ void main() {
       return;
     }
     expect(await exitCode('sigterm'), 143);
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

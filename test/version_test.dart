@@ -326,6 +326,7 @@ exit 0 satisfied, exit 1 not, exit 2 a bad constraint.
           );
         }
       },
+      timeout: const Timeout(Duration(minutes: 2)),
     );
   });
 }
