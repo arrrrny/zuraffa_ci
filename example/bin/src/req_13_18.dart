@@ -988,9 +988,7 @@ jobs:
         'ApiGoldenCommand check via vendored api_summary',
       );
     }
-    final issues = <String>[
-      if (goldenWorkaround) 'arrrrny/zuraffa_ci#273',
-    ];
+    final issues = <String>[if (goldenWorkaround) 'arrrrny/zuraffa_ci#273'];
     if (issues.isNotEmpty) {
       harness.workaround(
         'REQ-17',
