@@ -16,6 +16,11 @@
 - Restored master green (format gate on `example/bin/src/req_13_18.dart`).
 - Stabilized full-suite load flakes (#231).
 
+### Changed
+
+- `#272` — `local_ci`/`zci --json` emit a single JSON document on stdout.
+- `#281` — removed the resolved `#270/#271/#273` example workarounds.
+
 ## 1.5.11
 
 ### Fixed
