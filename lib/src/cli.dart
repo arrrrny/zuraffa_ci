@@ -18,6 +18,7 @@ import 'janitor/command.dart';
 import 'manifest_check.dart';
 import 'plan.dart';
 import 'progress.dart';
+import 'proof/command.dart';
 import 'publish_check.dart';
 import 'release_audit.dart';
 import 'report.dart';
@@ -78,6 +79,8 @@ Future<int> runLocalCi(List<String> arguments) async {
         }
       case 'file-length-check':
         return FileLengthCheck(root: root).run(arguments.sublist(1));
+      case 'proof-check':
+        return ProofCheckCommand(root: root).run(arguments.sublist(1));
       case 'publish-check':
         return PublishCheck(root: root).run(arguments.sublist(1));
       case 'janitor':

@@ -72,3 +72,31 @@ jobs:
       - run: >-
           dart run zuraffa_ci:zci workspace all
           --test-concurrency ${{ inputs.test-concurrency }}
+
+  # The proof gate (arrrrny/zuraffa#2508 criterion 1): a federated plugin is a
+  # package, so this runs `zfa proof check --json` (the package chain) and fails
+  # the job on any non-zero exit (the zfa ExitProtocol: 0 pass / 1 fail / 3 skew
+  # / 4 conflict) or an unproven allowlist entry. The tool is pinned to the
+  # released zuraffa_codegen the fleet resolves (8.0.0-dev.66).
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: subosito/flutter-action@1508160852fb97248640997f7cfb38da241df0ba # v2.9.1
+        with:
+          channel: stable
+          cache: true
+      - run: dart --version
+      - run: dart pub get
+      # Pin the zfa tool to the released zuraffa_codegen the fleet resolves.
+      - run: dart pub global activate zuraffa_codegen 8.0.0-dev.66
+      - run: echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+      # The proof gate: the package chain (a federated plugin is a package).
+      # Non-zero exit (red / skew / conflict) or an unproven allowlist entry
+      # fails this job.
+      - name: zfa proof check
+        run: dart run zuraffa_ci:zci proof-check
