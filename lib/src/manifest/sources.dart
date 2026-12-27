@@ -23,6 +23,12 @@ void _checkSources(
       // The nearest lock decides: a nested package with its own lock must not
       // be graded against the monorepo root's resolution.
       final resolved = _resolvedZuraffaCore(root, file.parent.path);
+      // The banned-symbol scan runs on the comment-stripped text so an
+      // explanatory comment that names what the code does not use
+      // (zuraffa-generated zfa_scope.dart: 'with no package:provider or
+      // package:get_it dependency') is not flagged; the proof.v2 header scan
+      // keeps the raw text (issue #285).
+      final scanSource = _stripDartComments(content);
       if (content.contains('@Zorphy') && partDirective.hasMatch(content)) {
         violations.add(
           ManifestViolation(
@@ -34,7 +40,7 @@ void _checkSources(
         );
       }
       for (var i = 0; i < ManifestCheck.bannedSymbols.length; i++) {
-        if (_bannedSymbolPatterns[i].hasMatch(content)) {
+        if (_bannedSymbolPatterns[i].hasMatch(scanSource)) {
           violations.add(
             ManifestViolation(
               path: relative,
@@ -175,3 +181,106 @@ final List<RegExp> _bannedSymbolPatterns = <RegExp>[
   for (final symbol in ManifestCheck.bannedSymbols)
     RegExp('\\b${RegExp.escape(symbol)}\\b'),
 ];
+
+/// Replaces Dart comments with spaces so the banned-symbol scan cannot match
+/// comment text, leaving code intact.
+///
+/// Zuraffa-generated code carries explanatory comments that name what it
+/// deliberately does not use ("with no package:provider or package:get_it
+/// dependency"); scanning the raw text flagged them as violations on the
+/// zuraffa facades (issue #285). String and character literals are consumed
+/// verbatim so a `//` or `/*` inside one (a URL, for example) is not mistaken
+/// for comment syntax, and a comment is replaced by a space rather than
+/// removed so the tokens on either side are never joined into a new
+/// identifier.
+String _stripDartComments(String source) {
+  final out = StringBuffer(source.length);
+  final length = source.length;
+  var i = 0;
+  while (i < length) {
+    final c = source[i];
+    if (c == '/' && i + 1 < length && source[i + 1] == '/') {
+      // Line comment: blank to the newline, which the outer loop emits.
+      while (i < length && source[i] != '\n') {
+        out.write(' ');
+        i++;
+      }
+      continue;
+    }
+    if (c == '/' && i + 1 < length && source[i + 1] == '*') {
+      // Block comment: blank through the closer, keeping the newlines.
+      out.write('  ');
+      i += 2;
+      while (i < length) {
+        if (source[i] == '*' && i + 1 < length && source[i + 1] == '/') {
+          i += 2;
+          break;
+        }
+        out.write(source[i] == '\n' ? '\n' : ' ');
+        i++;
+      }
+      continue;
+    }
+    if (c == '"' || c == "'") {
+      i = _consumeDartLiteral(source, i, out);
+      continue;
+    }
+    out.write(c);
+    i++;
+  }
+  return out.toString();
+}
+
+/// Consumes the Dart literal starting at [start] - a single-quoted,
+/// double-quoted or triple-quoted string or char literal - writes it verbatim
+/// to [out], and returns the index just past it.
+///
+/// A comment marker inside the literal is data, not comment syntax, so the
+/// literal is never scanned for comments; backslash escapes are kept as
+/// pairs so an escaped quote does not terminate the literal early.
+int _consumeDartLiteral(String source, int start, StringBuffer out) {
+  final length = source.length;
+  final quote = source[start];
+  final triple =
+      start + 2 < length &&
+      source[start + 1] == quote &&
+      source[start + 2] == quote;
+  out.write(quote);
+  var i = start + 1;
+  if (triple) {
+    out.write(quote);
+    out.write(quote);
+    i = start + 3;
+  }
+  while (i < length) {
+    final ch = source[i];
+    if (ch == r'\') {
+      out.write(ch);
+      i++;
+      if (i < length) {
+        out.write(source[i]);
+        i++;
+      }
+      continue;
+    }
+    out.write(ch);
+    if (ch == quote) {
+      if (triple) {
+        if (i + 2 < length &&
+            source[i + 1] == quote &&
+            source[i + 2] == quote) {
+          out.write(quote);
+          out.write(quote);
+          i += 3;
+          break;
+        }
+        i++;
+        continue;
+      }
+      i++;
+      break;
+    }
+    i++;
+  }
+  return i;
+}

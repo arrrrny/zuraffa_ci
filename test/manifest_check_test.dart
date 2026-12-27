@@ -148,6 +148,48 @@ dependencies:
         expect(getItLines, 2);
       },
     );
+
+    test('a zuraffa-family facade may depend on the zuraffa umbrella, a '
+        'consumer may not', () async {
+      // zuraffa_flutter is a Layer-3 family member that legitimately
+      // depends on the zuraffa umbrella (lib/ imports package:zuraffa);
+      // the zuraffa_core substitution rule must not hold it.
+      write(root.path, 'pubspec.yaml', '''
+name: zuraffa_flutter
+version: 8.0.0-dev.66
+description: Layer 3 runtime facade generated from zuraffa_core by zuraffa_codegen.
+dependencies:
+  zuraffa: ^8.0.0-dev.66
+''');
+      for (final profile in <String>['ecosystem-flutter', 'federated-plugin']) {
+        expect(
+          await check().run(<String>['--profile', profile]),
+          0,
+          reason: '$profile: ${output()}',
+        );
+      }
+
+      // A consumer outside the zuraffa family is still held to the
+      // zuraffa_core substitution.
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+dependencies:
+  zuraffa: ^1.0.0
+''');
+      expect(await check().run(<String>['--profile', 'ecosystem-flutter']), 1);
+      expect(output(), contains('zuraffa_core'));
+    });
+
+    test('a package with no name is not a zuraffa-family member', () async {
+      write(root.path, 'pubspec.yaml', '''
+version: 1.0.0
+dependencies:
+  zuraffa: ^1.0.0
+''');
+      expect(await check().run(<String>['--profile', 'ecosystem-flutter']), 1);
+      expect(output(), contains('zuraffa_core'));
+    });
   });
 
   group('federated version lockstep', () {
@@ -274,6 +316,113 @@ part 'other.g.dart';
         );
       },
     );
+
+    test(
+      'a banned symbol in a comment is not a violation, in code it is',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        // Generated-code explanatory comments, as in zuraffa_flutter's
+        // zfa_scope.dart: the file names what it does not use, and has no
+        // such import.
+        write(
+          root.path,
+          'lib/generated.dart',
+          '// Built with no package:provider or package:get_it dependency.\n'
+              '/* likewise no GetIt.instance or CancelToken here */\n'
+              'library;\n',
+        );
+        expect(
+          await check().run(<String>['--profile', 'kernel']),
+          0,
+          reason: output(),
+        );
+
+        // The same symbols in real code are still violations.
+        write(root.path, 'lib/real.dart', 'final token = CancelToken();\n');
+        expect(await check().run(<String>['--profile', 'kernel']), 1);
+        expect(output(), contains('CancelToken'));
+      },
+    );
+
+    test('a // inside a string literal is not a comment and does not hide '
+        'code after it', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      // The URL's // must not start a comment that erases the CancelToken
+      // after it on the same line.
+      write(
+        root.path,
+        'lib/url.dart',
+        "final u = 'https://example.com/a.dart'; final t = CancelToken();\n",
+      );
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('CancelToken'));
+    });
+
+    test('a block comment between tokens does not join them into a banned '
+        'symbol', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/joined.dart',
+        'final x = Cancel/* CancelToken */Token();\n',
+      );
+      expect(
+        await check().run(<String>['--profile', 'kernel']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a // inside a triple-quoted string is not a comment and does not '
+        'hide code after it', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/triple.dart',
+        "final s = '''https://example.com/a.dart''';"
+            ' final t = CancelToken();\n',
+      );
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('CancelToken'));
+    });
+
+    test('an escaped quote inside a string does not terminate it early and '
+        'hide code after it', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/escaped.dart',
+        "final s = 'it\\'s // ok'; final t = CancelToken();\n",
+      );
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('CancelToken'));
+    });
+
+    test('the reported #285 scenario passes under federated-plugin: a '
+        'zuraffa_flutter-shaped facade with an explanatory comment in '
+        'generated code', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zuraffa_flutter
+version: 8.0.0-dev.66
+description: Layer 3 runtime facade generated from zuraffa_core by zuraffa_codegen.
+dependencies:
+  flutter:
+    sdk: flutter
+  zuraffa: ^8.0.0-dev.66
+''');
+      write(
+        root.path,
+        'lib/src/bridges/zfa_scope.dart',
+        '// Generated by zuraffa_codegen. Bridges with no package:provider or '
+            'package:get_it dependency.\n'
+            'library;\n',
+      );
+      expect(
+        await check().run(<String>['--profile', 'federated-plugin']),
+        0,
+        reason: output(),
+      );
+    });
 
     test('an unreadable source file does not abort the scan', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
