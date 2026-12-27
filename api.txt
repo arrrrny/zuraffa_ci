@@ -549,7 +549,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   ProofAllowlist (class extends Object):
     allowlistPath (static const getter: String = '.zfa/proof_allowlist.json')
     requiredFields (static const getter: List<String> = ['reason', 'issue', 'expires'])
-    read (static method: ProofAllowlist Function(String))
+    read (static method: ProofAllowlist Function(String, {DateTime? now}))
     new (const constructor: ProofAllowlist Function({String? error, required bool valid}))
     error (getter: String?)
     valid (getter: bool)
