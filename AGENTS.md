@@ -71,8 +71,14 @@ changed-scope pre-check.
    [dart-lang/tools#3009](https://github.com/dart-lang/tools/pull/3009) awaits
    release, `api_summary` is vendored under `lib/api_summary/` and
    `bin/api_summary.dart` (adding `analyzer`, `cli_util`, `collection`, and
-   `yaml_edit` to `dependencies`). Remove it once upstream publishes. A new
-   dependency must otherwise justify why the floor cannot express the need.
+   `yaml_edit` to `dependencies`). Remove it once upstream publishes. The
+   coverage floor exempts this directory the same way — `check_coverage.sh`
+   defaults to `--exempt-file 'api_summary/**'` (the engine matches globs
+   against paths relative to `lib/`, so it cannot reach any other source) and
+   the CI coverage job passes it explicitly — and both are removed together
+   with the vendor when dart-lang/tools#3009 publishes, after which the floor
+   measures `lib/api_summary/**` like any other source. A new dependency must
+   otherwise justify why the floor cannot express the need.
 4. **`dart analyze --fatal-infos` clean, `dart format --set-exit-if-changed`
    clean, `dart test -j 2` green on every commit.** The concurrency cap is
    mandatory: this package is developed on a host that also runs the forklift
