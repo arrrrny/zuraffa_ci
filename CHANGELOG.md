@@ -1,3 +1,21 @@
+## 1.5.12
+
+### Added
+
+- `#271` — `ProofAllowlist` rejects expired/invalid `expires` values.
+- `#273` — the vendored `zuraffa_ci:api_summary` is invoked from `api-golden`.
+- An offline self-verifying example covering `EXAMPLE_PLAN.md`.
+
+### Fixed
+
+- `#265` — root-package `proof.v2` self-headers resolve from the root `pubspec.yaml`.
+- `#261` — red-fixture regression test for `zci run --log`.
+- `#270` — `hooks`/`publish-check` outside a git repo exit 2 (usage error).
+- `#272` — dropped the `--json --quiet` workaround; carries the CLI fix.
+- Regenerated the `api.txt` golden for `ProofAllowlist.read`'s named param.
+- Restored master green (format gate on `example/bin/src/req_13_18.dart`).
+- Stabilized full-suite load flakes (#231).
+
 ## 1.5.11
 
 ### Fixed
