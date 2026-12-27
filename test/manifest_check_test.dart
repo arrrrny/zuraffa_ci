@@ -424,6 +424,85 @@ dependencies:
       );
     });
 
+    test('a banned symbol in a line comment is not a violation', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/a.dart',
+        '// do not import package:get_it/get_it.dart here\n'
+            'void wire() {}\n',
+      );
+
+      expect(
+        await check().run(<String>['--profile', 'app']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a banned symbol in a block comment is not a violation', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/a.dart',
+        '/* The old code used package:provider; this file never did. */\n'
+            'void wire() {}\n',
+      );
+
+      expect(
+        await check().run(<String>['--profile', 'app']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test(
+      'a banned symbol in code still fails once comments are stripped',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(
+          root.path,
+          'lib/a.dart',
+          '// package:get_it is banned in this repo\n'
+              "import 'package:get_it/get_it.dart';\n",
+        );
+
+        expect(await check().run(<String>['--profile', 'app']), 1);
+        expect(output(), contains('package:get_it'));
+      },
+    );
+
+    test('a // or /* inside a string literal is not a comment', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/a.dart',
+        "const url = 'https://example.com/a?b=c';\n"
+            "const block = '/* not a comment */';\n"
+            'final token = CancelToken();\n',
+      );
+
+      expect(await check().run(<String>['--profile', 'app']), 1);
+      expect(output(), contains('CancelToken'));
+    });
+
+    test('a banned symbol on the same line as a string with // or /* is '
+        'still flagged', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/a.dart',
+        "final url = 'https://example.com/a?b=c'; "
+            'final token = CancelToken();\n'
+            "final block = '/* not a comment */'; "
+            'final params = QueryParams();\n',
+      );
+
+      expect(await check().run(<String>['--profile', 'app']), 1);
+      expect(output(), contains('CancelToken'));
+      expect(output(), contains('QueryParams'));
+    });
+
     test('an unreadable source file does not abort the scan', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
       write(root.path, 'lib/a.dart', 'final token = CancelToken();\n');
