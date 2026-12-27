@@ -70,7 +70,11 @@ void _checkSources(
 }
 
 /// zuraffa_core's resolved version for [directory]: the nearest
-/// `pubspec.lock` at or above it, up to [root].
+/// `pubspec.lock` at or above it, up to [root]. When that lock is the root
+/// lock and the root package is zuraffa_core itself, the version falls back
+/// to the root `pubspec.yaml`: a root package is never in its own
+/// `pubspec.lock` (pub design), so a root self-header would otherwise be
+/// permanently flagged as unresolved.
 ///
 /// One read per lock file, keyed by its path: a package tree may hold many
 /// nested packages sharing the workspace root's lock.
@@ -82,10 +86,13 @@ String? _resolvedZuraffaCore(String root, String directory) {
   while (true) {
     final lock = File(p.join(current, 'pubspec.lock'));
     if (lock.existsSync()) {
-      return _lockVersions.putIfAbsent(
+      final version = _lockVersions.putIfAbsent(
         lock.path,
         () => _zuraffaCoreVersion(lock),
       );
+      if (version != null) return version;
+      if (current == rootPath) return _rootSelfVersion(rootPath);
+      return null;
     }
     if (current == rootPath) return null;
     final parent = p.dirname(current);
@@ -95,6 +102,16 @@ String? _resolvedZuraffaCore(String root, String directory) {
     }
     current = parent;
   }
+}
+
+/// The version of [rootPath]'s package when that root package is
+/// zuraffa_core itself, or null otherwise. Read from the root `pubspec.yaml`,
+/// which carries the version the root lock cannot.
+String? _rootSelfVersion(String rootPath) {
+  final doc = _readYaml(File(p.join(rootPath, 'pubspec.yaml')));
+  if (doc?['name'] != 'zuraffa_core') return null;
+  final version = doc?['version'];
+  return version is String ? version : null;
 }
 
 /// The v8 app contract: a private `src/` import is a dependency on an
