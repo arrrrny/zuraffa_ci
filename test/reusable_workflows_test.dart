@@ -492,6 +492,29 @@ $withLines''');
     );
   });
 
+  test(
+    'the flutter analyze and test jobs carry the 60-minute budget (issue #287)',
+    () {
+      // Pins issue #287: the engine derives a job's per-step ceiling from its
+      // `timeout-minutes` (JobBudget.boundStepTimeout = min(remaining, ceiling)
+      // in lib/src/runner/job_budget.dart), so the analyze/test job cap IS the
+      // per-step cap. ci__analyze was killed at 1796s against the old 30-minute
+      // cap (1800s); the jobs raise it to 60 (3600s) so a heavy step on a
+      // loaded host finishes inside the job budget.
+      final doc = document('reusable-flutter.yml');
+      final jobs = doc['jobs'] as Map<Object?, Object?>;
+
+      for (final id in ['analyze', 'test']) {
+        final job = jobs[id] as Map<Object?, Object?>;
+        expect(
+          job['timeout-minutes'],
+          60,
+          reason: '$id job timeout-minutes should be 60 (issue #287)',
+        );
+      }
+    },
+  );
+
   test('the federated manifest job excludes generated *.zorphy.dart from its format gate', () {
     // Issue #249: the blanket `dart format --set-exit-if-changed .` is red on a
     // committed generated `*.zorphy.dart` — the zorphy emitter emits them
