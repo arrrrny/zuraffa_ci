@@ -209,5 +209,25 @@ void main() {
     test('the exceeded note names the declared minutes', () {
       expect(budget(3).exceededNote, 'job timeout-minutes 3 exceeded');
     });
+
+    test('at the reported 1796s mark a 60-minute job still allows the step (issue #287)', () {
+      // The ci__analyze kill: the analyze step was killed at 1796s against a
+      // 30-minute job budget (1800s, 4s left). The same step timestamp under
+      // the raised 60-minute budget (3600s) still has the step's remaining
+      // time; the engine's min(remaining, ceiling) is unchanged, only the
+      // declared job budget grew.
+      elapsed = const Duration(seconds: 1796);
+
+      expect(
+        budget(30).boundStepTimeout(null),
+        4,
+        reason: 'old 30-minute cap: 4s left at 1796s',
+      );
+      expect(
+        budget(60).boundStepTimeout(null),
+        1804,
+        reason: 'raised 60-minute cap: 1804s left at 1796s',
+      );
+    });
   });
 }

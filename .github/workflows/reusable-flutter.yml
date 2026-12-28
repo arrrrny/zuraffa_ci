@@ -36,7 +36,10 @@ permissions:
 jobs:
   analyze:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Issue #287: raised 30 -> 60. This is the per-step cap the engine
+    # derives (JobBudget.boundStepTimeout = min(remaining, ceiling)); ci__analyze
+    # was killed at 1796s against the old 1800s job budget on loaded hosts.
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
@@ -60,7 +63,8 @@ jobs:
   test:
     needs: analyze
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Issue #287: raised 30 -> 60, same per-step cap reasoning as analyze.
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
