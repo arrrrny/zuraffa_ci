@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:zuraffa_ci/src/cleanup.dart';
 import 'package:zuraffa_ci/src/command_progress.dart';
 
 /// A process the test controls: its output, its exit and its signals.
@@ -71,6 +72,21 @@ class Recorder {
   }
 
   Map<String, Object?> get last => documents.last;
+}
+
+/// Polls [condition] until it holds, failing after [timeout] — for state that
+/// lands asynchronously (a cleanup registration, a CPU sample) rather than on
+/// a fixed real wait that a loaded host could race.
+Future<void> pollUntil(
+  bool Function() condition,
+  String what, {
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  final watch = Stopwatch()..start();
+  while (!condition()) {
+    if (watch.elapsed > timeout) fail('timed out waiting for $what');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
 }
 
 void main() {
@@ -239,6 +255,16 @@ void main() {
       }
 
       expect(counter.last, 'héllo ✓');
+    });
+
+    test('a surrogate pair survives the record split intact', () {
+      // `text.split('')` splits UTF-16 code units, so a non-BMP emoji (😀 is a
+      // surrogate pair) would be cut into two lone surrogates. The code-unit
+      // substring scan keeps the pair one character.
+      final counter = CommandCounter(CommandProfile.generic)
+        ..feed(utf8.encode('a😀b\n'));
+      expect(counter.last, 'a😀b');
+      expect(counter.records, 1);
     });
 
     test('an incomplete tail is decoded as malformed at the flush', () {
@@ -786,6 +812,39 @@ void main() {
       },
     );
 
+    test('overlapping heartbeat ticks do not sample concurrently', () async {
+      // A tick that is still sampling must let the next tick pass instead of
+      // starting a second sample: overlapping ticks publish out-of-order
+      // verdicts and sample the same pid twice. The heartbeat is whole-second
+      // and the virtual clock is advanced so the tick's silence check passes
+      // and the first tick starts sampling (then blocks on `gate`).
+      final gate = Completer<void>();
+      var cpuCalls = 0;
+      final future = run(
+        <String>['--status', '/tmp/s.json', '--', 'bash', 'slow.sh'],
+        heartbeat: const Duration(seconds: 1),
+        cpu: (_) async {
+          cpuCalls++;
+          if (cpuCalls == 1) {
+            await gate.future; // hold the first sample in flight
+          }
+          return const Duration(seconds: 3);
+        },
+      );
+
+      // Let the first tick's silence check pass and start sampling (it blocks
+      // on the gate), then wait past the next real tick: the guard must keep
+      // cpuCalls at one.
+      clock = clock.add(const Duration(seconds: 5));
+      await pollUntil(() => cpuCalls == 1, 'the first CPU sample to start');
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(cpuCalls, 1, reason: 'a tick during sampling must not sample');
+
+      gate.complete();
+      await handle.finish(0);
+      await future;
+    });
+
     test('--log creates the directory it writes into', () async {
       final dir = Directory.systemTemp.createTempSync('zci_run_logdir');
       addTearDown(() => dir.deleteSync(recursive: true));
@@ -841,6 +900,39 @@ void main() {
         await future;
       },
     );
+
+    test('a log write failure stops the child once, not once per chunk', () async {
+      // Each chunk to the unwritable log used to call handle.terminate() again;
+      // the logFailed guard must stop the child a single time.
+      final dir = Directory.systemTemp.createTempSync('zci_run_logfail_multi');
+      addTearDown(() => dir.deleteSync(recursive: true));
+
+      final future = run(<String>[
+        '--status',
+        p.join(dir.path, 's.json'),
+        // A directory: every append to it is a FileSystemException.
+        '--log',
+        dir.path,
+        '--',
+        'bash',
+      ]);
+
+      await handle.say('one\r');
+      await handle.say('two\r');
+      await handle.say('three\r');
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(
+        handle.terminated,
+        1,
+        reason: 'the child is stopped once, not once per chunk',
+      );
+      expect(recorder.last['verdict'], 'failed');
+      expect(recorder.last['alive'], isFalse);
+
+      await handle.finish(0);
+      await future;
+    });
 
     test(
       'a log path under a regular file disables the log, not the run',
@@ -917,13 +1009,36 @@ void main() {
       expect(lines.join('\n'), contains('"verdict":"done"'));
     });
 
+    test('--json without --status prints the final JSON document', () async {
+      final lines = <String>[];
+      final future = runCommand(
+        <String>['--json', '--', 'true'],
+        emit: lines.add,
+        emitError: (_) {},
+        spawn: (command, {workingDirectory}) async => handle,
+        now: () => clock,
+        cpuTime: (_) async => Duration.zero,
+      );
+
+      await handle.finish(0);
+      expect(await future, 0);
+
+      // No --status: the document must still be printed to stdout, and it
+      // must be valid JSON carrying the final verdict, exit code and command.
+      final document = jsonDecode(lines.join('\n')) as Map<String, Object?>;
+      expect(document['verdict'], 'done');
+      expect(document['exitCode'], 0);
+      expect(document['command'], 'true');
+      expect(document['alive'], isFalse);
+    });
+
     test('an unknown flag is a usage error', () async {
       expect(await run(<String>['--not-a-flag']), 2);
       expect(errors.join('\n'), contains('run:'));
       expect(errors.join('\n'), contains('--status'));
     });
 
-    test('--profile overrides the detected command, or falls back', () async {
+    test('--profile overrides the detected command', () async {
       final matched = run(<String>[
         '--profile',
         'generic',
@@ -936,9 +1051,10 @@ void main() {
       await handle.finish(0);
       await matched;
       expect(recorder.last['profile'], 'generic');
+    });
 
-      handle = FakeHandle();
-      final fallback = run(<String>[
+    test('--profile unknown exits 2 without falling back', () async {
+      final invalid = run(<String>[
         '--profile',
         'not-a-profile',
         '--status',
@@ -947,9 +1063,21 @@ void main() {
         'dart',
         'test',
       ]);
-      await handle.finish(0);
-      await fallback;
-      expect(recorder.last['profile'], 'dartTest');
+      // The fixed tree returns 2 before spawning, so the fake handle is never
+      // started; the guard makes an unfixed fall-back (which would run to the
+      // fake handle's never-ending exit) fail fast instead of hanging.
+      final code = await invalid.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () =>
+            throw StateError('invalid --profile did not return 2 within 5s'),
+      );
+      expect(code, 2, reason: 'an unknown --profile is a usage error');
+      expect(errors.join('\n'), contains('not-a-profile'));
+      expect(
+        errors.join('\n'),
+        contains('generic'),
+        reason: 'the valid profiles are listed on stderr',
+      );
     });
 
     test('the default status writer leaves one whole document', () async {
@@ -1017,6 +1145,59 @@ void main() {
       final live = runWithPid(pid);
       await handle.finish(0);
       expect(await live, 0);
+    });
+
+    test('the cleanup callback is registered during execution and unregistered after exit', () async {
+      expect(
+        CleanupRegistry.instance.hasCallbacks,
+        isFalse,
+        reason: 'clean slate before the run',
+      );
+
+      final future = run(<String>['--status', '/tmp/s.json', '--', 'bash']);
+      // While the child runs it is registered with the shared CleanupRegistry,
+      // so an abort (SIGINT/SIGTERM) would stop it instead of leaking it.
+      await pollUntil(
+        () => CleanupRegistry.instance.hasCallbacks,
+        'the cleanup callback to be registered',
+        timeout: const Duration(seconds: 3),
+      );
+      expect(CleanupRegistry.instance.hasCallbacks, isTrue);
+
+      await handle.finish(0);
+      await future;
+      expect(
+        CleanupRegistry.instance.hasCallbacks,
+        isFalse,
+        reason: 'unregistered once the run settles',
+      );
+    });
+
+    test('spawnLocal closes the child stdin, so a reading child sees EOF', () async {
+      // A child that reads stdin must see EOF, not block on a pipe the parent
+      // never closes. With the close the child exits 0 at once; without it the
+      // run would hit max-seconds and return a non-zero code.
+      final code = await runCommand(
+        <String>[
+          '--max-seconds',
+          '3',
+          '--kill-after',
+          '1',
+          '--',
+          'sh',
+          '-c',
+          'read line; test -z "\$line" && exit 0 || exit 1',
+        ],
+        emit: (_) {},
+        emitError: (_) {},
+        now: () => clock,
+        cpuTime: (_) async => Duration.zero,
+      );
+      expect(
+        code,
+        0,
+        reason: 'the child sees EOF on stdin instead of blocking',
+      );
     });
   });
 
