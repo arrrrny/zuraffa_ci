@@ -2648,6 +2648,178 @@ dependencies:
       expect(await check().run(<String>['--profile', 'app']), 0);
     });
   });
+
+  group('issue #313 - comments and raw strings in manifest scanning', () {
+    Future<int> runFederated() =>
+        check().run(<String>['--profile', 'federated-plugin']);
+
+    void cleanFederatedTree() {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+flutter:
+  plugin:
+    platforms:
+      android:
+        default_package: demo_android
+      ios:
+        default_package: demo_ios
+''');
+      write(root.path, 'lib/demo.dart', 'library;\n');
+      write(root.path, 'api.txt', 'class Demo;\n');
+      write(
+        root.path,
+        'packages/demo_platform_interface/pubspec.yaml',
+        'name: demo_platform_interface\nversion: 1.0.0\n'
+            'dependencies:\n  zuraffa_core: ^1.0.0\n',
+      );
+      write(
+        root.path,
+        'packages/demo_platform_interface/lib/demo_platform_interface.dart',
+        'library;\n',
+      );
+      write(
+        root.path,
+        'packages/demo_platform_interface/api.txt',
+        'class DemoPlatformInterface;\n',
+      );
+      write(
+        root.path,
+        'packages/demo_platform_interface/test/conformance_test.dart',
+        'void main() { ZfaPlatformConformanceSuite(); }\n',
+      );
+      write(
+        root.path,
+        'packages/demo_android/pubspec.yaml',
+        'name: demo_android\nversion: 1.0.0\n',
+      );
+      write(
+        root.path,
+        'packages/demo_ios/pubspec.yaml',
+        'name: demo_ios\nversion: 1.0.0\n',
+      );
+    }
+
+    test(
+      'a nested block comment hides what it names (no false positive)',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(
+          root.path,
+          'lib/nested.dart',
+          'library;\n'
+              '/* outer /* inner */ package:get_it GetIt.instance CancelToken */\n'
+              'int answer() => 42;\n',
+        );
+
+        expect(
+          await check().run(<String>['--profile', 'kernel']),
+          0,
+          reason: output(),
+        );
+      },
+    );
+
+    test('a raw string with an escaped quote does not expose a following '
+        'comment (no false positive)', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/raw.dart',
+        "library;\n"
+            "final p = r'C:\\';\n"
+            '// no GetIt.instance or CancelToken here\n'
+            'final q = 1;\n',
+      );
+
+      expect(
+        await check().run(<String>['--profile', 'kernel']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a real banned symbol after a raw string is still flagged', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/raw2.dart',
+        "library;\n"
+            "final p = r'C:\\';\n"
+            'final token = CancelToken();\n',
+      );
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('CancelToken'));
+    });
+
+    test('_checkPrivateSrcImports skips an ignoreMarker file (no false '
+        'positive)', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/src/home.dart',
+        '// zci-manifest-check: ignore-file\n'
+            "import 'package:zuraffa/src/router/router.dart';\n",
+      );
+
+      expect(
+        await check().run(<String>['--profile', 'app']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('_checkPrivateSrcImports ignores a private import inside a multiline '
+        'string (no false positive)', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/src/home.dart',
+        "const docs = '''\n"
+            "import 'package:zuraffa/src/router/router.dart';\n"
+            "''';\n",
+      );
+
+      expect(
+        await check().run(<String>['--profile', 'app']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a multiline string holding a flutter import does not flag the '
+        'platform interface (no false positive)', () async {
+      cleanFederatedTree();
+      write(
+        root.path,
+        'packages/demo_platform_interface/lib/src/data.dart',
+        "const docs = '''\n"
+            "import 'package:flutter/material.dart';\n"
+            "''';\n"
+            'library;\n',
+      );
+
+      expect(await runFederated(), 0, reason: output());
+    });
+
+    test('a comment mentioning the conformance suite does not satisfy the '
+        'federated gate (no false negative)', () async {
+      cleanFederatedTree();
+      write(
+        root.path,
+        'packages/demo_platform_interface/test/conformance_test.dart',
+        '// ZfaPlatformConformanceSuite is documented, not referenced here.\n'
+            'library;\n',
+      );
+
+      expect(await runFederated(), 1);
+      expect(
+        output(),
+        contains('no test referencing ZfaPlatformConformanceSuite'),
+      );
+    });
+  });
 }
 
 class _TrackingClient extends MockClient {
