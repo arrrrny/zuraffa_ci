@@ -301,6 +301,18 @@ dependency_overrides:
     }
   }
 
+  /// The budget for one request: whatever of [deadline] remains when the
+  /// request starts, capped at 20s. Recomputed per request, so a fast first
+  /// GET cannot hand a stale budget to the second and run past the overall
+  /// `--wait-seconds` deadline.
+  Duration _perRequestBudget(DateTime deadline) {
+    final remaining = deadline.difference(_owner.now());
+    if (remaining <= Duration.zero) return Duration.zero;
+    return remaining < const Duration(seconds: 20)
+        ? remaining
+        : const Duration(seconds: 20);
+  }
+
   static String _registryBase(String registry) =>
       registry.replaceFirst(RegExp(r'/+$'), '');
 
@@ -316,15 +328,11 @@ dependency_overrides:
     String registry, {
     required DateTime deadline,
   }) async {
-    final remaining = deadline.difference(_owner.now());
-    if (remaining <= Duration.zero) return false;
-    final perRequest = remaining < const Duration(seconds: 20)
-        ? remaining
-        : const Duration(seconds: 20);
+    if (deadline.difference(_owner.now()) <= Duration.zero) return false;
     try {
       final listing = await _owner.client
           .get(Uri.parse('$registry/api/packages/$package'))
-          .timeout(perRequest);
+          .timeout(_perRequestBudget(deadline));
       if (listing.statusCode != 200) return false;
       final doc = jsonDecode(listing.body);
       final versions = doc is Map<String, Object?> ? doc['versions'] : null;
@@ -333,9 +341,10 @@ dependency_overrides:
         (entry) => entry is Map && entry['version'] == version,
       );
       if (!listed) return false;
+      if (deadline.difference(_owner.now()) <= Duration.zero) return false;
       final resolved = await _owner.client
           .get(Uri.parse('$registry/api/packages/$package/versions/$version'))
-          .timeout(perRequest);
+          .timeout(_perRequestBudget(deadline));
       return resolved.statusCode == 200;
     } on TimeoutException {
       return false;
