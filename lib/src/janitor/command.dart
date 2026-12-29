@@ -106,6 +106,13 @@ class JanitorCommand {
             '(accepts 30 or 30d).',
       )
       ..addOption(
+        'max-age-hours',
+        defaultsTo: '0',
+        help:
+            'Cancel active runs created more than this many hours ago, even '
+            'the newest run of their workflow (0 disables).',
+      )
+      ..addOption(
         'cap',
         defaultsTo: '1000',
         help: 'The most mutations one invocation may perform, cancels first.',
@@ -181,6 +188,11 @@ class JanitorCommand {
       );
       return 2;
     }
+    final maxAgeHours = int.tryParse(args['max-age-hours'] as String);
+    if (maxAgeHours == null || maxAgeHours < 0) {
+      _report('janitor: --max-age-hours needs a number, 0 or more');
+      return 2;
+    }
     final cap = int.tryParse(args['cap'] as String);
     if (cap == null || cap < 0) {
       _report('janitor: --cap needs a number, 0 or more');
@@ -222,6 +234,7 @@ class JanitorCommand {
     );
     final now = (_now ?? () => DateTime.now().toUtc())();
     final olderThan = Duration(days: days);
+    final maxActiveAge = maxAgeHours > 0 ? Duration(hours: maxAgeHours) : null;
 
     // The repo set. It costs no request when the caller names its repos, which
     // is how every adapter runs: one repo, its own.
@@ -280,6 +293,32 @@ class JanitorCommand {
         readFailures.add('$repo: ${error.message}');
       }
     });
+
+    // The pull-request rule needs the open set for a repo with an active run
+    // that came from a pull request. A push or schedule run answers the
+    // question itself, so a repo without one spends no request here.
+    final openPullRequestsByRepo = <String, Set<int>>{};
+    if (!stopped && readFailures.isEmpty) {
+      await forEachBounded<String>(repos, concurrency, (repo) async {
+        if (stopped) return;
+        final runs = runsByRepo[repo]!;
+        if (!runs.any(
+          (run) => run.active && run.pullRequestNumbers.isNotEmpty,
+        )) {
+          return;
+        }
+        try {
+          openPullRequestsByRepo[repo] = await client
+              .listOpenPullRequestNumbers(repo);
+        } on RateFloorReached {
+          stopped = true;
+        } on GitHubFailure catch (error) {
+          readFailures.add('$repo: ${error.message}');
+        } on TransportFailure catch (error) {
+          readFailures.add('$repo: ${error.message}');
+        }
+      });
+    }
 
     if (stopped || readFailures.isNotEmpty) {
       // A partial read is not a plan: mutating on one would cancel a run whose
@@ -348,6 +387,8 @@ class JanitorCommand {
       now: now,
       olderThan: olderThan,
       cap: cap,
+      maxActiveAge: maxActiveAge,
+      openPullRequestsByRepo: openPullRequestsByRepo,
     );
 
     final verbose = args['verbose'] as bool;
@@ -449,21 +490,26 @@ class JanitorCommand {
 
   String _usage(ArgParser parser) => '''
 Usage: zci janitor [--owner <login>] [--repos a,b] [--older-than 30]
-                   [--cap 1000] [--concurrency 4] [--rate-floor 500]
-                   [--dry-run] [--yes] [--json] [-v]
+                   [--max-age-hours 0] [--cap 1000] [--concurrency 4]
+                   [--rate-floor 500] [--dry-run] [--yes] [--json] [-v]
 
 An account-level cleanup of an owner's GitHub Actions history, in two passes.
 
-  pass 1, cancel   an in_progress / queued / waiting run whose own branch has a
-                   NEWER run is stale: `concurrency: cancel-in-progress` only
-                   covers a ref somebody pushed again, so a run left behind by a
-                   rebase, a force-push or a deleted branch keeps its runner
-                   slot. The newest run of a branch is never cancelled.
+  pass 1, cancel   an in_progress / queued / waiting run is stale when its own
+                   branch has a NEWER run, when its pull request is no longer
+                   open, or when it is older than --max-age-hours (0 disables):
+                   `concurrency: cancel-in-progress` only covers a ref somebody
+                   pushed again, so a run left behind by a rebase, a force-push
+                   or a deleted branch keeps its runner slot. The newest run of
+                   a branch is kept unless the pull-request or age rule applies.
   pass 2, delete   a completed run older than --older-than is dead weight: the
                    record and its artifacts fill the small store. The newest run
                    of each branch is kept whatever its age, so the head verdict
                    stays readable, and a run that is not completed is never
                    touched.
+
+A cancel GitHub refuses as already gone or never queued (404/409), and a delete
+of a run already gone (404), are skipped, not failed.
 
 The plan is printed before anything is mutated. --dry-run stops there and
 mutates nothing; without --yes the plan is printed and the exit is 2.

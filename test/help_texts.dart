@@ -5,21 +5,26 @@
 /// place instead of two files.
 const String janitorHelp =
     r'''Usage: zci janitor [--owner <login>] [--repos a,b] [--older-than 30]
-                   [--cap 1000] [--concurrency 4] [--rate-floor 500]
-                   [--dry-run] [--yes] [--json] [-v]
+                   [--max-age-hours 0] [--cap 1000] [--concurrency 4]
+                   [--rate-floor 500] [--dry-run] [--yes] [--json] [-v]
 
 An account-level cleanup of an owner's GitHub Actions history, in two passes.
 
-  pass 1, cancel   an in_progress / queued / waiting run whose own branch has a
-                   NEWER run is stale: `concurrency: cancel-in-progress` only
-                   covers a ref somebody pushed again, so a run left behind by a
-                   rebase, a force-push or a deleted branch keeps its runner
-                   slot. The newest run of a branch is never cancelled.
+  pass 1, cancel   an in_progress / queued / waiting run is stale when its own
+                   branch has a NEWER run, when its pull request is no longer
+                   open, or when it is older than --max-age-hours (0 disables):
+                   `concurrency: cancel-in-progress` only covers a ref somebody
+                   pushed again, so a run left behind by a rebase, a force-push
+                   or a deleted branch keeps its runner slot. The newest run of
+                   a branch is kept unless the pull-request or age rule applies.
   pass 2, delete   a completed run older than --older-than is dead weight: the
                    record and its artifacts fill the small store. The newest run
                    of each branch is kept whatever its age, so the head verdict
                    stays readable, and a run that is not completed is never
                    touched.
+
+A cancel GitHub refuses as already gone or never queued (404/409), and a delete
+of a run already gone (404), are skipped, not failed.
 
 The plan is printed before anything is mutated. --dry-run stops there and
 mutates nothing; without --yes the plan is printed and the exit is 2.
@@ -38,6 +43,8 @@ stopped the run early.
     --repos=<name>            Restrict to these repos of the owner (repeatable, comma-separated; a bare name is read as <owner>/<name>).
     --older-than              Delete completed runs created more than this many days ago (accepts 30 or 30d).
                               (defaults to "30")
+    --max-age-hours           Cancel active runs created more than this many hours ago, even the newest run of their workflow (0 disables).
+                              (defaults to "0")
     --cap                     The most mutations one invocation may perform, cancels first.
                               (defaults to "1000")
     --concurrency             How many mutations may be in flight at once.

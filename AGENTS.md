@@ -138,7 +138,8 @@ zci workspace <format|analyze|test|all|pub-get|pub-upgrade|task> [--packages <gl
 zci manifest-check --profile <kernel|ecosystem-dart|ecosystem-flutter|federated-plugin|app>
 zci publish-check --package <name[@version]> [--package …] [--registry <url>]
                   [--enforce-lockfile] [--wait-live] [--wait-seconds 180]
-zci janitor [--dry-run] [--yes] [--repos <glob>] [--older-than <days>] [--cap <n>]
+zci janitor [--dry-run] [--yes] [--owner <login>] [--repos <glob>]
+            [--older-than <days>] [--max-age-hours <hours>] [--cap <n>]
 zci coverage [--min <percent>] [--lcov <path>] [--runner auto|dart|flutter]
              [--exempt-file <glob>] [--exempt-marker <text>] [--json]
 zci hooks <install|uninstall|status|run> [--force] [--profile <profile>]

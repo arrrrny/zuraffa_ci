@@ -260,7 +260,14 @@ ${withLines.join('\n')}
     final ci = document('ci.yml');
     final concurrency = ci['concurrency'] as Map<Object?, Object?>;
     expect(concurrency['cancel-in-progress'], true);
-    expect(concurrency['group'], r'${{ github.workflow }}-${{ github.ref }}');
+    expect(
+      concurrency['group'],
+      r'${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}',
+    );
+    expect(
+      (ci['on'] as Map<Object?, Object?>)['pull_request'],
+      containsPair('types', containsAll(<String>['closed'])),
+    );
 
     final workflows = Directory(p.join(root, '.github', 'workflows'));
     for (final file in workflows.listSync().whereType<File>()) {

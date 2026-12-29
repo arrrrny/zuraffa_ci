@@ -364,6 +364,21 @@ class GitHubClient {
     return repos;
   }
 
+  /// The numbers of the open pull requests in [repo].
+  Future<Set<int>> listOpenPullRequestNumbers(String repo) async {
+    final items = await _pages(
+      GitHubRequest(
+        'GET',
+        '/repos/$repo/pulls',
+        query: const <String, String>{'state': 'open'},
+      ),
+    );
+    return <int>{
+      for (final item in items)
+        if (item['number'] is int) item['number'] as int,
+    };
+  }
+
   /// Every run in [repo], newest first, in pages of 100.
   Future<List<WorkflowRun>> listRuns(String repo, {int maxPages = 500}) async {
     final items = await _pages(
