@@ -3010,6 +3010,189 @@ void main() {
         expect(third.calls, isNotEmpty, reason: 'a changed input re-runs');
       },
     );
+
+    test(
+      'a non-.dart fixture under test/ invalidates --reuse-coverage',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        File(p.join(root.path, 'test', 'fixtures', 'data.json'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{"v": 1}');
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        File(p.join(root.path, 'test', 'fixtures', 'data.json'))
+            .writeAsStringSync('{"v": 2}');
+        final miss = Harness(cacheDir: cache);
+        expect(
+          await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          miss.calls,
+          isNotEmpty,
+          reason: 'a non-.dart fixture under test/ is part of the reuse key',
+        );
+      },
+    );
+
+    test('editing dart_test.yaml invalidates --reuse-coverage', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_cache_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+      File(p.join(root.path, 'dart_test.yaml'))
+          .writeAsStringSync('# coverage fixture\n');
+
+      final seeded = Harness(cacheDir: cache);
+      expect(
+        await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(seeded.calls, isNotEmpty);
+
+      File(p.join(root.path, 'dart_test.yaml'))
+          .writeAsStringSync('# coverage fixture\n# touched\n');
+      final miss = Harness(cacheDir: cache);
+      expect(
+        await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(
+        miss.calls,
+        isNotEmpty,
+        reason: 'dart_test.yaml is part of the reuse key',
+      );
+    });
+
+    test(
+      'editing pubspec_overrides.yaml invalidates --reuse-coverage',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        File(p.join(root.path, 'pubspec_overrides.yaml'))
+            .writeAsStringSync('dependency_overrides: {}\n');
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        File(p.join(root.path, 'pubspec_overrides.yaml'))
+            .writeAsStringSync('dependency_overrides:\n  demo: 1.0.1\n');
+        final miss = Harness(cacheDir: cache);
+        expect(
+          await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          miss.calls,
+          isNotEmpty,
+          reason: 'pubspec_overrides.yaml is part of the reuse key',
+        );
+      },
+    );
+
+    test(
+      'a different hostOs produces a distinct reuse key (no cross-OS reuse)',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+
+        final linux = Harness(cacheDir: cache, hostOs: 'linux');
+        expect(
+          await linux.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(linux.calls, isNotEmpty);
+
+        final macos = Harness(cacheDir: cache, hostOs: 'macos');
+        expect(
+          await macos.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          macos.calls,
+          isNotEmpty,
+          reason: 'a cached linux measurement is never reused on macOS',
+        );
+      },
+    );
+
+    test(
+      'a binary fixture under test/ is hashed as bytes and invalidates',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        final binary = File(p.join(root.path, 'test', 'fixtures', 'blob.bin'))
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(<int>[0xFF, 0xFE, 0x00, 0x01, 0x0D, 0x0A]);
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+          reason: 'a binary fixture must not crash the reuse key',
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        binary.writeAsBytesSync(<int>[0xFF, 0xFE, 0x00, 0x02, 0x0D, 0x0A]);
+        final miss = Harness(cacheDir: cache);
+        expect(
+          await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          miss.calls,
+          isNotEmpty,
+          reason: 'a binary fixture under test/ is part of the reuse key',
+        );
+      },
+    );
+
+    test('a non-.dart file under lib/ does not affect the key (lib stays .dart-only)', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_cache_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+
+      final seeded = Harness(cacheDir: cache);
+      expect(
+        await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(seeded.calls, isNotEmpty);
+
+      File(p.join(root.path, 'lib', 'data.json')).writeAsStringSync('{"v": 1}');
+      final unchanged = Harness(cacheDir: cache);
+      expect(
+        await unchanged.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(
+        unchanged.calls,
+        isEmpty,
+        reason:
+            'lib/ is .dart-only in the reuse key; a non-Dart file there '
+            'does not invalidate',
+      );
+    });
   });
 
   group('acceptance', () {
@@ -3132,6 +3315,48 @@ void main() {
       expect(reused.calls, isEmpty);
       expect(reused.reportText, contains('reusing the previous measurement'));
     });
+
+    test(
+      'batch mode emits the suite/batches phase once, before the batch loop',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        // Three test files plus the bootstrap batch: --batch-size 1 yields four
+        // batches, so the old per-batch phase would fire four times.
+        for (final name in <String>[
+          'b_test.dart',
+          'c_test.dart',
+          'd_test.dart',
+        ]) {
+          File(p.join(root.path, 'test', name))
+              .writeAsStringSync('void main() {}\n');
+        }
+        final harness = Harness();
+        final code = await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--batch-size',
+          '1',
+          '--progress',
+          'json',
+        ]);
+        expect(code, 0, reason: harness.reportText);
+        final events = harness.report
+            .where((line) => line.trimLeft().startsWith('{'))
+            .map((line) => jsonDecode(line) as Map<String, Object?>)
+            .toList();
+        final batchPhaseStarts = events.where(
+          (event) => event['phase'] == 'suite' && event['unit'] == 'batches',
+        );
+        expect(
+          batchPhaseStarts,
+          hasLength(1),
+          reason:
+              'the suite/batches phase opens once before the batch loop, '
+              'not once per batch',
+        );
+      },
+    );
   });
 
   group('fast and bounded coverage (#149)', () {

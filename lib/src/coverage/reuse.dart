@@ -136,6 +136,13 @@ int _countTestFiles(Directory directory) {
 }
 
 /// A content hash of everything that can change a coverage measurement.
+///
+/// Covers the runner, host OS, SDK version, tags, and every input that can
+/// move the measurement: all of [libDir]'s Dart files, every file under
+/// [testDir] (Dart sources and non-Dart fixtures such as JSON/YAML/goldens),
+/// and `pubspec.yaml`, `pubspec.lock`, `dart_test.yaml` and
+/// `pubspec_overrides.yaml` when present. Files are hashed as bytes, so a
+/// binary fixture never throws a decode error.
 String _coverageReuseKey({
   required String root,
   required Directory libDir,
@@ -143,24 +150,28 @@ String _coverageReuseKey({
   required bool usesFlutter,
   List<String> tags = const <String>[],
   List<String> excludeTags = const <String>[],
+  String? hostOs,
+  String? sdkVersion,
 }) {
   final sortedTags = <String>[...tags]..sort();
   final sortedExcludeTags = <String>[...excludeTags]..sort();
   final parts = <String>[
     'runner=${usesFlutter ? 'flutter' : 'dart'}',
+    'os=${hostOs ?? Platform.operatingSystem}',
+    'sdk=${sdkVersion ?? Platform.version}',
     'tags=${sortedTags.join(',')}',
     'excludeTags=${sortedExcludeTags.join(',')}',
   ];
   void add(String label, File file) {
-    parts.add('$label\u0000${file.readAsStringSync()}');
+    parts.add('$label\u0000${sha256Hex(file.readAsBytesSync())}');
   }
 
-  void addTree(Directory directory) {
+  void addTree(Directory directory, {required bool dartOnly}) {
     final files =
         directory
-            .listSync(recursive: true)
+            .listSync(recursive: true, followLinks: false)
             .whereType<File>()
-            .where((file) => file.path.endsWith('.dart'))
+            .where((file) => dartOnly ? file.path.endsWith('.dart') : true)
             .toList()
           ..sort((a, b) => a.path.compareTo(b.path));
     for (final file in files) {
@@ -168,9 +179,16 @@ String _coverageReuseKey({
     }
   }
 
-  addTree(libDir);
-  addTree(testDir);
-  for (final manifest in const <String>['pubspec.yaml', 'pubspec.lock']) {
+  // lib/ is Dart-only; test/ also holds non-Dart fixtures, all of which the
+  // key must cover.
+  addTree(libDir, dartOnly: true);
+  addTree(testDir, dartOnly: false);
+  for (final manifest in const <String>[
+    'pubspec.yaml',
+    'pubspec.lock',
+    'dart_test.yaml',
+    'pubspec_overrides.yaml',
+  ]) {
     final file = File(p.join(root, manifest));
     if (file.existsSync()) add(manifest, file);
   }
