@@ -309,7 +309,7 @@ void main() {
   });
 
   group('invalid --coverage-min is rejected before any step runs (#315)', () {
-    for (final bad in <String>['abc', '101', '-1']) {
+    for (final bad in <String>['abc', '101', '-1', 'NaN', 'inf']) {
       test('"--coverage-min $bad" exits 2 before step 1', () async {
         expect(await gate().run(<String>['--coverage-min', bad]), 2);
         expect(calls, isEmpty, reason: 'no step runs before validation');
