@@ -785,4 +785,90 @@ jobs:
       },
     );
   });
+
+  test('a local reusable workflow reached through a symlink outside the '
+      'repository is a config error', () async {
+    final outside = Directory.systemTemp.createTempSync('zuraffa_ci_outside_');
+    addTearDown(() => outside.deleteSync(recursive: true));
+    // A valid reusable workflow outside the repo, reachable only through a
+    // symlink inside .github/workflows/.
+    File(p.join(outside.path, 'evil.yml')).writeAsStringSync(r'''
+name: evil
+on:
+  workflow_call:
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran > evil-ran.txt
+''');
+    write('.github/workflows/ci.yaml', r'''
+name: caller
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/evil/evil.yml
+''');
+    // write() created .github/workflows/; link the outside dir into it.
+    Link(p.join(repo.path, '.github/workflows/evil')).createSync(outside.path);
+
+    final result = await Process.run(Platform.resolvedExecutable, [
+      'run',
+      'bin/local_ci.dart',
+      '--repo',
+      repo.path,
+      '--quiet',
+    ]);
+
+    expect(result.exitCode, 2);
+    expect(
+      result.stderr,
+      contains('escapes the repository'),
+      reason:
+          'the symlinked callee resolves outside repoRoot and must be '
+          'rejected before it is read',
+    );
+  });
+
+  test(
+    'a local reusable workflow reached through an in-repo symlink still runs',
+    () async {
+      write('.github/workflows/real.yml', r'''
+on:
+  workflow_call:
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran > real-ran.txt
+''');
+      // In-repo symlink: resolves inside repoRoot, so it must stay allowed.
+      Link(p.join(repo.path, '.github/workflows/alias'))
+          .createSync(p.join(repo.path, '.github/workflows/real.yml'));
+      write('.github/workflows/ci.yaml', r'''
+name: caller
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/alias
+''');
+
+      final result = await Process.run(Platform.resolvedExecutable, [
+        'run',
+        'bin/local_ci.dart',
+        '--repo',
+        repo.path,
+        '--quiet',
+      ]);
+
+      expect(result.exitCode, 0);
+      expect(
+        File(p.join(repo.path, 'real-ran.txt')).existsSync(),
+        isTrue,
+        reason: 'an in-repo symlink must resolve inside the repository',
+      );
+    },
+  );
 }
