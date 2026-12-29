@@ -10,6 +10,8 @@ Future<bool> _runLocalAction(
   required int depth,
   required List<String> actionStack,
   required bool inheritedAdvisory,
+  required Map<String, Map<String, String>> callerStepOutputs,
+  Map<String, String> stepEnv = const <String, String>{},
   String? callerWorkingDirectory,
 }) async {
   final workspace = executor.workspace;
@@ -74,31 +76,39 @@ Future<bool> _runLocalAction(
     );
   }
 
+  // The caller step's env is visible inside the composite (issue #306), and
+  // the composite's internal step ids are scoped to a fresh map so they cannot
+  // collide with the caller's steps; only the declared action.outputs are
+  // exposed back, under the caller step id.
+  final compositeDeclaredEnv = <String, String>{...declaredEnv, ...stepEnv};
+  final actionStepOutputs = <String, Map<String, String>>{};
   final ok = await executor.execute(
     action.steps,
-    declaredEnv: declaredEnv,
+    declaredEnv: compositeDeclaredEnv,
     inheritedWorkingDirectory: resolvedWorkingDirectory,
     inputs: merged,
     actionPath: action.directory,
     depth: depth + 1,
     actionStack: <String>[...actionStack, action.directory],
     inheritedAdvisory: advisory,
+    stepOutputs: actionStepOutputs,
   );
 
   if (action.outputs.isNotEmpty) {
     final outputContext = job._context(
       state: state,
-      declaredEnv: declaredEnv,
+      declaredEnv: compositeDeclaredEnv,
       inputs: merged,
       actionPath: action.directory,
+      stepOutputs: actionStepOutputs,
     );
     final resolved = <String, String>{
       for (final entry in action.outputs.entries)
         entry.key: runner._expandOrKeep(entry.value, outputContext),
     };
     if (step.id != null) {
-      state.stepOutputs[step.id!] = <String, String>{
-        ...?state.stepOutputs[step.id!],
+      callerStepOutputs[step.id!] = <String, String>{
+        ...?callerStepOutputs[step.id!],
         ...resolved,
       };
     }
