@@ -140,6 +140,20 @@ $redLine
       );
     });
 
+    test(
+      'an interior blank in the dependencies block does not leak later lines',
+      () {
+        expect(
+          normalizeApiGolden(
+            'environment:\n  sdk: ^3.0.0\n'
+            'dependencies:\n  foo: ^1.0.0\n\n  bar: ^2.0.0\n'
+            '\nexecutables:\n',
+          ),
+          '\nexecutables:\n',
+        );
+      },
+    );
+
     test('normalizes non-caret dependency constraints like caret ones', () {
       final golden = '''
 environment:

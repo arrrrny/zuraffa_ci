@@ -44,19 +44,24 @@ String normalizeApiGolden(String golden) {
         lines.add('');
         continue;
       }
+      // Look past any run of blanks to the following non-blank line.
+      var next = i + 1;
+      while (next < raw.length && raw[next].isEmpty) {
+        next++;
+      }
+      final following = next < raw.length ? raw[next] : null;
+      if (following != null &&
+          (following.startsWith(' ') || following.startsWith('\t'))) {
+        // Interior blank inside the block: drop it with the block and stay
+        // in it, so the indented lines after it are still dropped instead
+        // of leaking into the contract.
+        continue;
+      }
       if (sawDependencies) {
         // The blank separator between the resolved block and the next
-        // top-level section is preserved once; a blank inside the block is
-        // dropped with it.
-        var next = i + 1;
-        while (next < raw.length && raw[next].isEmpty) {
-          next++;
-        }
-        final following = next < raw.length ? raw[next] : null;
+        // top-level section is preserved once.
         final closesBlock =
             following != null &&
-            !following.startsWith(' ') &&
-            !following.startsWith('\t') &&
             following != 'environment:' &&
             following != 'dependencies:';
         if (closesBlock) {
