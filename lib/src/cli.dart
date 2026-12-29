@@ -438,14 +438,16 @@ Future<int> runLocalCi(List<String> arguments) async {
       stdout.write(renderResults(results, masker: masker));
     }
     int code = 0;
-    if (results.any((result) => result.hung)) {
-      code = 4;
-    } else if (results.any(
-      (result) => result.blocking && !result.calibrationOnly,
+    if (results.any(
+      (result) => result.blocking && !result.calibrationOnly && !result.hung,
     )) {
-      // A real failure is red; a forced off-platform job whose only failures
-      // are calibration is inconclusive (zuraffa_ci#68).
+      // A real failure is red even when another job hung: the hang is reported
+      // in the summary, but it must not turn a red run into an inconclusive one.
+      // A job that itself hung stays inconclusive (4) below; a forced
+      // off-platform job whose only failures are calibration is not red (#68).
       code = 1;
+    } else if (results.any((result) => result.hung)) {
+      code = 4;
     } else if (results.any(
       (result) => result.calibrationOnly && !result.continueOnError,
     )) {
