@@ -6,10 +6,10 @@
 /// the version plan can be printed before a single file is written.
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 part 'train_plan_graph.dart';
 part 'train_plan_plan.dart';
 
