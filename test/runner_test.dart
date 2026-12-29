@@ -2075,6 +2075,13 @@ jobs:
           DIR: sub
         working-directory: ${{ env.DIR }}
         run: pwd > wd.txt
+  summaryagg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: append the first summary block
+        run: echo "first block" >> "$GITHUB_STEP_SUMMARY"
+      - name: append the second summary block
+        run: echo "second block" >> "$GITHUB_STEP_SUMMARY"
 ''');
       workflow = WorkflowLoader(repo.path).loadAll().single;
     });
@@ -2109,6 +2116,19 @@ jobs:
           reason: results.single.steps
               .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
               .join(' | '),
+        );
+      },
+    );
+
+    test(
+      'the job result aggregates per-step GITHUB_STEP_SUMMARY content',
+      () async {
+        final results = await runJobs(<String>{'summaryagg'});
+        expect(results.single.status, 'PASS');
+        expect(
+          results.single.summary,
+          '### append the first summary block\nfirst block\n\n'
+          '### append the second summary block\nsecond block',
         );
       },
     );

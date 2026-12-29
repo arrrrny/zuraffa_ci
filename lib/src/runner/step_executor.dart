@@ -376,6 +376,15 @@ class _StepExecutor {
       );
       state.steps.add(result);
 
+      // Aggregate this step's `$GITHUB_STEP_SUMMARY` into the job instead of
+      // letting it be discarded with the step (the gap PR #356's review
+      // found). The file exists for every run step; a skipped step never
+      // reaches this point.
+      final summary = summaryFile.readAsStringSync();
+      if (summary.trim().isNotEmpty) {
+        state.stepSummaries.add('### ${step.name}\n${summary.trimRight()}');
+      }
+
       final stepOutput = job_state.parseKeyValues(
         outputFile.readAsStringSync(),
       );

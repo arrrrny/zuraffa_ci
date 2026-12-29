@@ -112,6 +112,7 @@ class _JobExecutor {
       steps: state.steps,
       notes: state.notes,
       gaps: state.gaps,
+      summary: state.stepSummaries.join('\n\n'),
       continueOnError: jobAdvisory,
       foreignOs: planned.foreignOs,
       seconds: stopwatch.elapsedMilliseconds / 1000,

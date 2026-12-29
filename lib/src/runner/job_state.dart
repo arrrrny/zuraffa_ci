@@ -10,6 +10,14 @@ class JobState {
   final List<StepResult> steps = <StepResult>[];
   final List<String> notes = <String>[];
   final List<String> gaps = <String>[];
+
+  /// Each step's `$GITHUB_STEP_SUMMARY` content, aggregated in step order as
+  /// a `### <step name>` block. `$GITHUB_STEP_SUMMARY` is one job-scoped file
+  /// on GitHub; locally every step gets its own path, so the content would be
+  /// discarded with the step without this list (the gap PR #356's review
+  /// found). Composite inner steps aggregate through their own recursive
+  /// `execute` call; a `uses:` step itself writes no content of its own.
+  final List<String> stepSummaries = <String>[];
   Map<String, String> jobEnv = <String, String>{};
 
   /// True once a non-advisory step failed. Shared with composite actions, so
