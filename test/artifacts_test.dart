@@ -466,4 +466,169 @@ void main() {
       reason: 'the scratch directory is only removed when it is empty',
     );
   });
+
+  group('symlink containment', () {
+    late Directory outside;
+
+    setUp(() {
+      outside = Directory.systemTemp.createTempSync('zci_outside_');
+      addTearDown(() => outside.deleteSync(recursive: true));
+    });
+
+    test(
+      'a symlink file inside the repo pointing outside is refused on upload',
+      () {
+        File(p.join(outside.path, 'secret.txt')).writeAsStringSync('secret');
+        Link(p.join(repo.path, 'link.txt'))
+            .createSync(p.join(outside.path, 'secret.txt'));
+
+        expect(
+          () => artifacts.upload(
+            name: 'escape',
+            paths: <String>['link.txt'],
+            repoRoot: repo.path,
+          ),
+          throwsA(isA<CiConfigError>()),
+          reason:
+              'the link resolves outside repoRoot, so the external target '
+              'is never copied',
+        );
+      },
+    );
+
+    test('a directory upload skips symlinks instead of following them', () {
+      File(p.join(outside.path, 'secret.txt')).writeAsStringSync('secret');
+      Directory(p.join(repo.path, 'tree')).createSync(recursive: true);
+      File(p.join(repo.path, 'tree', 'keep.txt')).writeAsStringSync('keep');
+      Link(p.join(repo.path, 'tree', 'escape.txt'))
+          .createSync(p.join(outside.path, 'secret.txt'));
+
+      final staged = artifacts.upload(
+        name: 'tree',
+        paths: <String>['tree'],
+        repoRoot: repo.path,
+      );
+
+      expect(staged, <String>[
+        'tree/keep.txt',
+      ], reason: 'the symlink to the outside file is skipped, not copied');
+      expect(
+        File(p.join(store.path, 'tree', 'secret.txt')).existsSync(),
+        isFalse,
+        reason: 'the external target never enters the artifact',
+      );
+    });
+
+    test('a symlinked download destination outside the repo is refused', () {
+      write('shard-out/report-0.xml', '<report/>');
+      artifacts.upload(
+        name: 'a',
+        paths: <String>['shard-out'],
+        repoRoot: repo.path,
+      );
+      Link(p.join(repo.path, 'out')).createSync(outside.path);
+
+      expect(
+        () => artifacts.download(
+          repoRoot: repo.path,
+          destination: 'out',
+          name: 'a',
+        ),
+        throwsA(isA<CiConfigError>()),
+        reason: 'the symlinked destination resolves outside repoRoot',
+      );
+    });
+
+    test('a repository root reached through a symlink still round-trips', () {
+      final parent = Directory.systemTemp.createTempSync('zci_parent_');
+      addTearDown(() => parent.deleteSync(recursive: true));
+      final real = Directory(p.join(parent.path, 'real'))
+        ..createSync(recursive: true);
+      File(p.join(real.path, 'f.txt')).writeAsStringSync('hi');
+      Link(p.join(parent.path, 'alias')).createSync(real.path);
+      final aliasRoot = p.join(parent.path, 'alias');
+
+      final staged = artifacts.upload(
+        name: 'x',
+        paths: <String>['f.txt'],
+        repoRoot: aliasRoot,
+      );
+      expect(staged, <String>['f.txt']);
+
+      expect(
+        artifacts.download(repoRoot: aliasRoot, destination: 'out', name: 'x'),
+        <String>['x'],
+      );
+      expect(
+        File(p.join(real.path, 'out', 'f.txt')).existsSync(),
+        isTrue,
+        reason:
+            'a root spelled through a symlink still downloads where it '
+            'really is, never refused as an escape',
+      );
+    });
+
+    test('a temp root under the symlinked /var (macOS) still round-trips', () {
+      // On macOS /var is a symlink to /private/var and systemTemp lives under
+      // it; the root and the file may be spelled in either form and must both
+      // resolve inside. Linux has no /var -> /private/var link, so the
+      // symlinked-root test above carries that case here.
+      if (Platform.isLinux) return;
+      final root = Directory.systemTemp.createTempSync('zci_var_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      File(p.join(root.path, 'f.txt')).writeAsStringSync('hi');
+
+      expect(
+        artifacts.upload(
+          name: 'var',
+          paths: <String>['f.txt'],
+          repoRoot: root.path,
+        ),
+        <String>['f.txt'],
+      );
+    });
+
+    test('a symlink into an allowed root is still uploadable', () {
+      final allowed = Directory.systemTemp.createTempSync('zci_allowed_');
+      addTearDown(() => allowed.deleteSync(recursive: true));
+      File(p.join(allowed.path, 'payload.txt')).writeAsStringSync('payload');
+      Link(p.join(repo.path, 'link.txt'))
+          .createSync(p.join(allowed.path, 'payload.txt'));
+
+      final staged = artifacts.upload(
+        name: 'via-allowed',
+        paths: <String>['link.txt'],
+        repoRoot: repo.path,
+        allowedRoots: <String>[allowed.path],
+      );
+      expect(
+        staged,
+        hasLength(1),
+        reason: 'an allowed root is a legitimate source, not an escape',
+      );
+    });
+
+    test(
+      'a directory containing a symlink loop terminates without escaping',
+      () {
+        Directory(p.join(repo.path, 'loop')).createSync(recursive: true);
+        File(p.join(repo.path, 'loop', 'real.txt')).writeAsStringSync('real');
+        Link(p.join(repo.path, 'loop', 'back'))
+            .createSync(p.join(repo.path, 'loop'));
+
+        final staged = artifacts.upload(
+          name: 'loop',
+          paths: <String>['loop'],
+          repoRoot: repo.path,
+        );
+
+        expect(
+          staged,
+          <String>['loop/real.txt'],
+          reason:
+              'the loop is not followed and the real file is still uploaded',
+        );
+      },
+    );
+  });
 }

@@ -140,7 +140,7 @@ class LocalArtifactStore {
     final target = p.isAbsolute(destination)
         ? destination
         : p.join(repoRoot, destination);
-    if (!inside(repoRoot, target)) {
+    if (!insideResolved(repoRoot, target)) {
       throw CiConfigError(
         'artifact destination escapes the repository: $destination',
       );
@@ -189,11 +189,30 @@ class LocalArtifactStore {
       throw CiConfigError('artifact path escapes the repository: $entry');
     }
     if (!entry.contains('*') && !entry.contains('?')) {
-      final type = FileSystemEntity.typeSync(absolute);
+      final type = FileSystemEntity.typeSync(absolute, followLinks: false);
+      if (type == FileSystemEntityType.link) {
+        // A link resolving outside the chosen root is an escape; one resolving
+        // inside (the repo, or an allowed root _rootFor selected) is its
+        // target and is uploaded as the target, never as the link.
+        if (!insideResolved(root, absolute)) {
+          throw CiConfigError('artifact path escapes the repository: $entry');
+        }
+        final resolved = File(absolute).resolveSymbolicLinksSync();
+        if (FileSystemEntity.typeSync(resolved) ==
+            FileSystemEntityType.directory) {
+          return Directory(resolved)
+              .listSync(recursive: true, followLinks: false)
+              .whereType<File>()
+              .map((file) => file.path)
+              .toList()
+            ..sort();
+        }
+        return <String>[resolved];
+      }
       if (type == FileSystemEntityType.file) return <String>[absolute];
       if (type == FileSystemEntityType.directory) {
         return Directory(absolute)
-            .listSync(recursive: true)
+            .listSync(recursive: true, followLinks: false)
             .whereType<File>()
             .map((file) => file.path)
             .toList()
@@ -222,9 +241,9 @@ class LocalArtifactStore {
     String repoRoot,
     List<String> allowedRoots,
   ) {
-    if (inside(repoRoot, absolute)) return repoRoot;
+    if (insideResolved(repoRoot, absolute)) return repoRoot;
     for (final root in allowedRoots) {
-      if (inside(root, absolute)) return root;
+      if (insideResolved(root, absolute)) return root;
     }
     return null;
   }
