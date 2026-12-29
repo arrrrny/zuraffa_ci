@@ -28,6 +28,10 @@ class CleanupRegistry {
   StreamSubscription<ProcessSignal>? _sigint;
   StreamSubscription<ProcessSignal>? _sigterm;
 
+  /// Held while an [abort] runs its cleanup, so a second signal during that
+  /// await returns instead of calling `onAbort`/`exit` before cleanup finishes.
+  bool _aborting = false;
+
   /// Registers [callback]. A duplicate registration is ignored, so a caller
   /// may register the same closure on more than one path safely.
   void register(FutureOr<void> Function() callback) {
@@ -66,6 +70,8 @@ class CleanupRegistry {
   void installSignalHandlers({void Function(int code)? onAbort}) {
     if (_sigint != null) return;
     Future<void> abort(int code) async {
+      if (_aborting) return;
+      _aborting = true;
       await runCleanup();
       await disposeSignalHandlers();
       if (onAbort != null) {
@@ -95,5 +101,6 @@ class CleanupRegistry {
     _sigint = null;
     await _sigterm?.cancel();
     _sigterm = null;
+    _aborting = false;
   }
 }
