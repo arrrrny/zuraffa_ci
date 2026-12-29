@@ -320,7 +320,9 @@ package:zuraffa_ci/zuraffa_ci.dart:
     delete (enum constant: JanitorActionKind)
     values (static const getter: List<JanitorActionKind>)
   JanitorCommand (class extends Object):
-    new (constructor: JanitorCommand Function({void Function(String)? emit, Client? httpClient, DateTime Function()? now, void Function(String)? report, Future<String?> Function()? resolveToken, Future<void> Function(Duration)? sleep, GitHubTransport? transport}))
+    new (constructor: JanitorCommand Function({String? apiBase, void Function(String)? emit, Client? httpClient, DateTime Function()? now, void Function(String)? report, Duration? requestTimeout, Future<String?> Function()? resolveToken, Future<void> Function(Duration)? sleep, GitHubTransport? transport}))
+    apiBase (getter: String?)
+    requestTimeout (getter: Duration?)
     run (method: Future<int> Function(List<String>))
   JanitorFailure (class extends Object):
     new (constructor: JanitorFailure Function(JanitorAction, int, String))
