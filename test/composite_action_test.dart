@@ -233,16 +233,26 @@ runs:
     late Directory repo;
     late Directory runnerTemp;
 
+    // The file-level `write` substitutes the runner, but it targets the
+    // top-level repo; this group's workflow lives in its own repo, so it
+    // substitutes here too (review nitpick: hardcoded `runs-on:`).
     void write(String relative, String contents) {
       final file = File(p.join(repo.path, relative));
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync(contents);
+      file.writeAsStringSync(
+        contents.replaceAll(
+          'runs-on: ubuntu-latest',
+          'runs-on: ${hostRunner()}',
+        ),
+      );
     }
 
     Future<List<JobResult>> runWorkflow() async {
       final workflow = WorkflowLoader(repo.path).loadAll().single;
-      final plan = PlanBuilder(includeMutationSweeps: false)
-          .buildForWorkflow(workflow);
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
       return LocalCiRunner(
         repoRoot: repo.path,
         runnerTemp: runnerTemp,
@@ -306,16 +316,26 @@ runs:
     late Directory repo;
     late Directory runnerTemp;
 
+    // The file-level `write` substitutes the runner, but it targets the
+    // top-level repo; this group's workflow lives in its own repo, so it
+    // substitutes here too (review nitpick: hardcoded `runs-on:`).
     void write(String relative, String contents) {
       final file = File(p.join(repo.path, relative));
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync(contents);
+      file.writeAsStringSync(
+        contents.replaceAll(
+          'runs-on: ubuntu-latest',
+          'runs-on: ${hostRunner()}',
+        ),
+      );
     }
 
     Future<List<JobResult>> runWorkflow() async {
       final workflow = WorkflowLoader(repo.path).loadAll().single;
-      final plan = PlanBuilder(includeMutationSweeps: false)
-          .buildForWorkflow(workflow);
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
       return LocalCiRunner(
         repoRoot: repo.path,
         runnerTemp: runnerTemp,
