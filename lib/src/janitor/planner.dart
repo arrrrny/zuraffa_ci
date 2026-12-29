@@ -235,6 +235,13 @@ _RepoDraft _draftFor(
     final label = run.headBranch ?? '(no branch)';
 
     if (run.active) {
+      if (_isNonCancelable(run)) {
+        final why = run.headBranch == null
+            ? 'tag build — never auto-cancelled'
+            : 'release/publish/deploy workflow — never auto-cancelled';
+        draft.kept.add('keep $repo#${run.id} ($why)');
+        continue;
+      }
       final newest = workflowHead[_workflowBranchKey(run)]!;
       if (newest.id != run.id) {
         draft.cancels.add(
@@ -301,6 +308,16 @@ _RepoDraft _draftFor(
 }
 
 String _branchKey(WorkflowRun run) => run.headBranch ?? '\u0000tag';
+
+/// A run pass 1 must never cancel: a tag build has no branch to supersede on,
+/// and a release/publish/deploy workflow is a shipping operation — cancelling
+/// it mid-run leaves a half-released version.
+bool _isNonCancelable(WorkflowRun run) =>
+    run.headBranch == null ||
+    RegExp(
+      r'\b(release|publish|deploy)\b',
+      caseSensitive: false,
+    ).hasMatch(run.name);
 
 /// Supersession is scoped to one workflow on one branch: a newer run of a
 /// different workflow on the same branch is not a replacement. The workflow is

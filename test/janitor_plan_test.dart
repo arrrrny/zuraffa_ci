@@ -441,6 +441,76 @@ void main() {
       ]);
     });
   });
+
+  group('pass 1 never cancels an active tag build or a release/publish/deploy run', () {
+    JanitorPlan planOfRuns(List<WorkflowRun> runs) => planJanitor(
+      runsByRepo: <String, List<WorkflowRun>>{'arrrrny/zuraffa': runs},
+      now: now,
+      olderThan: const Duration(days: 30),
+    );
+
+    WorkflowRun activeRun(
+      int id,
+      String name,
+      String? branch,
+      int hour, {
+      int? workflowId,
+    }) => WorkflowRun(
+      id: id,
+      workflowId: workflowId,
+      name: name,
+      headBranch: branch,
+      status: 'in_progress',
+      conclusion: null,
+      createdAt: DateTime.utc(2026, 12, 11, hour),
+    );
+
+    test(
+      'two active tag builds of one workflow are both kept, zero cancels',
+      () {
+        // A tag build has no branch, so the planner folds every tag build of a
+        // workflow into one family. Cancelling the older one would kill a build
+        // still running. 'Build' is deliberately not a release/publish/deploy
+        // name, so this isolates the tag-build rule from the name rule.
+        final built = planOfRuns(<WorkflowRun>[
+          activeRun(701, 'Build', null, 6, workflowId: 10),
+          activeRun(700, 'Build', null, 5, workflowId: 10),
+        ]);
+        expect(refs(built.cancels), isEmpty);
+        final keptLines = built.repos.single.kept;
+        expect(keptLines, contains(contains('#700')));
+        expect(keptLines, contains(contains('#701')));
+      },
+    );
+
+    test('active release/publish/deploy workflows are kept, zero cancels', () {
+      // Each pair is one workflow on master with an older active run a newer
+      // active run superseded. None of the three names may be cancelled.
+      final built = planOfRuns(<WorkflowRun>[
+        activeRun(711, 'Publish package', 'master', 6, workflowId: 20),
+        activeRun(710, 'Publish package', 'master', 5, workflowId: 20),
+        activeRun(721, 'Release', 'master', 6, workflowId: 21),
+        activeRun(720, 'Release', 'master', 5, workflowId: 21),
+        activeRun(731, 'Deploy prod', 'master', 6, workflowId: 22),
+        activeRun(730, 'Deploy prod', 'master', 5, workflowId: 22),
+      ]);
+      expect(refs(built.cancels), isEmpty);
+      final keptLines = built.repos.single.kept;
+      expect(keptLines, contains(contains('#710')));
+      expect(keptLines, contains(contains('#730')));
+    });
+
+    test('a superseded CI run on a branch is still cancelled', () {
+      // Negative control: the exemption is not over-broad. 'CI' matches none of
+      // the protected names and the run has a branch, so the older one still
+      // dies exactly as before.
+      final built = planOfRuns(<WorkflowRun>[
+        activeRun(741, 'CI', 'feat/foo', 6, workflowId: 30),
+        activeRun(740, 'CI', 'feat/foo', 5, workflowId: 30),
+      ]);
+      expect(refs(built.cancels), <String>['arrrrny/zuraffa#740']);
+    });
+  });
 }
 
 JanitorPlan builtZero() => plan(olderThan: Duration.zero);
