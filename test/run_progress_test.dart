@@ -142,6 +142,23 @@ void main() {
       expect(events.last.detail, 'tests +12 -3 failed');
     });
 
+    test('a record names its job and reports that job\'s step count', () {
+      final run = progress()..start(jobs: 2);
+      run.jobStarted('analyze', steps: 2);
+      run.jobStarted('test', steps: 1);
+      run.stepFinished('analyze', 'format', passed: true); // analyze count 1
+
+      clock.advance(const Duration(seconds: 6));
+      run.record('00:01 +5: a passing test', job: 'analyze');
+      expect(events.last.completed, 1, reason: 'analyze step count');
+      expect(events.last.detail, 'tests +5');
+
+      clock.advance(const Duration(seconds: 6));
+      run.record('00:02 +7: another', job: 'test');
+      expect(events.last.completed, 0, reason: 'test count is untouched');
+      expect(events.last.detail, 'tests +7');
+    });
+
     test('a record without counters is not progress', () {
       final run = progress()..start(jobs: 1);
       run.jobStarted('test', steps: 1);
