@@ -843,8 +843,9 @@ void main() {
         ), // no heartbeat tick during the test
         cpu: (int pid) {
           scans++;
-          if (scans == 1)
+          if (scans == 1) {
             return gate.future; // hold the first anchor scan in flight
+          }
           return Future<Duration?>.value(const Duration(seconds: 7));
         },
       );
