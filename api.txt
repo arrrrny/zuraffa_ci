@@ -686,10 +686,11 @@ package:zuraffa_ci/zuraffa_ci.dart:
     run (method: Future<int> Function(List<String>))
     topologicalOrder (method: List<WorkspacePackage> Function(List<WorkspacePackage>))
   WorkspacePackage (class extends Object):
-    new (constructor: WorkspacePackage Function({Map<String, String> dependencies = {}, Map<String, String> devDependencies = {}, required String directory, required String name, required String path}))
+    new (constructor: WorkspacePackage Function({Map<String, String> dependencies = {}, Map<String, String> devDependencies = {}, required String directory, bool hasFlutterEnvironment = false, required String name, required String path}))
     dependencies (getter: Map<String, String>)
     devDependencies (getter: Map<String, String>)
     directory (getter: String)
+    hasFlutterEnvironment (getter: bool)
     name (getter: String)
     path (getter: String)
     usesFlutter (getter: bool)
