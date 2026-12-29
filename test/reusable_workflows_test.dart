@@ -560,6 +560,154 @@ $withLines''');
       reason: 'the format gate must not pass a bare directory target to dart format',
     );
   });
+
+  test('the federated workflow passes file-length-roots (default packages/*/lib) to file-length-check', () {
+    // Issue #303: in a federated plugin workspace the members live under
+    // packages/*/lib, not a root lib/, so the step must pass --roots or
+    // file-length-check exits 2 (root "lib" does not exist) or silently
+    // skips the members.
+    final doc = document('reusable-federated-plugin.yml');
+    final call =
+        ((doc['on'] ?? doc[true]) as Map)['workflow_call']
+            as Map<Object?, Object?>;
+    final inputs = call['inputs'] as Map<Object?, Object?>;
+
+    // The new input: a string defaulting to packages/*/lib.
+    final rootsInput = inputs['file-length-roots'];
+    expect(rootsInput, isNotNull, reason: 'file-length-roots input is missing');
+    final rootsDef = rootsInput as Map<Object?, Object?>;
+    expect(
+      rootsDef['type'],
+      'string',
+      reason: 'file-length-roots must be a string input',
+    );
+    expect(
+      rootsDef['default'],
+      'packages/*/lib',
+      reason: 'file-length-roots must default to packages/*/lib',
+    );
+
+    // The file-length-check step forwards it, still with --max-lines.
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    final manifest = jobs['manifest'] as Map<Object?, Object?>;
+    final steps = (manifest['steps'] as List<Object?>)
+        .cast<Map<Object?, Object?>>();
+    final step = steps.firstWhere(
+      (s) => s['name'] == 'file-length-check (600-LOC ceiling)',
+    );
+    final run = step['run'] as String;
+    expect(
+      run,
+      contains(r'--roots "${{ inputs.file-length-roots }}"'),
+      reason: 'the file-length-check step must pass --roots from the input',
+    );
+    expect(
+      run,
+      contains('--max-lines'),
+      reason: 'the file-length-check step must still pass --max-lines',
+    );
+
+    // And it still expands cleanly when called with the new input bound.
+    final dir = Directory.systemTemp.createTempSync('zuraffa_ci_flr_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final wf = Directory(p.join(dir.path, '.github', 'workflows'))
+      ..createSync(recursive: true);
+    File(p.join(wf.path, 'reusable-federated-plugin.yml')).writeAsStringSync(
+      File(path('reusable-federated-plugin.yml')).readAsStringSync(),
+    );
+    File(p.join(wf.path, 'caller.yml')).writeAsStringSync('''
+name: caller
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    uses: ./.github/workflows/reusable-federated-plugin.yml
+    with:
+      file-length-roots: "packages/*/lib"
+''');
+    final loaded = WorkflowLoader(dir.path).loadForEvent('pull_request');
+    expect(loaded, hasLength(1), reason: 'the caller loads');
+    final plan = PlanBuilder(includeMutationSweeps: false).build(loaded).single;
+    expect(
+      plan.jobs,
+      isNotEmpty,
+      reason: 'the federated workflow expands into jobs',
+    );
+  });
+
+  test('the proof step ternary expands for every manifest profile', () {
+    // reusable-dart.yml:150 / reusable-flutter.yml:107:
+    //   dart run zuraffa_ci:zci proof-check
+    //   ${{ inputs.manifest-profile == 'app' && '--app .' || '' }}
+    for (final entry in <MapEntry<String, List<String>>>[
+      MapEntry<String, List<String>>('reusable-dart.yml', <String>[
+        'app',
+        'kernel',
+      ]),
+      MapEntry<String, List<String>>('reusable-flutter.yml', <String>[
+        'app',
+        'ecosystem-flutter',
+      ]),
+    ]) {
+      for (final profile in entry.value) {
+        final dir = Directory.systemTemp.createTempSync('zuraffa_ci_proof_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final wf = Directory(p.join(dir.path, '.github', 'workflows'))
+          ..createSync(recursive: true);
+        File(p.join(wf.path, entry.key))
+            .writeAsStringSync(File(path(entry.key)).readAsStringSync());
+        File(p.join(wf.path, 'caller.yml')).writeAsStringSync('''
+name: caller
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    uses: ./.github/workflows/${entry.key}
+    with:
+      manifest-profile: $profile
+''');
+        final workflows = WorkflowLoader(dir.path).loadForEvent('pull_request');
+        expect(workflows, hasLength(1), reason: entry.key);
+        final plan = PlanBuilder(includeMutationSweeps: false)
+            .build(workflows)
+            .single;
+        // The proof step lives in its own job (`ci__proof`), so find the job
+        // that carries it rather than assuming the `test` job.
+        final proofJob = plan.jobs.firstWhere(
+          (job) =>
+              job.job.steps.any((s) => (s.run ?? '').contains('proof-check')),
+        );
+        final ctx = ExpressionContext(
+          repoRoot: dir.path,
+          runnerTemp: Directory(p.join(dir.path, 'tmp'))..createSync(),
+          inputs: proofJob.inputs,
+        );
+        final proof = proofJob.job.steps.firstWhere(
+          (s) => (s.run ?? '').contains('proof-check'),
+        );
+        final expanded = ctx.expand(proof.run!);
+        if (profile == 'app') {
+          expect(
+            expanded,
+            contains('--app .'),
+            reason: '${entry.key} manifest-profile=app must pass --app .',
+          );
+        } else {
+          expect(
+            expanded,
+            isNot(contains('--app')),
+            reason:
+                '${entry.key} manifest-profile=$profile must not pass --app',
+          );
+          expect(expanded, contains('proof-check'));
+        }
+      }
+    }
+  });
 }
 
 /// Every `uses:` value in a parsed workflow document, at any depth.

@@ -67,7 +67,7 @@ Future<bool> _runLocalAction(
           ),
         );
   if (resolvedWorkingDirectory != null &&
-      !inside(workspace.root, resolvedWorkingDirectory)) {
+      !insideResolved(workspace.root, resolvedWorkingDirectory)) {
     throw CiConfigError(
       'working-directory escapes the workspace: '
       '${step.workingDirectory}',

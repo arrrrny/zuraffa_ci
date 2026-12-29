@@ -168,7 +168,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     failsJob (static method: bool Function(int))
     name (static method: String Function(int))
   ExpressionContext (class extends Object):
-    new (constructor: ExpressionContext Function({String? actionPath, String? baseBranch, String? commit, Map<String, String> env = {}, String? eventBefore, String? eventName, String? headBranch, Map<String, String> inputs = {}, Map<String, String> matrix = {}, Map<String, Map<String, String>> needsOutputs = {}, required String repoRoot, required Directory runnerTemp, Map<String, String> secrets = {}, Map<String, Map<String, String>> stepsOutputs = {}, Map<String, String> vars = {}, String? workflowFile}))
+    new (constructor: ExpressionContext Function({String? actionPath, String? baseBranch, String? commit, Map<String, String> env = {}, String? eventBefore, String? eventName, String? headBranch, Map<String, String> inputs = {}, String? jobId, Map<String, String> matrix = {}, Map<String, Map<String, String>> needsOutputs = {}, required String repoRoot, required Directory runnerTemp, Map<String, String> secrets = {}, Map<String, Map<String, String>> stepsOutputs = {}, Map<String, String> vars = {}, String? workflowFile}))
     actionPath (getter: String?)
     baseBranch (getter: String?)
     commit (getter: String?)
@@ -177,6 +177,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     eventName (getter: String?)
     headBranch (getter: String?)
     inputs (getter: Map<String, String>)
+    jobId (getter: String?)
     matrix (getter: Map<String, String>)
     needsOutputs (getter: Map<String, Map<String, String>>)
     ref (getter: String?)
@@ -564,12 +565,13 @@ package:zuraffa_ci/zuraffa_ci.dart:
     root (getter: String)
     run (method: Future<int> Function(List<String>))
   ProofResult (class extends Object):
-    new (const constructor: ProofResult Function({String? allowlistError, required bool allowlistValid, required int exitCode, String report = ''}))
+    new (const constructor: ProofResult Function({String? allowlistError, required bool allowlistValid, required int exitCode, String report = '', String stderr = ''}))
     allowlistError (getter: String?)
     allowlistValid (getter: bool)
     exitCode (getter: int)
     passesJob (getter: bool)
     report (getter: String)
+    stderr (getter: String)
     summary (getter: String)
   PublishCheck (class extends Object):
     new (constructor: PublishCheck Function({Client? client, void Function(String)? emit, Future<ProcessResult> Function(String, List<String>, String)? gitProcess, DateTime Function()? now, Duration pollInterval = Duration(seconds: 5), required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess, Future<void> Function(Duration)? sleep}))

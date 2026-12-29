@@ -172,6 +172,43 @@ jobs:
 
     expect(await runLocalCi(<String>['--repo', repo.path, '--quiet']), 2);
   });
+
+  test('a composite action invoked with a working-directory symlinked outside '
+      'the workspace is a config error', () async {
+    final outside = Directory.systemTemp.createTempSync('zuraffa_ci_outside_');
+    addTearDown(() => outside.deleteSync(recursive: true));
+    Link(p.join(repo.path, 'evil-cwd')).createSync(outside.path);
+    write('.github/workflows/escape.yaml', r'''
+name: escape
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/greet
+        working-directory: evil-cwd
+''');
+    final workflow = WorkflowLoader(repo.path)
+        .loadAll()
+        .firstWhere((w) => w.name == 'escape');
+    final plan = PlanBuilder(includeMutationSweeps: false)
+        .buildForWorkflow(workflow);
+
+    await expectLater(
+      LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: runnerTemp,
+        baseBranch: 'master',
+        verbose: false,
+      ).runPlan(plan),
+      throwsA(isA<CiConfigError>()),
+      reason:
+          'the composite action base working-directory resolves outside '
+          'the workspace and must be rejected',
+    );
+  });
+
   group('loadCompositeAction', () {
     late Directory root;
     setUp(() {
@@ -227,5 +264,70 @@ runs:
       expect(action, isNotNull);
       expect(p.normalize(action!.directory), p.normalize(root.path));
     });
+
+    test(
+      'a composite action reached through a symlink outside the repository is '
+      'a config error',
+      () {
+        final outside = Directory.systemTemp.createTempSync(
+          'zuraffa_ci_outside_',
+        );
+        addTearDown(() => outside.deleteSync(recursive: true));
+        File(p.join(outside.path, 'action.yml')).writeAsStringSync('''
+name: evil
+runs:
+  using: composite
+  steps:
+    - run: echo hi
+      shell: bash
+''');
+        Link(p.join(root.path, '.github/actions/evil'))
+            .createSync(outside.path);
+
+        expect(
+          () => loadCompositeAction(root.path, './.github/actions/evil'),
+          throwsA(isA<CiConfigError>()),
+          reason:
+              'the symlinked action directory resolves outside repoRoot '
+              'and must be rejected before it is read',
+        );
+      },
+    );
+
+    test(
+      'a composite action reached through an in-repo symlink still loads',
+      () {
+        Directory(p.join(root.path, '.github/actions/real'))
+            .createSync(recursive: true);
+        File(p.join(root.path, '.github/actions/real/action.yml'))
+            .writeAsStringSync('''
+name: real
+runs:
+  using: composite
+  steps:
+    - run: echo hi
+      shell: bash
+''');
+        Link(p.join(root.path, '.github/actions/alias'))
+            .createSync(p.join(root.path, '.github/actions/real'));
+
+        final action = loadCompositeAction(
+          root.path,
+          './.github/actions/alias',
+        );
+
+        expect(action, isNotNull);
+        expect(
+          action!.steps,
+          isNotEmpty,
+          reason: 'an in-repo symlink must load the action it points to',
+        );
+        expect(
+          p.isWithin(root.path, action.directory),
+          isTrue,
+          reason: 'the loaded action directory stays inside the repository',
+        );
+      },
+    );
   });
 }

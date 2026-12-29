@@ -362,4 +362,138 @@ void main() {
       },
     );
   });
+
+  /// Runs `zci proof-check` as a subprocess with a controlled `zfa` on PATH.
+  /// The fake `zfa` prints [stdout]/[stderr] and exits [exitCode]. When
+  /// [pathOverride] is null the fake directory is prepended to the inherited
+  /// PATH; when set, PATH becomes exactly that (used for the missing-zfa case).
+  ///
+  /// The fake lives in `/tmp`, not `systemTemp`: the lane's TMPDIR
+  /// (`/var/tmp/lane-task-*/tmp`) is mounted noexec, so an executable planted
+  /// there cannot be run and the child reports ENOENT for `zfa`.
+  Future<ProcessResult> runProofCheck({
+    required String stdout,
+    required String stderr,
+    required int exitCode,
+    String? pathOverride,
+    List<String> extraArgs = const <String>[],
+  }) async {
+    final base = Directory('/tmp').existsSync()
+        ? '/tmp'
+        : Directory.systemTemp.path;
+    final directory = Directory(base).createTempSync('proof_check_312_');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final outFile = p.join(directory.path, 'out.json');
+    final errFile = p.join(directory.path, 'err.txt');
+    File(outFile).writeAsStringSync(stdout);
+    File(errFile).writeAsStringSync(stderr);
+    // The fake zfa cats the preloaded body and exits with the given code.
+    final script =
+        '#!/bin/sh\n'
+        'cat "$outFile"\n'
+        'cat "$errFile" >&2\n'
+        'exit $exitCode\n';
+    final zfa = File(p.join(directory.path, 'zfa'))..writeAsStringSync(script);
+    await Process.run('chmod', ['+x', zfa.path]);
+    return Process.run(
+      Platform.resolvedExecutable,
+      ['run', 'bin/zci.dart', 'proof-check', ...extraArgs],
+      workingDirectory: _root,
+      environment: <String, String>{
+        ...Platform.environment,
+        'PATH':
+            pathOverride ??
+            '${directory.path}:${Platform.environment['PATH'] ?? ''}',
+      },
+    );
+  }
+
+  group('ProofCheckCommand output contract', () {
+    test('stdout is strictly the zfa JSON report; the verdict summary goes to stderr', () async {
+      final result = await runProofCheck(
+        stdout: '{"projectRoot":"/repo","passed":true,"exitCode":0,"status":"PASS","byCode":{}}',
+        stderr: '',
+        exitCode: 0,
+      );
+      expect(result.exitCode, 0, reason: 'stderr=${result.stderr}');
+      // stdout parses as the JSON report and nothing else, so `| jq` works.
+      final report = jsonDecode(result.stdout as String);
+      expect(report, isA<Map<String, dynamic>>());
+      expect(report['passed'], isTrue);
+      // The verdict summary is NOT on stdout (it would break jq)...
+      expect(result.stdout, isNot(contains('zfa proof check exit pass')));
+      // ...and it is on stderr instead.
+      expect(result.stderr, contains('zfa proof check exit pass'));
+    });
+
+    test('a non-zero zfa exit carrying stderr surfaces that stderr on the command stderr', () async {
+      final result = await runProofCheck(
+        stdout: '{"projectRoot":"/repo","passed":false,"exitCode":1,"status":"FAIL","byCode":{"ZFA011":1}}',
+        stderr: 'ZFA011: the allowlist is unproven',
+        exitCode: 1,
+      );
+      expect(result.exitCode, 1);
+      // stdout is still the pure JSON report.
+      expect(jsonDecode(result.stdout as String), isA<Map<String, dynamic>>());
+      // The zfa stderr is forwarded, not swallowed (bug 2).
+      expect(result.stderr, contains('ZFA011: the allowlist is unproven'));
+      expect(result.stderr, contains('zfa proof check exit fail'));
+    });
+
+    test('a missing zfa executable exits 2 with an install hint instead of crashing', () async {
+      // A PATH with the usual tools but no resolvable zfa (hermetic: drop any
+      // directory holding an executable zfa, keep the rest so `dart run` works).
+      final cleaned = (Platform.environment['PATH'] ?? '')
+          .split(':')
+          .where(
+            (dir) => dir.isNotEmpty && !File(p.join(dir, 'zfa')).existsSync(),
+          )
+          .join(':');
+      final result = await runProofCheck(
+        stdout: '',
+        stderr: '',
+        exitCode: 0,
+        pathOverride: cleaned,
+      );
+      expect(
+        result.exitCode,
+        2,
+        reason: 'stdout=${result.stdout} stderr=${result.stderr}',
+      );
+      expect(result.stderr, contains('could not run zfa'));
+      expect(result.stderr, contains('activate zuraffa_codegen'));
+      expect(result.stderr, isNot(contains('Unhandled exception')));
+    });
+
+    test('an unexpected positional argument exits 2', () async {
+      // A green fake zfa so the pre-fix command would exit 0 if it ignored the
+      // positional (bug 3): the test must fail pre-fix on the exit code.
+      final result = await runProofCheck(
+        stdout: '{"projectRoot":"/repo","passed":true,"exitCode":0,"status":"PASS","byCode":{}}',
+        stderr: '',
+        exitCode: 0,
+        extraArgs: <String>['unexpected'],
+      );
+      expect(
+        result.exitCode,
+        2,
+        reason: 'stdout=${result.stdout} stderr=${result.stderr}',
+      );
+      expect(result.stderr, contains('unexpected argument'));
+      // The gate did NOT run: no JSON report on stdout.
+      expect(result.stdout, isNot(contains('"passed"')));
+    });
+  });
+
+  group('ProofResult stderr capture', () {
+    test('ProofCheck carries the zfa stderr into ProofResult.stderr', () async {
+      final check = ProofCheck(
+        root: _root,
+        runner: (args, cwd) async =>
+            ProcessResult(0, 1, jsonEncode({'passed': false}), 'ZFA011: boom'),
+      );
+      final result = await check.run();
+      expect(result.stderr, contains('ZFA011: boom'));
+    });
+  });
 }

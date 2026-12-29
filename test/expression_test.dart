@@ -500,6 +500,92 @@ void main() {
     );
   });
 
+  test('a ternary comparison picks the branch per the manifest profile', () {
+    // reusable-dart.yml:150 / reusable-flutter.yml:107:
+    //   `${{ inputs.manifest-profile == 'app' && '--app .' || '' }}`
+    const ternary =
+        r'''${{ inputs.manifest-profile == 'app' && '--app .' || '' }}''';
+    final app = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      inputs: const <String, String>{'manifest-profile': 'app'},
+    );
+    final kernel = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      inputs: const <String, String>{'manifest-profile': 'kernel'},
+    );
+    expect(app.expand(ternary), '--app .');
+    expect(kernel.expand(ternary), '');
+  });
+
+  test('the generated post-merge/daily mode ternary expands', () {
+    // lib/src/init.dart:360 generates:
+    //   `${{ github.event_name == 'push' && 'post-merge' || 'daily' }}`
+    final push = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      eventName: 'push',
+    );
+    final schedule = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      eventName: 'schedule',
+    );
+    expect(
+      push.expand(
+        r"${{ github.event_name == 'push' && 'post-merge' || 'daily' }}",
+      ),
+      'post-merge',
+    );
+    expect(
+      schedule.expand(
+        r"${{ github.event_name == 'push' && 'post-merge' || 'daily' }}",
+      ),
+      'daily',
+    );
+  });
+
+  test('a multiline expression and a JSON literal with a closing brace pair expand', () {
+    final withInput = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      inputs: const <String, String>{'a': 'yes'},
+    );
+    // The scanner must span newlines inside `${{ ... }}`.
+    final multiline =
+        r'${{'
+        '\n'
+        'inputs.a'
+        '\n'
+        '}}';
+    expect(withInput.expand(multiline), 'yes');
+    // The scanner must not stop at the `}}` inside the quoted JSON string.
+    expect(
+      context.expand(r'''${{ fromJSON('{"a":{"b":1}}') }}'''),
+      '{"a":{"b":1}}',
+    );
+  });
+
+  test('github.job returns the job id, not the workflow file', () {
+    final withJob = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      workflowFile: 'ci.yaml',
+      jobId: 'build',
+    );
+    expect(withJob.expand(r'${{ github.job }}'), 'build');
+    // github.workflow keeps returning the workflow filename.
+    expect(withJob.expand(r'${{ github.workflow }}'), 'ci.yaml');
+  });
+
+  test('an unknown context still throws instead of expanding to empty', () {
+    expect(
+      () => context.expand(r'${{ github.unknown_field }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+  });
+
   group(
     'expression_condition: precedence, operators, short-circuit (#304)',
     () {
@@ -552,6 +638,7 @@ void main() {
       test('ordering operators evaluate numerically', () {
         expect(evaluateCondition('10 > 2', context), isTrue);
         expect(evaluateCondition('2 <= 2', context), isTrue);
+        expect(evaluateCondition('2 >= 2', context), isTrue);
         expect(evaluateCondition('3 < 1', context), isFalse);
       });
 
