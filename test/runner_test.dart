@@ -364,12 +364,13 @@ jobs:
   );
 
   test('a repository root reached through a symlink still runs', () async {
-    // The macOS /var -> /private/var case is a root reached through a
-    // symlink; reproduced here on every platform with a temp symlink.
     final real = Directory.systemTemp.createTempSync('zuraffa_ci_realroot_');
     addTearDown(() => real.deleteSync(recursive: true));
-    Link(p.join(real.parent.path, 'rootlink-${p.basename(real.path)}'))
-        .createSync(real.path);
+    final rootLink = p.join(
+      real.parent.path,
+      'rootlink-${p.basename(real.path)}',
+    );
+    Link(rootLink).createSync(real.path);
     Directory(p.join(real.path, '.github', 'workflows'))
         .createSync(recursive: true);
     File(p.join(real.path, '.github/workflows/ci.yaml')).writeAsStringSync('''
@@ -386,9 +387,9 @@ jobs:
       includeMutationSweeps: false,
       jobFilter: <String>{'pos'},
       hostOs: 'linux',
-    ).buildForWorkflow(WorkflowLoader(real.path).loadAll().single);
+    ).buildForWorkflow(WorkflowLoader(rootLink).loadAll().single);
     final results = await LocalCiRunner(
-      repoRoot: real.path,
+      repoRoot: rootLink,
       runnerTemp: runnerTemp,
       baseBranch: 'master',
       verbose: false,
