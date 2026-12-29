@@ -528,7 +528,7 @@ than discovered: the run stops before the next request once
 X-RateLimit-Remaining is at or below --rate-floor, backs off on `retry-after`
 (capped at 60s), and deletes at most --concurrency at a time.
 
-Auth: GITHUB_TOKEN, else `gh auth token`.
+Auth: GITHUB_TOKEN, else GH_TOKEN, else `gh auth token`.
 
 Exit codes: 0 clean, 1 a cancel or delete failed, 2 usage, 3 the rate floor
 stopped the run early.
