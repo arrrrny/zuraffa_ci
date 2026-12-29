@@ -405,12 +405,28 @@ void _removeTree(Directory dir) {
   }
 }
 
+/// Matches a pub registry duplicate-version answer (case-insensitive).
+final _registryAlreadyExists = RegExp(
+  r'(?:version\s+\S+\s+of\s+package\s+\S+\s+already\s+exists|'
+  r'already\s+exists\s+on\s+(?:the\s+)?(?:server|registry|pub\.dev|pub\.zuzu\.dev)|'
+  r'already\s+exists\.?\s*(?:versions?\s+are\s+immutable|cannot\s+be\s+overwritten))',
+  caseSensitive: false,
+);
+
+/// Lines that are a local/tag/filesystem collision, not a registry answer.
+final _notRegistryAlreadyExists = RegExp(
+  r'^\s*(?:error:\s+tag\s+|fatal:|mkdir:|FileSystemException)',
+  caseSensitive: false,
+);
+
 /// Whether [log] gained a registry "already exists" answer after byte [from].
 ///
 /// The publish log is shared across every package and round of a run, so an
 /// answer from an earlier attempt is not this attempt's answer. Only the
 /// bytes from [from] on are read, so a long shared log costs no more than
-/// this attempt's own output.
+/// this attempt's own output. Only registry duplicate-version phrases count:
+/// a local `error: tag ... already exists` / `fatal:` / `mkdir:` collision is
+/// not a successful publish.
 Future<bool> alreadyExistsSince(String log, int from) async {
   final file = await File(log).open();
   try {
@@ -420,7 +436,16 @@ Future<bool> alreadyExistsSince(String log, int from) async {
     }
     await file.setPosition(from);
     final bytes = await file.read(length - from);
-    return utf8.decode(bytes, allowMalformed: true).contains('already exists');
+    final chunk = utf8.decode(bytes, allowMalformed: true);
+    for (final line in chunk.split('\n')) {
+      if (_notRegistryAlreadyExists.hasMatch(line)) {
+        continue;
+      }
+      if (_registryAlreadyExists.hasMatch(line)) {
+        return true;
+      }
+    }
+    return false;
   } finally {
     await file.close();
   }

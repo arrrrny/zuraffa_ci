@@ -81,7 +81,12 @@ List<_ConditionToken> _tokenizeCondition(String input) {
       continue;
     }
     final start = index;
-    while (index < input.length && !' \t\r\n(),!&|='.contains(input[index])) {
+    // Quotes are delimiters, never identifier characters: a `'` or `"`
+    // starts a string literal even mid-token, so an unterminated or stray
+    // quote surfaces as a FormatException at resolution instead of being
+    // swallowed into an identifier (which used to re-expand forever).
+    while (index < input.length &&
+        !" \t\r\n(),!&|='\"".contains(input[index])) {
       index += 1;
     }
     if (index == start) {
@@ -160,6 +165,55 @@ class _ConditionParser {
       if (!_matchOperator(')')) {
         throw const FormatException('missing )');
       }
+      return value;
+    }
+    final left = parseValue();
+    final operator = _peek;
+    if (operator != null &&
+        operator.isOperator &&
+        (operator.value == '==' || operator.value == '!=')) {
+      _index += 1;
+      final right = parseValue();
+      final equal = _looseEquals(left, right);
+      return operator.value == '==' ? equal : !equal;
+    }
+    return left;
+  }
+
+  /// Value-returning forms of [parseOr]/[parseAnd]/[parseNot]/[parsePrimary]
+  /// for `run:` expansion (issue #297). GitHub's `&&` yields the left operand
+  /// when it is falsy and the right one otherwise, and `||` the left when it
+  /// is truthy and the right otherwise, so a ternary keeps a string instead of
+  /// collapsing to a bool; comparisons still yield a bool. [parseValue]
+  /// resolves identifiers and calls exactly as the `if:` path does, so the
+  /// two stay consistent.
+  Object? parseOrValue() {
+    var value = parseAndValue();
+    while (_matchOperator('||')) {
+      final right = parseAndValue();
+      value = _truthy(value) ? value : right;
+    }
+    return value;
+  }
+
+  Object? parseAndValue() {
+    var value = parseNotValue();
+    while (_matchOperator('&&')) {
+      final right = parseNotValue();
+      value = _truthy(value) ? right : value;
+    }
+    return value;
+  }
+
+  Object? parseNotValue() {
+    if (_matchOperator('!')) return !_truthy(parseNotValue());
+    return parsePrimaryValue();
+  }
+
+  Object? parsePrimaryValue() {
+    if (_matchOperator('(')) {
+      final value = parseOrValue();
+      if (!_matchOperator(')')) throw const FormatException('missing )');
       return value;
     }
     final left = parseValue();
