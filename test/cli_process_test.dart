@@ -88,6 +88,30 @@ void main() {
     );
   });
 
+  test(
+    'a malformed LOCAL_CI_SECRETS is a usage error that names the fix',
+    () async {
+      final repo = gitRepo();
+      addTearDown(() => repo.delete(recursive: true));
+      final ProcessResult result = await cli(
+        <String>['--repo', repo.path, '--plan'],
+        environment: <String, String>{
+          ...Platform.environment,
+          'LOCAL_CI_SECRETS': '{bad',
+        },
+      );
+      expect(
+        result.exitCode,
+        2,
+        reason:
+            'a malformed LOCAL_CI_SECRETS must exit 2, got: '
+            '${result.stdout}\n${result.stderr}',
+      );
+      expect(result.stderr, contains('LOCAL_CI_SECRETS'));
+      expect(result.stderr, contains('--> fix:'));
+    },
+  );
+
   test('--json without --quiet keeps stdout a single JSON document', () async {
     // zuraffa_ci#272: without --quiet the runner narration used to be written
     // to stdout before the JSON document, so jsonDecode(stdout) threw. The

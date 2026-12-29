@@ -298,6 +298,22 @@ Future<int> runLocalCi(List<String> arguments) async {
     final idleTimeout = controls.idleTimeout;
     final testTimeout = controls.testTimeout;
 
+    // Secrets reach a local run through the environment only. A malformed
+    // LOCAL_CI_SECRETS is a usage error, not a silent gap: it fails closed
+    // here — above the --plan/--dry-run early return — so a plan with a
+    // typo'd secrets value exits 2 with the fix hint instead of planning as
+    // if the secrets resolved fine.
+    final secrets = Map<String, String>.unmodifiable(() {
+      try {
+        return resolveSecrets(Platform.environment);
+      } on FormatException catch (error) {
+        throw CiConfigError(
+          '${error.message} --> fix: LOCAL_CI_SECRETS must be a JSON object '
+          'like {"GH_TOKEN":"..."} or unset.',
+        );
+      }
+    }());
+
     if ((args['dry-run'] as bool) || (args['plan'] as bool)) {
       stdout.write(renderPlan(plans));
       stdout.write(
@@ -354,9 +370,6 @@ Future<int> runLocalCi(List<String> arguments) async {
     // With --json the stdout stream must carry exactly the JSON document, so
     // both the runner verbosity and the per-event narration are off (zuraffa_ci#272).
     final json = args['json'] as bool;
-    // Secrets reach a local run through the environment only; a name that is
-    // absent resolves to '' and its step is a neutral skip, never a gap.
-    final secrets = resolveSecrets(Platform.environment);
     final masker = SecretMasker(secrets.values);
     // `github.event.before` is a push field; a local run has no push range, so
     // the range it judges is the merge base with the branch it targets. Naming
