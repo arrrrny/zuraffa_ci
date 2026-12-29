@@ -636,6 +636,78 @@ jobs:
       reason: 'the federated workflow expands into jobs',
     );
   });
+
+  test('the proof step ternary expands for every manifest profile', () {
+    // reusable-dart.yml:150 / reusable-flutter.yml:107:
+    //   dart run zuraffa_ci:zci proof-check
+    //   ${{ inputs.manifest-profile == 'app' && '--app .' || '' }}
+    for (final entry in <MapEntry<String, List<String>>>[
+      MapEntry<String, List<String>>('reusable-dart.yml', <String>[
+        'app',
+        'kernel',
+      ]),
+      MapEntry<String, List<String>>('reusable-flutter.yml', <String>[
+        'app',
+        'ecosystem-flutter',
+      ]),
+    ]) {
+      for (final profile in entry.value) {
+        final dir = Directory.systemTemp.createTempSync('zuraffa_ci_proof_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final wf = Directory(p.join(dir.path, '.github', 'workflows'))
+          ..createSync(recursive: true);
+        File(p.join(wf.path, entry.key))
+            .writeAsStringSync(File(path(entry.key)).readAsStringSync());
+        File(p.join(wf.path, 'caller.yml')).writeAsStringSync('''
+name: caller
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    uses: ./.github/workflows/${entry.key}
+    with:
+      manifest-profile: $profile
+''');
+        final workflows = WorkflowLoader(dir.path).loadForEvent('pull_request');
+        expect(workflows, hasLength(1), reason: entry.key);
+        final plan = PlanBuilder(includeMutationSweeps: false)
+            .build(workflows)
+            .single;
+        // The proof step lives in its own job (`ci__proof`), so find the job
+        // that carries it rather than assuming the `test` job.
+        final proofJob = plan.jobs.firstWhere(
+          (job) =>
+              job.job.steps.any((s) => (s.run ?? '').contains('proof-check')),
+        );
+        final ctx = ExpressionContext(
+          repoRoot: dir.path,
+          runnerTemp: Directory(p.join(dir.path, 'tmp'))..createSync(),
+          inputs: proofJob.inputs,
+        );
+        final proof = proofJob.job.steps.firstWhere(
+          (s) => (s.run ?? '').contains('proof-check'),
+        );
+        final expanded = ctx.expand(proof.run!);
+        if (profile == 'app') {
+          expect(
+            expanded,
+            contains('--app .'),
+            reason: '${entry.key} manifest-profile=app must pass --app .',
+          );
+        } else {
+          expect(
+            expanded,
+            isNot(contains('--app')),
+            reason:
+                '${entry.key} manifest-profile=$profile must not pass --app',
+          );
+          expect(expanded, contains('proof-check'));
+        }
+      }
+    }
+  });
 }
 
 /// Every `uses:` value in a parsed workflow document, at any depth.

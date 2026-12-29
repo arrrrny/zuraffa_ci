@@ -637,4 +637,152 @@ jobs:
       );
     });
   });
+
+  group('nested reusable workflow secrets', () {
+    Future<void> runNested(Map<String, String> secrets) async {
+      final workflow = WorkflowLoader(repo.path)
+          .loadForEvent('pull_request')
+          .single;
+      final plan = PlanBuilder(includeMutationSweeps: false)
+          .buildForWorkflow(workflow);
+      final runnerTemp = Directory.systemTemp.createTempSync(
+        'zuraffa_ci_nested_',
+      );
+      addTearDown(() => runnerTemp.deleteSync(recursive: true));
+      await LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: runnerTemp,
+        verbose: false,
+        secrets: secrets,
+      ).runPlan(plan);
+    }
+
+    test('a nested call omitting secrets under an outer inherit does not '
+        'inherit and sees an empty secret', () async {
+      write('.github/workflows/ci.yaml', r'''
+name: outer
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/middle.yml
+    secrets: inherit
+''');
+      write('.github/workflows/middle.yml', r'''
+on: [workflow_call]
+jobs:
+  inner-call:
+    uses: ./.github/workflows/inner.yml
+''');
+      write('.github/workflows/inner.yml', r'''
+on: [workflow_call]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: printf '%s' '${{ secrets.TOP_SECRET }}' > inner-secret.txt
+''');
+
+      final inlined = WorkflowLoader(repo.path)
+          .loadForEvent('pull_request')
+          .single;
+      final inner = inlined.jobs['call__inner-call__check']!;
+      expect(
+        inner.inheritsSecrets,
+        isFalse,
+        reason: 'a nested call that omits secrets must not inherit',
+      );
+      expect(
+        inner.secrets,
+        isEmpty,
+        reason: 'no secrets reach the nested call',
+      );
+
+      await runNested(<String, String>{'TOP_SECRET': 's3cr3t'});
+      expect(
+        File(p.join(repo.path, 'inner-secret.txt')).readAsStringSync(),
+        isEmpty,
+        reason: 'the nested call must not leak the outer secret',
+      );
+    });
+
+    test('a nested call passing secrets: inherit still inherits', () async {
+      write('.github/workflows/ci.yaml', r'''
+name: outer
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/middle.yml
+    secrets: inherit
+''');
+      write('.github/workflows/middle.yml', r'''
+on: [workflow_call]
+jobs:
+  inner-call:
+    uses: ./.github/workflows/inner.yml
+    secrets: inherit
+''');
+      write('.github/workflows/inner.yml', r'''
+on: [workflow_call]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: printf '%s' '${{ secrets.TOP_SECRET }}' > inner-secret.txt
+''');
+
+      final inlined = WorkflowLoader(repo.path)
+          .loadForEvent('pull_request')
+          .single;
+      final inner = inlined.jobs['call__inner-call__check']!;
+      expect(
+        inner.inheritsSecrets,
+        isTrue,
+        reason: 'an explicit nested secrets: inherit must still inherit',
+      );
+
+      await runNested(<String, String>{'TOP_SECRET': 's3cr3t'});
+      expect(
+        File(p.join(repo.path, 'inner-secret.txt')).readAsStringSync(),
+        's3cr3t',
+      );
+    });
+
+    test(
+      'an ordinary job of the callee still inherits the outer secrets',
+      () async {
+        write('.github/workflows/ci.yaml', r'''
+name: outer
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/middle.yml
+    secrets: inherit
+''');
+        write('.github/workflows/middle.yml', r'''
+on: [workflow_call]
+jobs:
+  plain:
+    runs-on: ubuntu-latest
+    steps:
+      - run: printf '%s' '${{ secrets.TOP_SECRET }}' > plain-secret.txt
+''');
+
+        final inlined = WorkflowLoader(repo.path)
+            .loadForEvent('pull_request')
+            .single;
+        final plain = inlined.jobs['call__plain']!;
+        expect(
+          plain.inheritsSecrets,
+          isTrue,
+          reason: 'an ordinary job must still inherit the outer secrets',
+        );
+
+        await runNested(<String, String>{'TOP_SECRET': 's3cr3t'});
+        expect(
+          File(p.join(repo.path, 'plain-secret.txt')).readAsStringSync(),
+          's3cr3t',
+        );
+      },
+    );
+  });
 }

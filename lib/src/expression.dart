@@ -33,6 +33,7 @@ class ExpressionContext {
     this.inputs = const {},
     this.vars = const {},
     this.actionPath,
+    this.jobId,
     this.needsOutputs = const {},
     this.stepsOutputs = const {},
   });
@@ -52,6 +53,7 @@ class ExpressionContext {
   /// `--before` so a scope decision keyed on the pushed range can still run.
   final String? eventBefore;
   final String? workflowFile;
+  final String? jobId;
   final Map<String, String> matrix;
   final Map<String, String> env;
 
@@ -114,14 +116,90 @@ class ExpressionContext {
   /// value from one step to the next cannot run at all.
   final Map<String, Map<String, String>> stepsOutputs;
 
-  static final RegExp _expression = RegExp(r'\$\{\{(.*?)\}\}');
+  /// An expression followed by an operator/quote/paren: the shape that must be
+  /// evaluated as a boolean/ternary expression rather than treated as a bare
+  /// context lookup. The prefix lookups in [_resolve] are ambiguous with this
+  /// (`inputs.a == 'x'` would otherwise swallow the comparison as an input
+  /// name), so they never run on a match.
+  static final RegExp _operatorLike = RegExp("==|!=|&&|\\|\\||[!()'\"]");
+
+  static final RegExp _functionCall = RegExp(
+    r'^([A-Za-z_][A-Za-z0-9_-]*)\((.*)\)$',
+    dotAll: true,
+  );
 
   /// Expands every expression in [input].
+  ///
+  /// The `${{ ... }}` scanner is quote-aware: an expression may span newlines
+  /// and its closing `}}` is the first one outside a single-quoted string (a
+  /// `''` is an escaped quote, and a `}}` inside the quoted literal — as in
+  /// `fromJSON('{"a":{"b":1}}')` — is part of the expression, not its close,
+  /// matching the `if:` tokenizer. An unterminated expression is left verbatim
+  /// instead of silently dropping it.
   String expand(String input) {
     if (!input.contains(r'${{')) return input;
-    return input.replaceAllMapped(_expression, (match) {
-      return _resolve(match.group(1)!.trim());
-    });
+    final result = StringBuffer();
+    var index = 0;
+    while (true) {
+      final start = input.indexOf(r'${{', index);
+      if (start < 0) {
+        result.write(input.substring(index));
+        break;
+      }
+      result.write(input.substring(index, start));
+      final bodyStart = start + r'${{'.length;
+      final closeStart = _findExpressionEnd(input, bodyStart);
+      if (closeStart < 0) {
+        // Unterminated: keep the rest verbatim, as the previous regex left it.
+        result.write(input.substring(start));
+        break;
+      }
+      result.write(_resolve(input.substring(bodyStart, closeStart).trim()));
+      index = closeStart + 2; // past the closing `}}`
+    }
+    return result.toString();
+  }
+
+  /// The index of the `}` opening the `}}` that closes the expression starting
+  /// at [start], or -1 when there is none. A single-quoted string is skipped
+  /// whole (`''` is an escaped quote inside it), so a `}}` inside one is not
+  /// the close; an apostrophe with no closing partner is a literal character,
+  /// so a malformed expression still yields its extent and surfaces at
+  /// resolution instead of being silently dropped.
+  static int _findExpressionEnd(String input, int start) {
+    var i = start;
+    while (i < input.length) {
+      if (input[i] == "'") {
+        final close = _findStringEnd(input, i);
+        if (close < 0) {
+          i += 1; // literal apostrophe, not a string opener
+          continue;
+        }
+        i = close;
+        continue;
+      }
+      if (input.startsWith('}}', i)) return i;
+      i += 1;
+    }
+    return -1;
+  }
+
+  /// The index just past the closing quote of the string literal opened by the
+  /// `'` at [quoteStart], or -1 when no closing quote exists. `''` inside the
+  /// string is an escaped quote, not a close.
+  static int _findStringEnd(String input, int quoteStart) {
+    var i = quoteStart + 1;
+    while (i < input.length) {
+      if (input[i] == "'") {
+        if (i + 1 < input.length && input[i + 1] == "'") {
+          i += 2; // escaped quote inside the string
+          continue;
+        }
+        return i + 1;
+      }
+      i += 1;
+    }
+    return -1;
   }
 
   /// Expands a map of values, or throws on the first unsupported expression.
@@ -132,10 +210,7 @@ class ExpressionContext {
   }
 
   String _resolve(String expression) {
-    final call = RegExp(
-      r'^([A-Za-z_][A-Za-z0-9_-]*)\((.*)\)$',
-      dotAll: true,
-    ).firstMatch(expression);
+    final call = _functionCall.firstMatch(expression);
     if (call != null) return _callFunction(call.group(1)!, call.group(2)!);
 
     switch (expression) {
@@ -160,8 +235,9 @@ class ExpressionContext {
         if (actionPath == null) throw UnsupportedExpression(expression);
         return actionPath!;
       case 'github.workflow':
-      case 'github.job':
         return workflowFile ?? '';
+      case 'github.job':
+        return jobId ?? '';
       case 'runner.temp':
         return runnerTemp.path;
       case 'runner.os':
@@ -172,12 +248,37 @@ class ExpressionContext {
         return '1';
     }
 
+    // Value path: a comparison/boolean/ternary expression. GitHub's `&&`
+    // yields the left operand when it is falsy and the right one otherwise,
+    // and `||` the left when truthy and the right otherwise, so a ternary
+    // keeps a string rather than collapsing to a bool; this evaluates the
+    // condition parser in value-returning mode and formats the result. A
+    // context the parser cannot resolve is still unsupported.
+    if (_operatorLike.hasMatch(expression)) {
+      try {
+        final parser = _ConditionParser(
+          _tokenizeCondition(expression),
+          this,
+          success: true,
+          failure: false,
+          cancelled: false,
+        );
+        final value = parser.parseOrValue();
+        if (!parser.atEnd) throw UnsupportedExpression(expression);
+        return _formatExpressionValue(value);
+      } on _UnknownCondition {
+        throw UnsupportedExpression(expression);
+      } on FormatException {
+        throw UnsupportedExpression(expression);
+      }
+    }
+
     final needs = RegExp(r'^needs\.([A-Za-z0-9_-]+)\.outputs\.(.+)$')
         .firstMatch(expression);
     if (needs != null) {
-      final jobId = needs.group(1)!;
+      final needsJobId = needs.group(1)!;
       final key = needs.group(2)!;
-      final outputs = needsOutputs[jobId];
+      final outputs = needsOutputs[needsJobId];
       if (outputs == null || !outputs.containsKey(key)) {
         throw UnsupportedExpression(expression);
       }
@@ -233,6 +334,16 @@ class ExpressionContext {
     }
 
     throw UnsupportedExpression(expression);
+  }
+
+  /// Formats a value-returning expression result the way a `run:` string sees
+  /// it: booleans as their GitHub spellings, null as the empty string, JSON
+  /// containers re-encoded, and everything else by `toString`.
+  static String _formatExpressionValue(Object? value) {
+    if (value is bool) return value ? 'true' : 'false';
+    if (value == null) return '';
+    if (value is Map || value is List) return jsonEncode(value);
+    return value.toString();
   }
 
   /// A value that must exist: `github.ref` has no meaning without a branch.

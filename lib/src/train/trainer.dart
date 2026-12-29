@@ -119,14 +119,30 @@ class TrainRunner {
           outcome: StopOutcome.failed,
           detail: _gitFailure(error),
         );
+      } on FileSystemException catch (error) {
+        record = TrainRecord(
+          repo: stop.repo,
+          outcome: StopOutcome.failed,
+          detail: 'io failed: ${error.message}',
+        );
+      } on TimeoutException catch (error) {
+        record = TrainRecord(
+          repo: stop.repo,
+          outcome: StopOutcome.failed,
+          detail: 'timeout: ${error.message}',
+        );
       }
       records.add(record);
+      // Flush after every repo so a crash or kill on a later repo still
+      // leaves the finished records on disk for --resume.
+      await io.writeFile(
+        p.join(logDir, 'summary.tsv'),
+        _renderSummary(records, previousSummary),
+      );
       _emit('   ${record.outcome.name}: ${record.detail}');
     }
 
     final summary = TrainSummary(records);
-    final text = _renderSummary(records, previousSummary);
-    await io.writeFile(p.join(logDir, 'summary.tsv'), text);
     _emit(
       'train summary: ok=${summary.ok} failed=${summary.failed} '
       'skipped=${summary.skipped}   (${p.join(logDir, 'summary.tsv')})',
