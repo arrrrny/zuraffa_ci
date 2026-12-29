@@ -1047,69 +1047,66 @@ dependencies:
   });
 
   group('per-request budget cannot overshoot --wait-seconds (PR #363)', () {
-    test(
-      'a fast first GET followed by a stalling second GET exits at '
-      '--wait-seconds, not past it',
-      () async {
-        // The first GET consumes budget (simulated by advancing the fake
-        // clock), so the second GET must be budgeted on the remaining
-        // deadline instead of a value captured before the first GET.
-        var fakeClock = DateTime(2026, 1, 1);
-        var firstListingDone = false;
-        final client = MockClient((request) async {
-          if (request.url.path == '/api/packages/demo') {
-            if (!firstListingDone) {
-              firstListingDone = true;
-              fakeClock = fakeClock.add(const Duration(seconds: 6));
-            }
-            return http.Response(
-              jsonEncode(<String, Object>{
-                'name': 'demo',
-                'versions': <Object>[
-                  <String, Object>{'version': '1.0.0'},
-                ],
-              }),
-              200,
-            );
+    test('a fast first GET followed by a stalling second GET exits at '
+        '--wait-seconds, not past it', () async {
+      // The first GET consumes budget (simulated by advancing the fake
+      // clock), so the second GET must be budgeted on the remaining
+      // deadline instead of a value captured before the first GET.
+      var fakeClock = DateTime(2026, 1, 1);
+      var firstListingDone = false;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/packages/demo') {
+          if (!firstListingDone) {
+            firstListingDone = true;
+            fakeClock = fakeClock.add(const Duration(seconds: 6));
           }
-          return Completer<http.Response>().future; // stalls: version doc
-        });
-        final command = PublishCheck(
-          root: root.path,
-          runProcess: fakeRun,
-          client: client,
-          emit: lines.add,
-          pollInterval: const Duration(seconds: 3),
-          sleep: (duration) async {
-            fakeClock = fakeClock.add(duration);
-          },
-          now: () => fakeClock,
-        );
-        final stopwatch = Stopwatch()..start();
-        final code = await command
-            .run(<String>[
-              '--package',
-              'demo',
-              '--version',
-              '1.0.0',
-              '--wait-live',
-              '--wait-seconds',
-              '8',
-            ])
-            .timeout(const Duration(seconds: 20));
-        stopwatch.stop();
-        expect(code, 1, reason: 'must exit 1 at the deadline');
-        // The stalling second GET is budgeted on the ~2s left when it starts
-        // (8s - 6s consumed by the first GET), so the poll exits at the
-        // deadline. The old code reused the 8s budget captured before the
-        // first GET and the poll ran ~6s past it.
-        expect(
-          stopwatch.elapsed,
-          lessThan(const Duration(seconds: 5)),
-          reason: 'the poll must not run past --wait-seconds',
-        );
-        expect(output(), contains('timed out after 8s'));
-      },
-    );
+          return http.Response(
+            jsonEncode(<String, Object>{
+              'name': 'demo',
+              'versions': <Object>[
+                <String, Object>{'version': '1.0.0'},
+              ],
+            }),
+            200,
+          );
+        }
+        return Completer<http.Response>().future; // stalls: version doc
+      });
+      final command = PublishCheck(
+        root: root.path,
+        runProcess: fakeRun,
+        client: client,
+        emit: lines.add,
+        pollInterval: const Duration(seconds: 3),
+        sleep: (duration) async {
+          fakeClock = fakeClock.add(duration);
+        },
+        now: () => fakeClock,
+      );
+      final stopwatch = Stopwatch()..start();
+      final code = await command
+          .run(<String>[
+            '--package',
+            'demo',
+            '--version',
+            '1.0.0',
+            '--wait-live',
+            '--wait-seconds',
+            '8',
+          ])
+          .timeout(const Duration(seconds: 20));
+      stopwatch.stop();
+      expect(code, 1, reason: 'must exit 1 at the deadline');
+      // The stalling second GET is budgeted on the ~2s left when it starts
+      // (8s - 6s consumed by the first GET), so the poll exits at the
+      // deadline. The old code reused the 8s budget captured before the
+      // first GET and the poll ran ~6s past it.
+      expect(
+        stopwatch.elapsed,
+        lessThan(const Duration(seconds: 5)),
+        reason: 'the poll must not run past --wait-seconds',
+      );
+      expect(output(), contains('timed out after 8s'));
+    });
   });
 }
