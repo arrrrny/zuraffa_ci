@@ -3193,6 +3193,154 @@ void main() {
             'does not invalidate',
       );
     });
+
+    test(
+      'a symlinked directory under test/ invalidates --reuse-coverage',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        // A symlinked directory under test/ holding a non-Dart fixture: the key
+        // must cover its content, so changing the target must miss (review:
+        // "Reuse key drops symlinked directories").
+        final target = Directory.systemTemp.createTempSync(
+          'zci_symlink_target_',
+        );
+        addTearDown(() => target.deleteSync(recursive: true));
+        final link = Link(p.join(root.path, 'test', 'linked'))
+          ..createSync(target.path);
+        addTearDown(() => link.deleteSync());
+        File(p.join(target.path, 'data.json'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{"v": 1}');
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        File(p.join(target.path, 'data.json')).writeAsStringSync('{"v": 2}');
+        final miss = Harness(cacheDir: cache);
+        expect(
+          await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          miss.calls,
+          isNotEmpty,
+          reason: 'a symlinked directory under test/ is part of the reuse key',
+        );
+      },
+    );
+
+    test('a symlinked file under test/ invalidates --reuse-coverage', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_cache_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+      final targetDir = Directory.systemTemp.createTempSync(
+        'zci_symlink_file_',
+      );
+      addTearDown(() => targetDir.deleteSync(recursive: true));
+      final target = File(p.join(targetDir.path, 'data.json'))
+        ..writeAsStringSync('{"v": 1}');
+      final link = Link(p.join(root.path, 'test', 'linked.json'))
+        ..createSync(target.path);
+      addTearDown(() => link.deleteSync());
+
+      final seeded = Harness(cacheDir: cache);
+      expect(
+        await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(seeded.calls, isNotEmpty);
+
+      target.writeAsStringSync('{"v": 2}');
+      final miss = Harness(cacheDir: cache);
+      expect(
+        await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(
+        miss.calls,
+        isNotEmpty,
+        reason: 'a symlinked file under test/ is part of the reuse key',
+      );
+    });
+
+    test(
+      'a symlink cycle under test/ does not hang and keeps one stable key',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        final link = Link(p.join(root.path, 'test', 'loop'))
+          ..createSync(p.join(root.path, 'test'));
+        addTearDown(() => link.deleteSync());
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+          reason: 'a symlink cycle must not hang or fail the run',
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        // The cycle is present in both runs: the key must be stable, so the
+        // measurement is reused and the run did not loop on the cycle.
+        final reuse = Harness(cacheDir: cache);
+        expect(
+          await reuse.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          reuse.calls,
+          isEmpty,
+          reason: 'a symlink cycle must not change the reuse key',
+        );
+      },
+    );
+
+    test(
+      'a broken symlink under test/ is skipped and contributes no key entry',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        // Add a broken symlink: it cannot contribute a key entry, so the key
+        // (and the cached measurement) must be unchanged — no crash, no miss.
+        final broken = Link(p.join(root.path, 'test', 'broken.json'))
+          ..createSync('/nonexistent/zci-target-1');
+        addTearDown(() => broken.deleteSync());
+        final unchanged = Harness(cacheDir: cache);
+        expect(
+          await unchanged.run(root, <String>[
+            '--min',
+            '50',
+            '--reuse-coverage',
+          ]),
+          0,
+        );
+        expect(
+          unchanged.calls,
+          isEmpty,
+          reason: 'a broken symlink contributes no key entry',
+        );
+      },
+    );
   });
 
   group('acceptance', () {
