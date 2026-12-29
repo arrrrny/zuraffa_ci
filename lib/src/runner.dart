@@ -278,6 +278,18 @@ class LocalCiRunner {
               pending.remove(planned);
               final key = (planned.workflowFile, planned.job.id);
               remaining[key] = remaining[key]! - 1;
+              // Record the skip so --json and the rendered results show the
+              // job and why it was skipped, rather than dropping it silently.
+              results.add(
+                JobResult(
+                  workflowFile: planned.workflowFile,
+                  jobId: planned.job.id,
+                  matrix: planned.matrix,
+                  steps: const <StepResult>[],
+                  notes: const <String>['skipped because a `needs` job failed'],
+                  seconds: 0,
+                ),
+              );
               continue;
             }
             // `remaining` counts pending and running combinations alike, so a
@@ -299,7 +311,19 @@ class LocalCiRunner {
         }
 
         if (completed.isEmpty) {
-          if (running.isEmpty) break;
+          if (running.isEmpty) {
+            // Nothing ran or finished this round and work is still pending:
+            // every remaining job is blocked by a need that is itself still
+            // pending, which is a `needs:` cycle. Name all stuck jobs instead
+            // of returning a partial result that exits 0.
+            if (pending.isNotEmpty && !stopping) {
+              throw CiConfigError(
+                'job dependency cycle: '
+                '${pending.map((j) => j.label).join(', ')}',
+              );
+            }
+            break;
+          }
           await Future.any(running);
         }
         while (completed.isNotEmpty) {
@@ -355,9 +379,16 @@ class LocalCiRunner {
     final context = ExpressionContext(
       repoRoot: repoRoot,
       runnerTemp: runnerTemp,
+      baseBranch: baseBranch,
+      headBranch: headBranch,
+      commit: commit,
+      eventName: eventName,
+      eventBefore: eventBefore,
+      workflowFile: planned.workflowFile,
       matrix: planned.matrix,
       env: <String, String>{...planned.workflowEnv, ...planned.job.env},
-      secrets: secrets,
+      inputs: planned.inputs,
+      secrets: _secretsFor(planned),
       needsOutputs: _needsOutputsFor(planned),
     );
     return evaluateCondition(

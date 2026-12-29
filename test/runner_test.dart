@@ -1426,11 +1426,13 @@ jobs:
         semanticsPlanAll(<String>{'skipped', 'skipped_dep'}),
       );
 
-      // A dependent skipped by `needs` is recorded in the runner's skip set,
-      // not as a result row - what matters is that it never ran.
+      // The dependent of an if-skipped job is skipped, recorded as a SKIPPED
+      // result (issue #305) with the needs-failed reason, and never ran.
+      final skippedDep = results.firstWhere((r) => r.jobId == 'skipped_dep');
+      expect(skippedDep.status, 'SKIPPED');
       expect(
-        results.map((result) => result.jobId),
-        isNot(contains('skipped_dep')),
+        skippedDep.notes.join('\n'),
+        contains('skipped because a `needs` job failed'),
       );
       expect(
         File(p.join(semanticsRepo.path, 'dependent-ran.txt')).existsSync(),
@@ -2148,6 +2150,215 @@ void main() {
       });
       expect(calls, _nestedAttempts);
       expect(_nestedVerdict(step), _NestedVerdict.notStarted);
+    });
+  });
+
+  group('issue 305: scheduling fixes', () {
+    /// Writes [ci] (and [callee] as the reusable workflow it calls) into a
+    /// fresh checkout, plans and runs it with `keepGoing`, and returns the
+    /// results plus the repo root (for file assertions). Temp dirs are
+    /// cleaned up on teardown. `keepGoing` keeps the loop alive past a
+    /// failure so dependents are evaluated - skipped, or run by their `if:`
+    /// - instead of the runner stopping before it reaches them; that
+    /// evaluation is what these defects concern.
+    Future<({List<JobResult> results, Directory repo})> runIssue305({
+      required String ci,
+      String? callee,
+      Map<String, String> secrets = const <String, String>{},
+    }) async {
+      final repo = Directory.systemTemp.createTempSync('zuraffa_ci_305_');
+      final temp = Directory.systemTemp.createTempSync('zuraffa_ci_305t_');
+      addTearDown(() {
+        if (repo.existsSync()) repo.deleteSync(recursive: true);
+        if (temp.existsSync()) temp.deleteSync(recursive: true);
+      });
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(ci);
+      if (callee != null) {
+        File(p.join(workflows.path, 'callee.yml')).writeAsStringSync(callee);
+      }
+      final workflow = WorkflowLoader(repo.path)
+          .loadAll()
+          .firstWhere((w) => w.file.endsWith('ci.yaml'));
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
+      final results = await LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: temp,
+        verbose: false,
+        keepGoing: true,
+        secrets: secrets,
+      ).runPlan(plan);
+      return (results: results, repo: repo);
+    }
+
+    test('a needs: cycle throws CiConfigError naming both jobs', () async {
+      await expectLater(
+        runIssue305(
+          ci: '''
+name: cycle
+on: [pull_request]
+jobs:
+  cyc_a:
+    runs-on: ubuntu-latest
+    needs: [cyc_b]
+    steps:
+      - run: echo a
+  cyc_b:
+    runs-on: ubuntu-latest
+    needs: [cyc_a]
+    steps:
+      - run: echo b
+''',
+        ),
+        throwsA(
+          isA<CiConfigError>().having(
+            (error) => error.toString(),
+            'message',
+            allOf(contains('cyc_a'), contains('cyc_b')),
+          ),
+        ),
+      );
+    });
+
+    test(
+      'a dependent skipped by a failed needs is recorded as SKIPPED',
+      () async {
+        final run = await runIssue305(
+          ci: '''
+name: skip
+on: [pull_request]
+jobs:
+  bad:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  dependent:
+    needs: [bad]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo should-not-run
+''',
+        );
+
+        expect(run.results.firstWhere((r) => r.jobId == 'bad').status, 'FAIL');
+        final skipped = run.results.firstWhere((r) => r.jobId == 'dependent');
+        expect(skipped.status, 'SKIPPED');
+        expect(
+          skipped.notes.join('\n'),
+          contains('skipped because a `needs` job failed'),
+        );
+        expect(
+          File(p.join(run.repo.path, 'should-not-run')).existsSync(),
+          isFalse,
+          reason: 'a skipped job must not run',
+        );
+      },
+    );
+
+    test(
+      "if: always() && inputs.cleanup == 'yes' runs the dependent",
+      () async {
+        final run = await runIssue305(
+          ci: '''
+name: reusable-inputs
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    with:
+      cleanup: 'yes'
+''',
+          callee: '''
+name: callee
+on:
+  workflow_call:
+    inputs:
+      cleanup:
+        type: string
+jobs:
+  cleanup_fails:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  report:
+    needs: [cleanup_fails]
+    if: always() && inputs.cleanup == 'yes'
+    runs-on: ubuntu-latest
+    steps:
+      - run: touch report-ran.txt
+''',
+        );
+        expect(
+          File(p.join(run.repo.path, 'report-ran.txt')).existsSync(),
+          isTrue,
+          reason: 'the if-gated dependent must run when inputs.cleanup is yes',
+        );
+        expect(
+          run.results.any(
+            (r) => r.jobId.endsWith('report') && r.status == 'PASS',
+          ),
+          isTrue,
+          reason: 'the running dependent is recorded with a verdict',
+        );
+      },
+    );
+
+    test('a callee with secrets: {} cannot see the outer token in _runsDespiteFailedNeeds', () async {
+      final run = await runIssue305(
+        ci: '''
+name: reusable-secrets
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    secrets: {}
+''',
+        callee: '''
+name: callee
+on:
+  workflow_call:
+    secrets:
+      TOKEN:
+        required: false
+jobs:
+  cleanup_fails:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  report2:
+    needs: [cleanup_fails]
+    if: always() && secrets.TOKEN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: touch report2-ran.txt
+''',
+        secrets: {'TOKEN': 's3cret'},
+      );
+      expect(
+        File(p.join(run.repo.path, 'report2-ran.txt')).existsSync(),
+        isFalse,
+        reason: 'an empty secrets mapping must not leak the outer TOKEN',
+      );
+      // The executor re-gates a started job with the job's own secrets, so a
+      // leaked start would still end SKIPPED with a job-if note. The observable
+      // of the _runsDespiteFailedNeeds fix is that runPlan itself skips the
+      // callee using its own (empty) secrets - the needs-failed note - rather
+      // than starting it on the leaked TOKEN and letting the executor re-gate.
+      final report2 = run.results.firstWhere(
+        (r) => r.jobId.endsWith('report2'),
+      );
+      expect(report2.status, 'SKIPPED');
+      expect(
+        report2.notes.join('\n'),
+        contains('skipped because a `needs` job failed'),
+        reason:
+            'runPlan must decide with the callee\'s own empty secrets, '
+            'not leak the outer TOKEN and start it for the executor to skip',
+      );
     });
   });
 }
