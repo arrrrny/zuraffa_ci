@@ -2325,26 +2325,26 @@ class _ScriptLogIo extends FakeIo {
   }
 }
 
-/// A [FakeIo] that throws [error] on the second distinct repo's first commit
+/// A [FakeIo] that throws [error] on the second distinct repo's first push
 /// and snapshots every summary.tsv write, to prove the per-repo flush.
 class _FlakyIo extends FakeIo {
   _FlakyIo(this.error);
 
   final Object error;
   final List<String> summarySnapshots = <String>[];
-  final Set<String> _seenCommits = <String>{};
-  int _distinctCommits = 0;
+  final Set<String> _seenPushes = <String>{};
+  int _distinctPushes = 0;
 
   @override
-  Future<void> commit(String repo, String message) async {
-    if (!_seenCommits.contains(repo)) {
-      _seenCommits.add(repo);
-      _distinctCommits++;
-      if (_distinctCommits == 2) {
+  Future<void> push(String repo) async {
+    if (!_seenPushes.contains(repo)) {
+      _seenPushes.add(repo);
+      _distinctPushes++;
+      if (_distinctPushes == 2) {
         throw error;
       }
     }
-    await super.commit(repo, message);
+    await super.push(repo);
   }
 
   @override
