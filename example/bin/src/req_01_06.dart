@@ -333,11 +333,18 @@ void _req04SecretsAndMasking(ExampleHarness harness) {
   checkEq(resolved['API_TOKEN'], token, 'prefixed secret overrides JSON');
   checkEq(resolved['MULTI_KEY'], multiLine, 'JSON multi-line secret loaded');
 
-  // Documented contract: malformed LOCAL_CI_SECRETS JSON is ignored (not fatal).
-  final malformed = resolveSecrets(<String, String>{
-    'LOCAL_CI_SECRETS': '{not-valid-json',
-  });
-  check(malformed.isEmpty, 'malformed LOCAL_CI_SECRETS ignored gracefully');
+  // Fail-closed contract (PR #350 / issue #331): malformed LOCAL_CI_SECRETS
+  // JSON throws FormatException instead of being ignored.
+  checkThrows<FormatException>(
+    () =>
+        resolveSecrets(<String, String>{'LOCAL_CI_SECRETS': '{not-valid-json'}),
+    'malformed LOCAL_CI_SECRETS throws FormatException',
+  );
+  // A valid JSON non-object (e.g. an array) also throws FormatException.
+  checkThrows<FormatException>(
+    () => resolveSecrets(<String, String>{'LOCAL_CI_SECRETS': '[]'}),
+    'non-object LOCAL_CI_SECRETS throws FormatException',
+  );
 
   final masker = SecretMasker(<String>[token, multiLine, '', '   ']);
   check(masker.hasSecrets, 'masker has active needles');

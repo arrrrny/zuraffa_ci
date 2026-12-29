@@ -189,7 +189,7 @@ class _WorkflowEngine {
         );
       }
       final calleePath = p.normalize(p.join(repoRoot, uses.substring(2)));
-      if (!p.isWithin(p.normalize(repoRoot), calleePath)) {
+      if (!insideResolved(repoRoot, calleePath)) {
         throw CiConfigError('reusable workflow escapes the repository: $uses');
       }
       if (!File(calleePath).existsSync()) {

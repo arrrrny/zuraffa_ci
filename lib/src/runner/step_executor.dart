@@ -306,7 +306,7 @@ class _StepExecutor {
                 workingDirectory,
               ),
             );
-      if (!inside(workspace.root, cwd)) {
+      if (!insideResolved(workspace.root, cwd)) {
         throw CiConfigError(
           'working-directory escapes the workspace: $workingDirectory',
         );

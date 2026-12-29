@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'model.dart';
+import 'paths.dart';
 import 'workflow_loader.dart';
 
 /// A repo-local composite action, read from its `action.yml`.
@@ -40,10 +41,10 @@ class CompositeAction {
 /// workflow, not a step the runner may quietly skip.
 CompositeAction? loadCompositeAction(String repoRoot, String uses) {
   final directory = p.normalize(p.join(repoRoot, uses.substring(2)));
-  // Equality is inside: `uses: ./` normalizes to the root itself, and GitHub
-  // runs a root action.yml.
-  final root = p.normalize(repoRoot);
-  if (directory != root && !p.isWithin(root, directory)) {
+  // insideResolved treats the root itself as inside (`uses: ./` runs a root
+  // action.yml) and resolves symlinks before comparing, so a link pointing
+  // outside the repository is rejected before it is read.
+  if (!insideResolved(repoRoot, directory)) {
     throw CiConfigError('local action escapes the repository: $uses');
   }
   File? file;
