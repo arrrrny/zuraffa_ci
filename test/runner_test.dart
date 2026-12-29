@@ -172,6 +172,60 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: echo dependent > fast-dependent.txt
+  upload_ignore:
+    runs-on: ubuntu-latest
+    steps:
+      - name: produce, then upload nothing
+        run: echo "producing"
+      - name: upload a path nothing created
+        uses: actions/upload-artifact@v4
+        with:
+          name: empty-ignore
+          path: does-not-exist
+          if-no-files-found: ignore
+  upload_warn:
+    runs-on: ubuntu-latest
+    steps:
+      - name: produce, then upload nothing
+        run: echo "producing"
+      - name: upload a path nothing created
+        uses: actions/upload-artifact@v4
+        with:
+          name: empty-warn
+          path: does-not-exist
+          if-no-files-found: warn
+  upload_default:
+    runs-on: ubuntu-latest
+    steps:
+      - name: produce, then upload nothing
+        run: echo "producing"
+      - name: upload a path nothing created, no policy declared
+        uses: actions/upload-artifact@v4
+        with:
+          name: empty-default
+          path: does-not-exist
+  upload_error:
+    runs-on: ubuntu-latest
+    steps:
+      - name: produce, then upload nothing
+        run: echo "producing"
+      - name: upload a path nothing created
+        uses: actions/upload-artifact@v4
+        with:
+          name: empty-error
+          path: does-not-exist
+          if-no-files-found: error
+  upload_garbage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: produce, then upload nothing
+        run: echo "producing"
+      - name: upload a path nothing created, unrecognized policy
+        uses: actions/upload-artifact@v4
+        with:
+          name: empty-garbage
+          path: does-not-exist
+          if-no-files-found: nonsense
 ''';
 
 void main() {
@@ -494,6 +548,78 @@ void main() {
       results.single.notes.join('\n'),
       contains('staged 1 file(s) as "prepared-workspace"'),
       reason: r'${{ runner.temp }} is an allowed artifact root',
+    );
+  });
+
+  group('upload-artifact if-no-files-found', () {
+    test('ignore: an empty upload succeeds with a note and no gap', () async {
+      final results = await runner().runPlan(
+        planFor(<String>{'upload_ignore'}),
+      );
+
+      expect(results.single.status, 'PASS');
+      expect(results.single.gaps, isEmpty);
+      expect(
+        results.single.notes.join('\n'),
+        contains('nothing to upload for "empty-ignore"'),
+        reason: 'ignore = the step succeeds; the note is not a gap',
+      );
+    });
+
+    test('warn: an empty upload succeeds with a warning and no gap', () async {
+      final results = await runner().runPlan(planFor(<String>{'upload_warn'}));
+
+      expect(results.single.status, 'PASS');
+      expect(results.single.gaps, isEmpty);
+      expect(
+        results.single.notes.join('\n'),
+        contains('WARNING'),
+        reason: 'warn = the step succeeds with a warning, no gap',
+      );
+    });
+
+    test(
+      'an unset if-no-files-found behaves as warn (the GitHub default)',
+      () async {
+        final results = await runner().runPlan(
+          planFor(<String>{'upload_default'}),
+        );
+
+        expect(results.single.status, 'PASS');
+        expect(results.single.gaps, isEmpty);
+        expect(
+          results.single.notes.join('\n'),
+          contains('WARNING'),
+          reason: 'an undeclared policy falls back to the GitHub default, warn',
+        );
+      },
+    );
+
+    test('error: an empty upload fails the job as today', () async {
+      final results = await runner().runPlan(planFor(<String>{'upload_error'}));
+
+      expect(results.single.status, 'FAIL');
+      expect(results.single.gaps, isNotEmpty);
+      expect(
+        results.single.gaps.join('\n'),
+        contains('nothing to upload for "empty-error"'),
+      );
+    });
+
+    test(
+      'an unrecognized policy fails loudly instead of reading green',
+      () async {
+        final results = await runner().runPlan(
+          planFor(<String>{'upload_garbage'}),
+        );
+
+        expect(results.single.status, 'FAIL');
+        expect(results.single.gaps, isNotEmpty);
+        expect(
+          results.single.gaps.join('\n'),
+          contains('nothing to upload for "empty-garbage"'),
+        );
+      },
     );
   });
 
