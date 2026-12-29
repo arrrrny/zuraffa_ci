@@ -38,7 +38,7 @@ temporary directories, fake transports, fake `zfa` scripts, or loopback
 | REQ-01 | Version, Engine Identity & Tuning | `packageName`, `packageVersion`, `engineVersionLine`, `optimalParallelism`, `freeDiskMb`, `parseDurationSeconds`, `totalMemoryBytes` | Matches `../pubspec.yaml`; clamps parallelism (`testConcurrency: 0`, tiny cores/mem); parses `5m`/`30s`/invalid durations | PASS |
 | REQ-02 | Workflow Model & Expression Context | `CiStep`, `CiJob`, `CiWorkflow`, `CiConfigError`, `UnsupportedExpression`, `ExpressionContext`, `evaluateCondition` | Expands known contexts; unset secret resolves to `''`; unknown context throws `UnsupportedExpression` / returns `null` | PASS |
 | REQ-03 | Workflow Loading & Plan Expansion | `WorkflowLoader`, `PlanBuilder`, `WorkflowPlan`, `PlannedJob`, `MutationScope`, `mutationScopeOf` | Matrix `include`/`exclude`, local reusable workflow inlining, secret isolation, remote skip, mutation scope, cycle & depth `> 5` | PASS |
-| REQ-04 | Secrets Resolution & Output Masking | `SecretMasker`, `resolveSecrets` | Prefix overrides JSON map; malformed JSON ignored per contract; masks raw, base64, URL-encoded, and multi-line fragments | PASS |
+| REQ-04 | Secrets Resolution & Output Masking | `SecretMasker`, `resolveSecrets` | Prefix overrides JSON map; malformed/non-object JSON fails closed (throws FormatException; CLI exit 2); masks raw, base64, URL-encoded, and multi-line fragments | PASS |
 | REQ-05 | Job Execution, Artifacts & Cleanup | `LocalCiRunner`, `JobResult`, `StepResult`, `LocalArtifactStore`, `CleanupRegistry`, `JobWorkspace`, `JobWorktrees` | Secret masking, `flutter clean` interception, upload/download artifacts, fail-fast dependent skip, worktree lifecycle, LIFO cleanup | PASS |
 | REQ-06 | Progress Events & Reporting | `ProgressKind`, `ProgressEvent`, `RunProgress`, `renderPlan`, `renderResults`, `renderJson`, `formatSeconds`, `renderScopeNotice` | All `ProgressKind` events, atomic snapshot (no `.tmp` sidecars), JSON `engine` field, human reports & scope notice | PASS |
 | REQ-07 | Coverage — LCOV Parsing & Model | `LcovLine`, `LcovRecord`, `LcovFormatException`, `LcovReport`, `FileCoverage` | Parses `SF:`/`DA:`/`end_of_record`, merges duplicate records, handles empty input, throws on malformed lcov | PASS |
@@ -77,8 +77,9 @@ the `WORKAROUND(...)` scaffolding from `example/bin/src/`:
 
 ## Notes on Intentional Contracts Confirmed During Verification
 
-- `resolveSecrets` intentionally ignores malformed `LOCAL_CI_SECRETS` JSON
-  (pinned by `test/secrets_test.dart`).
+- `resolveSecrets` fails closed on malformed or non-object `LOCAL_CI_SECRETS`
+  JSON (throws `FormatException`; the CLI maps it to exit `2` with a
+  `--> fix:` hint), pinned by `test/secrets_test.dart`.
 - `SecretMasker` intentionally enforces a 4-character minimum floor on
   multi-line secret fragments (pinned by `test/secrets_test.dart`).
 - `ZciInit --dry-run` checks for existing target files and exits `2` without
