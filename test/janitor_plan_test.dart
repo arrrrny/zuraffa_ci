@@ -512,7 +512,12 @@ void main() {
           'keep arrrrny/zuraffa#710 (release/publish/deploy workflow — never auto-cancelled)',
         ),
       );
-      expect(keptLines, contains(contains('#730')));
+      expect(
+        keptLines,
+        contains(
+          'keep arrrrny/zuraffa#730 (release/publish/deploy workflow — never auto-cancelled)',
+        ),
+      );
     });
 
     test('a superseded CI run on a branch is still cancelled', () {
