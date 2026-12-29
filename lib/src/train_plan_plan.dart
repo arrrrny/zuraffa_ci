@@ -56,7 +56,9 @@ class TrainPlan {
         if (!hasRootPubspec && members.isEmpty) {
           continue;
         }
-        if (!fs.directoryExists(p.join(directory, '.git'))) {
+        final gitPath = p.join(directory, '.git');
+        // A git worktree keeps `.git` as a regular file, not a directory.
+        if (!fs.directoryExists(gitPath) && !fs.fileExists(gitPath)) {
           left.add(TrainLeft(repo: name, reason: 'not a git checkout'));
           continue;
         }
@@ -188,15 +190,7 @@ Map<String, String> versionRewrites({
       RegExp(r'^version:[ \t]*\S+[ \t]*$', multiLine: true),
       (_) => 'version: $version',
     );
-    for (final name in names) {
-      after = after.replaceAllMapped(
-        RegExp(
-          '^([ \t]*${RegExp.escape(name)}:)[ \t]+\\^\\S+[ \t]*\$',
-          multiLine: true,
-        ),
-        (match) => '${match.group(1)} ^$version',
-      );
-    }
+    after = _rewriteDependencyConstraints(after, version, names);
     if (after != before) {
       rewrites[spec] = after;
     }
@@ -220,4 +214,43 @@ Map<String, String> versionRewrites({
   }
 
   return rewrites;
+}
+
+/// Rewrites `<name>: ^...` constraints only inside `dependencies:`,
+/// `dev_dependencies:` and `dependency_overrides:`.
+///
+/// The active top-level YAML section is tracked line by line, so a key with
+/// the same name under `executables:`, `flutter:` or any other section is
+/// left exactly as it is, and only caret constraints are rewritten — a
+/// non-caret constraint such as `1.0.0` is left alone. Comments, blank lines
+/// and every other byte are preserved verbatim.
+String _rewriteDependencyConstraints(
+  String content,
+  String version,
+  Iterable<String> names,
+) {
+  final targets = names.toSet();
+  final lines = content.split('\n');
+  final headerRe = RegExp(r'^([A-Za-z0-9_.-]+):');
+  final constraintRe = RegExp(r'^([ \t]*)([A-Za-z0-9_.-]+):[ \t]+\^\S+[ \t]*$');
+  var section = '';
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    final indented = line.isNotEmpty && (line[0] == ' ' || line[0] == '\t');
+    if (indented) {
+      if (section != 'dependencies' &&
+          section != 'dev_dependencies' &&
+          section != 'dependency_overrides') {
+        continue;
+      }
+      final match = constraintRe.firstMatch(line);
+      if (match != null && targets.contains(match.group(2))) {
+        lines[i] = '${match.group(1)}${match.group(2)}: ^$version';
+      }
+      continue;
+    }
+    final header = headerRe.firstMatch(line);
+    if (header != null) section = header.group(1)!;
+  }
+  return lines.join('\n');
 }

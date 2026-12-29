@@ -69,22 +69,27 @@ List<TrainStop> _orderWithinTiers(List<TrainStop> stops, TrainFs fs) {
   return ordered;
 }
 
-/// The package names a pubspec declares under `dependencies`.
+/// The package names a pubspec declares under `dependencies` and
+/// `dev_dependencies`.
+///
+/// Parsed with `package:yaml` so any indentation and both sections are seen,
+/// matching what `train_runner.dart` already does. A pubspec that is not valid
+/// YAML, or whose document is not a mapping, declares nothing rather than
+/// throwing — the train still has to order the fleet around a broken pubspec.
 Set<String> _declaredDependencies(String pubspec) {
   final names = <String>{};
-  var inside = false;
-  for (final line in const LineSplitter().convert(pubspec)) {
-    if (RegExp(r'^dependencies:').hasMatch(line)) {
-      inside = true;
-      continue;
+  try {
+    final parsed = loadYaml(pubspec);
+    if (parsed is! Map) return names;
+    for (final section in <String>['dependencies', 'dev_dependencies']) {
+      final declared = parsed[section];
+      if (declared is! Map) continue;
+      for (final key in declared.keys) {
+        if (key is String) names.add(key);
+      }
     }
-    if (RegExp(r'^\S').hasMatch(line)) {
-      inside = false;
-      continue;
-    }
-    if (!inside) continue;
-    final match = RegExp(r'^\s{2}([a-z0-9_]+):').firstMatch(line);
-    if (match != null) names.add(match.group(1)!);
+  } on YamlException {
+    return const <String>{};
   }
   return names;
 }
@@ -214,11 +219,21 @@ ReleaseKind _releaseKind(
 }
 
 /// One `key: value` line of a pubspec, without a full YAML parse: the train
-/// rewrites single lines and must not reformat the rest of the file.
+/// rewrites single lines and must not reformat the rest of the file. Matching
+/// surrounding quotes are stripped so a quoted scalar reads as its value.
 String? _pubspecValue(String content, String key) {
   final match = RegExp(
     '^$key:[ \t]*(\\S+)[ \t]*\$',
     multiLine: true,
   ).firstMatch(content);
-  return match?.group(1);
+  final raw = match?.group(1);
+  if (raw == null) return null;
+  if (raw.length >= 2) {
+    final first = raw[0];
+    final last = raw[raw.length - 1];
+    if ((first == "'" && last == "'") || (first == '"' && last == '"')) {
+      return raw.substring(1, raw.length - 1);
+    }
+  }
+  return raw;
 }
