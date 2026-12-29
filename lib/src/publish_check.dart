@@ -149,7 +149,7 @@ class PublishCheck {
     try {
       args = parser.parse(arguments);
     } on FormatException catch (error) {
-      stderr.writeln('publish-check: ${error.message}\n\n$parser');
+      stderr.writeln('publish-check: ${error.message}\n\n${parser.usage}');
       return 2;
     }
     if (args['help'] as bool) {

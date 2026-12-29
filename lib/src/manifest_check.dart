@@ -219,7 +219,7 @@ class ManifestCheck {
     try {
       args = parser.parse(arguments);
     } on FormatException catch (error) {
-      stderr.writeln('manifest-check: ${error.message}\n\n$parser');
+      stderr.writeln('manifest-check: ${error.message}\n\n${parser.usage}');
       return 2;
     }
     if (args['help'] as bool) {
