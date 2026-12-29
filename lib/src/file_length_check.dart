@@ -352,7 +352,12 @@ class FileLengthCheck {
         );
       }
       for (final dir in expanded) {
-        _collectDartFiles(dir, excludePatterns, found, excluded);
+        _collectDartFiles(
+          _resolveRootPath(dir),
+          excludePatterns,
+          found,
+          excluded,
+        );
       }
     }
     // Overlapping roots can scan a shared file twice; report each path once.
@@ -363,6 +368,21 @@ class FileLengthCheck {
     ];
     final uniqueExcluded = <String>{...excluded}.toList();
     return (scanned: scanned, excluded: uniqueExcluded, error: null);
+  }
+
+  /// The real path of a scan root: a symlinked root is resolved to its target
+  /// so `--roots linklib` (link → `lib`) scans the target instead of exiting 2,
+  /// while `_collectDartFiles` still refuses to follow symlinks during the walk.
+  String _resolveRootPath(String path) {
+    if (FileSystemEntity.typeSync(path, followLinks: false) !=
+        FileSystemEntityType.link) {
+      return path;
+    }
+    try {
+      return File(path).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return path;
+    }
   }
 
   void _collectDartFiles(
@@ -508,7 +528,7 @@ class FileLengthCheck {
           ? 'contains duplicate entry "${parts[0]}"'
           : count < 1
           ? 'has non-positive baseline for "${parts[0]}"'
-          : !inside(root, p.join(root, parts[0]))
+          : !insideResolved(root, p.join(root, parts[0]))
           ? 'escapes repository root: "${parts[0]}"'
           : null;
       if (bad != null) return (entries: none, error: bad);

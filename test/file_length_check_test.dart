@@ -146,6 +146,16 @@ void main() {
       expect(output(), contains('scanned=1'));
     });
 
+    test('a symlinked root scans its target instead of exiting 2', () async {
+      write('lib/a.dart', fileWithLines(10));
+      write('lib/over.dart', fileWithLines(701));
+      Link(p.join(root.path, 'linklib')).createSync(p.join(root.path, 'lib'));
+      expect(await run(<String>['--roots', 'linklib']), 1, reason: output());
+      expect(output(), contains('scanned=2'));
+      expect(output(), contains('lib/over.dart'));
+      expect(output(), contains('701 lines exceeds the 600-line ceiling'));
+    });
+
     test('a ? glob root matches files with one character per ?', () async {
       write('scratch/lib/a.dart', fileWithLines(3));
       write('scratch/lib/b.dart', fileWithLines(3));
@@ -438,6 +448,31 @@ void main() {
       );
       expect(output(), contains('escapes repository root: "../outside.dart"'));
     });
+
+    test(
+      'an allowlist entry that is a symlink to a file outside the root exits 2',
+      () async {
+        final outsideDir = Directory(
+          p.join(root.parent.path, 'outside_${root.path.hashCode}'),
+        )..createSync();
+        addTearDown(() => outsideDir.deleteSync(recursive: true));
+        File(p.join(outsideDir.path, 'escape.dart'))
+            .writeAsStringSync(fileWithLines(700));
+        write('lib/big.dart', fileWithLines(700));
+        Link(p.join(root.path, 'lib', 'escape_link.dart'))
+            .createSync(p.join(outsideDir.path, 'escape.dart'));
+        write('allowlist.txt', 'lib/big.dart 700\nlib/escape_link.dart 700\n');
+        expect(
+          await run(<String>['--allowlist', 'allowlist.txt']),
+          2,
+          reason: output(),
+        );
+        expect(
+          output(),
+          contains('escapes repository root: "lib/escape_link.dart"'),
+        );
+      },
+    );
   });
 
   group('hardening: overlapping roots and symlink cycles', () {
