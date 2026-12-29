@@ -174,8 +174,14 @@ void main() {
 
     // Second signal while the first abort is still awaiting cleanup: it must
     // not run onAbort/exit early.
-    process.kill(ProcessSignal.sigterm);
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    // SIGTERM has no handler on Windows (the SignalException from
+    // sigterm.watch() is swallowed), so the re-entrancy window is only
+    // observable where that signal exists — guarded the same way as the
+    // sibling test above; the single-abort path still runs there.
+    if (!Platform.isWindows) {
+      process.kill(ProcessSignal.sigterm);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
 
     // Release the gate: the first cleanup finishes, then onAbort runs once.
     try {
