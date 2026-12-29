@@ -30,6 +30,10 @@ on:
         description: The 600-LOC ceiling applied by file-length-check (0 opts out).
         type: number
         default: 600
+      file-length-roots:
+        description: Comma-separated roots or globs scanned by file-length-check.
+        type: string
+        default: packages/*/lib
 
 permissions:
   contents: read
@@ -66,6 +70,7 @@ jobs:
         run: >-
           dart run zuraffa_ci:zci file-length-check
           --max-lines "${{ inputs.max-file-lines }}"
+          --roots "${{ inputs.file-length-roots }}"
 
   workspace:
     needs: manifest

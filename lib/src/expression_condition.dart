@@ -70,18 +70,33 @@ List<_ConditionToken> _tokenizeCondition(String input) {
     final pair = index + 1 < input.length
         ? input.substring(index, index + 2)
         : null;
-    if (pair == '&&' || pair == '||' || pair == '==' || pair == '!=') {
+    if (pair == '&&' ||
+        pair == '||' ||
+        pair == '==' ||
+        pair == '!=' ||
+        pair == '<=' ||
+        pair == '>=') {
       tokens.add(_ConditionToken.operator(pair!));
       index += 2;
       continue;
     }
-    if (char == '!' || char == '(' || char == ')' || char == ',') {
+    if (char == '!' ||
+        char == '(' ||
+        char == ')' ||
+        char == ',' ||
+        char == '<' ||
+        char == '>') {
       tokens.add(_ConditionToken.operator(char));
       index += 1;
       continue;
     }
     final start = index;
-    while (index < input.length && !' \t\r\n(),!&|='.contains(input[index])) {
+    // Quotes are delimiters, never identifier characters: a `'` or `"`
+    // starts a string literal even mid-token, so an unterminated or stray
+    // quote surfaces as a FormatException at resolution instead of being
+    // swallowed into an identifier (which used to re-expand forever).
+    while (index < input.length &&
+        !" \t\r\n(),!&|<>='\"".contains(input[index])) {
       index += 1;
     }
     if (index == start) {
@@ -111,6 +126,43 @@ class _ConditionParser {
 
   var _index = 0;
 
+  /// When true, values are consumed structurally but not expanded, so a
+  /// short-circuited right-hand side has no side effects: a missing secret is
+  /// not recorded and an unsupported name is not an error.
+  bool _suppress = false;
+
+  static const _comparisonOperators = <String>{
+    '==',
+    '!=',
+    '<',
+    '<=',
+    '>',
+    '>=',
+  };
+
+  /// Numeric ordering: both sides parse as numbers and compare; a non-numeric
+  /// operand has no ordering and yields false (GitHub evaluates ordering
+  /// numerically).
+  static bool _compare(
+    Object? left,
+    Object? right,
+    bool Function(double, double) op,
+  ) {
+    final l = _asNum(left);
+    final r = _asNum(right);
+    if (l == null || r == null) return false;
+    return op(l, r);
+  }
+
+  static double? _asNum(Object? value) {
+    if (value is num) return value.toDouble();
+    final text = value?.toString().trim() ?? '';
+    if (text.isEmpty) return null;
+    return num.tryParse(text)?.toDouble();
+  }
+
+  static final _numberPattern = RegExp(r'^-?\d+(?:\.\d+)?$');
+
   bool get atEnd => _index >= tokens.length;
 
   _ConditionToken? get _peek => _index < tokens.length ? tokens[_index] : null;
@@ -134,19 +186,71 @@ class _ConditionParser {
   Object? parseOr() {
     var value = parseAnd();
     while (_matchOperator('||')) {
-      final right = parseAnd();
-      value = _truthy(value) || _truthy(right);
+      if (_truthy(value)) {
+        // Short-circuit: consume the right-hand side structurally without
+        // expanding it, so a missing secret or unsupported name has no side
+        // effect, then short-circuit to true.
+        final previous = _suppress;
+        _suppress = true;
+        parseAnd();
+        _suppress = previous;
+        value = true;
+      } else {
+        final right = parseAnd();
+        value = _truthy(value) || _truthy(right);
+      }
     }
     return value;
   }
 
   Object? parseAnd() {
-    var value = parseNot();
+    var value = parseEquality();
     while (_matchOperator('&&')) {
-      final right = parseNot();
-      value = _truthy(value) && _truthy(right);
+      if (!_truthy(value)) {
+        // Short-circuit: consume the right-hand side structurally without
+        // expanding it, then short-circuit to false.
+        final previous = _suppress;
+        _suppress = true;
+        parseEquality();
+        _suppress = previous;
+        value = false;
+      } else {
+        final right = parseEquality();
+        value = _truthy(value) && _truthy(right);
+      }
     }
     return value;
+  }
+
+  /// Equality and ordering: the tightest operators below `!`. GitHub's `!`
+  /// binds tighter than `==`/`!=`, so a leading `!` applies to its operand
+  /// before the comparison — `!a == b` is `(!a) == b`, not `!(a == b)`.
+  Object? parseEquality() {
+    var left = parseNot();
+    while (true) {
+      final operator = _peek;
+      if (operator == null ||
+          !operator.isOperator ||
+          !_comparisonOperators.contains(operator.value)) {
+        break;
+      }
+      _index += 1;
+      final right = parseNot();
+      if (operator.value == '==') {
+        left = _looseEquals(left, right);
+      } else if (operator.value == '!=') {
+        left = !_looseEquals(left, right);
+      } else if (operator.value == '<') {
+        left = _compare(left, right, (a, b) => a < b);
+      } else if (operator.value == '<=') {
+        left = _compare(left, right, (a, b) => a <= b);
+      } else if (operator.value == '>') {
+        left = _compare(left, right, (a, b) => a > b);
+      } else {
+        left = _compare(left, right, (a, b) => a >= b);
+      }
+    }
+    return left;
   }
 
   Object? parseNot() {
@@ -162,17 +266,97 @@ class _ConditionParser {
       }
       return value;
     }
-    final left = parseValue();
-    final operator = _peek;
-    if (operator != null &&
-        operator.isOperator &&
-        (operator.value == '==' || operator.value == '!=')) {
+    return parseValue();
+  }
+
+  /// Value-returning forms of [parseOr]/[parseAnd]/[parseNot]/[parsePrimary]
+  /// for `run:` expansion (issue #297), carrying #304's grammar (ordering
+  /// operators, short-circuit) so the two paths stay consistent. GitHub's
+  /// `&&` yields the left operand when it is falsy and the right one
+  /// otherwise, and `||` the left when it is truthy and the right otherwise,
+  /// so a ternary keeps a string instead of collapsing to a bool;
+  /// comparisons and ordering still yield a bool. [parseValue] resolves
+  /// identifiers and calls exactly as the `if:` path does, so the two stay
+  /// consistent.
+  Object? parseOrValue() {
+    var value = parseAndValue();
+    while (_matchOperator('||')) {
+      if (_truthy(value)) {
+        // Short-circuit: consume the right-hand side structurally without
+        // expanding it, then keep the truthy left operand.
+        final previous = _suppress;
+        _suppress = true;
+        parseAndValue();
+        _suppress = previous;
+      } else {
+        final right = parseAndValue();
+        value = _truthy(value) ? value : right;
+      }
+    }
+    return value;
+  }
+
+  Object? parseAndValue() {
+    var value = parseEqualityValue();
+    while (_matchOperator('&&')) {
+      if (!_truthy(value)) {
+        // Short-circuit: consume the right-hand side structurally without
+        // expanding it, then keep the falsy left operand.
+        final previous = _suppress;
+        _suppress = true;
+        parseEqualityValue();
+        _suppress = previous;
+      } else {
+        final right = parseEqualityValue();
+        value = _truthy(value) ? right : value;
+      }
+    }
+    return value;
+  }
+
+  /// Value-returning form of [parseEquality] for `run:` expansion (issues
+  /// #297/#304): `==`/`!=` compare loosely and the ordering operators
+  /// compare numerically, all yielding a bool.
+  Object? parseEqualityValue() {
+    var left = parseNotValue();
+    while (true) {
+      final operator = _peek;
+      if (operator == null ||
+          !operator.isOperator ||
+          !_comparisonOperators.contains(operator.value)) {
+        break;
+      }
       _index += 1;
-      final right = parseValue();
-      final equal = _looseEquals(left, right);
-      return operator.value == '==' ? equal : !equal;
+      final right = parseNotValue();
+      if (operator.value == '==') {
+        left = _looseEquals(left, right);
+      } else if (operator.value == '!=') {
+        left = !_looseEquals(left, right);
+      } else if (operator.value == '<') {
+        left = _compare(left, right, (a, b) => a < b);
+      } else if (operator.value == '<=') {
+        left = _compare(left, right, (a, b) => a <= b);
+      } else if (operator.value == '>') {
+        left = _compare(left, right, (a, b) => a > b);
+      } else {
+        left = _compare(left, right, (a, b) => a >= b);
+      }
     }
     return left;
+  }
+
+  Object? parseNotValue() {
+    if (_matchOperator('!')) return !_truthy(parseNotValue());
+    return parsePrimaryValue();
+  }
+
+  Object? parsePrimaryValue() {
+    if (_matchOperator('(')) {
+      final value = parseOrValue();
+      if (!_matchOperator(')')) throw const FormatException('missing )');
+      return value;
+    }
+    return parseValue();
   }
 
   Object? parseValue() {
@@ -197,7 +381,20 @@ class _ConditionParser {
       if (!_matchOperator(')')) {
         throw const FormatException('missing )');
       }
+      if (_suppress) {
+        return false; // consume the call, skip the side-effecting call
+      }
       return _call(identifier, arguments);
+    }
+    // Short-circuit RHS: consume the identifier without expanding it, so a
+    // missing secret is not recorded and an unsupported name is not an error.
+    if (_suppress) {
+      return false;
+    }
+    // A bare numeric literal (0, 600, -5, 1.5) is a number, not an expression
+    // to expand — GitHub treats an unquoted number as numeric.
+    if (_numberPattern.hasMatch(identifier)) {
+      return num.tryParse(identifier)!;
     }
     try {
       return context.expand('\${{ $identifier }}');
@@ -221,17 +418,24 @@ class _ConditionParser {
         if (arguments.length < 2) {
           throw const FormatException('contains needs two arguments');
         }
-        return text(arguments[0]).contains(text(arguments[1]));
+        // GitHub compares these case-insensitively.
+        return text(arguments[0])
+            .toLowerCase()
+            .contains(text(arguments[1]).toLowerCase());
       case 'startsWith':
         if (arguments.length < 2) {
           throw const FormatException('startsWith needs two arguments');
         }
-        return text(arguments[0]).startsWith(text(arguments[1]));
+        return text(arguments[0])
+            .toLowerCase()
+            .startsWith(text(arguments[1]).toLowerCase());
       case 'endsWith':
         if (arguments.length < 2) {
           throw const FormatException('endsWith needs two arguments');
         }
-        return text(arguments[0]).endsWith(text(arguments[1]));
+        return text(arguments[0])
+            .toLowerCase()
+            .endsWith(text(arguments[1]).toLowerCase());
       case 'fromJSON':
         if (arguments.isEmpty) {
           throw const FormatException('fromJSON needs one argument');

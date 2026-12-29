@@ -39,9 +39,32 @@ void main() {
       expect(secrets['GH_TOKEN'], 'direct');
     });
 
-    test('an unparseable LOCAL_CI_SECRETS is ignored, not fatal', () {
+    test('a malformed LOCAL_CI_SECRETS throws FormatException', () {
       expect(
-        resolveSecrets(<String, String>{'LOCAL_CI_SECRETS': '{not json'}),
+        () => resolveSecrets(<String, String>{'LOCAL_CI_SECRETS': '{not json'}),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('a non-object LOCAL_CI_SECRETS throws FormatException', () {
+      expect(
+        () => resolveSecrets(<String, String>{'LOCAL_CI_SECRETS': '["a"]'}),
+        throwsA(isA<FormatException>()),
+      );
+      expect(
+        () => resolveSecrets(<String, String>{'LOCAL_CI_SECRETS': '"x"'}),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('an absent or empty LOCAL_CI_SECRETS resolves to nothing', () {
+      expect(resolveSecrets(<String, String>{'PATH': '/bin'}), isEmpty);
+      expect(
+        resolveSecrets(<String, String>{'LOCAL_CI_SECRETS': '{}'}),
+        isEmpty,
+      );
+      expect(
+        resolveSecrets(<String, String>{'LOCAL_CI_SECRETS': '   '}),
         isEmpty,
       );
     });

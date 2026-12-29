@@ -499,4 +499,168 @@ void main() {
       reason: 'a linked tree outside the repo is not part of its identity',
     );
   });
+
+  test('a ternary comparison picks the branch per the manifest profile', () {
+    // reusable-dart.yml:150 / reusable-flutter.yml:107:
+    //   `${{ inputs.manifest-profile == 'app' && '--app .' || '' }}`
+    const ternary =
+        r'''${{ inputs.manifest-profile == 'app' && '--app .' || '' }}''';
+    final app = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      inputs: const <String, String>{'manifest-profile': 'app'},
+    );
+    final kernel = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      inputs: const <String, String>{'manifest-profile': 'kernel'},
+    );
+    expect(app.expand(ternary), '--app .');
+    expect(kernel.expand(ternary), '');
+  });
+
+  test('the generated post-merge/daily mode ternary expands', () {
+    // lib/src/init.dart:360 generates:
+    //   `${{ github.event_name == 'push' && 'post-merge' || 'daily' }}`
+    final push = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      eventName: 'push',
+    );
+    final schedule = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      eventName: 'schedule',
+    );
+    expect(
+      push.expand(
+        r"${{ github.event_name == 'push' && 'post-merge' || 'daily' }}",
+      ),
+      'post-merge',
+    );
+    expect(
+      schedule.expand(
+        r"${{ github.event_name == 'push' && 'post-merge' || 'daily' }}",
+      ),
+      'daily',
+    );
+  });
+
+  test('a multiline expression and a JSON literal with a closing brace pair expand', () {
+    final withInput = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      inputs: const <String, String>{'a': 'yes'},
+    );
+    // The scanner must span newlines inside `${{ ... }}`.
+    final multiline =
+        r'${{'
+        '\n'
+        'inputs.a'
+        '\n'
+        '}}';
+    expect(withInput.expand(multiline), 'yes');
+    // The scanner must not stop at the `}}` inside the quoted JSON string.
+    expect(
+      context.expand(r'''${{ fromJSON('{"a":{"b":1}}') }}'''),
+      '{"a":{"b":1}}',
+    );
+  });
+
+  test('github.job returns the job id, not the workflow file', () {
+    final withJob = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      workflowFile: 'ci.yaml',
+      jobId: 'build',
+    );
+    expect(withJob.expand(r'${{ github.job }}'), 'build');
+    // github.workflow keeps returning the workflow filename.
+    expect(withJob.expand(r'${{ github.workflow }}'), 'ci.yaml');
+  });
+
+  test('an unknown context still throws instead of expanding to empty', () {
+    expect(
+      () => context.expand(r'${{ github.unknown_field }}'),
+      throwsA(isA<UnsupportedExpression>()),
+    );
+  });
+
+  group(
+    'expression_condition: precedence, operators, short-circuit (#304)',
+    () {
+      test('! binds tighter than ==: !false == true is true', () {
+        expect(evaluateCondition('!false == true', context), isTrue);
+      });
+
+      test('! binds tighter than ==: !true == false is true', () {
+        expect(evaluateCondition('!true == false', context), isTrue);
+      });
+
+      test(
+        '! binds tighter than == with distinct operands: !true == "x" is false',
+        () {
+          // Parsed as (!true) == 'x' -> false == 'x' -> false. The old grammar
+          // read it as !(true == 'x') -> !false -> true, so this assertion is
+          // red before the fix and green after it.
+          expect(evaluateCondition("!true == 'x'", context), isFalse);
+        },
+      );
+
+      test('contains is case-insensitive', () {
+        expect(evaluateCondition("contains('Hello', 'ell')", context), isTrue);
+        expect(evaluateCondition("contains('Hello', 'ELL')", context), isTrue);
+      });
+
+      test('startsWith is case-insensitive', () {
+        expect(evaluateCondition("startsWith('Foo', 'fo')", context), isTrue);
+      });
+
+      test('endsWith is case-insensitive', () {
+        expect(evaluateCondition("endsWith('Bar', 'AR')", context), isTrue);
+      });
+
+      test('an unquoted numeric literal compares as a number', () {
+        final zero = ExpressionContext(
+          repoRoot: '/repo',
+          runnerTemp: temp,
+          inputs: const <String, String>{'n': '0'},
+        );
+        expect(evaluateCondition('inputs.n != 0', zero), isFalse);
+        final six = ExpressionContext(
+          repoRoot: '/repo',
+          runnerTemp: temp,
+          inputs: const <String, String>{'n': '600'},
+        );
+        expect(evaluateCondition('inputs.n != 0', six), isTrue);
+      });
+
+      test('ordering operators evaluate numerically', () {
+        expect(evaluateCondition('10 > 2', context), isTrue);
+        expect(evaluateCondition('2 <= 2', context), isTrue);
+        expect(evaluateCondition('2 >= 2', context), isTrue);
+        expect(evaluateCondition('3 < 1', context), isFalse);
+      });
+
+      test('short-circuit && leaves an unevaluated secret unread', () {
+        final c = ExpressionContext(repoRoot: '/repo', runnerTemp: temp);
+        expect(evaluateCondition("false && secrets.MISSING != ''", c), isFalse);
+        expect(
+          c.unsetSecretsRead,
+          isNot(contains('MISSING')),
+          reason: 'the RHS of a short-circuited && must not be expanded',
+        );
+      });
+
+      test('short-circuit || leaves an unevaluated secret unread', () {
+        final c = ExpressionContext(repoRoot: '/repo', runnerTemp: temp);
+        expect(evaluateCondition("true || secrets.MISSING != ''", c), isTrue);
+        expect(
+          c.unsetSecretsRead,
+          isNot(contains('MISSING')),
+          reason: 'the RHS of a short-circuited || must not be expanded',
+        );
+      });
+    },
+  );
 }

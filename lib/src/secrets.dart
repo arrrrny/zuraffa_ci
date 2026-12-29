@@ -14,21 +14,31 @@ const String localCiSecretsVariable = 'LOCAL_CI_SECRETS';
 ///
 /// `LOCAL_CI_SECRETS` is a JSON object of name -> value, and every
 /// `LOCAL_CI_SECRET_<NAME>` variable is one secret. The prefixed variables win,
-/// because they are the more specific spelling. A malformed JSON map is
-/// ignored rather than fatal: a local run without secrets still runs.
+/// because they are the more specific spelling. A malformed or non-object JSON
+/// map throws [FormatException] — the CLI turns that into a usage error, so a
+/// typo fails closed with a `--> fix:` hint instead of silently resolving every
+/// secret to the empty string.
 Map<String, String> resolveSecrets(Map<String, String> environment) {
   final secrets = <String, String>{};
   final encoded = environment[localCiSecretsVariable];
   if (encoded != null && encoded.trim().isNotEmpty) {
+    Object? decoded;
     try {
-      final decoded = jsonDecode(encoded);
-      if (decoded is Map) {
-        for (final entry in decoded.entries) {
-          secrets[entry.key.toString()] = entry.value.toString();
-        }
-      }
-    } on FormatException {
-      // Not a JSON object: no secrets from this variable.
+      decoded = jsonDecode(encoded);
+    } on FormatException catch (error) {
+      throw FormatException(
+        'LOCAL_CI_SECRETS is not a JSON object of name -> value: '
+        '${error.message}',
+      );
+    }
+    if (decoded is! Map) {
+      throw FormatException(
+        'LOCAL_CI_SECRETS is not a JSON object of name -> value: '
+        'decoded to a ${decoded.runtimeType}, not a JSON object',
+      );
+    }
+    for (final entry in decoded.entries) {
+      secrets[entry.key.toString()] = entry.value.toString();
     }
   }
   for (final entry in environment.entries) {

@@ -480,4 +480,236 @@ dependencies:
       },
     );
   });
+
+  group('U15 worktree and YAML parsing edges', () {
+    test(
+      'a git worktree (a .git file, not a directory) is discovered as a stop',
+      () {
+        final fs = FakeFs(<String, String>{
+          // In a worktree `.git` is a regular file pointing at the common dir,
+          // not a directory — the old guard rejected every checkout like this.
+          '/ws/zuraffa_wt/.git': 'gitdir: /main/zuraffa_wt/.git/worktrees/wt\n',
+          '/ws/zuraffa_wt/pubspec.yaml':
+              'name: zuraffa_wt\nversion: 8.0.0-dev.50\n',
+        });
+
+        final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
+
+        expect(plan.stops.map((stop) => stop.repo), <String>['zuraffa_wt']);
+        expect(plan.stops.single.version, '8.0.0-dev.50');
+        expect(plan.left, isEmpty);
+      },
+    );
+
+    test('_orderWithinTiers honors a 4-space-indented dep and a dev_dependencies edge', () {
+      final fs = FakeFs(<String, String>{
+        '/ws/zuraffa_zzz/.git/HEAD': 'ref\n',
+        '/ws/zuraffa_zzz/pubspec.yaml':
+            'name: zuraffa_zzz\nversion: 8.0.0-dev.50\n',
+        '/ws/zuraffa_aaa/.git/HEAD': 'ref\n',
+        // 4-space indentation: the old 2-space-only hand parser missed this edge.
+        '/ws/zuraffa_aaa/pubspec.yaml': '''
+name: zuraffa_aaa
+version: 8.0.0-dev.50
+dependencies:
+    zuraffa_zzz: ^8.0.0-dev.50
+''',
+        '/ws/zuraffa_www/.git/HEAD': 'ref\n',
+        '/ws/zuraffa_www/pubspec.yaml':
+            'name: zuraffa_www\nversion: 8.0.0-dev.50\n',
+        '/ws/zuraffa_mmm/.git/HEAD': 'ref\n',
+        // dev_dependencies, which the old hand parser never read at all.
+        '/ws/zuraffa_mmm/pubspec.yaml': '''
+name: zuraffa_mmm
+version: 8.0.0-dev.50
+dev_dependencies:
+  zuraffa_www: ^8.0.0-dev.50
+''',
+      });
+
+      final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
+      final order = plan.stops.map((stop) => stop.repo).toList();
+
+      expect(
+        order,
+        containsAll(<String>[
+          'zuraffa_zzz',
+          'zuraffa_aaa',
+          'zuraffa_www',
+          'zuraffa_mmm',
+        ]),
+      );
+      // aaa depends on zzz through the 4-space-indented dependency...
+      expect(
+        order.indexOf('zuraffa_zzz'),
+        lessThan(order.indexOf('zuraffa_aaa')),
+      );
+      // ...and mmm depends on www through dev_dependencies.
+      expect(
+        order.indexOf('zuraffa_www'),
+        lessThan(order.indexOf('zuraffa_mmm')),
+      );
+    });
+
+    test('a quoted version scalar parses without its quotes', () {
+      for (final quoted in <String>['"1.2.3"', "'1.2.3'"]) {
+        final fs = FakeFs(<String, String>{
+          '/ws/zuraffa_qt/.git/HEAD': 'ref\n',
+          '/ws/zuraffa_qt/pubspec.yaml': 'name: zuraffa_qt\nversion: $quoted\n',
+        });
+
+        final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
+
+        expect(
+          plan.stops.single.version,
+          '1.2.3',
+          reason: 'version: $quoted should parse as 1.2.3',
+        );
+      }
+      // An unquoted single-character value is returned as-is: the
+      // quote-stripping guard must not touch it.
+      final fs1 = FakeFs(<String, String>{
+        '/ws/zuraffa_qt1/.git/HEAD': 'ref\n',
+        '/ws/zuraffa_qt1/pubspec.yaml': 'name: zuraffa_qt1\nversion: 1\n',
+      });
+      expect(
+        TrainPlan.discover(
+          roots: <String>['/ws'],
+          fs: fs1,
+        ).stops.single.version,
+        '1',
+      );
+    });
+
+    test(
+      'versionRewrites scopes caret rewrites to the dependency sections',
+      () {
+        final fs = FakeFs(<String, String>{
+          '/ws/zuraffa_ws/.git/HEAD': 'ref\n',
+          '/ws/zuraffa_ws/pubspec.yaml': '''
+name: zuraffa_ws
+publish_to: none
+
+# workspace root
+dependencies:
+  pkg_a: ^1.0.0
+  pkg_b: 1.0.0
+  http: ^1.2.0
+dev_dependencies:
+  pkg_b: ^1.0.0
+dependency_overrides:
+  pkg_a: ^1.0.0
+executables:
+  pkg_a: ^1.0.0
+custom_section:
+  pkg_a: ^1.0.0
+''',
+          '/ws/zuraffa_ws/packages/pkg_a/pubspec.yaml':
+              'name: pkg_a\nversion: 1.0.0',
+          '/ws/zuraffa_ws/packages/pkg_b/pubspec.yaml':
+              'name: pkg_b\nversion: 1.0.0\n',
+        });
+
+        final stop = TrainPlan.discover(
+          roots: <String>['/ws'],
+          fs: fs,
+        ).stops.single;
+        final rewrites = versionRewrites(stop: stop, version: '2.0.0', fs: fs);
+
+        expect(
+          rewrites[p.join('/ws/zuraffa_ws', 'pubspec.yaml')],
+          '''
+name: zuraffa_ws
+publish_to: none
+
+# workspace root
+dependencies:
+  pkg_a: ^2.0.0
+  pkg_b: 1.0.0
+  http: ^1.2.0
+dev_dependencies:
+  pkg_b: ^2.0.0
+dependency_overrides:
+  pkg_a: ^2.0.0
+executables:
+  pkg_a: ^1.0.0
+custom_section:
+  pkg_a: ^1.0.0
+''',
+          reason:
+              'only caret constraints inside dependencies/dev_dependencies/'
+              'dependency_overrides are rewritten; executables/custom sections '
+              'and the non-caret pkg_b constraint are left untouched',
+        );
+
+        // A pubspec with no trailing newline keeps none: the rewrite preserves
+        // the file's exact trailing newline instead of adding or stripping one.
+        expect(
+          rewrites[p.join('/ws/zuraffa_ws/packages', 'pkg_a', 'pubspec.yaml')],
+          'name: pkg_a\nversion: 2.0.0',
+          reason: 'trailing newline preserved (none in the input)',
+        );
+      },
+    );
+
+    test('an unusable pubspec yields no dependencies instead of throwing', () {
+      // (a) invalid YAML in the dependencies block -> loadYaml throws YamlException
+      // (b) valid YAML but a non-map root (literal block scalar) -> returns {}
+      // (c) a dependencies section that is not a mapping -> skipped, not a throw
+      final fs = FakeFs(<String, String>{
+        '/ws/zuraffa_bad_yaml/.git/HEAD': 'ref\n',
+        '/ws/zuraffa_bad_yaml/pubspec.yaml':
+            'name: zuraffa_bad_yaml\nversion: 8.0.0-dev.50\n'
+            'dependencies: [unclosed\n',
+        '/ws/zuraffa_nomap/.git/HEAD': 'ref\n',
+        '/ws/zuraffa_nomap/pubspec.yaml':
+            '|\nname: zuraffa_nomap\nversion: 8.0.0-dev.50\n',
+        '/ws/zuraffa_bad_section/.git/HEAD': 'ref\n',
+        '/ws/zuraffa_bad_section/pubspec.yaml':
+            'name: zuraffa_bad_section\nversion: 8.0.0-dev.50\n'
+            'dependencies: notamap\n',
+      });
+
+      final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
+
+      expect(
+        plan.stops.map((stop) => stop.repo),
+        containsAll(<String>[
+          'zuraffa_bad_yaml',
+          'zuraffa_nomap',
+          'zuraffa_bad_section',
+        ]),
+      );
+      for (final stop in plan.stops) {
+        expect(stop.packages, isNotEmpty, reason: stop.repo);
+      }
+    });
+
+    test('a non-string dependency key is skipped, not crashed on', () {
+      // The int key `123` must be ignored; the string key still orders the edge.
+      final fs = FakeFs(<String, String>{
+        '/ws/zuraffa_anchor/.git/HEAD': 'ref\n',
+        '/ws/zuraffa_anchor/pubspec.yaml':
+            'name: zuraffa_anchor\nversion: 8.0.0-dev.50\n',
+        '/ws/zuraffa_nokey/.git/HEAD': 'ref\n',
+        '/ws/zuraffa_nokey/pubspec.yaml': '''
+name: zuraffa_nokey
+version: 8.0.0-dev.50
+dependencies:
+  123: ^1.0.0
+  zuraffa_anchor: ^1.0.0
+''',
+      });
+
+      final plan = TrainPlan.discover(roots: <String>['/ws'], fs: fs);
+      final order = plan.stops.map((stop) => stop.repo).toList();
+
+      expect(order, containsAll(<String>['zuraffa_anchor', 'zuraffa_nokey']));
+      // The string key counted; the int key did not crash the parse.
+      expect(
+        order.indexOf('zuraffa_anchor'),
+        lessThan(order.indexOf('zuraffa_nokey')),
+      );
+    });
+  });
 }
