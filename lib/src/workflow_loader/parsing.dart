@@ -175,7 +175,7 @@ CiJob _inlinedJob(
   // A nested caller keeps its own mapping; otherwise the outer caller's
   // scope is the one the callee sees.
   secrets: job.secrets ?? callerSecrets,
-  inheritsSecrets: job.inheritsSecrets || inheritsSecrets,
+  inheritsSecrets: job.secrets == null ? inheritsSecrets : job.inheritsSecrets,
 );
 
 /// [step] with every `needs.<callee-id>` reference inside a `${{ … }}` block
