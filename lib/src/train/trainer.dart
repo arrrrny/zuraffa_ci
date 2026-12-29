@@ -171,18 +171,20 @@ class TrainRunner {
         if (!line.startsWith('??') && !_isIgnored(_porcelainPath(line)))
           _porcelainPath(line),
     ];
-    if (tracked.isNotEmpty) {
-      // Only the train's own version files: a bump from an interrupted run
-      // waiting to be committed, not somebody's work in progress.
-      await io.commit(stop.directory, 'chore(release): pending version files');
-    }
-
+    // Pull before committing anything: a pull that is not a fast-forward must
+    // not be left with a stray `pending version files` commit (issue 294).
     if (!await io.pull(stop.directory, branch)) {
       return TrainRecord(
         repo: stop.repo,
         outcome: StopOutcome.failed,
         detail: 'pull of origin/$branch is not a fast-forward',
       );
+    }
+
+    if (tracked.isNotEmpty) {
+      // Only the train's own version files: a bump from an interrupted run
+      // waiting to be committed, not somebody's work in progress.
+      await io.commit(stop.directory, 'chore(release): pending version files');
     }
 
     final version = target.version ?? stop.version;
@@ -198,6 +200,9 @@ class TrainRunner {
     for (final entry in rewrites.entries) {
       await io.writeFile(entry.key, entry.value);
     }
+    // True once [_visit] committed anything locally that still has to reach
+    // the remote before a release script can tag it (issue 294).
+    final bumpCommitted = rewrites.isNotEmpty || tracked.isNotEmpty;
     if (rewrites.isNotEmpty) {
       await io.commit(stop.directory, 'chore(release): $version');
     }
@@ -220,6 +225,12 @@ class TrainRunner {
           log: log,
         );
       case ReleaseKind.releaseScript:
+        if (bumpCommitted) {
+          // release.sh tags and pushes the tag, not the branch commit: push
+          // the bump first so the tag never points at a local-only commit
+          // (issue 294).
+          await io.push(stop.directory);
+        }
         return _scriptRecord(
           stop: stop,
           version: version,
@@ -340,7 +351,18 @@ class TrainRunner {
 
     final tag = 'v$version';
     try {
-      await io.commit(stop.directory, 'chore(release): $version');
+      // The bump is already committed by [_visit]; commit again only when
+      // publishing left uncommitted tracked changes (e.g. a pubspec.lock
+      // refresh) — `git commit -qam` on a clean tree exits 1 and would fail
+      // an otherwise successful publish (issue 294).
+      final pending = <String>[
+        for (final line in await io.dirtyPaths(stop.directory))
+          if (!line.startsWith('??') && !_isIgnored(_porcelainPath(line)))
+            _porcelainPath(line),
+      ];
+      if (pending.isNotEmpty) {
+        await io.commit(stop.directory, 'chore(release): $version');
+      }
       await io.push(stop.directory);
       await io.writeTag(stop.directory, tag);
     } on ProcessException catch (error) {
