@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -959,6 +960,88 @@ dependencies:
           'analyze',
           '--fatal-infos',
         ]);
+      },
+    );
+  });
+
+  group('transient registry errors are retried until live (issue 319)', () {
+    Future<int> runWithFlaky(Object firstError) async {
+      var attempts = 0;
+      final client = MockClient((request) async {
+        attempts += 1;
+        if (attempts == 1) throw firstError;
+        if (request.url.path == '/api/packages/demo') {
+          return http.Response(
+            jsonEncode(<String, Object>{
+              'name': 'demo',
+              'versions': <Object>[
+                <String, Object>{'version': '1.0.0'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{"version":"1.0.0"}', 200);
+      });
+
+      final code = await check(client: client).run(<String>[
+        '--package',
+        'demo',
+        '--version',
+        '1.0.0',
+        '--wait-live',
+        '--wait-seconds',
+        '10',
+      ]);
+      expect(attempts, greaterThanOrEqualTo(2));
+      expect(output(), contains('is live'));
+      return code;
+    }
+
+    test('TimeoutException on the first attempt retries and exits 0', () async {
+      expect(await runWithFlaky(TimeoutException('stalled registry')), 0);
+    });
+
+    test('SocketException on the first attempt retries and exits 0', () async {
+      expect(await runWithFlaky(SocketException('stalled socket')), 0);
+    });
+
+    test(
+      'a registry that stalls past the deadline exits 1 without hanging',
+      () async {
+        final client = MockClient(
+          (request) => Completer<http.Response>().future, // never completes
+        );
+        final command = PublishCheck(
+          root: root.path,
+          runProcess: fakeRun,
+          client: client,
+          emit: lines.add,
+          pollInterval: const Duration(seconds: 1),
+          sleep: (duration) async {
+            clock = clock.add(duration);
+            if (clock.difference(DateTime(2026)).inHours >= 1) {
+              throw StateError('the poll never stopped');
+            }
+          },
+          now: () => clock,
+        );
+        final stopwatch = Stopwatch()..start();
+        final code = await command
+            .run(<String>[
+              '--package',
+              'demo',
+              '--version',
+              '1.0.0',
+              '--wait-live',
+              '--wait-seconds',
+              '2',
+            ])
+            .timeout(const Duration(seconds: 8));
+        stopwatch.stop();
+        expect(code, 1, reason: 'must exit 1 at the deadline, not hang');
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 6)));
+        expect(output(), contains('timed out after 2s'));
       },
     );
   });

@@ -278,7 +278,7 @@ dependency_overrides:
     var attempt = 0;
     while (true) {
       attempt += 1;
-      if (await _isLive(package, version, base)) {
+      if (await _isLive(package, version, base, deadline: deadline)) {
         _owner._progress?.update(
           attempt,
           detail: '$package $version is live on $base',
@@ -305,11 +305,26 @@ dependency_overrides:
       registry.replaceFirst(RegExp(r'/+$'), '');
 
   /// True when [registry] lists [version] AND serves its version document.
-  Future<bool> _isLive(String package, String version, String registry) async {
+  ///
+  /// Every GET is bounded by the remaining [deadline] (capped at 20s) so a
+  /// stalled registry socket cannot hang the poll past `--wait-seconds`;
+  /// [TimeoutException] and [IOException] are transient misses and the caller
+  /// retries until the deadline.
+  Future<bool> _isLive(
+    String package,
+    String version,
+    String registry, {
+    required DateTime deadline,
+  }) async {
+    final remaining = deadline.difference(_owner.now());
+    if (remaining <= Duration.zero) return false;
+    final perRequest = remaining < const Duration(seconds: 20)
+        ? remaining
+        : const Duration(seconds: 20);
     try {
-      final listing = await _owner.client.get(
-        Uri.parse('$registry/api/packages/$package'),
-      );
+      final listing = await _owner.client
+          .get(Uri.parse('$registry/api/packages/$package'))
+          .timeout(perRequest);
       if (listing.statusCode != 200) return false;
       final doc = jsonDecode(listing.body);
       final versions = doc is Map<String, Object?> ? doc['versions'] : null;
@@ -318,10 +333,14 @@ dependency_overrides:
         (entry) => entry is Map && entry['version'] == version,
       );
       if (!listed) return false;
-      final resolved = await _owner.client.get(
-        Uri.parse('$registry/api/packages/$package/versions/$version'),
-      );
+      final resolved = await _owner.client
+          .get(Uri.parse('$registry/api/packages/$package/versions/$version'))
+          .timeout(perRequest);
       return resolved.statusCode == 200;
+    } on TimeoutException {
+      return false;
+    } on IOException {
+      return false;
     } on http.ClientException {
       return false;
     } on FormatException {
