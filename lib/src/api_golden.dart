@@ -11,25 +11,69 @@ import 'package:path/path.dart' as p;
 import 'process.dart';
 import 'workspace_command.dart' show ProcessStep;
 
-/// A ` (^<constraint>)` annotation is resolution data: the version a
-/// dependency happened to resolve to, not a declaration.
-final RegExp _resolvedConstraint = RegExp(r' \(\^[0-9][^)]*\)');
+/// A ` (<constraint>)` annotation is resolution data: the version a
+/// dependency happened to resolve to, not a declaration. Any resolved form
+/// (caret, range, exact, `any`, or a pub version map like `{git: ...}`) is
+/// replaced; a Dart parameter list or record type is never a constraint and
+/// is left alone.
+final RegExp _resolvedConstraint = RegExp(
+  r' \((?:\^?[0-9][^)]*|>=[^)]*|<=[^)]*|>[0-9][^)]*|<[0-9][^)]*|any|\{[^}]*:[^}]*\})\)',
+);
 
 /// The normalized form of an api golden: the contract without the resolved
 /// graph.
 ///
 /// `api_summary` opens the golden with the package's `environment:` and
 /// `dependencies:` blocks and annotates cross-package types with the resolved
-/// constraint (` (^3.9.1)`). A family version bump rewrites only those lines,
-/// moving no declaration, so they are dropped and rewritten before the
-/// compare; every declaration line is kept verbatim.
+/// constraint (` (^3.9.1)`, or any other resolved form). A family version bump
+/// rewrites only those lines, moving no declaration, so the header block is
+/// dropped and rewritten before the compare, while every declaration line is
+/// kept verbatim; the single blank separator between the header block and the
+/// next top-level section is preserved.
 String normalizeApiGolden(String golden) {
   final lines = <String>[];
+  final raw = golden.split('\n');
   var inResolvedBlock = false;
-  for (final line in golden.split('\n')) {
+  var sawDependencies = false;
+  for (var i = 0; i < raw.length; i++) {
+    final line = raw[i];
     final indented = line.startsWith(' ') || line.startsWith('\t');
-    if (line.isNotEmpty && !indented) {
+    if (line.isEmpty) {
+      if (!inResolvedBlock) {
+        // Outside the resolved block a blank line is ordinary content.
+        lines.add('');
+        continue;
+      }
+      if (sawDependencies) {
+        // The blank separator between the resolved block and the next
+        // top-level section is preserved once; a blank inside the block is
+        // dropped with it.
+        var next = i + 1;
+        while (next < raw.length && raw[next].isEmpty) {
+          next++;
+        }
+        final following = next < raw.length ? raw[next] : null;
+        final closesBlock =
+            following != null &&
+            !following.startsWith(' ') &&
+            !following.startsWith('\t') &&
+            following != 'environment:' &&
+            following != 'dependencies:';
+        if (closesBlock) {
+          lines.add('');
+          inResolvedBlock = false;
+          sawDependencies = false;
+          i = next - 1; // the loop's increment lands on the section line
+          continue;
+        }
+      }
+      inResolvedBlock = false;
+      sawDependencies = false;
+      continue;
+    }
+    if (!indented) {
       inResolvedBlock = line == 'environment:' || line == 'dependencies:';
+      sawDependencies = line == 'dependencies:';
       if (inResolvedBlock) continue;
     } else if (inResolvedBlock) {
       continue;
@@ -150,6 +194,10 @@ class ApiGoldenCommand {
       _report(_usage());
       return 0;
     }
+    if (args.rest.isNotEmpty) {
+      _report('api-golden: unexpected argument(s): ${args.rest.join(' ')}');
+      return 2;
+    }
     if (args.wasParsed('normalize') && args.wasParsed('strict')) {
       _report('api-golden: --normalize and --strict are alternatives');
       return 2;
@@ -249,6 +297,10 @@ class ApiGoldenCommand {
       _report(_usage());
       return 0;
     }
+    if (args.rest.isNotEmpty) {
+      _report('api-golden: unexpected argument(s): ${args.rest.join(' ')}');
+      return 2;
+    }
 
     final package = _resolvePackage(args['package-path'] as String);
     if (!File(p.join(package, 'pubspec.yaml')).existsSync()) {
@@ -285,12 +337,25 @@ class ApiGoldenCommand {
   String _apiSummaryExecutable(String root) {
     final config = File(p.join(root, '.dart_tool', 'package_config.json'));
     if (config.existsSync()) {
-      final map = jsonDecode(config.readAsStringSync()) as Map<String, dynamic>;
-      final names = (map['packages'] as List)
-          .map((pkg) => (pkg as Map<String, dynamic>)['name'] as String)
-          .toSet();
-      if (names.contains('zuraffa_ci')) return 'zuraffa_ci:api_summary';
-      if (names.contains('api_summary')) return 'api_summary';
+      try {
+        final decoded = jsonDecode(config.readAsStringSync());
+        if (decoded is Map<String, Object?>) {
+          final packages = decoded['packages'];
+          if (packages is List) {
+            final names = <String>{};
+            for (final Object? entry in packages) {
+              if (entry is Map && entry['name'] is String) {
+                names.add(entry['name'] as String);
+              }
+            }
+            if (names.contains('zuraffa_ci')) return 'zuraffa_ci:api_summary';
+            if (names.contains('api_summary')) return 'api_summary';
+          }
+        }
+      } on FormatException {
+        // A malformed package_config.json must not crash the command: fall
+        // through to the standalone api_summary name.
+      }
     }
     return 'api_summary';
   }
