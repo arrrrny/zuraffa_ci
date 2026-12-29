@@ -397,6 +397,8 @@ class GitHubClient {
     int maxPages = 500,
   }) async {
     final items = <Map<String, Object?>>[];
+    int? lastTotal;
+    GitHubReply? lastReply;
     for (var page = 1; page <= maxPages; page += 1) {
       final reply = await call(
         GitHubRequest(
@@ -409,6 +411,7 @@ class GitHubClient {
           },
         ),
       );
+      lastReply = reply;
       if (!reply.ok) throw GitHubFailure(base, reply);
       final body = reply.json;
       final Object? listed = itemsKey == null
@@ -429,13 +432,42 @@ class GitHubClient {
           if (item is Map<String, Object?>) item,
       ];
       items.addAll(batch);
-      if (batch.isEmpty) break;
       final total = body is Map<String, Object?> ? body['total_count'] : null;
+      if (total is int) lastTotal = total;
+      if (batch.isEmpty) {
+        // Fail closed: an empty page before reaching total_count means the
+        // listing is truncated, not complete.
+        if (lastTotal != null && items.length < lastTotal) {
+          throw GitHubFailure(
+            base,
+            GitHubReply(
+              statusCode: reply.statusCode,
+              headers: reply.headers,
+              body:
+                  'truncated pagination: received ${items.length} of $lastTotal items',
+            ),
+          );
+        }
+        break;
+      }
       if (total is int) {
         if (items.length >= total) break;
       } else if (batch.length < perPage) {
         break;
       }
+    }
+    if (lastTotal != null && items.length < lastTotal) {
+      // maxPages was exhausted before the walk reached total_count.
+      final last = lastReply!;
+      throw GitHubFailure(
+        base,
+        GitHubReply(
+          statusCode: last.statusCode,
+          headers: last.headers,
+          body:
+              'truncated pagination: received ${items.length} of $lastTotal items (maxPages=$maxPages)',
+        ),
+      );
     }
     return items;
   }

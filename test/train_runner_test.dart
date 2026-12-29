@@ -144,9 +144,17 @@ class FakeIo implements TrainIo {
     return scripts['$repo/$script'] ?? 0;
   }
 
+  /// dir → whether publish was asked to skip the format gate (--skip).
+  final Map<String, bool> publishSkipGates = <String, bool>{};
+
   @override
-  Future<PublishAttempt> publish(String dir, String log) async {
+  Future<PublishAttempt> publish(
+    String dir,
+    String log, {
+    bool skipGates = false,
+  }) async {
     calls.add('publish:$dir');
+    publishSkipGates[dir] = skipGates;
     final queue = publishes[dir];
     if (queue == null || queue.isEmpty) {
       return const PublishAttempt(exitCode: 0);
@@ -232,30 +240,52 @@ TrainRunner runner(
 
 void main() {
   group('U15 dirt', () {
-    test('untracked files and .dart_tool are not dirt', () async {
+    test('untracked non-ignored files are dirt; .dart_tool output is not', () async {
       final fs = fleet(<String, String>{
         'zuraffa_core/pubspec.yaml':
             'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        'zuraffa_ui/pubspec.yaml': 'name: zuraffa_ui\nversion: 8.0.0-dev.50\n',
       });
       final io = FakeIo()
         ..dirty['/ws/zuraffa_core'] = <String>[
           '?? notes.md',
-          ' M .dart_tool/package_config.json',
+          '?? .dart_tool/package_config.json',
+        ]
+        ..dirty['/ws/zuraffa_ui'] = <String>[
+          '?? .dart_tool/package_config.json',
         ];
 
       final summary = await runner(fs, io, FakeRegistry()).run();
 
-      expect(summary.records.single.outcome, StopOutcome.ok);
-      expect(
-        io.calls,
-        isNot(
-          contains(
-            'commit:/ws/zuraffa_core:'
-            'chore(release): pending version files',
-          ),
-        ),
-      );
+      final core = summary.records.firstWhere((r) => r.repo == 'zuraffa_core');
+      final ui = summary.records.firstWhere((r) => r.repo == 'zuraffa_ui');
+      // An untracked non-ignored file blocks publishing (issue #296)...
+      expect(core.outcome, StopOutcome.skipped);
+      expect(core.detail, contains('notes.md'));
+      expect(io.calls, isNot(contains('publish:/ws/zuraffa_core')));
+      // ...while an untracked file inside .dart_tool is build output, not dirt.
+      expect(ui.outcome, StopOutcome.ok);
+      expect(io.calls, contains('publish:/ws/zuraffa_ui'));
     });
+
+    test(
+      'a repo with an untracked lib/stray.dart is skipped, not published',
+      () async {
+        final fs = fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        });
+        final io = FakeIo()
+          ..dirty['/ws/zuraffa_core'] = <String>['?? lib/stray.dart'];
+
+        final summary = await runner(fs, io, FakeRegistry()).run();
+
+        final record = summary.records.single;
+        expect(record.outcome, StopOutcome.skipped);
+        expect(record.detail, contains('lib/stray.dart'));
+        expect(io.calls, isNot(contains('publish:/ws/zuraffa_core')));
+      },
+    );
 
     test('version-only dirt is committed before the bump', () async {
       final fs = fleet(<String, String>{
@@ -1340,6 +1370,398 @@ dependencies:
     });
   });
 
+  group('clean checkout publish', () {
+    /// A real git checkout with one commit containing a pubspec and lib/;
+    /// [untracked] paths stay uncommitted — the leak vectors a clean publish
+    /// must not carry into the clone.
+    Future<Directory> gitRepo(
+      String prefix, {
+      List<String> untracked = const <String>[],
+    }) async {
+      final dir = Directory.systemTemp.createTempSync(prefix);
+      Future<void> git(List<String> args) async {
+        final result = await Process.run(
+          'git',
+          args,
+          workingDirectory: dir.path,
+        );
+        if (result.exitCode != 0) {
+          throw StateError('git ${args.join(' ')}: ${result.stderr}');
+        }
+      }
+
+      await git(['init', '-q', '-b', 'master']);
+      await git(['config', 'user.email', 'test@example.com']);
+      await git(['config', 'user.name', 'test']);
+      File(p.join(dir.path, 'pubspec.yaml'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('name: pkg\nversion: 1.0.0\n');
+      File(p.join(dir.path, 'lib', 'main.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('void main() {}\n');
+      await git(['add', '.']);
+      await git(['commit', '-qm', 'base']);
+      for (final path in untracked) {
+        File(p.join(dir.path, path))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('stray\n');
+      }
+      return dir;
+    }
+
+    /// A git checkout whose publishable package lives in `packages/<member>/` —
+    /// a subdirectory with no `.git` of its own, like a federated member; the
+    /// repo root carries untracked leak vectors a clean publish must not carry.
+    Future<Directory> gitRepoWithSubdirMember(
+      String prefix,
+      String member,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync(prefix);
+      Future<void> git(List<String> args) async {
+        final result = await Process.run(
+          'git',
+          args,
+          workingDirectory: dir.path,
+        );
+        if (result.exitCode != 0) {
+          throw StateError('git ${args.join(' ')}: ${result.stderr}');
+        }
+      }
+
+      await git(['init', '-q', '-b', 'master']);
+      await git(['config', 'user.email', 'test@example.com']);
+      await git(['config', 'user.name', 'test']);
+      File(p.join(dir.path, 'packages', member, 'pubspec.yaml'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('name: pkg\nversion: 1.0.0\n');
+      File(p.join(dir.path, 'packages', member, 'lib', 'main.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('void main() {}\n');
+      await git(['add', '.']);
+      await git(['commit', '-qm', 'base']);
+      return dir;
+    }
+
+    /// Installs a fake `dart` on PATH that records `REC|cwd|files|cmd` per
+    /// invocation to [logPath] and answers the clean-publish steps with the
+    /// given exits/delay. The behaviors live in a sourced file because the
+    /// child gets a stripped environment (PATH only).
+    void installFakeDart({
+      required String binPath,
+      required String logPath,
+      int getExit = 0,
+      int formatExit = 0,
+      int publishExit = 0,
+      int publishDelay = 0,
+      bool alreadyExists = false,
+    }) {
+      Directory(binPath).createSync();
+      File(p.join(binPath, 'behaviors.sh')).writeAsStringSync(
+        "LOG_PATH='$logPath'\n"
+        'GET_EXIT=$getExit\n'
+        'FORMAT_EXIT=$formatExit\n'
+        'PUBLISH_EXIT=$publishExit\n'
+        'PUBLISH_DELAY=$publishDelay\n'
+        'ALREADY_EXISTS=$alreadyExists\n',
+      );
+      File(p.join(binPath, 'dart')).writeAsStringSync(r'''#!/bin/bash
+. "$(dirname "$0")/behaviors.sh"
+echo "REC|$PWD|$(ls -A | tr '\n' ' ')|$*" >> "$LOG_PATH"
+case "$1" in
+  pub)
+    if [ "$2" = get ]; then exit "$GET_EXIT"; fi
+    if [ "$2" = publish ]; then
+      [ "$ALREADY_EXISTS" = true ] && echo "Package already exists on the registry" >&2
+      [ "$PUBLISH_DELAY" -gt 0 ] && sleep "$PUBLISH_DELAY"
+      exit "$PUBLISH_EXIT"
+    fi
+    ;;
+  format) exit "$FORMAT_EXIT" ;;
+esac
+exit 0
+''');
+      Process.runSync('chmod', ['+x', p.join(binPath, 'dart')]);
+    }
+
+    late Directory repo;
+    late Directory logs;
+
+    setUp(() async {
+      repo = await gitRepo('train_clean_repo_');
+      logs = Directory.systemTemp.createTempSync('train_clean_logs_');
+    });
+
+    tearDown(() {
+      if (repo.existsSync()) repo.deleteSync(recursive: true);
+      if (logs.existsSync()) logs.deleteSync(recursive: true);
+    });
+
+    /// An untracked, uncommitted file in [repo] — a leak vector.
+    void stray(String path) {
+      File(p.join(repo.path, path))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('stray\n');
+    }
+
+    String fakeDart({
+      int getExit = 0,
+      int formatExit = 0,
+      int publishExit = 0,
+      int publishDelay = 0,
+      bool alreadyExists = false,
+    }) {
+      final bin = Directory(p.join(logs.path, 'bin'))..createSync();
+      installFakeDart(
+        binPath: bin.path,
+        logPath: p.join(logs.path, 'invocations.log'),
+        getExit: getExit,
+        formatExit: formatExit,
+        publishExit: publishExit,
+        publishDelay: publishDelay,
+        alreadyExists: alreadyExists,
+      );
+      return bin.path;
+    }
+
+    LocalTrainIo ioWithFake(String binPath, {Duration? publishTimeout}) =>
+        LocalTrainIo(
+          registry: <String, String>{
+            'PATH': '$binPath:${Platform.environment['PATH']}',
+          },
+          publishTimeout: publishTimeout ?? const Duration(minutes: 1),
+        );
+
+    /// One recorded invocation: `[cwd, space-separated listing, argv]`.
+    List<List<String>> invocations() {
+      final log = File(p.join(logs.path, 'invocations.log'));
+      if (!log.existsSync()) return const <List<String>>[];
+      return log.readAsLinesSync().where((line) => line.startsWith('REC|')).map(
+        (line) {
+          final parts = line.split('|');
+          return <String>[parts[1], parts[2], parts.skip(3).join('|')];
+        },
+      ).toList();
+    }
+
+    List<String> commands() => invocations().map((i) => i[2]).toList();
+    List<String> cwds() => invocations().map((i) => i[0]).toList();
+    List<String> listings() => invocations().map((i) => i[1]).toList();
+
+    test(
+      'publishes from a pristine clone of HEAD with the clean step sequence',
+      () async {
+        stray('lib/stray.dart');
+        stray('pubspec_overrides.yaml');
+        final binPath = fakeDart();
+        final log = p.join(logs.path, 'publish.log');
+
+        final attempt = await ioWithFake(binPath).publish(repo.path, log);
+
+        expect(attempt.succeeded, isTrue);
+        // The clean step sequence, in order.
+        expect(commands(), <String>[
+          'pub get --enforce-lockfile',
+          'format --output=none --set-exit-if-changed .',
+          'pub publish --force',
+        ]);
+        // Every step ran in a fresh clone, never the maintainer's checkout.
+        for (final cwd in cwds()) {
+          expect(cwd, isNot(repo.path));
+          expect(p.basename(cwd), startsWith('zci_train_clean_'));
+        }
+        // The clone carries the committed content and none of the leak vectors,
+        // and no stale .dart_tool.
+        for (final listing in listings()) {
+          expect(listing, contains('pubspec.yaml'));
+          expect(listing, contains('lib'));
+          expect(listing, isNot(contains('stray.dart')));
+          expect(listing, isNot(contains('pubspec_overrides.yaml')));
+          expect(listing, isNot(contains('.dart_tool')));
+        }
+        // Cleanup: the clone is removed; the repo's untracked files are not.
+        final clone = cwds().first;
+        expect(File(clone).existsSync(), isFalse);
+        expect(File(p.join(repo.path, 'lib/stray.dart')).existsSync(), isTrue);
+        expect(
+          File(p.join(repo.path, 'pubspec_overrides.yaml')).existsSync(),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'removes the clean clone when the format gate fails, repo intact',
+      () async {
+        stray('lib/stray.dart');
+        final binPath = fakeDart(formatExit: 1);
+        final log = p.join(logs.path, 'publish.log');
+
+        final attempt = await ioWithFake(binPath).publish(repo.path, log);
+
+        expect(attempt.succeeded, isFalse);
+        expect(attempt.exitCode, 1);
+        expect(commands(), <String>[
+          'pub get --enforce-lockfile',
+          'format --output=none --set-exit-if-changed .',
+        ]);
+        expect(
+          File(cwds().first).existsSync(),
+          isFalse,
+        ); // cleaned up in finally
+        expect(File(p.join(repo.path, 'lib/stray.dart')).existsSync(), isTrue);
+      },
+    );
+
+    test('a failed pub get reports its code and publishes nothing', () async {
+      final binPath = fakeDart(getExit: 3);
+      final log = p.join(logs.path, 'publish.log');
+
+      final attempt = await ioWithFake(binPath).publish(repo.path, log);
+
+      expect(attempt.exitCode, 3);
+      expect(attempt.succeeded, isFalse);
+      expect(commands(), <String>['pub get --enforce-lockfile']);
+      expect(File(cwds().first).existsSync(), isFalse); // cleaned up
+    });
+
+    test('a publish that outlives its timeout fails and cleans up', () async {
+      final binPath = fakeDart(publishDelay: 1);
+      final log = p.join(logs.path, 'publish.log');
+
+      final attempt = await ioWithFake(
+        binPath,
+        publishTimeout: const Duration(milliseconds: 200),
+      ).publish(repo.path, log);
+
+      expect(attempt.exitCode, 124);
+      expect(attempt.succeeded, isFalse);
+      expect(File(cwds().first).existsSync(), isFalse);
+    });
+
+    test('a publish that answers already-exists is a success', () async {
+      final binPath = fakeDart(alreadyExists: true, publishExit: 1);
+      final log = p.join(logs.path, 'publish.log');
+
+      final attempt = await ioWithFake(binPath).publish(repo.path, log);
+
+      expect(attempt.exitCode, 1);
+      expect(attempt.alreadyExists, isTrue);
+      expect(attempt.succeeded, isTrue);
+      // The clean gate still ran before the publish attempt.
+      expect(commands(), contains('pub get --enforce-lockfile'));
+      expect(
+        commands(),
+        contains('format --output=none --set-exit-if-changed .'),
+      );
+    });
+
+    test('skipGates skips the format step but still publishes from the clean clone', () async {
+      stray('lib/stray.dart');
+      final binPath = fakeDart(formatExit: 1); // the format step would fail
+      final log = p.join(logs.path, 'publish.log');
+
+      final attempt = await ioWithFake(binPath)
+          .publish(repo.path, log, skipGates: true);
+
+      expect(attempt.succeeded, isTrue);
+      expect(commands(), <String>[
+        'pub get --enforce-lockfile',
+        'pub publish --force',
+      ]);
+      expect(File(log).readAsStringSync(), contains('format gate skipped'));
+      expect(File(cwds().first).existsSync(), isFalse);
+    });
+
+    test(
+      'publishes a packages/<member> subdirectory member from a clean clone of '
+      'its repo root',
+      () async {
+        final memberRepo = await gitRepoWithSubdirMember(
+          'train_clean_member_',
+          'zuraffa_member',
+        );
+        addTearDown(() => memberRepo.deleteSync(recursive: true));
+        File(
+            p.join(memberRepo.path, 'packages', 'zuraffa_member', 'stray.dart'),
+          )
+          ..createSync(recursive: true)
+          ..writeAsStringSync('stray\n');
+        File(p.join(memberRepo.path, 'root_stray.txt'))
+            .writeAsStringSync('stray\n');
+        final binPath = fakeDart();
+        final log = p.join(logs.path, 'member_publish.log');
+
+        final attempt = await ioWithFake(
+          binPath,
+        ).publish(p.join(memberRepo.path, 'packages', 'zuraffa_member'), log);
+
+        expect(attempt.succeeded, isTrue);
+        expect(commands(), <String>[
+          'pub get --enforce-lockfile',
+          'format --output=none --set-exit-if-changed .',
+          'pub publish --force',
+        ]);
+        // Every step ran in the clone's mirror of the member — never the
+        // maintainer's checkout and never the clone root.
+        for (final cwd in cwds()) {
+          expect(cwd, isNot(memberRepo.path));
+          expect(p.basename(cwd), 'zuraffa_member');
+          expect(
+            p.basename(p.dirname(p.dirname(cwd))),
+            startsWith('zci_train_clean_'),
+          );
+          expect(cwd, contains(p.join('packages', 'zuraffa_member')));
+        }
+        // The clone carries the committed member and none of the leak vectors.
+        for (final listing in listings()) {
+          expect(listing, contains('pubspec.yaml'));
+          expect(listing, contains('lib'));
+          expect(listing, isNot(contains('stray.dart')));
+          expect(listing, isNot(contains('root_stray.txt')));
+        }
+        // Cleanup: the clone is removed; the member's untracked files are not.
+        final clone = cwds().first;
+        expect(File(clone).existsSync(), isFalse);
+        expect(
+          File(
+            p.join(memberRepo.path, 'packages', 'zuraffa_member', 'stray.dart'),
+          ).existsSync(),
+          isTrue,
+        );
+      },
+    );
+  });
+
+  group('skip forwarding', () {
+    test(
+      'a pub release with --skip asks the io to skip the format gate',
+      () async {
+        final fs = fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        });
+        final io = FakeIo();
+
+        final summary = await runner(fs, io, FakeRegistry(), skip: true).run();
+
+        expect(summary.records.single.outcome, StopOutcome.ok);
+        expect(io.publishSkipGates['/ws/zuraffa_core'], isTrue);
+      },
+    );
+
+    test('without --skip the format gate stays on', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+      });
+      final io = FakeIo();
+
+      await runner(fs, io, FakeRegistry()).run();
+
+      expect(io.publishSkipGates['/ws/zuraffa_core'], isFalse);
+    });
+  });
+
   group('U23 guarded side effects', () {
     late Directory dir;
 
@@ -1363,21 +1785,6 @@ dependencies:
       await git(cwd, <String>['config', 'user.email', 'test@example.com']);
       await git(cwd, <String>['config', 'user.name', 'test']);
     }
-
-    String fakeDart(String body) {
-      final bin = Directory(p.join(dir.path, 'bin'))..createSync();
-      final dart = File(p.join(bin.path, 'dart'))
-        ..writeAsStringSync('#!/bin/bash\n$body\n');
-      Process.runSync('chmod', <String>['+x', dart.path]);
-      return bin.path;
-    }
-
-    LocalTrainIo ioWith(String bin, {Duration? publishTimeout}) => LocalTrainIo(
-      registry: <String, String>{
-        'PATH': '$bin:${Platform.environment['PATH']}',
-      },
-      publishTimeout: publishTimeout ?? const Duration(minutes: 1),
-    );
 
     test('a failed git commit throws with git\'s stderr', () async {
       await git(dir.path, <String>['init', '-q', '-b', 'master']);
@@ -1461,67 +1868,6 @@ dependencies:
       expect(code, 124);
       await Future<void>.delayed(const Duration(milliseconds: 1500));
       expect(File(marker).existsSync(), isFalse);
-    });
-
-    test(
-      'a failed pub get stops before publish and reports its code',
-      () async {
-        final marker = p.join(dir.path, 'published');
-        final bin = fakeDart('''
-if [ "\$1" = pub ] && [ "\$2" = get ]; then
-  echo "Resolving dependencies failed" >&2
-  exit 3
-fi
-touch "$marker"
-exit 0
-''');
-
-        final attempt = await ioWith(bin)
-            .publish(dir.path, p.join(dir.path, 'publish.log'));
-
-        expect(attempt.exitCode, 3);
-        expect(attempt.succeeded, isFalse);
-        expect(File(marker).existsSync(), isFalse);
-      },
-    );
-
-    test('a publish that outlives its timeout fails', () async {
-      final bin = fakeDart('''
-if [ "\$1" = pub ] && [ "\$2" = get ]; then exit 0; fi
-sleep 1
-exit 0
-''');
-
-      final attempt = await ioWith(
-        bin,
-        publishTimeout: const Duration(milliseconds: 200),
-      ).publish(dir.path, p.join(dir.path, 'publish.log'));
-
-      expect(attempt.exitCode, 124);
-      expect(attempt.succeeded, isFalse);
-    });
-
-    test('a publish that answers already-exists is a success', () async {
-      final bin = fakeDart('''
-if [ "\$1" = pub ] && [ "\$2" = get ]; then exit 0; fi
-echo "Package already exists on the registry" >&2
-exit 1
-''');
-
-      final attempt = await ioWith(bin)
-          .publish(dir.path, p.join(dir.path, 'publish.log'));
-
-      expect(attempt.exitCode, 1);
-      expect(attempt.alreadyExists, isTrue);
-      expect(attempt.succeeded, isTrue);
-    });
-
-    test('a successful publish needs no already-exists scan', () async {
-      final attempt = await ioWith(fakeDart('exit 0'))
-          .publish(dir.path, p.join(dir.path, 'publish.log'));
-
-      expect(attempt.succeeded, isTrue);
-      expect(attempt.alreadyExists, isFalse);
     });
 
     test('close leaves a client the caller supplied open', () {

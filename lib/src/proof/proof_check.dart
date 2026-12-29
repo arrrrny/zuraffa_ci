@@ -54,6 +54,7 @@ class ProofCheck {
       allowlistValid: allowlist.valid,
       allowlistError: allowlist.error,
       report: _asText(result.stdout),
+      stderr: _asText(result.stderr),
     );
   }
 
@@ -80,6 +81,7 @@ class ProofResult {
     required this.allowlistValid,
     this.allowlistError,
     this.report = '',
+    this.stderr = '',
   });
 
   /// The `zfa proof check` process exit code.
@@ -93,6 +95,9 @@ class ProofResult {
 
   /// The raw `zfa` JSON report, for the job log.
   final String report;
+
+  /// The captured stderr of the `zfa` process, preserved for the job log.
+  final String stderr;
 
   /// Whether the proof job passes: green exit code and a well-formed allowlist.
   bool get passesJob => !ExitProtocol.failsJob(exitCode) && allowlistValid;
