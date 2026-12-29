@@ -630,5 +630,40 @@ void main() {
         );
       },
     );
+
+    test('a direct broken symlink entry is skipped, not thrown', () {
+      Link(p.join(repo.path, 'broken'))
+          .createSync(p.join(repo.path, 'missing.txt'));
+
+      expect(
+        artifacts.upload(
+          name: 'broken',
+          paths: <String>['broken'],
+          repoRoot: repo.path,
+        ),
+        isEmpty,
+        reason:
+            'a broken link has no target to upload; it is skipped like any '
+            'other missing entry, never a raw FileSystemException',
+      );
+    });
+
+    test('a direct symlink loop entry is skipped, not thrown', () {
+      // A self-referential link is a genuine resolution loop (ELOOP), unlike
+      // a link to its own directory, which resolves to that directory.
+      Link(p.join(repo.path, 'loop')).createSync(p.join(repo.path, 'loop'));
+
+      expect(
+        artifacts.upload(
+          name: 'loop-direct',
+          paths: <String>['loop'],
+          repoRoot: repo.path,
+        ),
+        isEmpty,
+        reason:
+            'a looping link cannot resolve to a target; it is skipped instead '
+            'of throwing a raw FileSystemException',
+      );
+    });
   });
 }

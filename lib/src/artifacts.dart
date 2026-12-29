@@ -193,11 +193,14 @@ class LocalArtifactStore {
       if (type == FileSystemEntityType.link) {
         // A link resolving outside the chosen root is an escape; one resolving
         // inside (the repo, or an allowed root _rootFor selected) is its
-        // target and is uploaded as the target, never as the link.
+        // target and is uploaded as the target, never as the link. A link
+        // that cannot be resolved (broken or looping) has no target to upload
+        // and is skipped like any other missing entry.
         if (!insideResolved(root, absolute)) {
           throw CiConfigError('artifact path escapes the repository: $entry');
         }
-        final resolved = File(absolute).resolveSymbolicLinksSync();
+        final resolved = resolveLink(absolute);
+        if (resolved == null) return const <String>[];
         if (FileSystemEntity.typeSync(resolved) ==
             FileSystemEntityType.directory) {
           return Directory(resolved)

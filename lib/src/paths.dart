@@ -83,6 +83,20 @@ String _resolveAllowingMissing(String path) {
   }
 }
 
+/// The real path the symlink at [link] resolves to, or null when it cannot be
+/// resolved — a broken target or a link loop.
+///
+/// Resolution is a property of the path, not of one entity type: the same
+/// call resolves a link to a file or a link to a directory, so callers name
+/// the link intent instead of wrapping a possibly-directory path in a `File`.
+String? resolveLink(String link) {
+  try {
+    return Link(link).resolveSymbolicLinksSync();
+  } on FileSystemException {
+    return null;
+  }
+}
+
 /// The directory `dart pub global activate` installs executables into.
 ///
 /// [environment] is the process environment (tests inject it because
