@@ -298,7 +298,11 @@ class TrainRunner {
           version,
           published,
         );
-        final attempt = await io.publish(package.directory, log);
+        final attempt = await io.publish(
+          package.directory,
+          log,
+          skipGates: skip,
+        );
         if (attempt.succeeded) {
           published[package.name] = version;
           publishedHere++;
