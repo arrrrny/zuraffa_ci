@@ -448,5 +448,11 @@ jobs:
         r'dart test -j 2 \; dart test',
       );
     });
+
+    test('a heredoc after arithmetic on the same line still closes (arithDepth decrements)', () {
+      const script = '(( x = 1 )) <<EOF\ndart test\nEOF\n';
+      expect(applyTestConcurrency(script, 2), script);
+      expect(applyTestTimeout(script, '90s'), script);
+    });
   });
 }
