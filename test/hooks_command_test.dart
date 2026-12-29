@@ -538,6 +538,18 @@ exec zci hooks run pre-push "\$@"
       expect(calls, isEmpty);
       expect(errors.join('\n'), contains('manifest-check[kernel] failed'));
     });
+
+    test('a malformed pubspec.yaml fails closed with a clean error', () async {
+      File(p.join(repo.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: [unclosed\n');
+      final lib = Directory(p.join(repo.path, 'lib'))..createSync();
+      File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
+      Process.runSync('git', <String>['-C', repo.path, 'add', '-A']);
+
+      expect(await command().run(<String>['run', 'pre-commit']), 1);
+      expect(errors.join('\n'), contains('hooks: malformed pubspec.yaml'));
+      expect(errors.join('\n'), isNot(contains('YamlException')));
+    });
   });
 
   group('pre-push', () {

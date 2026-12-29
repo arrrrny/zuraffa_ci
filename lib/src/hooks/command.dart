@@ -328,9 +328,17 @@ exec zci hooks run ${hook.name}$profileArg "\$@"
       }
 
       final pubspec = File(p.join(root, 'pubspec.yaml'));
-      final usesFlutter =
-          pubspec.existsSync() &&
-          pubspecDeclaresFlutter(loadYaml(pubspec.readAsStringSync()));
+      var usesFlutter = false;
+      if (pubspec.existsSync()) {
+        try {
+          usesFlutter = pubspecDeclaresFlutter(
+            loadYaml(pubspec.readAsStringSync()),
+          );
+        } catch (e) {
+          emitError('hooks: malformed pubspec.yaml: $e');
+          return 1;
+        }
+      }
       final analyze = await runProcess(
         usesFlutter ? 'flutter' : 'dart',
         <String>['analyze', '--fatal-infos', ...dartFiles],
