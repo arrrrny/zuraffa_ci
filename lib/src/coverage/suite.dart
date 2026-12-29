@@ -192,7 +192,7 @@ class _SuiteRun {
     final heartbeat = progress == null
         ? null
         : Timer.periodic(heartbeatInterval, (_) async {
-            final cpu = await processTreeCpuTime(pid);
+            final cpu = await sampleProcessTreeCpu(pid);
             if (!suiteRunning) return;
             progress!.tick(detail: suiteDetail, cpu: cpu);
           });
