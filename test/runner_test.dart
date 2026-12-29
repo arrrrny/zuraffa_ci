@@ -287,6 +287,121 @@ void main() {
   });
 
   test(
+    'a working-directory reached through a symlink outside the workspace is a '
+    'config error',
+    () async {
+      final outside = Directory.systemTemp.createTempSync(
+        'zuraffa_ci_outside_',
+      );
+      addTearDown(outside.deleteSync);
+      Link(p.join(repo.path, 'escape-link')).createSync(outside.path);
+      File(p.join(repo.path, '.github/workflows/escape_symlink.yaml'))
+          .writeAsStringSync('''
+name: escape symlink
+on:
+  pull_request:
+jobs:
+  escape:
+    runs-on: ubuntu-latest
+    steps:
+      - name: run through the symlinked cwd
+        working-directory: escape-link
+        run: echo ran > escaped-marker.txt
+''');
+      final workflow = WorkflowLoader(repo.path)
+          .loadAll()
+          .firstWhere((w) => w.name == 'escape symlink');
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: <String>{'escape'},
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
+
+      await expectLater(runner().runPlan(plan), throwsA(isA<CiConfigError>()));
+      expect(
+        File(p.join(outside.path, 'escaped-marker.txt')).existsSync(),
+        isFalse,
+        reason: 'the step must never run through the symlinked directory',
+      );
+    },
+  );
+
+  test(
+    'a working-directory reached through an in-repo symlink still runs',
+    () async {
+      Directory(p.join(repo.path, 'real')).createSync(recursive: true);
+      File(p.join(repo.path, 'real', 'ok.txt')).writeAsStringSync('ok');
+      Link(p.join(repo.path, 'alias')).createSync(p.join(repo.path, 'real'));
+      File(p.join(repo.path, '.github/workflows/pos_symlink.yaml'))
+          .writeAsStringSync('''
+name: pos symlink
+on:
+  pull_request:
+jobs:
+  pos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: run through the in-repo symlinked cwd
+        working-directory: alias
+        run: test -f ok.txt && echo preserved
+''');
+      final workflow = WorkflowLoader(repo.path)
+          .loadAll()
+          .firstWhere((w) => w.name == 'pos symlink');
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: <String>{'pos'},
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
+
+      final results = await runner().runPlan(plan);
+      expect(
+        results.single.status,
+        'PASS',
+        reason: 'an in-repo symlink must resolve inside the workspace',
+      );
+    },
+  );
+
+  test('a repository root reached through a symlink still runs', () async {
+    final real = Directory.systemTemp.createTempSync('zuraffa_ci_realroot_');
+    addTearDown(() => real.deleteSync(recursive: true));
+    final rootLink = p.join(
+      real.parent.path,
+      'rootlink-${p.basename(real.path)}',
+    );
+    Link(rootLink).createSync(real.path);
+    Directory(p.join(real.path, '.github', 'workflows'))
+        .createSync(recursive: true);
+    File(p.join(real.path, '.github/workflows/ci.yaml')).writeAsStringSync('''
+name: pos root link
+on:
+  pull_request:
+jobs:
+  pos:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+''');
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+      jobFilter: <String>{'pos'},
+      hostOs: 'linux',
+    ).buildForWorkflow(WorkflowLoader(rootLink).loadAll().single);
+    final results = await LocalCiRunner(
+      repoRoot: rootLink,
+      runnerTemp: runnerTemp,
+      baseBranch: 'master',
+      verbose: false,
+    ).runPlan(plan);
+    expect(
+      results.single.status,
+      'PASS',
+      reason: 'a root spelled through a symlink must resolve inside itself',
+    );
+  });
+
+  test(
     'a step output is not a job output unless the job declares it',
     () async {
       final results = await runner().runPlan(
