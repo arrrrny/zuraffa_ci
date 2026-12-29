@@ -387,6 +387,90 @@ void main() {
       expect(output(), contains('OK: all 2 file(s)'));
     });
   });
+
+  group('hardening: allowlist entries', () {
+    test('a duplicate allowlist entry exits 2', () async {
+      write('lib/big.dart', fileWithLines(700));
+      write('allowlist.txt', 'lib/big.dart 700\nlib/big.dart 700\n');
+      expect(
+        await run(<String>['--allowlist', 'allowlist.txt']),
+        2,
+        reason: output(),
+      );
+      expect(output(), contains('contains duplicate entry "lib/big.dart"'));
+    });
+
+    test('a zero baseline exits 2', () async {
+      write('lib/big.dart', fileWithLines(700));
+      write('allowlist.txt', 'lib/big.dart 0\n');
+      expect(
+        await run(<String>['--allowlist', 'allowlist.txt']),
+        2,
+        reason: output(),
+      );
+      expect(
+        output(),
+        contains('has non-positive baseline for "lib/big.dart"'),
+      );
+    });
+
+    test('a negative baseline exits 2', () async {
+      write('lib/big.dart', fileWithLines(700));
+      write('allowlist.txt', 'lib/big.dart -5\n');
+      expect(
+        await run(<String>['--allowlist', 'allowlist.txt']),
+        2,
+        reason: output(),
+      );
+      expect(
+        output(),
+        contains('has non-positive baseline for "lib/big.dart"'),
+      );
+    });
+
+    test('an allowlist entry that escapes the root exits 2', () async {
+      write('lib/big.dart', fileWithLines(700));
+      write('allowlist.txt', '../outside.dart 700\n');
+      expect(
+        await run(<String>['--allowlist', 'allowlist.txt']),
+        2,
+        reason: output(),
+      );
+      expect(output(), contains('escapes repository root: "../outside.dart"'));
+    });
+  });
+
+  group('hardening: overlapping roots and symlink cycles', () {
+    test('overlapping roots scan and report each file once', () async {
+      write('lib/a.dart', fileWithLines(700));
+      write('lib/src/b.dart', fileWithLines(700));
+      expect(
+        await run(<String>['--roots', 'lib,lib/src']),
+        1,
+        reason: output(),
+      );
+      expect(output(), contains('scanned=2'));
+      expect(output(), contains('lib/a.dart'));
+      expect(output(), contains('lib/src/b.dart'));
+      expect(
+        output().split('lib/src/b.dart').length - 1,
+        1,
+        reason: 'lib/src/b.dart reported once, not once per overlapping root',
+      );
+    });
+
+    test(
+      'a symlink cycle inside lib terminates and does not follow the link',
+      () async {
+        write('lib/a.dart', fileWithLines(3));
+        Link(p.join(root.path, 'lib', 'loop'))
+            .createSync(p.join(root.path, 'lib'));
+        expect(await run(<String>[]), 0, reason: output());
+        expect(output(), contains('scanned=1'));
+        expect(output(), isNot(contains('lib/loop')));
+      },
+    );
+  });
 }
 
 /// The `path` fields of the JSON issues array, in output order.

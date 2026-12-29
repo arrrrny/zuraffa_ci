@@ -15,6 +15,7 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import 'glob.dart';
+import 'paths.dart';
 
 /// Generated-output patterns excluded from the ceiling by default.
 ///
@@ -354,7 +355,14 @@ class FileLengthCheck {
         _collectDartFiles(dir, excludePatterns, found, excluded);
       }
     }
-    return (scanned: found, excluded: excluded, error: null);
+    // Overlapping roots can scan a shared file twice; report each path once.
+    final seenScanned = <String>{};
+    final scanned = <_ScannedFile>[
+      for (final f in found)
+        if (seenScanned.add(f.path)) f,
+    ];
+    final uniqueExcluded = <String>{...excluded}.toList();
+    return (scanned: scanned, excluded: uniqueExcluded, error: null);
   }
 
   void _collectDartFiles(
@@ -363,7 +371,7 @@ class FileLengthCheck {
     List<_ScannedFile> found,
     List<String> excluded,
   ) {
-    final type = FileSystemEntity.typeSync(path);
+    final type = FileSystemEntity.typeSync(path, followLinks: false);
     if (type == FileSystemEntityType.notFound) return;
     if (type == FileSystemEntityType.file) {
       if (p.extension(path) == '.dart') {
@@ -377,7 +385,7 @@ class FileLengthCheck {
       return;
     }
     if (type != FileSystemEntityType.directory) return;
-    final children = Directory(path).listSync()
+    final children = Directory(path).listSync(followLinks: false)
       ..sort((a, b) => a.path.compareTo(b.path));
     for (final child in children) {
       if (child is Directory) {
@@ -483,17 +491,27 @@ class FileLengthCheck {
       return (entries: <_AllowlistEntry>[], error: 'missing');
     }
     final entries = <_AllowlistEntry>[];
+    final seen = <String>{};
+    final none = <_AllowlistEntry>[];
     for (final raw in file.readAsLinesSync()) {
       final line = raw.trim();
       if (line.isEmpty || line.startsWith('#')) continue;
       final parts = line.split(RegExp(r'\s+'));
       if (parts.length != 2) {
-        return (entries: const <_AllowlistEntry>[], error: 'malformed');
+        return (entries: none, error: 'malformed');
       }
       final count = int.tryParse(parts[1]);
       if (count == null) {
-        return (entries: const <_AllowlistEntry>[], error: 'malformed');
+        return (entries: none, error: 'malformed');
       }
+      final bad = !seen.add(parts[0])
+          ? 'contains duplicate entry "${parts[0]}"'
+          : count < 1
+          ? 'has non-positive baseline for "${parts[0]}"'
+          : !inside(root, p.join(root, parts[0]))
+          ? 'escapes repository root: "${parts[0]}"'
+          : null;
+      if (bad != null) return (entries: none, error: bad);
       entries.add(_AllowlistEntry(parts[0], count));
     }
     return (entries: entries, error: null);
