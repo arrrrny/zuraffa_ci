@@ -226,6 +226,22 @@ jobs:
           name: empty-garbage
           path: does-not-exist
           if-no-files-found: nonsense
+  counter_emitter:
+    runs-on: ubuntu-latest
+    steps:
+      - name: first
+        run: "true"
+      - name: second
+        run: "true"
+      - name: emit test counters
+        run: |
+          sleep 1
+          printf '00:01 +5: a passing test\\r'
+  phase_holder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: hold the phase line
+        run: sleep 3
 ''';
 
 void main() {
@@ -468,6 +484,32 @@ jobs:
       order.indexOf('fast_dependent'),
       lessThan(order.indexOf('slow')),
       reason: 'the dependent of the fast job must not wait for the slow wave',
+    );
+  });
+
+  test('a test-counter record names the emitting job\'s step count', () async {
+    initGit();
+    final events = <ProgressEvent>[];
+    final progress = RunProgress(emit: events.add, minInterval: Duration.zero)
+      ..start(jobs: 2);
+
+    final results = await LocalCiRunner(
+      repoRoot: repo.path,
+      runnerTemp: runnerTemp,
+      baseBranch: 'master',
+      verbose: false,
+      parallelism: 2,
+      progress: progress,
+    ).runPlan(planFor(<String>{'counter_emitter', 'phase_holder'}));
+
+    expect(results.map((result) => result.status), everyElement('PASS'));
+    final record = events.singleWhere((event) => event.detail == 'tests +5');
+    expect(
+      record.completed,
+      2,
+      reason:
+          'counter_emitter settled two steps before the record; the phase '
+          'job has none',
     );
   });
 

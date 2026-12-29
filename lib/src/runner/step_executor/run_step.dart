@@ -33,7 +33,7 @@ Future<StepResult> _runStep(
         idleTimeoutSeconds: runner.idleTimeoutSeconds,
         // Progress reads the same stream the recorded output does, but splits
         // its records on `\r` too: a test runner's counters arrive that way.
-        onRecord: progress?.record,
+        onRecord: (line) => progress?.record(line, job: jobLabel),
         heartbeatInterval: heartbeatInterval,
         heartbeatSampleWindow:
             progress?.heartbeatSampleWindow ?? const Duration(seconds: 1),
