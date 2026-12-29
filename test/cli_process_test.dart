@@ -1045,4 +1045,117 @@ jobs:
 
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
+
+  // The exit-code precedence (zuraffa_ci#336): a real blocking failure must
+  // outrank a hung job — a red run is never reported as the inconclusive 4.
+  // The hung job is advisory (continue-on-error) so the plan reaches the
+  // blocking job and both verdicts are in the results — the bug's shape.
+  test(
+    'a blocking failure outranks a hung job: exit 1, not the inconclusive 4',
+    () async {
+      final repo = gitRepo(
+        workflow:
+            '''
+on: [pull_request]
+jobs:
+  hang:
+    runs-on: ${hostRunner()}
+    continue-on-error: true
+    steps:
+      - run: sleep 30
+  fail:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: exit 1
+''',
+      );
+      addTearDown(() => repo.deleteSync(recursive: true));
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--quiet',
+        '--idle-timeout',
+        '5',
+      ]);
+      expect(
+        result.exitCode,
+        1,
+        reason:
+            'a blocking failure must outrank the hang (got ${result.exitCode})',
+      );
+    },
+  );
+
+  test('a hung job alone is exit 4 and inconclusive', () async {
+    final repo = gitRepo(
+      workflow:
+          '''
+on: [pull_request]
+jobs:
+  hang:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: sleep 30
+''',
+    );
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result = await cli(<String>[
+      '--repo',
+      repo.path,
+      '--quiet',
+      '--idle-timeout',
+      '5',
+    ]);
+    expect(result.exitCode, 4);
+  });
+
+  test('a blocking job alone is exit 1', () async {
+    final repo = gitRepo(
+      workflow:
+          '''
+on: [pull_request]
+jobs:
+  fail:
+    runs-on: ${hostRunner()}
+    steps:
+      - run: exit 1
+''',
+    );
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result = await cli(<String>['--repo', repo.path, '--quiet']);
+    expect(result.exitCode, 1);
+  });
+
+  test(
+    'a calibration-only failure stays exit 3 (the reorder leaves it alone)',
+    () async {
+      final foreign = Platform.isMacOS ? 'ubuntu-latest' : 'macos-latest';
+      final repo = gitRepo(
+        workflow:
+            '''
+on: [pull_request]
+jobs:
+  calib:
+    runs-on: $foreign
+    steps:
+      - run: |
+          echo zci-off-platform-inconclusive
+          exit 1
+''',
+      );
+      addTearDown(() => repo.deleteSync(recursive: true));
+      final result = await cli(<String>[
+        '--repo',
+        repo.path,
+        '--quiet',
+        '--run-off-platform',
+      ]);
+      expect(
+        result.exitCode,
+        3,
+        reason:
+            'calibration-only must stay inconclusive (got ${result.exitCode})',
+      );
+    },
+  );
 }
