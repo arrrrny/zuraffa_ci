@@ -11,6 +11,7 @@ void main() {
   late Directory root;
   late List<List<String>> calls;
   late List<String> lines;
+  late List<String> errors;
   late DateTime clock;
   late bool sawPubspecInWorktree;
 
@@ -18,6 +19,7 @@ void main() {
     root = Directory.systemTemp.createTempSync('zuraffa_ci_publish_');
     calls = <List<String>>[];
     lines = <String>[];
+    errors = <String>[];
     clock = DateTime(2026, 1, 1);
     sawPubspecInWorktree = false;
     Process.runSync('git', <String>['-C', root.path, 'init', '-q']);
@@ -80,6 +82,7 @@ description: A demo package.
         }),
     client: client ?? MockClient((_) async => http.Response('', 404)),
     emit: lines.add,
+    emitError: errors.add,
     pollInterval: const Duration(seconds: 5),
     // A poll loop with no stop is a hang, not a slow test: an hour of
     // fake time means the deadline check stopped working, so fail the
@@ -137,7 +140,7 @@ description: A demo package.
     ]);
 
     expect(code, 1);
-    final progress = lines
+    final progress = errors
         .where((line) => line.startsWith('[publish-check]'))
         .toList();
     expect(progress, isNotEmpty);
@@ -154,6 +157,47 @@ description: A demo package.
       reason: output(),
     );
     expect(progress.last, startsWith('[publish-check] summary:'));
+    // The contract: progress never reaches the normal report sink.
+    expect(
+      lines.where((line) => line.startsWith('[publish-check]')),
+      isEmpty,
+      reason: 'plain progress must not reach emit (stdout)',
+    );
+  });
+
+  test('progress json writes JSON events to emitError and not emit', () async {
+    final client = MockClient((_) async => http.Response('not found', 404));
+
+    final code = await check(client: client).run(<String>[
+      '--package',
+      'demo',
+      '--version',
+      '1.0.0',
+      '--wait-live',
+      '--wait-seconds',
+      '10',
+      '--progress',
+      'json',
+    ]);
+
+    expect(code, 1);
+    expect(errors, isNotEmpty, reason: 'the json progress sink must fire');
+    for (final line in errors) {
+      final decoded = jsonDecode(line);
+      expect(decoded, isA<Map<String, Object?>>());
+      expect(decoded['operation'], 'publish-check');
+      expect(<String>['start', 'progress', 'end'], contains(decoded['event']));
+    }
+    expect(
+      lines.where((line) => line.trimLeft().startsWith('{')),
+      isEmpty,
+      reason: 'json progress must not reach emit (stdout)',
+    );
+    expect(
+      lines.where((line) => line.startsWith('[publish-check]')),
+      isEmpty,
+      reason: 'no progress may reach emit (stdout)',
+    );
   });
 
   group('clean worktree dry-run', () {

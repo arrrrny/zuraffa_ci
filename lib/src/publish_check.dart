@@ -29,6 +29,7 @@ class PublishCheck {
     ProcessStep? runProcess,
     ProcessStep? gitProcess,
     void Function(String)? emit,
+    void Function(String)? emitError,
     Future<void> Function(Duration)? sleep,
     DateTime Function()? now,
     this.pollInterval = const Duration(seconds: 5),
@@ -37,6 +38,7 @@ class PublishCheck {
        runProcess = runProcess ?? processRun,
        gitProcess = gitProcess ?? processRun,
        emit = emit ?? stdout.writeln,
+       emitError = emitError ?? stderr.writeln,
        sleep = sleep ?? Future<void>.delayed,
        now = now ?? DateTime.now;
 
@@ -60,6 +62,13 @@ class PublishCheck {
 
   /// Emits one line of output.
   final void Function(String) emit;
+
+  /// Emits one line of progress output; defaults to stderr.
+  ///
+  /// `--progress` events go here and never to [emit]: the diagnostic stream
+  /// is stderr, so a `--progress json` consumer reading stdout gets only the
+  /// machine-readable report.
+  final void Function(String) emitError;
 
   /// Progress sink for the wait-live poll; null when progress is off.
   ProgressReporter? _progress;
@@ -163,9 +172,9 @@ class PublishCheck {
       final stopwatch = Stopwatch()..start();
       final sinks = <void Function(ProgressEvent)>[
         if (progressMode == 'json')
-          (event) => emit(event.toJsonLine())
+          (event) => emitError(event.toJsonLine())
         else
-          (event) => emit(renderPlain(event)),
+          (event) => emitError(renderPlain(event)),
         if (snapshotPath != null) SnapshotSink(snapshotPath).add,
       ];
       _progress = ProgressReporter(
