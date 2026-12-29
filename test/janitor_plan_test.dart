@@ -478,8 +478,18 @@ void main() {
         ]);
         expect(refs(built.cancels), isEmpty);
         final keptLines = built.repos.single.kept;
-        expect(keptLines, contains(contains('#700')));
-        expect(keptLines, contains(contains('#701')));
+        expect(
+          keptLines,
+          contains(
+            'keep arrrrny/zuraffa#700 (tag build — never auto-cancelled)',
+          ),
+        );
+        expect(
+          keptLines,
+          contains(
+            'keep arrrrny/zuraffa#701 (tag build — never auto-cancelled)',
+          ),
+        );
       },
     );
 
@@ -496,7 +506,12 @@ void main() {
       ]);
       expect(refs(built.cancels), isEmpty);
       final keptLines = built.repos.single.kept;
-      expect(keptLines, contains(contains('#710')));
+      expect(
+        keptLines,
+        contains(
+          'keep arrrrny/zuraffa#710 (release/publish/deploy workflow — never auto-cancelled)',
+        ),
+      );
       expect(keptLines, contains(contains('#730')));
     });
 
