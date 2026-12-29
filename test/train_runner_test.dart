@@ -1292,6 +1292,39 @@ dependencies:
       return dir;
     }
 
+    /// A git checkout whose publishable package lives in `packages/<member>/` —
+    /// a subdirectory with no `.git` of its own, like a federated member; the
+    /// repo root carries untracked leak vectors a clean publish must not carry.
+    Future<Directory> gitRepoWithSubdirMember(
+      String prefix,
+      String member,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync(prefix);
+      Future<void> git(List<String> args) async {
+        final result = await Process.run(
+          'git',
+          args,
+          workingDirectory: dir.path,
+        );
+        if (result.exitCode != 0) {
+          throw StateError('git ${args.join(' ')}: ${result.stderr}');
+        }
+      }
+
+      await git(['init', '-q', '-b', 'master']);
+      await git(['config', 'user.email', 'test@example.com']);
+      await git(['config', 'user.name', 'test']);
+      File(p.join(dir.path, 'packages', member, 'pubspec.yaml'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('name: pkg\nversion: 1.0.0\n');
+      File(p.join(dir.path, 'packages', member, 'lib', 'main.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('void main() {}\n');
+      await git(['add', '.']);
+      await git(['commit', '-qm', 'base']);
+      return dir;
+    }
+
     /// Installs a fake `dart` on PATH that records `REC|cwd|files|cmd` per
     /// invocation to [logPath] and answers the clean-publish steps with the
     /// given exits/delay. The behaviors live in a sourced file because the
@@ -1521,6 +1554,65 @@ exit 0
       expect(File(log).readAsStringSync(), contains('format gate skipped'));
       expect(File(cwds().first).existsSync(), isFalse);
     });
+
+    test(
+      'publishes a packages/<member> subdirectory member from a clean clone of '
+      'its repo root',
+      () async {
+        final memberRepo = await gitRepoWithSubdirMember(
+          'train_clean_member_',
+          'zuraffa_member',
+        );
+        addTearDown(() => memberRepo.deleteSync(recursive: true));
+        File(
+            p.join(memberRepo.path, 'packages', 'zuraffa_member', 'stray.dart'),
+          )
+          ..createSync(recursive: true)
+          ..writeAsStringSync('stray\n');
+        File(p.join(memberRepo.path, 'root_stray.txt'))
+            .writeAsStringSync('stray\n');
+        final binPath = fakeDart();
+        final log = p.join(logs.path, 'member_publish.log');
+
+        final attempt = await ioWithFake(
+          binPath,
+        ).publish(p.join(memberRepo.path, 'packages', 'zuraffa_member'), log);
+
+        expect(attempt.succeeded, isTrue);
+        expect(commands(), <String>[
+          'pub get --enforce-lockfile',
+          'format --output=none --set-exit-if-changed .',
+          'pub publish --force',
+        ]);
+        // Every step ran in the clone's mirror of the member — never the
+        // maintainer's checkout and never the clone root.
+        for (final cwd in cwds()) {
+          expect(cwd, isNot(memberRepo.path));
+          expect(p.basename(cwd), 'zuraffa_member');
+          expect(
+            p.basename(p.dirname(p.dirname(cwd))),
+            startsWith('zci_train_clean_'),
+          );
+          expect(cwd, contains(p.join('packages', 'zuraffa_member')));
+        }
+        // The clone carries the committed member and none of the leak vectors.
+        for (final listing in listings()) {
+          expect(listing, contains('pubspec.yaml'));
+          expect(listing, contains('lib'));
+          expect(listing, isNot(contains('stray.dart')));
+          expect(listing, isNot(contains('root_stray.txt')));
+        }
+        // Cleanup: the clone is removed; the member's untracked files are not.
+        final clone = cwds().first;
+        expect(File(clone).existsSync(), isFalse);
+        expect(
+          File(
+            p.join(memberRepo.path, 'packages', 'zuraffa_member', 'stray.dart'),
+          ).existsSync(),
+          isTrue,
+        );
+      },
+    );
   });
 
   group('skip forwarding', () {

@@ -268,14 +268,42 @@ class LocalTrainIo implements TrainIo {
       }
       final clean = Directory.systemTemp.createTempSync('zci_train_clean_');
       try {
+        // A package can live in a subdirectory of its repo — a federated
+        // member (`packages/<member>/`) has no `.git` of its own, and
+        // `git clone` only accepts a git root: clone the repo root and run
+        // the steps in the clone's mirror of the subdirectory instead.
+        final ProcessResult prefixResult = await _git(dir, <String>[
+          'rev-parse',
+          '--show-prefix',
+        ]);
+        final String prefix = (prefixResult.stdout as String).trim();
+        final String cloneRoot;
+        final String workDir;
+        if (prefix.isEmpty) {
+          cloneRoot = dir;
+          workDir = clean.path;
+        } else {
+          final String toplevel =
+              (await _git(dir, <String>[
+                    'rev-parse',
+                    '--show-toplevel',
+                  ])).stdout.trim()
+                  as String;
+          cloneRoot = toplevel;
+          workDir = p.join(clean.path, prefix.substring(0, prefix.length - 1));
+          sink.writeln(
+            'publishing $head: $dir is a subdirectory of $cloneRoot, '
+            'cloning the repo root',
+          );
+        }
         final cloned = await runGit(<String>[
           'git',
           'clone',
           '--quiet',
           '--no-hardlinks',
-          dir,
+          cloneRoot,
           clean.path,
-        ], dir);
+        ], cloneRoot);
         if (cloned != 0) return PublishAttempt(exitCode: cloned);
         final checkedOut = await runGit(<String>[
           'git',
@@ -286,12 +314,12 @@ class LocalTrainIo implements TrainIo {
         ], clean.path);
         if (checkedOut != 0) return PublishAttempt(exitCode: checkedOut);
 
-        final flutter = await _declaresFlutter(clean.path);
+        final flutter = await _declaresFlutter(workDir);
         final resolved = await run(
           flutter
               ? <String>['flutter', 'pub', 'get', '--enforce-lockfile']
               : <String>['dart', 'pub', 'get', '--enforce-lockfile'],
-          clean.path,
+          workDir,
         );
         if (resolved != 0) return PublishAttempt(exitCode: resolved);
 
@@ -306,7 +334,7 @@ class LocalTrainIo implements TrainIo {
             '--output=none',
             '--set-exit-if-changed',
             '.',
-          ], clean.path);
+          ], workDir);
           if (formatted != 0) return PublishAttempt(exitCode: formatted);
         }
 
@@ -315,7 +343,7 @@ class LocalTrainIo implements TrainIo {
           'pub',
           'publish',
           '--force',
-        ], clean.path);
+        ], workDir);
         if (published == 0) return const PublishAttempt(exitCode: 0);
         await sink.flush();
         return PublishAttempt(
