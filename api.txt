@@ -565,12 +565,13 @@ package:zuraffa_ci/zuraffa_ci.dart:
     root (getter: String)
     run (method: Future<int> Function(List<String>))
   ProofResult (class extends Object):
-    new (const constructor: ProofResult Function({String? allowlistError, required bool allowlistValid, required int exitCode, String report = ''}))
+    new (const constructor: ProofResult Function({String? allowlistError, required bool allowlistValid, required int exitCode, String report = '', String stderr = ''}))
     allowlistError (getter: String?)
     allowlistValid (getter: bool)
     exitCode (getter: int)
     passesJob (getter: bool)
     report (getter: String)
+    stderr (getter: String)
     summary (getter: String)
   PublishCheck (class extends Object):
     new (constructor: PublishCheck Function({Client? client, void Function(String)? emit, Future<ProcessResult> Function(String, List<String>, String)? gitProcess, DateTime Function()? now, Duration pollInterval = Duration(seconds: 5), required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess, Future<void> Function(Duration)? sleep}))
