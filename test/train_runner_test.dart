@@ -64,6 +64,38 @@ class FakeIo implements TrainIo {
   /// path → what was written.
   final Map<String, String> written = <String, String>{};
 
+  /// When set, [commit] throws a [ProcessException] carrying git's
+  /// `nothing to commit` when the repo has no uncommitted change — the
+  /// clean-tree double commit the train used to hit right after publishing.
+  bool failCommitWhenClean = false;
+
+  /// repo → files a publish writes, to model a post-publish `pubspec.lock`
+  /// refresh; each path joins the repo's pending changes.
+  final Map<String, List<String>> publishWrites = <String, List<String>>{};
+
+  /// repo → uncommitted porcelain lines, seeded from [dirty] and extended by
+  /// [writeFile] and [publish]; [commit] consumes them. Models the work tree
+  /// so a clean-after-publish tree is distinguishable from a dirty one.
+  final Map<String, List<String>> _work = <String, List<String>>{};
+
+  List<String> _workFor(String repo) => _work.putIfAbsent(
+    repo,
+    () => List<String>.of(dirty[repo] ?? const <String>[]),
+  );
+
+  /// The repo directory [path] sits under — the longest `[dirty]` key it is
+  /// beneath — or null when it is outside every repo.
+  String? _repoFor(String path) {
+    String? best;
+    for (final repo in dirty.keys) {
+      if (path.startsWith('$repo/') &&
+          (best == null || repo.length > best.length)) {
+        best = repo;
+      }
+    }
+    return best;
+  }
+
   /// Calls that throw a [ProcessException], as `commit:<repo>`,
   /// `push:<repo>` or `tag:<repo>`.
   final Set<String> failures = <String>{};
@@ -88,7 +120,7 @@ class FakeIo implements TrainIo {
   @override
   Future<List<String>> dirtyPaths(String repo) async {
     calls.add('dirty:$repo');
-    return dirty[repo] ?? const <String>[];
+    return List<String>.of(_workFor(repo));
   }
 
   @override
@@ -101,6 +133,15 @@ class FakeIo implements TrainIo {
   Future<void> commit(String repo, String message) async {
     calls.add('commit:$repo:$message');
     _failIfAsked('commit:$repo');
+    if (failCommitWhenClean && _workFor(repo).isEmpty) {
+      throw ProcessException(
+        'git',
+        <String>['commit', '-qam'],
+        'nothing to commit, working tree clean',
+        1,
+      );
+    }
+    _workFor(repo).clear();
   }
 
   @override
@@ -156,16 +197,28 @@ class FakeIo implements TrainIo {
     calls.add('publish:$dir');
     publishSkipGates[dir] = skipGates;
     final queue = publishes[dir];
-    if (queue == null || queue.isEmpty) {
-      return const PublishAttempt(exitCode: 0);
+    final attempt = queue == null || queue.isEmpty
+        ? const PublishAttempt(exitCode: 0)
+        : queue.length == 1
+        ? queue.first
+        : queue.removeAt(0);
+    for (final path in publishWrites[dir] ?? const <String>[]) {
+      final repo = _repoFor(path);
+      if (repo != null) {
+        _workFor(repo).add(' M $path');
+      }
     }
-    return queue.length == 1 ? queue.first : queue.removeAt(0);
+    return attempt;
   }
 
   @override
   Future<void> writeFile(String path, String content) async {
     calls.add('write:$path');
     written[path] = content;
+    final repo = _repoFor(path);
+    if (repo != null) {
+      _workFor(repo).add(' M $path');
+    }
   }
 }
 
@@ -1924,7 +1977,14 @@ exit 0
       });
       final io = FakeIo()..failures.add('commit:/ws/zuraffa_core');
 
-      final summary = await runner(fs, io, FakeRegistry()).run();
+      // A version bump so the failing commit is the release bump itself: an
+      // unbumped clean repo must NOT fail on a spurious post-publish commit
+      // (issue 294) — that commit is skipped when the tree is clean.
+      final summary = await runner(
+        fs,
+        io,
+        FakeRegistry(),
+      ).run(fleetVersion: '8.0.0-dev.51');
 
       expect(summary.records, hasLength(2));
       expect(summary.records.first.outcome, StopOutcome.failed);
@@ -2006,14 +2066,177 @@ exit 0
       },
     );
   });
+
+  group('U24 commit ordering (issue 294)', () {
+    test(
+      'a bumped pub repo does not double-commit after a clean publish',
+      () async {
+        final fs = fleet(<String, String>{
+          'zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+        });
+        final io = FakeIo()
+          ..dirty['/ws/zuraffa_core'] = <String>[]
+          ..failCommitWhenClean = true;
+
+        final summary = await runner(
+          fs,
+          io,
+          FakeRegistry(),
+        ).run(fleetVersion: '8.0.0-dev.51');
+
+        // The bump commit is the only commit: a clean tree after publishing
+        // must not commit a second time (git commit -qam would exit 1).
+        expect(summary.records.single.outcome, StopOutcome.ok);
+        expect(
+          io.calls,
+          contains('commit:/ws/zuraffa_core:chore(release): 8.0.0-dev.51'),
+        );
+        expect(io.calls, contains('push:/ws/zuraffa_core'));
+        expect(io.calls, contains('tag:/ws/zuraffa_core:v8.0.0-dev.51'));
+        expect(
+          io.calls.where((call) => call.startsWith('commit:/ws/zuraffa_core:')),
+          hasLength(1),
+        );
+      },
+    );
+
+    test('a failed pull leaves no pending version files commit', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+      });
+      final io = FakeIo()
+        ..dirty['/ws/zuraffa_core'] = <String>[' M pubspec.yaml']
+        ..pullable['/ws/zuraffa_core'] = false
+        ..failCommitWhenClean = true;
+
+      final summary = await runner(fs, io, FakeRegistry()).run();
+
+      final record = summary.records.single;
+      expect(record.outcome, StopOutcome.failed);
+      expect(record.detail, contains('not a fast-forward'));
+      // The pull is attempted before any commit, so a failed pull leaves no
+      // stray `pending version files` commit behind.
+      expect(
+        io.calls,
+        isNot(
+          contains(
+            'commit:/ws/zuraffa_core:chore(release): pending version files',
+          ),
+        ),
+      );
+    });
+
+    test(
+      'a releaseScript repo pushes its bump before running release.sh',
+      () async {
+        final fs = FakeFs(
+          <String, String>{
+            '/ws/zuraffa_core/pubspec.yaml':
+                'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+            '/ws/zuraffa_core/scripts/release.sh':
+                '#!/bin/bash\n# release production --version <environment>\n',
+            '/ws/zuraffa_core/.git/HEAD': 'ref\n',
+          },
+          executables: <String>{'/ws/zuraffa_core/scripts/release.sh'},
+        );
+        final io = FakeIo()
+          ..dirty['/ws/zuraffa_core'] = <String>[]
+          ..failCommitWhenClean = true;
+
+        final summary = await runner(
+          fs,
+          io,
+          FakeRegistry(),
+        ).run(fleetVersion: '8.0.0-dev.51');
+
+        expect(summary.records.single.outcome, StopOutcome.ok);
+        final push = io.calls.indexOf('push:/ws/zuraffa_core');
+        final script = io.calls.indexWhere(
+          (call) =>
+              call.startsWith('script:/ws/zuraffa_core:scripts/release.sh'),
+        );
+        expect(push, greaterThanOrEqualTo(0));
+        expect(script, greaterThan(push));
+      },
+    );
+
+    test('an unbumped pub repo with a post-publish lock update still commits, '
+        'pushes and tags', () async {
+      final fs = fleet(<String, String>{
+        'zuraffa_core/pubspec.yaml':
+            'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+      });
+      final io = FakeIo()
+        ..dirty['/ws/zuraffa_core'] = <String>[]
+        ..failCommitWhenClean = true
+        ..publishWrites['/ws/zuraffa_core'] = <String>[
+          '/ws/zuraffa_core/pubspec.lock',
+        ];
+
+      final summary = await runner(fs, io, FakeRegistry()).run();
+
+      // No version bump, but publishing refreshed the lock: that tracked
+      // change must still be committed, pushed and tagged.
+      expect(summary.records.single.outcome, StopOutcome.ok);
+      expect(
+        io.calls,
+        contains('commit:/ws/zuraffa_core:chore(release): 8.0.0-dev.50'),
+      );
+      expect(io.calls, contains('push:/ws/zuraffa_core'));
+      expect(io.calls, contains('tag:/ws/zuraffa_core:v8.0.0-dev.50'));
+    });
+
+    test('a releaseScript repo pushes a pending version file commit before the '
+        'script', () async {
+      final fs = FakeFs(
+        <String, String>{
+          '/ws/zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+          '/ws/zuraffa_core/scripts/release.sh':
+              '#!/bin/bash\n# release production --version <environment>\n',
+          '/ws/zuraffa_core/.git/HEAD': 'ref\n',
+        },
+        executables: <String>{'/ws/zuraffa_core/scripts/release.sh'},
+      );
+      final io = FakeIo()
+        ..dirty['/ws/zuraffa_core'] = <String>[' M pubspec.yaml']
+        ..failCommitWhenClean = true;
+
+      // No version bump (target == current), but a bump from an interrupted
+      // run is waiting to be committed: it must reach the remote before the
+      // script tags.
+      final summary = await runner(fs, io, FakeRegistry()).run();
+
+      expect(summary.records.single.outcome, StopOutcome.ok);
+      expect(
+        io.calls,
+        contains(
+          'commit:/ws/zuraffa_core:chore(release): pending version files',
+        ),
+      );
+      final push = io.calls.indexOf('push:/ws/zuraffa_core');
+      final script = io.calls.indexWhere(
+        (call) => call.startsWith('script:/ws/zuraffa_core:scripts/release.sh'),
+      );
+      expect(push, greaterThanOrEqualTo(0));
+      expect(script, greaterThan(push));
+    });
+  });
 }
 
 /// The in-memory filesystem the plan tests also use.
 class FakeFs implements TrainFs {
-  FakeFs(this.files, {this.dirs = const <String>{}});
+  FakeFs(
+    this.files, {
+    this.dirs = const <String>{},
+    this.executables = const <String>{},
+  });
 
   final Map<String, String> files;
   final Set<String> dirs;
+  final Set<String> executables;
 
   @override
   bool fileExists(String path) => files.containsKey(path);
@@ -2027,7 +2250,7 @@ class FakeFs implements TrainFs {
       files[path] ?? (throw StateError('no such file: $path'));
 
   @override
-  bool isExecutable(String path) => false;
+  bool isExecutable(String path) => executables.contains(path);
 
   @override
   List<String> listDirectory(String dir) {
@@ -2102,26 +2325,26 @@ class _ScriptLogIo extends FakeIo {
   }
 }
 
-/// A [FakeIo] that throws [error] on the second distinct repo's first commit
+/// A [FakeIo] that throws [error] on the second distinct repo's first push
 /// and snapshots every summary.tsv write, to prove the per-repo flush.
 class _FlakyIo extends FakeIo {
   _FlakyIo(this.error);
 
   final Object error;
   final List<String> summarySnapshots = <String>[];
-  final Set<String> _seenCommits = <String>{};
-  int _distinctCommits = 0;
+  final Set<String> _seenPushes = <String>{};
+  int _distinctPushes = 0;
 
   @override
-  Future<void> commit(String repo, String message) async {
-    if (!_seenCommits.contains(repo)) {
-      _seenCommits.add(repo);
-      _distinctCommits++;
-      if (_distinctCommits == 2) {
+  Future<void> push(String repo) async {
+    if (!_seenPushes.contains(repo)) {
+      _seenPushes.add(repo);
+      _distinctPushes++;
+      if (_distinctPushes == 2) {
         throw error;
       }
     }
-    await super.commit(repo, message);
+    await super.push(repo);
   }
 
   @override
