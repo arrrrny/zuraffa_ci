@@ -16,6 +16,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -72,9 +73,32 @@ class ReusableWorkflowRef {
     final owner = segments[0];
     final repo = segments[1];
     final path = segments.skip(2).join('/');
-    if (owner.isEmpty || repo.isEmpty) return null;
+    if (!_isValidSegment(owner) ||
+        !_isValidSegment(repo) ||
+        !_isValidPath(path) ||
+        !_isValidRef(ref)) {
+      return null;
+    }
     return ReusableWorkflowRef(owner: owner, repo: repo, path: path, ref: ref);
   }
+
+  /// An owner/repo segment: non-empty, not `.`/`..`, and free of whitespace.
+  static bool _isValidSegment(String segment) =>
+      segment.isNotEmpty &&
+      segment != '.' &&
+      segment != '..' &&
+      !segment.contains(' ');
+
+  /// A path: every segment non-empty and not `.`/`..` (no traversal).
+  static bool _isValidPath(String path) => path
+      .split('/')
+      .every(
+        (segment) => segment.isNotEmpty && segment != '.' && segment != '..',
+      );
+
+  /// A ref: no `..` and no whitespace.
+  static bool _isValidRef(String ref) =>
+      !ref.contains('..') && !ref.contains(' ');
 
   @override
   String toString() => key;
@@ -135,7 +159,7 @@ Future<String?> _read(
       .get(uri, headers: headers)
       .timeout(_fetchTimeout);
   if (response.statusCode != 200) return null;
-  return response.body;
+  return utf8.decode(response.bodyBytes, allowMalformed: true);
 }
 
 /// Every workflow file under [repoRoot]/.github/workflows, in file-name order.
@@ -217,6 +241,8 @@ Future<Map<String, String>> resolveRemoteReusableWorkflows({
         try {
           return await fetch(entry.ref).timeout(remaining);
         } on TimeoutException {
+          return null;
+        } on Exception {
           return null;
         }
       }),
