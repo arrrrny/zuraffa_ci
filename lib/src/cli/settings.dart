@@ -80,17 +80,17 @@ RunControls _resolveRunControls(ArgResults args) {
       throw CiConfigError('--idle-timeout needs a positive duration');
     }
   } else {
-    final raw = Platform.environment['LOCAL_CI_STEP_IDLE_MINUTES'];
-    final minutes = raw == null ? null : int.tryParse(raw.trim());
-    if (minutes != null && minutes < 0) {
-      throw CiConfigError(
-        'LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer',
-      );
-    }
-    if (minutes != null && minutes > _maxIdleMinutes) {
-      throw CiConfigError('LOCAL_CI_STEP_IDLE_MINUTES is too large');
-    }
-    if (minutes != null) {
+    final raw = Platform.environment['LOCAL_CI_STEP_IDLE_MINUTES']?.trim();
+    if (raw != null && raw.isNotEmpty) {
+      final minutes = int.tryParse(raw);
+      if (minutes == null || minutes < 0) {
+        throw CiConfigError(
+          'LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer',
+        );
+      }
+      if (minutes > _maxIdleMinutes) {
+        throw CiConfigError('LOCAL_CI_STEP_IDLE_MINUTES is too large');
+      }
       // 0 disables the idle watchdog; unset keeps the runner's 15m default.
       idleTimeout = Duration(minutes: minutes).inSeconds;
     }

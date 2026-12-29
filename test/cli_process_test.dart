@@ -326,6 +326,25 @@ jobs:
     );
   });
 
+  test('a non-numeric idle minutes env is a usage error', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    final result = await cli(
+      <String>['--repo', repo.path],
+      environment: <String, String>{
+        ...Platform.environment,
+        'LOCAL_CI_STEP_IDLE_MINUTES': 'abc',
+      },
+    );
+    expect(result.exitCode, 2);
+    expect(
+      result.stderr,
+      contains(
+        'local_ci: LOCAL_CI_STEP_IDLE_MINUTES needs a non-negative integer',
+      ),
+    );
+  });
+
   test('the idle minutes env is bounded by what a Duration can hold', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));

@@ -767,6 +767,78 @@ jobs:
         reason: 'the conflicted worktree is unregistered too',
       );
     });
+
+    test('under --merge-with the github.sha value is the merge commit, not the '
+        'pre-merge HEAD', () async {
+      git(<String>['checkout', '-qb', 'feature']);
+      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('two\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'feature']);
+      git(<String>['checkout', '-q', baseBranch]);
+      final preMergeHead = gitOut(<String>['rev-parse', 'HEAD']);
+
+      final code = await runLocalCi(<String>[
+        '--repo',
+        repo.path,
+        '--merge-with',
+        'feature',
+        '--keep-worktree',
+        '--quiet',
+      ]);
+      expect(code, 0, reason: 'the merge run passes');
+
+      // The run graded a throwaway worktree; --keep-worktree leaves it
+      // registered so the test can read the commit that was actually
+      // graded, rather than the unmerged checkout.
+      final mergeWorktrees = gitOut(<String>['worktree', 'list', '--porcelain'])
+          .split('\n')
+          .where((line) => line.startsWith('worktree '))
+          .map((line) => line.substring('worktree '.length))
+          .toList();
+      final extra = mergeWorktrees.where((path) => path != repo.path).toList();
+      expect(
+        extra,
+        hasLength(1),
+        reason: 'the run left exactly one worktree beyond the main checkout',
+      );
+      final mergeWorktree = extra.single;
+      addTearDown(
+        () => Directory(mergeWorktree).parent.deleteSync(recursive: true),
+      );
+
+      final mergeHead = Process.runSync('git', <String>[
+        '-C',
+        mergeWorktree,
+        'rev-parse',
+        'HEAD',
+      ]).stdout.toString().trim();
+      expect(
+        mergeHead,
+        isNot(preMergeHead),
+        reason: 'the graded commit differs from the unmerged checkout HEAD',
+      );
+
+      final ctx = File(p.join(mergeWorktree, 'ctx.txt'));
+      expect(
+        ctx.existsSync(),
+        isTrue,
+        reason: 'the probe step ran in the merge worktree',
+      );
+      final sha = ctx
+          .readAsLinesSync()
+          .firstWhere((line) => line.startsWith('sha='))
+          .substring('sha='.length);
+      expect(
+        sha,
+        mergeHead,
+        reason: 'under --merge-with, github.sha is the merge worktree HEAD',
+      );
+      expect(
+        sha,
+        isNot(preMergeHead),
+        reason: 'github.sha is not the unmerged checkout HEAD',
+      );
+    });
   });
 
   group('the fleet CI contract (#168)', () {

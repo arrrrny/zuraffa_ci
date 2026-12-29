@@ -367,7 +367,7 @@ Future<int> runLocalCi(List<String> arguments) async {
     }
     final eventBefore =
         (args['before'] as String?) ??
-        _gitOutput(repoRoot, <String>['merge-base', baseRef, 'HEAD']);
+        _gitOutput(runRoot, <String>['merge-base', baseRef, 'HEAD']);
     // A worktree is checked out at HEAD, so uncommitted changes would be graded
     // as their last commit - a different tree than the one on disk.
     if (parallelism > 1 &&
@@ -400,7 +400,7 @@ Future<int> runLocalCi(List<String> arguments) async {
       runnerTemp: runnerTemp,
       baseBranch: diffOnly ? null : _branchName(baseRef),
       headBranch: args['head'] as String?,
-      commit: _gitOutput(repoRoot, const <String>['rev-parse', 'HEAD']),
+      commit: _gitOutput(runRoot, const <String>['rev-parse', 'HEAD']),
       eventName: event,
       eventBefore: eventBefore,
       verbose: !(quiet || json),
