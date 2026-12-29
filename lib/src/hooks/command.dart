@@ -13,9 +13,10 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
 import '../manifest_check.dart';
-import '../workspace_command.dart' show ProcessStep;
+import '../workspace_command.dart' show ProcessStep, pubspecDeclaresFlutter;
 
 /// One hook this command manages.
 class HookDefinition {
@@ -108,7 +109,10 @@ class HooksCommand {
     }
     switch (rest.first) {
       case 'install':
-        return install(force: args['force'] as bool);
+        return install(
+          force: args['force'] as bool,
+          profile: args['profile'] as String,
+        );
       case 'uninstall':
         return uninstall();
       case 'status':
@@ -152,17 +156,19 @@ class HooksCommand {
     return Directory(p.isAbsolute(path) ? path : p.join(root, path));
   }
 
-  String _script(HookDefinition hook) =>
-      '''
+  String _script(HookDefinition hook, {String profile = 'kernel'}) {
+    final profileArg = hook.name == 'pre-commit' ? ' --profile $profile' : '';
+    return '''
 #!/bin/sh
 $sentinel
 # ${hook.purpose}
-exec zci hooks run ${hook.name} "\$@"
+exec zci hooks run ${hook.name}$profileArg "\$@"
 ''';
+  }
 
   /// Writes both hook stubs. A hook that exists and is not ours is refused
   /// unless [force].
-  Future<int> install({bool force = false}) async {
+  Future<int> install({bool force = false, String profile = 'kernel'}) async {
     final directory = await _hookDirectory();
     if (directory == null) return 2;
     directory.createSync(recursive: true);
@@ -177,7 +183,7 @@ exec zci hooks run ${hook.name} "\$@"
         );
         return 1;
       }
-      file.writeAsStringSync(_script(hook));
+      file.writeAsStringSync(_script(hook, profile: profile));
       _makeExecutable(file.path);
       emit('hooks: installed ${hook.name} (${hook.purpose})');
     }
@@ -274,6 +280,12 @@ exec zci hooks run ${hook.name} "\$@"
   /// `pre-commit`: format and analyze every staged Dart file, then run
   /// manifest-check over the repository.
   ///
+  /// Generated `*.zorphy.dart` files are regenerated, never hand-formatted
+  /// (#249 / `reusable-federated-plugin.yml`), so they are excluded from the
+  /// `dart format` pass while still being analyzed; when the only staged Dart
+  /// files are generated ones, format is skipped cleanly. A pubspec declaring
+  /// Flutter runs `flutter analyze`; anything else runs `dart analyze`.
+  ///
   /// A pubspec-only commit still runs manifest-check: dependency and
   /// override rules are exactly what it guards.
   Future<int> runPreCommit({String profile = 'kernel'}) async {
@@ -295,29 +307,40 @@ exec zci hooks run ${hook.name} "\$@"
         return 1;
       }
 
-      final format = await runProcess('dart', <String>[
-        'format',
-        '--output=none',
-        '--set-exit-if-changed',
-        ...dartFiles,
-      ], root);
-      if (format.exitCode != 0) {
-        _emitOutput(format);
-        emitError(
-          'hooks: dart format rewrote or rejected staged files; '
-          'format them and stage the result',
-        );
-        return 1;
+      final formatFiles = dartFiles
+          .where((file) => !file.endsWith('.zorphy.dart'))
+          .toList();
+      if (formatFiles.isNotEmpty) {
+        final format = await runProcess('dart', <String>[
+          'format',
+          '--output=none',
+          '--set-exit-if-changed',
+          ...formatFiles,
+        ], root);
+        if (format.exitCode != 0) {
+          _emitOutput(format);
+          emitError(
+            'hooks: dart format rewrote or rejected staged files; '
+            'format them and stage the result',
+          );
+          return 1;
+        }
       }
 
-      final analyze = await runProcess('dart', <String>[
-        'analyze',
-        '--fatal-infos',
-        ...dartFiles,
-      ], root);
+      final pubspec = File(p.join(root, 'pubspec.yaml'));
+      final usesFlutter =
+          pubspec.existsSync() &&
+          pubspecDeclaresFlutter(loadYaml(pubspec.readAsStringSync()));
+      final analyze = await runProcess(
+        usesFlutter ? 'flutter' : 'dart',
+        <String>['analyze', '--fatal-infos', ...dartFiles],
+        root,
+      );
       if (analyze.exitCode != 0) {
         _emitOutput(analyze);
-        emitError('hooks: dart analyze failed on staged files');
+        emitError(
+          'hooks: ${usesFlutter ? 'flutter ' : 'dart '}analyze failed on staged files',
+        );
         return 1;
       }
     }
@@ -340,7 +363,9 @@ exec zci hooks run ${hook.name} "\$@"
   ///
   /// A rebase that orphans a merge commit leaves the PR badge MERGED while its
   /// content never reaches the branch (the zorphy #304 / #315 incident).
-  /// `STACK_REBASE_OK=1` bypasses it when the rebase is intentional.
+  /// `STACK_REBASE_OK=1` bypasses it when the rebase is intentional. Any git
+  /// failure that is not the plain "not an ancestor" (`merge-base` exit 1)
+  /// fails closed: the hook refuses to push when it cannot verify.
   Future<int> runPrePush({
     List<String>? refs,
     bool bypassStackCheck = false,
@@ -378,8 +403,9 @@ exec zci hooks run ${hook.name} "\$@"
       if (ancestor.exitCode != 1) {
         emitError(
           'hooks: could not compare $remoteSha with $localSha '
-          '(git exit ${ancestor.exitCode}); skipping',
+          '(git exit ${ancestor.exitCode}); failing closed',
         );
+        failed = true;
         continue;
       }
 
@@ -389,6 +415,14 @@ exec zci hooks run ${hook.name} "\$@"
         remoteSha,
         '^$localSha',
       ], root);
+      if (dropped.exitCode != 0) {
+        emitError(
+          'hooks: could not list merge commits this push would drop '
+          '(git exit ${dropped.exitCode}); failing closed',
+        );
+        failed = true;
+        continue;
+      }
       final merges = dropped.stdout
           .toString()
           .split('\n')
