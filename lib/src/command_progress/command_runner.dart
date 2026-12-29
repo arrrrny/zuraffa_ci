@@ -167,6 +167,14 @@ Future<int> runCommand(
 
   /// Guards the fire-and-forget anchor sample against a stale overwrite.
   var outputSeq = 0;
+
+  /// At most one anchor scan is in flight; outputs during it set this and are
+  /// re-anchored by a catch-up when the scan lands, so sampling cost no longer
+  /// tracks the output rate (see fireAnchor).
+  var anchorInFlight = false;
+
+  /// Outputs that arrived during the in-flight anchor scan; re-fire once it lands.
+  var anchorDirty = false;
   var alive = true;
   var finished = false;
 
@@ -242,27 +250,46 @@ Future<int> runCommand(
   }
   processPid = handle.pid;
 
-  void observe(List<int> chunk) {
-    counter.feed(chunk);
-    lastOutputAt = clock();
-    // A new output re-bases the flat streak and re-anchors the window: the
-    // process is producing, so neither a stale streak nor a stale anchor may
-    // hang it. The anchor sample is fire-and-forget (best-effort; null on
-    // failure) and must not overwrite a newer output's sample.
-    consecutiveFlat = 0;
+  /// Fires one anchor scan; if outputs arrived while it ran, re-fires so the
+  /// window anchor tracks the newest output instead of stranding on a stale
+  /// value. At most one scan is ever in flight, which is what coalesces a burst
+  /// into one scan plus one catch-up.
+  void fireAnchor() {
+    anchorInFlight = true;
+    anchorDirty = false;
     outputSeq++;
     final seq = outputSeq;
     final sampler = cpuTime ?? sampleProcessTreeCpu;
     unawaited(
       sampler(handle.pid).then(
         (value) {
+          anchorInFlight = false;
           if (seq == outputSeq) cpuAtLastOutput = value;
+          if (anchorDirty) fireAnchor();
         },
         onError: (Object _) {
+          anchorInFlight = false;
           if (seq == outputSeq) cpuAtLastOutput = null;
+          if (anchorDirty) fireAnchor();
         },
       ),
     );
+  }
+
+  void observe(List<int> chunk) {
+    counter.feed(chunk);
+    lastOutputAt = clock();
+    // A new output re-bases the flat streak and re-anchors the window: the
+    // process is producing, so neither a stale streak nor a stale anchor may
+    // hang it. The anchor scan is coalesced — at most one is in flight, and
+    // outputs during it only re-arm a catch-up (fireAnchor) — so sampling cost
+    // no longer tracks the output rate on chatty commands.
+    consecutiveFlat = 0;
+    if (anchorInFlight) {
+      anchorDirty = true;
+    } else {
+      fireAnchor();
+    }
     try {
       // Appended and flushed per write: a `tail -f` on the log must see what
       // arrived, which is exactly what the buffered-log workaround could not

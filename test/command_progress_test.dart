@@ -828,6 +828,62 @@ void main() {
       await phase2;
     });
 
+    test('coalesces anchor sampling: a burst during one scan adds no scan, then re-anchors', () async {
+      // The review's perf finding: observe() fired one full ps scan per output
+      // chunk, so sampling cost tracked the output rate on chatty commands.
+      // Coalescing keeps one scan in flight and re-anchors to the newest output
+      // when it lands. Fails on the unfixed tree (one scan per chunk), passes
+      // once the anchor scan is coalesced.
+      final gate = Completer<Duration?>();
+      var scans = 0;
+      final future = run(
+        <String>['--status', '/tmp/s.json', '--', 'bash', 'silent.sh'],
+        heartbeat: const Duration(
+          seconds: 30,
+        ), // no heartbeat tick during the test
+        cpu: (int pid) {
+          scans++;
+          if (scans == 1)
+            return gate.future; // hold the first anchor scan in flight
+          return Future<Duration?>.value(const Duration(seconds: 7));
+        },
+      );
+
+      await handle.say('a\n');
+      await waitUntil(() => scans == 1, 'first anchor scan in flight');
+      final beforeBurst = recorder.documents.length;
+      // Burst three more outputs while the first scan is in flight.
+      await handle.say('b\n');
+      await handle.say('c\n');
+      await handle.say('d\n');
+      // Every chunk is observed (each observe publishes a status doc): wait for
+      // the whole burst to be processed, then assert no extra scan started while
+      // one was in flight. The gate holds the first scan, so the coalesced code
+      // stays at one scan no matter how many outputs arrived. (Unfixed code
+      // fires one scan per chunk -> scans == 4 here, so this fails pre-fix.)
+      await waitUntil(
+        () => recorder.documents.length >= beforeBurst + 3,
+        'burst observed',
+      );
+      expect(
+        scans,
+        1,
+        reason: 'anchor sampling coalesced while one scan was in flight',
+      );
+
+      // Releasing the in-flight scan must re-anchor to the newest output (one
+      // catch-up scan), not strand the anchor on the pre-burst value.
+      gate.complete(const Duration(seconds: 7));
+      await waitUntil(
+        () => scans >= 2,
+        'catch-up re-anchors after the in-flight scan lands',
+      );
+
+      await handle.finish(0);
+      expect(await future, 0);
+      expect(recorder.last['verdict'], 'done');
+    });
+
     test(
       'a heartbeat never overwrites progress that arrived while sampling',
       () async {
