@@ -168,6 +168,7 @@ class _JobExecutor {
     eventName: runner.eventName,
     eventBefore: runner.eventBefore,
     workflowFile: planned.workflowFile,
+    jobId: planned.job.id,
     matrix: planned.matrix,
     env: <String, String>{...declaredEnv, ...state.jobEnv},
     secrets: runner._secretsFor(planned),
