@@ -499,4 +499,81 @@ void main() {
       reason: 'a linked tree outside the repo is not part of its identity',
     );
   });
+
+  group(
+    'expression_condition: precedence, operators, short-circuit (#304)',
+    () {
+      test('! binds tighter than ==: !false == true is true', () {
+        expect(evaluateCondition('!false == true', context), isTrue);
+      });
+
+      test('! binds tighter than ==: !true == false is true', () {
+        expect(evaluateCondition('!true == false', context), isTrue);
+      });
+
+      test(
+        '! binds tighter than == with distinct operands: !true == "x" is false',
+        () {
+          // Parsed as (!true) == 'x' -> false == 'x' -> false. The old grammar
+          // read it as !(true == 'x') -> !false -> true, so this assertion is
+          // red before the fix and green after it.
+          expect(evaluateCondition("!true == 'x'", context), isFalse);
+        },
+      );
+
+      test('contains is case-insensitive', () {
+        expect(evaluateCondition("contains('Hello', 'ell')", context), isTrue);
+        expect(evaluateCondition("contains('Hello', 'ELL')", context), isTrue);
+      });
+
+      test('startsWith is case-insensitive', () {
+        expect(evaluateCondition("startsWith('Foo', 'fo')", context), isTrue);
+      });
+
+      test('endsWith is case-insensitive', () {
+        expect(evaluateCondition("endsWith('Bar', 'AR')", context), isTrue);
+      });
+
+      test('an unquoted numeric literal compares as a number', () {
+        final zero = ExpressionContext(
+          repoRoot: '/repo',
+          runnerTemp: temp,
+          inputs: const <String, String>{'n': '0'},
+        );
+        expect(evaluateCondition('inputs.n != 0', zero), isFalse);
+        final six = ExpressionContext(
+          repoRoot: '/repo',
+          runnerTemp: temp,
+          inputs: const <String, String>{'n': '600'},
+        );
+        expect(evaluateCondition('inputs.n != 0', six), isTrue);
+      });
+
+      test('ordering operators evaluate numerically', () {
+        expect(evaluateCondition('10 > 2', context), isTrue);
+        expect(evaluateCondition('2 <= 2', context), isTrue);
+        expect(evaluateCondition('3 < 1', context), isFalse);
+      });
+
+      test('short-circuit && leaves an unevaluated secret unread', () {
+        final c = ExpressionContext(repoRoot: '/repo', runnerTemp: temp);
+        expect(evaluateCondition("false && secrets.MISSING != ''", c), isFalse);
+        expect(
+          c.unsetSecretsRead,
+          isNot(contains('MISSING')),
+          reason: 'the RHS of a short-circuited && must not be expanded',
+        );
+      });
+
+      test('short-circuit || leaves an unevaluated secret unread', () {
+        final c = ExpressionContext(repoRoot: '/repo', runnerTemp: temp);
+        expect(evaluateCondition("true || secrets.MISSING != ''", c), isTrue);
+        expect(
+          c.unsetSecretsRead,
+          isNot(contains('MISSING')),
+          reason: 'the RHS of a short-circuited || must not be expanded',
+        );
+      });
+    },
+  );
 }
