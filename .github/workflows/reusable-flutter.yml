@@ -80,7 +80,7 @@ jobs:
   # -- the package chain, or the consumer-app hygiene for an app profile —
   # and fails the job on any non-zero exit (the zfa ExitProtocol: 0 pass /
   # 1 fail / 3 skew / 4 conflict) or an unproven allowlist entry. The tool is
-  # pinned to the released zuraffa_codegen the fleet resolves (8.0.0-dev.66).
+  # pinned to the released zuraffa_codegen the fleet resolves (8.0.0-dev.70).
   proof:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -96,7 +96,7 @@ jobs:
       - run: dart --version
       - run: flutter pub get
       # Pin the zfa tool to the released zuraffa_codegen the fleet resolves.
-      - run: dart pub global activate zuraffa_codegen 8.0.0-dev.66
+      - run: dart pub global activate zuraffa_codegen 8.0.0-dev.70
       - run: echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
       # The proof gate: the package chain, or the consumer-app hygiene for an
       # app profile. Non-zero exit (red / skew / conflict) or an unproven
