@@ -5,6 +5,7 @@
 /// cannot be part of a unit test.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -727,6 +728,30 @@ version: 8.0.0-dev.50
       );
       expect(rows.length, 2);
     });
+
+    test('summary.tsv is flushed after repo 1 before repo 2 fails (FileSystemException)', () async {
+      final io = _FlakyIo(
+        FileSystemException('/ws/zuraffa_core', 'disk on fire'),
+      );
+      final summary = await runner(_twoRepoFleet(), io, FakeRegistry()).run();
+      expect(summary.records.map((r) => r.outcome), contains(StopOutcome.ok));
+      expect(
+        summary.records.map((r) => r.outcome),
+        contains(StopOutcome.failed),
+      );
+      _expectIncrementalSummary(io);
+    });
+
+    test('summary.tsv is flushed after repo 1 before repo 2 fails (TimeoutException)', () async {
+      final io = _FlakyIo(TimeoutException('train killed'));
+      final summary = await runner(_twoRepoFleet(), io, FakeRegistry()).run();
+      expect(summary.records.map((r) => r.outcome), contains(StopOutcome.ok));
+      expect(
+        summary.records.map((r) => r.outcome),
+        contains(StopOutcome.failed),
+      );
+      _expectIncrementalSummary(io);
+    });
   });
 
   group('U21 preview', () {
@@ -812,7 +837,7 @@ dependencies:
       expect(await alreadyExistsSince(log.path, offset), isFalse);
 
       log.writeAsStringSync(
-        'Error: package already exists\n',
+        'Version 1.0.0 of package foo already exists.\n',
         mode: FileMode.append,
       );
 
@@ -830,10 +855,102 @@ dependencies:
 
       expect(await alreadyExistsSince(log.path, offset), isFalse);
 
-      log.writeAsStringSync('already exists\n', mode: FileMode.append);
+      log.writeAsStringSync(
+        'Version 1.0.0 of package foo already exists.\n',
+        mode: FileMode.append,
+      );
 
       expect(await alreadyExistsSince(log.path, offset), isTrue);
     });
+
+    test('a local tag collision is not a registry duplicate', () async {
+      final dir = Directory.systemTemp.createTempSync('train_tag_collision');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      Future<bool> matches(String tail) async {
+        final log = File(p.join(dir.path, 'publish.log'))
+          ..writeAsStringSync(tail);
+        return alreadyExistsSince(log.path, 0);
+      }
+
+      expect(
+        await matches('error: tag v1.5.12 already exists locally\n'),
+        isFalse,
+      );
+      expect(
+        await matches('error: tag v1.5.12 already exists on origin\n'),
+        isFalse,
+      );
+      expect(await matches('fatal: path already exists\n'), isFalse);
+      expect(
+        await matches('mkdir: cannot create directory \'/x\': File exists\n'),
+        isFalse,
+      );
+      expect(await matches('Error: package already exists\n'), isFalse);
+    });
+
+    test(
+      'a genuine pub duplicate version is still an already-exists',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('train_pub_dup');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        Future<bool> matches(String tail) async {
+          final log = File(p.join(dir.path, 'publish.log'))
+            ..writeAsStringSync(tail);
+          return alreadyExistsSince(log.path, 0);
+        }
+
+        expect(
+          await matches('Version 1.0.0 of package foo already exists.\n'),
+          isTrue,
+        );
+        expect(
+          await matches('Package already exists on the registry\n'),
+          isTrue,
+        );
+        expect(await matches('already exists on pub.dev\n'), isTrue);
+        expect(
+          await matches(
+            'Package 1.0.0 already exists. Versions are immutable.\n',
+          ),
+          isTrue,
+        );
+        expect(
+          await matches('already exists. Cannot be overwritten.\n'),
+          isTrue,
+        );
+      },
+    );
+  });
+
+  group('U24 release script collisions', () {
+    test(
+      '_scriptRecord fails when release.sh exits 1 on a local tag collision',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('train_script_log');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final fs = _ExecutableFakeFs(<String, String>{
+          '/ws/zuraffa_core/pubspec.yaml':
+              'name: zuraffa_core\nversion: 1.0.0\n',
+          '/ws/zuraffa_core/.git/HEAD': 'ref\n',
+          '/ws/zuraffa_core/scripts/release.sh':
+              '#!/usr/bin/env bash\n# <environment> production\nexit 0\n',
+        });
+        final io = _ScriptLogIo(
+          logContent: 'error: tag v1.0.0 already exists locally\n',
+          exitCode: 1,
+        );
+
+        final summary = await runner(
+          fs,
+          io,
+          FakeRegistry(),
+          logDir: dir.path,
+        ).run();
+
+        expect(summary.records.single.outcome, StopOutcome.failed);
+        expect(summary.records.single.detail, contains('release.sh exited 1'));
+      },
+    );
   });
 
   group('the command', () {
@@ -1604,4 +1721,88 @@ class ClosingRegistry implements TrainRegistry {
   void close() {
     closed = true;
   }
+}
+
+/// A [FakeFs] whose release/publish scripts report executable, so the plan
+/// picks a script stop instead of a pub stop.
+class _ExecutableFakeFs extends FakeFs {
+  _ExecutableFakeFs(super.files);
+
+  @override
+  bool isExecutable(String path) =>
+      path.endsWith('scripts/release.sh') || path.endsWith('scripts/publish.sh')
+      ? true
+      : super.isExecutable(path);
+}
+
+/// A [FakeIo] whose script run writes [logContent] to the log and exits
+/// [exitCode], to exercise _scriptRecord's log grading.
+class _ScriptLogIo extends FakeIo {
+  _ScriptLogIo({required this.logContent, required this.exitCode});
+
+  final String logContent;
+  final int exitCode;
+
+  @override
+  Future<int> runScript(
+    String repo,
+    String script,
+    List<String> args,
+    String log,
+  ) async {
+    calls.add('script:$repo:$script:${args.join(' ')}');
+    File(log).writeAsStringSync(logContent);
+    return exitCode;
+  }
+}
+
+/// A [FakeIo] that throws [error] on the second distinct repo's first commit
+/// and snapshots every summary.tsv write, to prove the per-repo flush.
+class _FlakyIo extends FakeIo {
+  _FlakyIo(this.error);
+
+  final Object error;
+  final List<String> summarySnapshots = <String>[];
+  final Set<String> _seenCommits = <String>{};
+  int _distinctCommits = 0;
+
+  @override
+  Future<void> commit(String repo, String message) async {
+    if (!_seenCommits.contains(repo)) {
+      _seenCommits.add(repo);
+      _distinctCommits++;
+      if (_distinctCommits == 2) {
+        throw error;
+      }
+    }
+    await super.commit(repo, message);
+  }
+
+  @override
+  Future<void> writeFile(String path, String content) async {
+    if (path.endsWith('summary.tsv')) {
+      summarySnapshots.add(content);
+    }
+    await super.writeFile(path, content);
+  }
+}
+
+FakeFs _twoRepoFleet() => fleet(<String, String>{
+  'zuraffa_core/pubspec.yaml': 'name: zuraffa_core\nversion: 8.0.0-dev.50\n',
+  'zuraffa/pubspec.yaml': 'name: zuraffa\nversion: 8.0.0-dev.50\n',
+});
+
+void _expectIncrementalSummary(_FlakyIo io) {
+  expect(io.summarySnapshots, hasLength(greaterThan(1)));
+  final firstRows = io.summarySnapshots.first.trim().split('\n');
+  expect(
+    firstRows.length,
+    1,
+    reason: 'repo 1 must be flushed before repo 2 runs',
+  );
+  expect(firstRows.single, contains('\tok\t'));
+  final lastRows = io.summarySnapshots.last.trim().split('\n');
+  expect(lastRows.length, 2);
+  expect(lastRows.where((r) => r.contains('\tok\t')), isNotEmpty);
+  expect(lastRows.where((r) => r.contains('\tfailed\t')), isNotEmpty);
 }
