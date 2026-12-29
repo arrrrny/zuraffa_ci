@@ -370,7 +370,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     repo (getter: String)
     totalRuns (getter: int)
   JobResult (class extends Object):
-    new (constructor: JobResult Function({bool continueOnError = false, String? foreignOs, List<String> gaps = [], required String jobId, required Map<String, String> matrix, required List<String> notes, bool offPlatform = false, required double seconds, required List<StepResult> steps, required String workflowFile}))
+    new (constructor: JobResult Function({bool continueOnError = false, String? foreignOs, List<String> gaps = [], required String jobId, required Map<String, String> matrix, required List<String> notes, bool offPlatform = false, required double seconds, required List<StepResult> steps, String summary = '', required String workflowFile}))
     blocking (getter: bool)
     calibrationOnly (getter: bool)
     calibrations (getter: List<String>)
@@ -390,6 +390,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     seconds (getter: double)
     status (getter: String)
     steps (getter: List<StepResult>)
+    summary (getter: String)
     workflowFile (getter: String)
   JobWorkspace (class extends Object):
     new (constructor: JobWorkspace Function({required void Function(String) emit, required String root, required Directory temp, Directory? worktree}))
