@@ -744,86 +744,89 @@ void main() {
       },
     );
 
-    test(
-      'a new output resets the window tracker',
-      () async {
-        // Phase 1 — cpuAtLastOutput is null (the anchor samples fail), so the
-        // two-consecutive-flat fallback governs: two flat ticks hang, a new
-        // output resets the streak, and one flat tick after it is quiet again.
-        final phase1 = run(
-          <String>['--status', '/tmp/s.json', '--', 'bash', 'silent.sh'],
-          heartbeat: const Duration(seconds: 1),
-          cpu: scriptedCpu(<Object>[
-            const _CpuFailure(), // output 1 anchor sample fails -> anchor null
-            const Duration(seconds: 2), // tick1 before
-            const Duration(seconds: 2), // tick1 after (flat, CF 1 -> aliveQuiet)
-            const Duration(seconds: 2), // tick2 before
-            const Duration(seconds: 2), // tick2 after (flat, CF 2 -> suspectedHang)
-            const _CpuFailure(), // output 2 anchor sample fails -> anchor null, CF reset 0
-            const Duration(seconds: 2), // tick3 before
-            const Duration(seconds: 2), // tick3 after (flat, CF 1 -> aliveQuiet)
-          ]),
-        );
-        final phase1Handle = handle;
-        await handle.say('out1\n');
-        await Future<void>.delayed(const Duration(milliseconds: 30));
-        clock = clock.add(const Duration(seconds: 2));
-        await waitUntil(
-          () => recorder.last['verdict'] == 'suspectedHang',
-          'phase1 tick2 hang (two flat ticks, no anchor)',
-        );
-        await handle.say('out2\n'); // new output resets the streak
-        await Future<void>.delayed(const Duration(milliseconds: 30));
-        clock = clock.add(const Duration(seconds: 2));
-        await waitUntil(
-          () => recorder.last['verdict'] == 'aliveQuiet',
-          'phase1 tick3 quiet after the reset',
-        );
-        expect(recorder.last['verdict'], 'aliveQuiet');
-        await phase1Handle.finish(0);
-        await phase1;
+    test('a new output resets the window tracker', () async {
+      // Phase 1 — cpuAtLastOutput is null (the anchor samples fail), so the
+      // two-consecutive-flat fallback governs: two flat ticks hang, a new
+      // output resets the streak, and one flat tick after it is quiet again.
+      final phase1 = run(
+        <String>['--status', '/tmp/s.json', '--', 'bash', 'silent.sh'],
+        heartbeat: const Duration(seconds: 1),
+        cpu: scriptedCpu(<Object>[
+          const _CpuFailure(), // output 1 anchor sample fails -> anchor null
+          const Duration(seconds: 2), // tick1 before
+          const Duration(seconds: 2), // tick1 after (flat, CF 1 -> aliveQuiet)
+          const Duration(seconds: 2), // tick2 before
+          const Duration(
+            seconds: 2,
+          ), // tick2 after (flat, CF 2 -> suspectedHang)
+          const _CpuFailure(), // output 2 anchor sample fails -> anchor null, CF reset 0
+          const Duration(seconds: 2), // tick3 before
+          const Duration(seconds: 2), // tick3 after (flat, CF 1 -> aliveQuiet)
+        ]),
+      );
+      final phase1Handle = handle;
+      await handle.say('out1\n');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      clock = clock.add(const Duration(seconds: 2));
+      await waitUntil(
+        () => recorder.last['verdict'] == 'suspectedHang',
+        'phase1 tick2 hang (two flat ticks, no anchor)',
+      );
+      await handle.say('out2\n'); // new output resets the streak
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      clock = clock.add(const Duration(seconds: 2));
+      await waitUntil(
+        () => recorder.last['verdict'] == 'aliveQuiet',
+        'phase1 tick3 quiet after the reset',
+      );
+      expect(recorder.last['verdict'], 'aliveQuiet');
+      await phase1Handle.finish(0);
+      await phase1;
 
-        // Phase 2 — the window anchor is re-based by a new output: the same
-        // flat CPU reads alive-quiet before the output (window advanced vs the
-        // old anchor) and suspected-hang after it (window flat vs the new
-        // anchor), proving the anchor was re-based.
-        handle = FakeHandle();
-        recorder = Recorder();
-        errors = <String>[];
-        clock = DateTime.utc(2026, 12, 18, 9);
-        final phase2 = run(
-          <String>['--status', '/tmp/s.json', '--', 'bash', 'silent.sh'],
-          heartbeat: const Duration(seconds: 1),
-          cpu: scriptedCpu(<Object>[
-            const Duration(seconds: 0), // output 1 anchor
-            const Duration(seconds: 5), // tick1 before
-            const Duration(seconds: 5), // tick1 after (window advanced vs 0 -> aliveQuiet)
-            const Duration(seconds: 5), // output 2 anchor (re-based to 5)
-            const Duration(seconds: 5), // tick2 before
-            const Duration(seconds: 5), // tick2 after (window flat vs 5 -> suspectedHang)
-          ]),
-        );
-        final phase2Handle = handle;
-        await handle.say('out1\n');
-        await Future<void>.delayed(const Duration(milliseconds: 30));
-        clock = clock.add(const Duration(seconds: 2));
-        await waitUntil(
-          () => recorder.last['verdict'] == 'aliveQuiet',
-          'phase2 tick1 window advanced',
-        );
-        expect(recorder.last['verdict'], 'aliveQuiet');
-        await handle.say('out2\n'); // re-bases the anchor to 5s
-        await Future<void>.delayed(const Duration(milliseconds: 30));
-        clock = clock.add(const Duration(seconds: 2));
-        await waitUntil(
-          () => recorder.last['verdict'] == 'suspectedHang',
-          'phase2 tick2 window flat after the rebase',
-        );
-        expect(recorder.last['verdict'], 'suspectedHang');
-        await phase2Handle.finish(0);
-        await phase2;
-      },
-    );
+      // Phase 2 — the window anchor is re-based by a new output: the same
+      // flat CPU reads alive-quiet before the output (window advanced vs the
+      // old anchor) and suspected-hang after it (window flat vs the new
+      // anchor), proving the anchor was re-based.
+      handle = FakeHandle();
+      recorder = Recorder();
+      errors = <String>[];
+      clock = DateTime.utc(2026, 12, 18, 9);
+      final phase2 = run(
+        <String>['--status', '/tmp/s.json', '--', 'bash', 'silent.sh'],
+        heartbeat: const Duration(seconds: 1),
+        cpu: scriptedCpu(<Object>[
+          const Duration(seconds: 0), // output 1 anchor
+          const Duration(seconds: 5), // tick1 before
+          const Duration(
+            seconds: 5,
+          ), // tick1 after (window advanced vs 0 -> aliveQuiet)
+          const Duration(seconds: 5), // output 2 anchor (re-based to 5)
+          const Duration(seconds: 5), // tick2 before
+          const Duration(
+            seconds: 5,
+          ), // tick2 after (window flat vs 5 -> suspectedHang)
+        ]),
+      );
+      final phase2Handle = handle;
+      await handle.say('out1\n');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      clock = clock.add(const Duration(seconds: 2));
+      await waitUntil(
+        () => recorder.last['verdict'] == 'aliveQuiet',
+        'phase2 tick1 window advanced',
+      );
+      expect(recorder.last['verdict'], 'aliveQuiet');
+      await handle.say('out2\n'); // re-bases the anchor to 5s
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      clock = clock.add(const Duration(seconds: 2));
+      await waitUntil(
+        () => recorder.last['verdict'] == 'suspectedHang',
+        'phase2 tick2 window flat after the rebase',
+      );
+      expect(recorder.last['verdict'], 'suspectedHang');
+      await phase2Handle.finish(0);
+      await phase2;
+    });
 
     test(
       'a heartbeat never overwrites progress that arrived while sampling',
