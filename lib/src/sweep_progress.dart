@@ -476,10 +476,18 @@ bool matchesShardCommandLine(String line, String outDir) {
 /// A probe that cannot run (no `ps`, a permission error, a non-zero exit)
 /// answers `true`: an unproven stall is declared as liveness, never the other
 /// way round, because a false stall costs a rerun of work that is still going.
-bool sweepRunnerAlive(String measureDir, int shard) {
+bool sweepRunnerAlive(
+  String measureDir,
+  int shard, {
+  ProcessResult Function(String executable, List<String> arguments)? runSync,
+}) {
   final outDir = p.join(measureDir, 'shard-out-$shard');
+  final run = runSync ?? Process.runSync;
   try {
-    final result = Process.runSync('ps', <String>['-axo', 'command=']);
+    // -ww forces an unlimited command column: without it ps truncates the
+    // line to the width it infers (80 on CI images) and the shard path falls
+    // off before the match, reporting a live shard as dead.
+    final result = run('ps', <String>['-axww', '-o', 'command=']);
     if (result.exitCode != 0) {
       return true;
     }
