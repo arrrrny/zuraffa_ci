@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -933,6 +934,115 @@ pub:
         isFalse,
       );
     });
+  });
+
+  group('issue 318: environment.flutter and generated files', () {
+    test('pubspecDeclaresFlutter recognizes environment.flutter', () {
+      expect(
+        pubspecDeclaresFlutter(<String, Object>{
+          'environment': <String, Object>{'flutter': '>=3.24.0'},
+        }),
+        isTrue,
+        reason: 'a federated plugin root declares flutter in environment',
+      );
+      expect(
+        pubspecDeclaresFlutter(<String, Object>{
+          'environment': <String, Object>{'sdk': '>=3.0.0'},
+        }),
+        isFalse,
+        reason: 'an environment without flutter is not a Flutter package',
+      );
+    });
+
+    test(
+      'a package declaring only environment.flutter uses flutter pub get',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
+        write(root.path, 'packages/core/pubspec.yaml', '''
+name: core
+version: 1.0.0
+environment:
+  flutter: '>=3.24.0'
+''');
+
+        final core = command().discover().firstWhere(
+          (package) => package.name == 'core',
+        );
+        expect(core.usesFlutter, isTrue);
+
+        expect(await command().run(<String>['pub-get']), 0);
+        final rendered = calls.map((call) => call.join(' ')).toList();
+        expect(rendered, contains('flutter pub get @packages/core'));
+      },
+    );
+
+    test('workspace format skips generated .zorphy.dart files', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
+      write(
+        root.path,
+        'packages/core/pubspec.yaml',
+        'name: core\nversion: 1.0.0\n',
+      );
+      write(root.path, 'packages/core/lib/foo.dart', 'void foo() {}\n');
+      write(root.path, 'packages/core/lib/foo.zorphy.dart', '// generated\n');
+
+      expect(await command().run(<String>['format']), 0);
+
+      final coreFormat = calls
+          .where(
+            (call) =>
+                call[0] == 'dart' &&
+                call[1] == 'format' &&
+                call.last == '@packages/core',
+          )
+          .single;
+      // After the flags the arguments are the files to format: foo.dart
+      // yes, the generated foo.zorphy.dart no.
+      final formatted = coreFormat.sublist(4);
+      expect(formatted, isNotEmpty);
+      expect(formatted.any((file) => file.endsWith('foo.dart')), isTrue);
+      expect(
+        formatted.any((file) => file.endsWith('.zorphy.dart')),
+        isFalse,
+        reason: 'generated *.zorphy.dart files are excluded from format',
+      );
+    });
+
+    test(
+      'a directory symlink cycle under apps/ does not hang discover()',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
+        write(root.path, 'apps/mobile/pubspec.yaml', 'name: demo_mobile\n');
+        write(root.path, 'apps/loop/pubspec.yaml', 'name: demo_loop\n');
+        Link(p.join(root.path, 'apps', 'loop', 'back'))
+            .createSync(p.join(root.path, 'apps'));
+
+        // The cycle would recurse through the symlink; run discover in an
+        // isolate with a timeout so a regression fails instead of hanging.
+        final rootPath = root.path;
+        final names = await Isolate.run(() {
+          final command = WorkspaceCommand(
+            root: rootPath,
+            runProcess: (executable, arguments, directory) async =>
+                ProcessResult(0, 0, '', ''),
+            emit: (_) {},
+            emitError: (_) {},
+          );
+          return command.discover().map((package) => package.name).toList();
+        }).timeout(const Duration(seconds: 30));
+
+        expect(names, contains('demo_mobile'));
+        expect(names, contains('demo_loop'));
+        // The cycle must not duplicate packages: the fixed walker never
+        // re-enters the symlinked directory, so exactly three packages.
+        expect(names.toSet(), {
+          'demo',
+          'demo_loop',
+          'demo_mobile',
+        }, reason: 'the symlink cycle must not duplicate packages');
+        expect(names.length, 3);
+      },
+    );
   });
 
   group('CLI surface (invalid option)', () {
