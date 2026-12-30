@@ -383,8 +383,83 @@ void main() {
       expect(harness.reportText, contains('plan: 0 cancel, 0 delete, 1 keep'));
     });
 
-    test('--max-age-hours cancels an active run past its age', () async {
-      final harness = Harness();
+    // The fixture's only active run is the Release #599, which #298
+    // (fix "never auto-cancel … release/publish/deploy runs") protects, so this
+    // test cannot exercise the age cancel with it. These two focused tests use a
+    // crafted runs page instead: one non-protected run for the age cancel, one
+    // release run for the never-cancel rule.
+    test(
+      '--max-age-hours cancels a non-protected active run past its age',
+      () async {
+        final harness = Harness(
+          api: FixtureApi(
+            overrides: <String, GitHubReply>{
+              'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+                <Map<String, Object?>>[
+                  <String, Object?>{
+                    'id': 800,
+                    'workflow_id': 1,
+                    'name': 'CI Gate',
+                    'head_branch': 'feat/x',
+                    'event': 'push',
+                    'status': 'in_progress',
+                    'conclusion': null,
+                    'created_at': '2026-12-10T06:00:00Z',
+                  },
+                ],
+              ),
+            },
+          ),
+        );
+        expect(
+          await harness.run(<String>[
+            '--owner',
+            'arrrrny',
+            '--repos',
+            'zorphy',
+            '--max-age-hours',
+            '24',
+            '--dry-run',
+            '-v',
+          ]),
+          0,
+        );
+        expect(
+          harness.reportText,
+          contains(
+            'cancel arrrrny/zorphy#800 '
+            '(CI Gate, feat/x, active longer than 24h)',
+          ),
+        );
+        expect(
+          harness.reportText,
+          contains('plan: 1 cancel, 0 delete, 0 keep'),
+        );
+      },
+    );
+
+    test('--max-age-hours keeps a release run past its age '
+        '(never auto-cancelled, #298)', () async {
+      final harness = Harness(
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+              <Map<String, Object?>>[
+                <String, Object?>{
+                  'id': 801,
+                  'workflow_id': 2,
+                  'name': 'Release',
+                  'head_branch': 'v9.9.9',
+                  'event': 'push',
+                  'status': 'in_progress',
+                  'conclusion': null,
+                  'created_at': '2026-12-10T05:00:00Z',
+                },
+              ],
+            ),
+          },
+        ),
+      );
       expect(
         await harness.run(<String>[
           '--owner',
@@ -401,11 +476,11 @@ void main() {
       expect(
         harness.reportText,
         contains(
-          'cancel arrrrny/zorphy#599 '
-          '(Release, v3.8.0, active longer than 24h)',
+          'keep arrrrny/zorphy#801 '
+          '(release/publish/deploy workflow — never auto-cancelled)',
         ),
       );
-      expect(harness.reportText, contains('plan: 2 cancel, 2 delete, 4 keep'));
+      expect(harness.reportText, contains('plan: 0 cancel, 0 delete, 1 keep'));
     });
 
     test('--max-age-hours 0 disables the age rule', () async {
