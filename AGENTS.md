@@ -151,7 +151,7 @@ zci proof-check [--app <path>]
 zci sweep-progress <measure-dir> [--json]
 zci status --pid <pid> [--phase <phase>] [--log <path>] [--done <n>] [--total <n>] [--exit-code <code>] [--status-file <path>] [--json]
 zci run <command> [--status <path>] [--log <path>] [--profile <profile>] [--cwd <dir>] [--heartbeat-seconds <n>] [--max-seconds <n>] [--kill-after <n>] [--quiet] [--json]
-zci train [--version <v>] [--version-for <repo>=<v>]... [--root <dir>] [--log-dir <dir>] [--registry <url>] [--only <prefixes>] [--skip <prefixes>] [--dry-run] [--resume] [--list]
+zci train [--version <v>] [--version-for <repo>=<v>]... [--root <dir>] [--log-dir <dir>] [--registry <url>] [--only <prefixes>] [--skip] [--dry-run] [--resume] [--list]
 zci release-audit [--root <path>] [--branch <name>] [--only <prefixes>]
                   [--skip <prefixes>] [--no-fetch] [--json]
 ```

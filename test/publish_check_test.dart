@@ -124,6 +124,14 @@ description: A demo package.
     expect(calls, isEmpty, reason: 'no publish step may run without a repo');
   });
 
+  test('the default error sink is stderr.writeln', () {
+    // The CLI (lib/src/cli.dart) constructs PublishCheck without emitError and
+    // relies on this default, so a regression to stdout.writeln would mix
+    // --progress diagnostics into the report on stdout.
+    final command = PublishCheck(root: root.path);
+    expect(command.emitError, equals(stderr.writeln));
+  });
+
   test('progress narrates the wait for a version to go live', () async {
     final client = MockClient((_) async => http.Response('not found', 404));
 
