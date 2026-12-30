@@ -508,18 +508,21 @@ void main() {
     );
   });
 
-  group('the repository gate: this checkout\'s own lib/src is within the ceiling', () {
-    test('the real lib/src passes the 600-line ceiling', () async {
-      final packageRoot = await _packageRoot();
-      lines.clear();
-      final code = await FileLengthCheck(
-        root: packageRoot,
-        emit: lines.add,
-      ).run(<String>['--roots', 'lib/src', '--format', 'text']);
-      expect(code, 0, reason: output());
-      expect(output(), contains('OK'));
-    });
-  });
+  group(
+    'the repository gate: this checkout\'s own lib/src is within the ceiling',
+    () {
+      test('the real lib/src passes the 600-line ceiling', () async {
+        final packageRoot = await _packageRoot();
+        lines.clear();
+        final code = await FileLengthCheck(
+          root: packageRoot,
+          emit: lines.add,
+        ).run(<String>['--roots', 'lib/src', '--format', 'text']);
+        expect(code, 0, reason: output());
+        expect(output(), contains('OK'));
+      });
+    },
+  );
 }
 
 /// The package root, resolved from the package URI rather than the process
