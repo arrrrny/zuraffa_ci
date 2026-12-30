@@ -357,10 +357,12 @@ bool _isEchoOrPrintf(String command) {
 }
 
 /// True when [command] invokes a mutation command rather than merely
-/// mentioning one (#339): an echo/printf argument, a `dart run` of a script
-/// path, or any string carrying a mutation package name as text is not a
-/// sweep. Only a bare mutation executable (or a path to one) or a `dart run`
-/// of a mutation package:exe or bare mutation command counts.
+/// mentioning one (#339): an echo/printf argument, a `dart run` of an
+/// example or unknown script path, or any string carrying a mutation
+/// package name as text is not a sweep; a script path naming the real gate
+/// CLI mutates (#385). Only a bare mutation executable (or a path to one)
+/// or a `dart run` of a mutation package:exe or bare mutation command
+/// counts.
 bool _invokesMutationCommand(String command) {
   if (_isEchoOrPrintf(command)) return false;
   final words = <String>[];
@@ -377,6 +379,15 @@ bool _invokesMutationCommand(String command) {
   final basename = target.contains('/')
       ? target.substring(target.lastIndexOf('/') + 1)
       : target;
+  if (basename.endsWith('.dart')) {
+    // A script path: the example sweeps nothing and an unknown path is text,
+    // but the real gate CLI invoked by script path mutates. Scope the
+    // exemption to the example/unknown scripts, not the gate (#385: the
+    // blanket exemption misclassified `dart run bin/zmutation_gate.dart
+    // ratchet` as text).
+    final tool = basename.substring(0, basename.length - '.dart'.length);
+    return _mutationCommands.contains(tool);
+  }
   return _mutationCommands.contains(basename);
 }
 
@@ -424,9 +435,13 @@ MutationScope mutationScopeOf(CiJob job) {
       // full.
       if (!_invokesMutationCommand(command)) continue;
       // The certification decision reads evidence; it mutates nothing.
-      if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(command)) continue;
+      if (RegExp(r'zmutation_gate(\.dart)?\s+certify\b').hasMatch(command)) {
+        continue;
+      }
       // Restoring the tree a sweep mutated is cleanup, not a sweep.
-      if (RegExp(r'zmutation_gate\s+tree-guard\b').hasMatch(command)) continue;
+      if (RegExp(r'zmutation_gate(\.dart)?\s+tree-guard\b').hasMatch(command)) {
+        continue;
+      }
       if (command.contains('--aggregate-shards')) continue;
       if (!_changedSliceFlags.any(command.contains) &&
           !_consumesEmittedScope(command, emittedScope)) {

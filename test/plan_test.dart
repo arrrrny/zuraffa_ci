@@ -878,5 +878,43 @@ jobs:
         );
       },
     );
+
+    test('a script-path invocation of the real gate ratchet still classifies full (#385)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'dart run bin/zmutation_gate.dart ratchet --budget 100 '
+                '--max-files 10',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'the real gate CLI swept by script path is a sweep (#385)',
+      );
+    });
+
+    test('a script-path tree-guard restore is not a sweep (#385)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'dart run bin/zmutation_gate.dart tree-guard --restore',
+          ]),
+        ),
+        MutationScope.none,
+        reason:
+            'it restores the tree the sweep mutated; it mutates nothing (#385)',
+      );
+    });
+
+    test('a script-path certify is not a sweep (#385)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('certify', <String>[
+            'dart run bin/zmutation_gate.dart certify --head HEAD',
+          ]),
+        ),
+        MutationScope.none,
+        reason: 'the certification decision reads evidence; it mutates nothing (#385)',
+      );
+    });
   });
 }
