@@ -90,9 +90,9 @@ void main() {
   });
 
   // sweep-progress takes a positional <measure-dir> and has no separate help
-  // text: `--help` is not a flag it understands, so it prints its usage line
-  // and exits 2. The pin locks that behavior exactly rather than inventing a
-  // help text the command does not have.
+  // text: `--help` prints its usage line and exits 0 (#310). The pin locks
+  // that behavior exactly rather than inventing a help text the command does
+  // not have.
   test('sweep-progress --help is pinned', () async {
     final result = await Process.run(Platform.resolvedExecutable, <String>[
       'run',
@@ -100,7 +100,7 @@ void main() {
       'sweep-progress',
       '--help',
     ]);
-    expect(result.exitCode, 2);
+    expect(result.exitCode, 0);
     expect(result.stdout, '$sweepProgressUsage\n');
   });
 }
