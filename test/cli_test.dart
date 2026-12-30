@@ -767,6 +767,165 @@ jobs:
         reason: 'the conflicted worktree is unregistered too',
       );
     });
+
+    test('under --merge-with the github.sha value is the merge commit, not the '
+        'pre-merge HEAD', () async {
+      git(<String>['checkout', '-qb', 'feature']);
+      File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('two\n');
+      git(<String>['add', '-A']);
+      git(<String>['commit', '-qm', 'feature']);
+      git(<String>['checkout', '-q', baseBranch]);
+      final preMergeHead = gitOut(<String>['rev-parse', 'HEAD']);
+
+      final code = await runLocalCi(<String>[
+        '--repo',
+        repo.path,
+        '--merge-with',
+        'feature',
+        '--keep-worktree',
+        '--quiet',
+      ]);
+      expect(code, 0, reason: 'the merge run passes');
+
+      // The run graded a throwaway worktree; --keep-worktree leaves it
+      // registered so the test can read the commit that was actually
+      // graded, rather than the unmerged checkout.
+      final mergeWorktrees = gitOut(<String>['worktree', 'list', '--porcelain'])
+          .split('\n')
+          .where((line) => line.startsWith('worktree '))
+          .map((line) => line.substring('worktree '.length))
+          .toList();
+      final extra = mergeWorktrees.where((path) => path != repo.path).toList();
+      expect(
+        extra,
+        hasLength(1),
+        reason: 'the run left exactly one worktree beyond the main checkout',
+      );
+      final mergeWorktree = extra.single;
+      addTearDown(
+        () => Directory(mergeWorktree).parent.deleteSync(recursive: true),
+      );
+
+      final mergeHead = Process.runSync('git', <String>[
+        '-C',
+        mergeWorktree,
+        'rev-parse',
+        'HEAD',
+      ]).stdout.toString().trim();
+      expect(
+        mergeHead,
+        isNot(preMergeHead),
+        reason: 'the graded commit differs from the unmerged checkout HEAD',
+      );
+
+      final ctx = File(p.join(mergeWorktree, 'ctx.txt'));
+      expect(
+        ctx.existsSync(),
+        isTrue,
+        reason: 'the probe step ran in the merge worktree',
+      );
+      final sha = ctx
+          .readAsLinesSync()
+          .firstWhere((line) => line.startsWith('sha='))
+          .substring('sha='.length);
+      expect(
+        sha,
+        mergeHead,
+        reason: 'under --merge-with, github.sha is the merge worktree HEAD',
+      );
+      expect(
+        sha,
+        isNot(preMergeHead),
+        reason: 'github.sha is not the unmerged checkout HEAD',
+      );
+    });
+
+    test(
+      'under --merge-with the github.event.before value is the merge base '
+      'with origin/master computed in the merge worktree, not repoRoot',
+      () async {
+        // M0: the setUp commit. Branch A sits on M0. master advances to M1
+        // (a commit only master has) and origin/master follows it; branch B is
+        // cut from M1 and carries one more commit. From A, --merge-with B
+        // grades a worktree that fast-forwards onto B, so the merge base of
+        // origin/master (M1) with that worktree's HEAD is M1, while the merge
+        // base of origin/master with repoRoot (A at M0) is M0. The runRoot
+        // fix is what makes the probe report M1; reverting it to repoRoot
+        // would report M0 and fail this test.
+        git(<String>['checkout', '-qb', 'A']);
+        git(<String>['checkout', '-q', baseBranch]);
+        File(p.join(repo.path, 'tracked.txt')).writeAsStringSync('m1\n');
+        git(<String>['add', '-A']);
+        git(<String>['commit', '-qm', 'M1']);
+        final m1 = gitOut(<String>['rev-parse', 'HEAD']);
+        git(<String>['update-ref', 'refs/remotes/origin/master', m1]);
+        git(<String>['checkout', '-q', 'A']);
+        git(<String>['checkout', '-qb', 'B', m1]);
+        File(p.join(repo.path, 'feature.txt')).writeAsStringSync('b\n');
+        git(<String>['add', '-A']);
+        git(<String>['commit', '-qm', 'B2']);
+        final b2 = gitOut(<String>['rev-parse', 'HEAD']);
+        git(<String>['checkout', '-q', 'A']);
+
+        final code = await runLocalCi(<String>[
+          '--repo',
+          repo.path,
+          '--base',
+          'origin/master',
+          '--merge-with',
+          'B',
+          '--keep-worktree',
+          '--quiet',
+        ]);
+        expect(code, 0, reason: 'the merge run passes');
+
+        // The run graded a throwaway worktree; --keep-worktree leaves it
+        // registered so the test can read what was actually graded, rather
+        // than the unmerged checkout on branch A.
+        final mergeWorktrees =
+            gitOut(<String>['worktree', 'list', '--porcelain'])
+                .split('\n')
+                .where((line) => line.startsWith('worktree '))
+                .map((line) => line.substring('worktree '.length))
+                .toList();
+        final extra = mergeWorktrees
+            .where((path) => path != repo.path)
+            .toList();
+        expect(
+          extra,
+          hasLength(1),
+          reason: 'the run left exactly one worktree beyond the main checkout',
+        );
+        final mergeWorktree = extra.single;
+        addTearDown(
+          () => Directory(mergeWorktree).parent.deleteSync(recursive: true),
+        );
+
+        final ctx = File(p.join(mergeWorktree, 'ctx.txt'));
+        expect(ctx.existsSync(), isTrue, reason: 'the probe step ran');
+
+        String probe(String key) => ctx
+            .readAsLinesSync()
+            .firstWhere((line) => line.startsWith('$key='))
+            .substring(key.length + 1);
+
+        expect(
+          probe('sha'),
+          b2,
+          reason: 'the graded commit is the merge worktree HEAD (B2)',
+        );
+        expect(
+          probe('before'),
+          m1,
+          reason:
+              'with the runRoot fix, event.before is the merge base with '
+              'origin/master computed in the merge worktree (M1); reverting '
+              'it to repoRoot would report M0, the merge base of '
+              'origin/master with branch A',
+        );
+        expect(probe('before'), isNot(headSha));
+      },
+    );
   });
 
   group('the fleet CI contract (#168)', () {
