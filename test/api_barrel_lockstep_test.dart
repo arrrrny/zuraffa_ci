@@ -113,7 +113,6 @@ void main() {
           'TrainSummary',
           'StopOutcome',
           'alreadyExistsSince',
-          'buildGroupCommand',
           'runTrainCommand',
           'Pause',
           // sweep_progress.dart

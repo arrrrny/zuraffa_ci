@@ -11,7 +11,6 @@ package:zuraffa_ci/zuraffa_ci.dart:
   trainExclusions (static const getter: Map<String, String> = {'zorphy': 'own 3.9.x line and its own release process', 'zuraffa_ci': 'own semver (1.x), tooling rather than a published plugin', 'zuraffa_mutation_gate': 'own semver (0.x), tooling rather than a plugin', 'zuraffa_browser': 'private app', 'zuraffa_browser_core': 'private library', 'zuraffa_flutter': 'published by zuraffa/scripts/publish.sh in the same run', 'zuraffa-zed': 'a Zed extension, shipped as a PR to the extensions repo', 'zuraffa-demo': 'not a published package', 'zuraffa-speckit': 'not a published package'})
   alreadyExistsSince (function: Future<bool> Function(String, int))
   apiGoldenDiff (function: List<String> Function(String, String))
-  buildGroupCommand (function: ({List<String> command, bool killGroup})? Function({required List<String> arguments, required String executable, required bool hasSetsid, required bool isWindows, required String? python3}))
   describeLog (function: String Function(String?))
   evaluateCondition (function: bool? Function(String, ExpressionContext, {bool cancelled = false, bool failure = false, bool success = true}))
   exclusionReason (function: String? Function(String))
@@ -57,6 +56,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   runTrainCommand (function: Future<int> Function(List<String>, {void Function(String)? emit, Map<String, String> environment = {}, TrainFs? fs, TrainIo? io, DateTime Function()? now, Future<void> Function(Duration)? pause, TrainRegistry? registry}))
   sampleProcessTreeCpu (function: Future<Duration?> Function(int))
   spawnLocal (function: Future<RunHandle> Function(List<String>, {String? workingDirectory}))
+  spawnProcessGroup (function: Future<ProcessGroupHandle> Function(String, List<String>, {Map<String, String>? environment, bool includeParentEnvironment = true, ProcessStartMode mode, String? workingDirectory}))
   splitPrefixes (function: List<String> Function(String?))
   sweepRunnerAlive (function: bool Function(String, int))
   tierOf (function: int Function(String))
@@ -649,6 +649,14 @@ package:zuraffa_ci/zuraffa_ci.dart:
     offPlatform (getter: bool)
     workflowEnv (getter: Map<String, String>)
     workflowFile (getter: String)
+  ProcessGroupHandle (class extends Object, final):
+    new (constructor: ProcessGroupHandle Function({int? pgid, required Process process}))
+    pgid (getter: int?)
+    process (getter: Process)
+    kill (method: Future<void> Function())
+    signalKill (method: void Function())
+    signalTerminate (method: void Function())
+    terminate (method: Future<void> Function({Duration grace = Duration(seconds: 5)}))
   ProcessSample (class extends Object):
     new (const constructor: ProcessSample Function({required Duration? cpu, required int parentPid, required int pid, required String state}))
     cpu (getter: Duration?)
@@ -1054,5 +1062,6 @@ dart:io:
   Directory (referenced)
   Process (referenced)
   ProcessResult (referenced)
+  ProcessStartMode (referenced)
 package:http/src/client.dart (^1.7.0):
   Client (referenced)
