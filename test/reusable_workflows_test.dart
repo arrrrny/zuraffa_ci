@@ -499,6 +499,254 @@ $withLines''');
     );
   });
 
+  test('reusable-dart.yml adds upload-coverage-artifact / coverage-artifact-name and uploads the coverage head (issue #376)', () {
+    // Pins issue #376: the reusable test job gains an opt-in artifact upload so
+    // a caller with its own floor keeps the single suite run and still hands a
+    // PR mutation caller the coverage. Default off (existing behavior
+    // unchanged); when on AND a floor is set, the job writes coverage/lcov.head
+    // (`git rev-parse HEAD`) and uploads lcov.info + lcov.head under the named
+    // artifact, SHA-pinned, if-no-files-found: error. Structure is asserted on
+    // the raw document (the plan does not bind `with` expressions); the plan
+    // checks gate activity on/off/no-floor.
+    final doc = document('reusable-dart.yml');
+    final call = ((doc['on'] ?? doc[true]) as Map)['workflow_call'] as Map;
+    final inputs = call['inputs'] as Map<Object?, Object?>;
+
+    // The new inputs, with the acceptance defaults.
+    final uploadInput = inputs['upload-coverage-artifact'];
+    expect(
+      uploadInput,
+      isNotNull,
+      reason: 'upload-coverage-artifact input is missing',
+    );
+    expect(
+      (uploadInput as Map)['type'],
+      'boolean',
+      reason: 'upload-coverage-artifact must be a boolean input',
+    );
+    expect(
+      uploadInput['default'],
+      isFalse,
+      reason: 'upload-coverage-artifact must default to false',
+    );
+
+    final nameInput = inputs['coverage-artifact-name'];
+    expect(
+      nameInput,
+      isNotNull,
+      reason: 'coverage-artifact-name input is missing',
+    );
+    expect(
+      (nameInput as Map)['type'],
+      'string',
+      reason: 'coverage-artifact-name must be a string input',
+    );
+    expect(
+      nameInput['default'],
+      'pr-coverage',
+      reason: "coverage-artifact-name must default to 'pr-coverage'",
+    );
+
+    // The test job's raw steps.
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    final testJob = jobs['test'] as Map<Object?, Object?>;
+    final steps = (testJob['steps'] as List<Object?>)
+        .cast<Map<Object?, Object?>>();
+
+    // The upload step: actions/upload-artifact pinned to a 40-hex sha, named
+    // from coverage-artifact-name, if-no-files-found: error, uploading both
+    // lcov.info and lcov.head, gated on the floor AND the opt-in.
+    final uploadRaw = steps.firstWhere(
+      (s) =>
+          s['uses'] is String &&
+          (s['uses'] as String).startsWith('actions/upload-artifact@'),
+    );
+    final uploadUses = uploadRaw['uses'] as String;
+    expect(
+      RegExp(r'^actions/upload-artifact@[0-9a-f]{40}$').hasMatch(uploadUses),
+      isTrue,
+      reason: 'actions/upload-artifact must be pinned to a 40-hex commit sha',
+    );
+    final uploadWith = uploadRaw['with'] as Map<Object?, Object?>;
+    expect(
+      uploadWith['name'],
+      r'${{ inputs.coverage-artifact-name }}',
+      reason: 'the upload name must be coverage-artifact-name',
+    );
+    expect(
+      uploadWith['if-no-files-found'],
+      'error',
+      reason: 'the upload must set if-no-files-found: error',
+    );
+    final uploadPath = uploadWith['path'] is String
+        ? uploadWith['path'] as String
+        : (uploadWith['path'] as List).join('\n');
+    expect(
+      uploadPath,
+      contains('coverage/lcov.info'),
+      reason: 'the upload must include coverage/lcov.info',
+    );
+    expect(
+      uploadPath,
+      contains('coverage/lcov.head'),
+      reason: 'the upload must include coverage/lcov.head',
+    );
+    final uploadIf = '${uploadRaw['if'] ?? ''}';
+    expect(
+      uploadIf,
+      contains('upload-coverage-artifact'),
+      reason: 'the upload must be gated on upload-coverage-artifact',
+    );
+    expect(
+      uploadIf,
+      contains("coverage-min != '0'"),
+      reason: 'the upload must be gated on a non-zero coverage-min',
+    );
+
+    // The head write step: records the commit into coverage/lcov.head, gated
+    // on the same floor + opt-in.
+    final headRaw = steps.firstWhere(
+      (s) =>
+          s['run'] is String &&
+          (s['run'] as String).contains('rev-parse HEAD') &&
+          (s['run'] as String).contains('coverage/lcov.head'),
+    );
+    expect(
+      (headRaw['run'] as String).trim(),
+      contains('git rev-parse HEAD > coverage/lcov.head'),
+      reason:
+          'the head write must record the commit SHA into coverage/lcov.head',
+    );
+    final headIf = '${headRaw['if'] ?? ''}';
+    expect(
+      headIf,
+      contains('upload-coverage-artifact'),
+      reason: 'the head write must be gated on upload-coverage-artifact',
+    );
+    expect(
+      headIf,
+      contains("coverage-min != '0'"),
+      reason: 'the head write must be gated on a non-zero coverage-min',
+    );
+
+    // Gate activity via the plan: on+floor runs both; off+floor and
+    // on+no-floor run neither.
+    bool stepActive(
+      Map<String, String> withInputs,
+      bool Function(CiStep) match,
+    ) {
+      final dir = Directory.systemTemp.createTempSync('zuraffa_ci_376_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final wf = Directory(p.join(dir.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(
+        p.join(wf.path, 'reusable-dart.yml'),
+      ).writeAsStringSync(File(path('reusable-dart.yml')).readAsStringSync());
+      final withLines = withInputs.entries
+          .map((e) => '      ${e.key}: ${e.value}')
+          .join('\n');
+      File(p.join(wf.path, 'caller.yml')).writeAsStringSync('''
+name: caller
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    uses: ./.github/workflows/reusable-dart.yml
+    with:
+$withLines''');
+      final workflows = WorkflowLoader(dir.path).loadForEvent('pull_request');
+      expect(workflows, hasLength(1), reason: 'the caller loads');
+      final plan = PlanBuilder(includeMutationSweeps: false)
+          .build(workflows)
+          .single;
+      final testJobPlan = plan.jobs.firstWhere(
+        (j) => j.job.id.contains('test') && !j.job.id.contains('analyze'),
+      );
+      final ctx = ExpressionContext(
+        repoRoot: Directory.current.path,
+        runnerTemp: Directory.systemTemp.createTempSync('zci_ctx_'),
+        inputs: testJobPlan.inputs,
+      );
+      return testJobPlan.job.steps.any(
+        (s) =>
+            match(s) &&
+            (s.ifCondition == null ||
+                (evaluateCondition(s.ifCondition!, ctx) ?? false)),
+      );
+    }
+
+    // On + floor: the head write and the upload both run.
+    expect(
+      stepActive(<String, String>{
+        'coverage-min': '90',
+        'upload-coverage-artifact': 'true',
+      }, (s) => s.isUploadArtifact),
+      isTrue,
+      reason: 'upload on + floor must upload',
+    );
+    expect(
+      stepActive(
+        <String, String>{
+          'coverage-min': '90',
+          'upload-coverage-artifact': 'true',
+        },
+        (s) =>
+            (s.run ?? '').contains('rev-parse HEAD') &&
+            (s.run ?? '').contains('coverage/lcov.head'),
+      ),
+      isTrue,
+      reason: 'upload on + floor must write lcov.head',
+    );
+
+    // Off + floor: neither runs (default behavior unchanged).
+    expect(
+      stepActive(<String, String>{
+        'coverage-min': '90',
+        'upload-coverage-artifact': 'false',
+      }, (s) => s.isUploadArtifact),
+      isFalse,
+      reason: 'upload off must not upload, even with a floor',
+    );
+    expect(
+      stepActive(
+        <String, String>{
+          'coverage-min': '90',
+          'upload-coverage-artifact': 'false',
+        },
+        (s) =>
+            (s.run ?? '').contains('rev-parse HEAD') &&
+            (s.run ?? '').contains('coverage/lcov.head'),
+      ),
+      isFalse,
+      reason: 'upload off must not write lcov.head',
+    );
+
+    // On + no floor: the plain suite runs, neither writes nor uploads.
+    expect(
+      stepActive(<String, String>{
+        'coverage-min': '0',
+        'upload-coverage-artifact': 'true',
+      }, (s) => s.isUploadArtifact),
+      isFalse,
+      reason: 'upload on with coverage-min 0 must not upload (no floor)',
+    );
+    expect(
+      stepActive(
+        <String, String>{
+          'coverage-min': '0',
+          'upload-coverage-artifact': 'true',
+        },
+        (s) =>
+            (s.run ?? '').contains('rev-parse HEAD') &&
+            (s.run ?? '').contains('coverage/lcov.head'),
+      ),
+      isFalse,
+      reason: 'upload on with coverage-min 0 must not write lcov.head',
+    );
+  });
+
   test(
     'the flutter analyze and test jobs carry the 60-minute budget (issue #287)',
     () {
