@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../cleanup.dart';
+import '../process_group.dart';
 import '../script_guard.dart';
 import '../secrets.dart';
 import '../status.dart' show parseCpuTime;
@@ -191,101 +192,40 @@ class StepProcess {
       ...env,
     };
 
-    // `setsid` is the direct way on Linux; elsewhere a tiny bash wrapper
-    // enables job control and reports the group leader's pid.
-    final pidFile = File(
-      p.join(runnerTemp.path, stepTempName('step_pgid', stamp, '')),
-    );
-    File? wrapperFile;
-    // The per-step scratch files never outlive the step. The same cleanup
-    // covers a spawn that throws before there is a process to own them.
+    // The primitive spawns the step in its own process group (setsid, else the
+    // python3 setpgid wrapper, else direct) and owns the handle: the abort and
+    // watchdog paths below signal the whole group through it, so a step's
+    // grandchildren die with it. `processEnvironment` is the complete child
+    // environment (secrets already stripped), which the primitive takes as-is
+    // without inheriting the parent.
+    // The per-step scratch script never outlives the step; the same cleanup
+    // covers a spawn that throws before there is a handle to own it.
     void deleteScratch() {
       _deleteQuietly(scriptFile);
-      if (wrapperFile != null) _deleteQuietly(wrapperFile);
     }
 
-    final Process process;
+    final ProcessGroupHandle handle;
     try {
-      if (_hasSetsid) {
-        process = await Process.start(
-          'setsid',
-          <String>[shellExecutable, ...shellArgs],
-          workingDirectory: cwd,
-          environment: processEnvironment,
-          includeParentEnvironment: false,
-          runInShell: false,
-        );
-      } else {
-        final wrapper = File(
-          p.join(runnerTemp.path, stepTempName('step_group', stamp, '.sh')),
-        );
-        wrapperFile = wrapper;
-        wrapper.writeAsStringSync(
-          '#!/bin/bash\n'
-          'set -m\n'
-          'pidfile="\$1"; shift\n'
-          '"\$@" &\n'
-          'child=\$!\n'
-          'set +m\n'
-          'echo "\$child" > "\$pidfile"\n'
-          'wait "\$child"\n',
-        );
-        process = await Process.start(
-          'bash',
-          <String>[wrapper.path, pidFile.path, shellExecutable, ...shellArgs],
-          workingDirectory: cwd,
-          environment: processEnvironment,
-          includeParentEnvironment: false,
-          runInShell: false,
-        );
-      }
+      handle = await spawnProcessGroup(
+        shellExecutable,
+        shellArgs,
+        workingDirectory: cwd,
+        environment: processEnvironment,
+      );
     } on ProcessException {
       deleteScratch();
       rethrow;
     }
+    final process = handle.process;
 
     final cleanup = CleanupRegistry.instance;
-    // An abort must take the step's whole tree with it. The group is resolved
-    // at abort time (the wrapper's pid file lands just after the spawn) and is
-    // never signalled when it is the runner's own.
+    // An abort must take the step's whole tree with it. The primitive owns the
+    // group (the step leads it under setsid/the wrapper), so terminating the
+    // handle signals every member; the grace lets a cleanup handler run before
+    // the SIGKILL escalation. The runner's own group is never targeted because
+    // the step is in a group of its own.
     Future<void> abortStep() async {
-      final own = processGroupOf(pid);
-      var group = _hasSetsid ? process.pid : null;
-      if (!_hasSetsid) {
-        // The wrapper writes the step's group-leader pid just after the spawn.
-        // A SIGINT in that window would leave `group` null and signal only the
-        // wrapper, whose `set -m` step sits in its own group and would be
-        // orphaned. Wait for the pid file, bounded.
-        for (
-          var attempt = 0;
-          attempt < 10 && !pidFile.existsSync();
-          attempt++
-        ) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }
-        if (pidFile.existsSync()) {
-          group = int.tryParse(pidFile.readAsStringSync().trim()) ?? group;
-        }
-      }
-      final target = group == null ? null : safeSignalTarget(group, own);
-      if (target != null) {
-        _signalGroup(target, 'TERM');
-        // Give a cleanup handler a bounded moment before the uncatchable kill.
-        if (!await waitUntilGone(
-          () => _groupAlive(target),
-          grace: abortGracePeriod,
-        )) {
-          _signalGroup(target, 'KILL');
-        }
-      } else {
-        process.kill(ProcessSignal.sigterm);
-        if (!await waitUntilGone(
-          () => _processAlive(process.pid),
-          grace: abortGracePeriod,
-        )) {
-          process.kill(ProcessSignal.sigkill);
-        }
-      }
+      await handle.terminate(grace: abortGracePeriod);
     }
 
     cleanup.register(abortStep);
@@ -407,7 +347,7 @@ class StepProcess {
           if (silence < heartbeatWindow) return;
           sampling = true;
           try {
-            final group = stepGroupPid(leader: process.pid, pidFile: pidFile);
+            final group = handle.pgid ?? process.pid;
             final sample = cpuSample ?? processGroupCpuTime;
             final before = await sample(group);
             await Future<void>.delayed(heartbeatSampleWindow);
@@ -454,18 +394,6 @@ class StepProcess {
       var timedOut = false;
       var hung = false;
       if (outcome is String) {
-        // The wrapper writes the group leader's pid just after the spawn; the
-        // watchdog fires seconds later, but read with a short grace anyway.
-        var pgid = process.pid;
-        if (!_hasSetsid) {
-          for (var attempt = 0; attempt < 100; attempt++) {
-            if (pidFile.existsSync()) break;
-            await Future<void>.delayed(const Duration(milliseconds: 20));
-          }
-          if (pidFile.existsSync()) {
-            pgid = int.tryParse(pidFile.readAsStringSync().trim()) ?? pgid;
-          }
-        }
         if (outcome == 'idle') {
           hung = true;
           lines.add('idle for ${idle}s - killed the process group');
@@ -475,27 +403,18 @@ class StepProcess {
           lines.add('timed out after ${hard}s');
           emit('    │ step exceeded ${hard}s - killing its process group');
         }
-        // Never signal a group that is this runner's own: the macOS wrapper
-        // shares zci's process group, so a missing pid file would otherwise
-        // make `kill -KILL -- -$pgid` kill zci and its parent shell.
-        final target = safeSignalTarget(pgid, processGroupOf(pid));
-        void signal(String name) {
-          if (target != null) {
-            _signalGroup(target, name);
-          } else if (name == 'KILL') {
-            process.kill(ProcessSignal.sigkill);
-          } else {
-            process.kill(ProcessSignal.sigterm);
-          }
-        }
-
-        signal('TERM');
+        // The primitive owns the group, so the signals hit the whole tree: the
+        // step is in a group of its own (never the runner's), and a step that
+        // ignores SIGTERM still dies with its grandchildren. The bounded drains
+        // keep the exit-code contract: the real code when the tree drains, else
+        // 124.
+        handle.signalTerminate();
         try {
           exitCode = await drained.timeout(const Duration(seconds: 5));
         } on TimeoutException {
           // Escalate after the grace period: a process that ignores SIGTERM
           // must not outlive the step.
-          signal('KILL');
+          handle.signalKill();
           try {
             exitCode = await drained.timeout(const Duration(seconds: 5));
           } on TimeoutException {
@@ -518,26 +437,10 @@ class StepProcess {
       );
     } finally {
       cleanup.unregister(abortStep);
-      // The script/wrapper/pid files are per-step scratch: a shared
-      // runnerTemp would otherwise accumulate one set per step forever.
+      // The script is per-step scratch: a shared runnerTemp would otherwise
+      // accumulate one set per step forever.
       deleteScratch();
-      _deleteQuietly(pidFile);
     }
   }
 
-  /// True when this host has `setsid`, which puts a step in its own session
-  /// and process group in one call.
-  static bool get _hasSetsid {
-    _setsidAvailable ??= () {
-      try {
-        final probe = Platform.isWindows ? 'where' : 'which';
-        return Process.runSync(probe, <String>['setsid']).exitCode == 0;
-      } on ProcessException {
-        return false;
-      }
-    }();
-    return _setsidAvailable!;
   }
-
-  static bool? _setsidAvailable;
-}

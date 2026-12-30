@@ -38,11 +38,11 @@ final class ProcessGroupHandle {
   /// signal is a no-op then. Waits for the process to exit (or the grace to
   /// expire and the SIGKILL to land) before completing.
   Future<void> terminate({Duration grace = const Duration(seconds: 5)}) async {
-    await _signal('TERM');
+    _signalSync('TERM');
     try {
       await process.exitCode.timeout(grace);
     } on TimeoutException {
-      await _signal('KILL');
+      _signalSync('KILL');
       // The uncatchable kill lands; do not hang the caller on a process in
       // uninterruptible sleep that outlives it — bound the reap and return.
       await process.exitCode.timeout(grace);
@@ -52,13 +52,21 @@ final class ProcessGroupHandle {
   /// Stop the group without asking: SIGKILL when grouped, SIGKILL on the pid
   /// when ungrouped. Best-effort — an already-dead group is fine.
   Future<void> kill() async {
-    await _signal('KILL');
+    _signalSync('KILL');
     await process.exitCode.timeout(const Duration(seconds: 5));
   }
 
+  /// Send SIGTERM to the whole group (or the direct pid) now, synchronously.
+  /// For callers whose interface is synchronous (the `RunHandle` wrapper): the
+  /// signal is delivered at once, and the caller observes the exit separately.
+  void signalTerminate() => _signalSync('TERM');
+
+  /// Send SIGKILL to the whole group (or the direct pid) now, synchronously.
+  void signalKill() => _signalSync('KILL');
+
   /// Send [name] (`TERM`/`KILL`) to the whole group, or to the direct pid when
   /// ungrouped. A missing group is a no-op, not an error.
-  Future<void> _signal(String name) async {
+  void _signalSync(String name) {
     final pgid = this.pgid;
     if (pgid == null) {
       process.kill(
@@ -82,6 +90,11 @@ final class ProcessGroupHandle {
 /// direct spawn with [ProcessGroupHandle.pgid] null (logged once). Windows:
 /// a direct spawn, pgid null — there is no POSIX process group to address.
 ///
+/// When [environment] is provided it is the child's COMPLETE environment: the
+/// parent's is not inherited, so a caller that strips secrets stays stripped
+/// (the step runner relies on this). When it is null the child inherits the
+/// parent environment, as a plain `Process.start` does.
+///
 /// The public signatures of the four adopter sites are unchanged; they swap
 /// their spawn+kill for this and keep every argument they already pass.
 Future<ProcessGroupHandle> spawnProcessGroup(
@@ -97,6 +110,7 @@ Future<ProcessGroupHandle> spawnProcessGroup(
       args,
       workingDirectory: workingDirectory,
       environment: environment,
+      includeParentEnvironment: environment == null,
       mode: mode,
     );
     return ProcessGroupHandle(process: process);
@@ -108,6 +122,7 @@ Future<ProcessGroupHandle> spawnProcessGroup(
       <String>[executable, ...args],
       workingDirectory: workingDirectory,
       environment: environment,
+      includeParentEnvironment: environment == null,
       mode: mode,
     );
     // setsid execs the child (not a group leader), so the pid is the leader
@@ -123,6 +138,7 @@ Future<ProcessGroupHandle> spawnProcessGroup(
       <String>['-c', script, executable, ...args],
       workingDirectory: workingDirectory,
       environment: environment,
+      includeParentEnvironment: environment == null,
       mode: mode,
     );
     // The wrapper setpgid(0,0) then execvp'd, so its pid is the leader.
@@ -137,6 +153,7 @@ Future<ProcessGroupHandle> spawnProcessGroup(
     args,
     workingDirectory: workingDirectory,
     environment: environment,
+    includeParentEnvironment: environment == null,
     mode: mode,
   );
   return ProcessGroupHandle(process: process);

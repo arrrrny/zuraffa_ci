@@ -27,37 +27,46 @@ typedef SpawnFn = Future<RunHandle> Function(
   String? workingDirectory,
 });
 
-/// The real spawn: a child process with piped output.
+/// The real spawn: a child process with piped output, in its own process
+/// group, so a stop takes the whole tree.
 class LocalRunHandle implements RunHandle {
-  LocalRunHandle(this._process);
+  /// Wraps an existing process. Ungrouped (pgid null): terminate/kill act on
+  /// the direct pid, the previous behaviour for a direct construction.
+  LocalRunHandle(Process process)
+    : _group = ProcessGroupHandle(process: process);
 
-  final Process _process;
+  /// Wraps a process the primitive spawned into its own group: terminate/kill
+  /// take the whole group, grandchildren included.
+  LocalRunHandle._grouped(ProcessGroupHandle handle) : _group = handle;
 
-  @override
-  Stream<List<int>> get stdout => _process.stdout;
-
-  @override
-  Stream<List<int>> get stderr => _process.stderr;
-
-  @override
-  Future<int> get exitCode => _process.exitCode;
+  final ProcessGroupHandle _group;
 
   @override
-  int get pid => _process.pid;
+  Stream<List<int>> get stdout => _group.process.stdout;
 
   @override
-  void terminate() => _process.kill(ProcessSignal.sigterm);
+  Stream<List<int>> get stderr => _group.process.stderr;
 
   @override
-  void kill() => _process.kill(ProcessSignal.sigkill);
+  Future<int> get exitCode => _group.process.exitCode;
+
+  @override
+  int get pid => _group.process.pid;
+
+  @override
+  void terminate() => _group.signalTerminate();
+
+  @override
+  void kill() => _group.signalKill();
 }
 
-/// The default spawn, which runs the command on this machine.
+/// The default spawn, which runs the command on this machine in its own
+/// process group.
 Future<RunHandle> spawnLocal(
   List<String> command, {
   String? workingDirectory,
 }) async {
-  final process = await Process.start(
+  final handle = await spawnProcessGroup(
     command.first,
     command.sublist(1),
     workingDirectory: workingDirectory,
@@ -65,8 +74,8 @@ Future<RunHandle> spawnLocal(
   // Close the child's stdin before returning: a child that blocks reading it
   // would otherwise keep the pipe open and never see EOF, hanging the run's
   // end. This mirrors what `processRun` in `process.dart` relies on.
-  await process.stdin.close();
-  return LocalRunHandle(process);
+  await handle.process.stdin.close();
+  return LocalRunHandle._grouped(handle);
 }
 
 /// Runs `zci run`, returning the command's exit code.
