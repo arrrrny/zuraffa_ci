@@ -3,3 +3,6 @@
 # default on shared/loaded hosts without loosening any test assertion.
 concurrency: 2
 timeout: 120s
+tags:
+  unix: {}
+  windows: {}

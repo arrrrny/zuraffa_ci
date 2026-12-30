@@ -1,5 +1,5 @@
-/// The train's side effects: the injected IO seam and its local
-/// implementation, with the git helpers its methods share.
+/// The train's side effects: the injected IO seam, its local
+/// implementation, and the bounded process runner they share.
 part of '../train_runner.dart';
 
 /// The result of one publish attempt.
@@ -182,18 +182,13 @@ class LocalTrainIo implements TrainIo {
   ) async {
     final sink = File(log).openWrite(mode: FileMode.append);
     try {
-      final step = await _startStep(
+      final handle = await _startStep(
         p.join(repo, script),
         args,
         workingDirectory: repo,
         environment: registry.isEmpty ? null : registry,
       );
-      return await _boundedExit(
-        step.process,
-        sink,
-        scriptTimeout,
-        killGroup: step.killGroup,
-      );
+      return await _boundedExit(handle, sink, scriptTimeout);
     } finally {
       await sink.flush();
       await sink.close();
@@ -219,34 +214,24 @@ class LocalTrainIo implements TrainIo {
         String workingDirectory, {
         Map<String, String>? environment,
       }) async {
-        final step = await _startStep(
+        final handle = await _startStep(
           command.first,
           command.sublist(1),
           workingDirectory: workingDirectory,
           environment: environment ?? (registry.isEmpty ? null : registry),
         );
-        return _boundedExit(
-          step.process,
-          sink,
-          publishTimeout,
-          killGroup: step.killGroup,
-        );
+        return _boundedExit(handle, sink, publishTimeout);
       }
 
       Future<int> runGit(List<String> command, String workingDirectory) async {
-        final step = await _startStep(
+        final handle = await _startStep(
           command.first,
           command.sublist(1),
           workingDirectory: workingDirectory,
           // git needs no registry overrides; inherit the full environment.
           environment: null,
         );
-        return _boundedExit(
-          step.process,
-          sink,
-          publishTimeout,
-          killGroup: step.killGroup,
-        );
+        return _boundedExit(handle, sink, publishTimeout);
       }
 
       // Publish from a pristine clone of the exact HEAD commit, never from the
@@ -365,6 +350,92 @@ class LocalTrainIo implements TrainIo {
   }
 }
 
+/// Whether the pubspec at [dir] declares Flutter — a `flutter:` section or a
+/// dependency with `sdk: flutter` — which needs `flutter pub get` instead of
+/// `dart pub get`.
+Future<bool> _declaresFlutter(String dir) async {
+  final pubspec = File(p.join(dir, 'pubspec.yaml'));
+  if (!pubspec.existsSync()) return false;
+  final Object? document;
+  try {
+    document = loadYaml(pubspec.readAsStringSync());
+  } on YamlException {
+    return false;
+  }
+  if (document is! Map) return false;
+  if (document['flutter'] != null) return true;
+  for (final section in const <String>[
+    'dependencies',
+    'dev_dependencies',
+    'dependency_overrides',
+  ]) {
+    final declared = document[section];
+    if (declared is! Map) continue;
+    for (final entry in declared.entries) {
+      final value = entry.value;
+      if (value is Map && value['sdk'] == 'flutter') return true;
+    }
+  }
+  return false;
+}
+
+/// Removes [dir] and its contents, best-effort: a scratch tree that will not
+/// delete must not fail the publish it served.
+void _removeTree(Directory dir) {
+  try {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  } on FileSystemException {
+    // The clone is scratch; a failed delete must not mask the publish's own
+    // outcome, which the caller already has.
+  }
+}
+
+/// Matches a pub registry duplicate-version answer (case-insensitive).
+final _registryAlreadyExists = RegExp(
+  r'(?:version\s+\S+\s+of\s+package\s+\S+\s+already\s+exists|'
+  r'already\s+exists\s+on\s+(?:the\s+)?(?:server|registry|pub\.dev|pub\.zuzu\.dev)|'
+  r'already\s+exists\.?\s*(?:versions?\s+are\s+immutable|cannot\s+be\s+overwritten))',
+  caseSensitive: false,
+);
+
+/// Lines that are a local/tag/filesystem collision, not a registry answer.
+final _notRegistryAlreadyExists = RegExp(
+  r'^\s*(?:error:\s+tag\s+|fatal:|mkdir:|FileSystemException)',
+  caseSensitive: false,
+);
+
+/// Whether [log] gained a registry "already exists" answer after byte [from].
+///
+/// The publish log is shared across every package and round of a run, so an
+/// answer from an earlier attempt is not this attempt's answer. Only the
+/// bytes from [from] on are read, so a long shared log costs no more than
+/// this attempt's own output. Only registry duplicate-version phrases count:
+/// a local `error: tag ... already exists` / `fatal:` / `mkdir:` collision is
+/// not a successful publish.
+Future<bool> alreadyExistsSince(String log, int from) async {
+  final file = await File(log).open();
+  try {
+    final length = await file.length();
+    if (length <= from) {
+      return false;
+    }
+    await file.setPosition(from);
+    final bytes = await file.read(length - from);
+    final chunk = utf8.decode(bytes, allowMalformed: true);
+    for (final line in chunk.split('\n')) {
+      if (_notRegistryAlreadyExists.hasMatch(line)) {
+        continue;
+      }
+      if (_registryAlreadyExists.hasMatch(line)) {
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    await file.close();
+  }
+}
+
 /// Throws a [ProcessException] carrying git's stderr when [result] failed.
 void _requireSuccess(ProcessResult result, List<String> arguments) {
   if (result.exitCode != 0) {
@@ -381,4 +452,107 @@ void _requireSuccess(ProcessResult result, List<String> arguments) {
 String _gitFailure(ProcessException error) {
   final reason = error.message.trim().replaceAll('\n', ' ');
   return 'git ${error.arguments.join(' ')} failed: $reason';
+}
+
+/// The `timeout` convention exit code: the deadline fired and the step died.
+const int _timeoutExit = 124;
+
+/// so an injected child PATH wins over the parent's for the executable — the
+/// process still inherits the full child environment, only the lookup moves
+/// into it. Answers null when [executable] is not a bare name, when
+/// [environment] carries no PATH, when the host is Windows, or when no
+/// executable by that name is found, leaving the usual resolution in place.
+String? _resolveInPath(String executable, String? path) {
+  if (path == null ||
+      Platform.isWindows ||
+      executable.contains('/') ||
+      executable.contains(':')) {
+    return null;
+  }
+  for (final dir in path.split(Platform.pathSeparator)) {
+    if (dir.isEmpty) continue;
+    final candidate = p.join(dir, executable);
+    if (!File(candidate).existsSync()) continue;
+    final probe = Process.runSync('/bin/sh', <String>[
+      '-c',
+      'test -x "\$1"',
+      'sh',
+      candidate,
+    ]);
+    if (probe.exitCode == 0) return candidate;
+  }
+  return null;
+}
+
+/// Starts [executable] with [arguments] under the injected [environment],
+/// resolving the executable through the child's own PATH and spawning it in
+/// its own process group via the primitive, so a deadline takes the whole
+/// tree down. Answers the handle; an ungrouped host yields a null pgid and
+/// the kill then acts on the direct child.
+Future<ProcessGroupHandle> _startStep(
+  String executable,
+  List<String> arguments, {
+  required String workingDirectory,
+  Map<String, String>? environment,
+}) async {
+  final resolved =
+      _resolveInPath(executable, environment?['PATH']) ?? executable;
+  return spawnProcessGroup(
+    resolved,
+    arguments,
+    workingDirectory: workingDirectory,
+    environment: environment,
+  );
+}
+
+/// Runs [handle]'s process to its end, streaming its output into [sink], and
+/// kills the whole group at [timeout] (the primitive owns the group; an
+/// ungrouped child is killed by direct pid).
+///
+/// Answers the process exit code, or 124 (the `timeout` convention) when the
+/// deadline fired and the process was killed. A pipe a survivor still holds
+/// open is an output-drain failure, not a failed release: a process that
+/// already exited 0 answers 0.
+Future<int> _boundedExit(
+  ProcessGroupHandle handle,
+  IOSink sink,
+  Duration timeout,
+) async {
+  final process = handle.process;
+  // `forEach` drains without closing the sink: `pipe` would close it, and the
+  // sink is shared by both streams and the caller's finally.
+  var draining = true;
+  final output = Future.wait(<Future<void>>[
+    process.stdout.forEach((bytes) {
+      if (draining) sink.add(bytes);
+    }),
+    process.stderr.forEach((bytes) {
+      if (draining) sink.add(bytes);
+    }),
+  ]);
+  try {
+    await output.timeout(timeout);
+    return await process.exitCode;
+  } on TimeoutException {
+    // The whole group is the release: the step leads it under setsid/the
+    // wrapper, so the kill takes the release script, git and their children.
+    await handle.kill();
+    int? exit;
+    try {
+      exit = await process.exitCode.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      exit = null;
+    }
+    // One bounded chance for the killed tree's output to reach the log.
+    try {
+      await output.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      // A survivor outside the group still holds the pipe: the tail is lost.
+    }
+    return exit == null || exit < 0 ? _timeoutExit : exit;
+  } finally {
+    // A stream that outlives the deadline must not write into a sink the
+    // caller is about to close.
+    draining = false;
+  }
 }
