@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -506,6 +507,28 @@ void main() {
       },
     );
   });
+
+  group('the repository gate: this checkout\'s own lib/src is within the ceiling', () {
+    test('the real lib/src passes the 600-line ceiling', () async {
+      final packageRoot = await _packageRoot();
+      lines.clear();
+      final code = await FileLengthCheck(
+        root: packageRoot,
+        emit: lines.add,
+      ).run(<String>['--roots', 'lib/src', '--format', 'text']);
+      expect(code, 0, reason: output());
+      expect(output(), contains('OK'));
+    });
+  });
+}
+
+/// The package root, resolved from the package URI rather than the process
+/// working directory (tests may run with a different cwd).
+Future<String> _packageRoot() async {
+  final resolved = await Isolate.resolvePackageUri(
+    Uri.parse('package:zuraffa_ci/zuraffa_ci.dart'),
+  );
+  return Directory(resolved!.toFilePath()).parent.parent.path;
 }
 
 /// The `path` fields of the JSON issues array, in output order.
