@@ -418,6 +418,14 @@ class _ConditionParser {
         if (arguments.length < 2) {
           throw const FormatException('contains needs two arguments');
         }
+        final haystack = arguments[0];
+        if (haystack is List<Object?>) {
+          // GitHub checks element membership with its loose equality,
+          // never a stringified substring of the JSON form.
+          return haystack.any(
+            (Object? element) => _looseEquals(element, arguments[1]),
+          );
+        }
         // GitHub compares these case-insensitively.
         return text(arguments[0])
             .toLowerCase()
@@ -454,13 +462,26 @@ class _ConditionParser {
 
   /// GitHub compares loosely: a boolean against its `'true'`/`'false'`
   /// spelling, null against the empty string, and strings case-insensitively
-  /// (`'ABC' == 'abc'` is true there).
+  /// (`'ABC' == 'abc'` is true there). Cross-type comparisons go through
+  /// GitHub's `toNumber` coercion (`false == 0`, `null == ''`, `'0' == 0`).
   static bool _looseEquals(Object? left, Object? right) {
-    String text(Object? value) {
-      if (value is bool) return value ? 'true' : 'false';
-      return value?.toString() ?? '';
+    if (left is String && right is String) {
+      return left.toLowerCase() == right.toLowerCase();
     }
+    return _toNumber(left) == _toNumber(right);
+  }
 
-    return text(left).toLowerCase() == text(right).toLowerCase();
+  /// GitHub's `toNumber`: null and the empty string are 0, booleans are
+  /// 1/0, numeric strings parse, anything else is NaN (never equal).
+  static double _toNumber(Object? value) {
+    if (value == null) return 0;
+    if (value is bool) return value ? 1 : 0;
+    if (value is num) return value.toDouble();
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return 0;
+      return double.tryParse(trimmed) ?? double.nan;
+    }
+    return double.nan;
   }
 }

@@ -22,6 +22,10 @@ on:
         description: The application root, for a monorepo caller.
         type: string
         default: .
+      zuraffa-version:
+        description: Pinned pub.dev version of zuraffa providing the zfa CLI.
+        type: string
+        default: 8.0.0-dev.70
 
 permissions:
   contents: read
@@ -45,7 +49,9 @@ jobs:
       - run: dart pub get
       # `zci app-gate` invokes the `zfa` CLI (audit, tdd verify, proof check);
       # `dart pub get` never puts a dependency's executables on PATH.
-      - run: dart pub global activate zuraffa
+      - env:
+          INPUT_ZURAFFA_VERSION: ${{ inputs.zuraffa-version }}
+        run: dart pub global activate zuraffa "$INPUT_ZURAFFA_VERSION"
       - run: echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
       # The Flutter-only gates (coverage, the X-Ray E2E, the mutation sweep)
       # belong to the macOS lane or the merge gate.
