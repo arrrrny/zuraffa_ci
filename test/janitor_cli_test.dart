@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,30 @@ import 'package:zuraffa_ci/zuraffa_ci.dart';
 import 'help_texts.dart';
 
 import 'janitor_fakes.dart';
+
+Map<String, Object?> prRunJson({
+  required int id,
+  String status = 'in_progress',
+  String branch = 'feat/x',
+  List<int> pullRequests = const <int>[],
+  String createdAt = '2026-12-10T08:00:00Z',
+}) => <String, Object?>{
+  'id': id,
+  'workflow_id': 1,
+  'name': 'CI Gate',
+  'head_branch': branch,
+  'event': 'pull_request',
+  'status': status,
+  'conclusion': null,
+  'created_at': createdAt,
+  'pull_requests': <Object?>[
+    for (final number in pullRequests) <String, Object?>{'number': number},
+  ],
+};
+
+GitHubReply runsPage(List<Map<String, Object?>> runs) => jsonReply(
+  <String, Object?>{'total_count': runs.length, 'workflow_runs': runs},
+);
 
 /// Drives `runJanitor` with a fixture server, a recorded sleep and two sinks,
 /// so every behaviour below is asserted without a single network call.
@@ -157,6 +182,21 @@ void main() {
     );
   });
 
+  test('a bad --max-age-hours is a usage error', () async {
+    final bad = Harness();
+    expect(await bad.run(<String>['--max-age-hours', 'x']), 2);
+    expect(
+      bad.reportText,
+      contains('--max-age-hours needs a number, 0 or more'),
+    );
+    final negative = Harness();
+    expect(await negative.run(<String>['--max-age-hours', '-1']), 2);
+    expect(
+      negative.reportText,
+      contains('--max-age-hours needs a number, 0 or more'),
+    );
+  });
+
   test('a number too large for --older-than is a usage error', () async {
     // int.parse throws on a value past 64 bits; every numeric option is a
     // usage error (2), never an uncaught FormatException.
@@ -189,6 +229,21 @@ void main() {
       expect(harness.api.mutations, isEmpty);
       expect(harness.reportText, contains('--yes'));
     });
+
+    test(
+      '--json without --yes or --dry-run exits 2 and still emits a document',
+      () async {
+        // A caller parsing stdout must see a document on every --json path, the
+        // missing---yes exit 2 included; empty stdout reads as "clean" to it.
+        final harness = Harness();
+        expect(await harness.run(<String>['--json']), 2);
+        expect(harness.api.mutations, isEmpty);
+        final document = harness.json;
+        expect(document['cancelled'], 0);
+        expect(document['kept'], 10);
+        expect((document['repos'] as List<Object?>), hasLength(2));
+      },
+    );
 
     test('-v prints one line per planned run, keeps included', () async {
       final harness = Harness();
@@ -224,6 +279,7 @@ void main() {
           ]),
         );
         expect(document['cancelled'], 0);
+        expect(document['skipped'], 0);
         expect(document['kept'], 10);
         expect((document['repos'] as List<Object?>), hasLength(2));
         final rate = document['rateLimit'] as Map<String, Object?>;
@@ -254,9 +310,294 @@ void main() {
           ),
           isEmpty,
         );
+        expect(
+          harness.transport.requests.where(
+            (request) => request.path.endsWith('/pulls'),
+          ),
+          isEmpty,
+          reason: 'no active run carries a pull request number',
+        );
         expect(harness.reportText, contains('plan: 1 cancel, 2 delete'));
       },
     );
+
+    test('an active run whose pull request is closed is cancelled', () async {
+      final harness = Harness(
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+              <Map<String, Object?>>[
+                prRunJson(id: 700, pullRequests: [42]),
+              ],
+            ),
+            'GET /repos/arrrrny/zorphy/pulls': jsonReply(<Object?>[]),
+          },
+        ),
+      );
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--dry-run',
+          '-v',
+        ]),
+        0,
+      );
+      expect(
+        harness.reportText,
+        contains(
+          'cancel arrrrny/zorphy#700 '
+          '(CI Gate, feat/x, PR #42 closed or merged)',
+        ),
+      );
+      expect(harness.reportText, contains('plan: 1 cancel, 0 delete, 0 keep'));
+    });
+
+    test('an active run whose pull request is still open is kept', () async {
+      final harness = Harness(
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+              <Map<String, Object?>>[
+                prRunJson(id: 700, pullRequests: [42]),
+              ],
+            ),
+            'GET /repos/arrrrny/zorphy/pulls': jsonReply(<Object?>[
+              <String, Object?>{'number': 42},
+            ]),
+          },
+        ),
+      );
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--dry-run',
+        ]),
+        0,
+      );
+      expect(harness.reportText, contains('plan: 0 cancel, 0 delete, 1 keep'));
+    });
+
+    test('--max-age-hours cancels an active run past its age', () async {
+      final harness = Harness();
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--max-age-hours',
+          '24',
+          '--dry-run',
+          '-v',
+        ]),
+        0,
+      );
+      expect(
+        harness.reportText,
+        contains(
+          'cancel arrrrny/zorphy#599 '
+          '(Release, v3.8.0, active longer than 24h)',
+        ),
+      );
+      expect(harness.reportText, contains('plan: 2 cancel, 2 delete, 4 keep'));
+    });
+
+    test('a superseded release past its age is kept, a newest one is cancelled', () async {
+      // Pins the age-cap-overrides-never-cancel rule to the NEWEST run: an
+      // older Release on the same branch, superseded and past the cap, must
+      // stay kept by the never-cancel policy. Dropping the newest-only
+      // condition would cancel it, so this test kills that mutant.
+      final harness = Harness(
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+              <Map<String, Object?>>[
+                <String, Object?>{
+                  'id': 702,
+                  'workflow_id': 2,
+                  'name': 'Release',
+                  'head_branch': 'v3.8.0',
+                  'event': 'push',
+                  'status': 'in_progress',
+                  'conclusion': null,
+                  'created_at': '2026-12-10T06:00:00Z',
+                  'pull_requests': <Object?>[],
+                },
+                <String, Object?>{
+                  'id': 701,
+                  'workflow_id': 2,
+                  'name': 'Release',
+                  'head_branch': 'v3.8.0',
+                  'event': 'push',
+                  'status': 'in_progress',
+                  'conclusion': null,
+                  'created_at': '2026-12-10T05:00:00Z',
+                  'pull_requests': <Object?>[],
+                },
+              ],
+            ),
+          },
+        ),
+      );
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--max-age-hours',
+          '24',
+          '--dry-run',
+          '-v',
+        ]),
+        0,
+      );
+      expect(
+        harness.reportText,
+        contains(
+          'cancel arrrrny/zorphy#702 (Release, v3.8.0, active longer than 24h)',
+        ),
+      );
+      expect(
+        harness.reportText,
+        contains(
+          'keep arrrrny/zorphy#701 (release/publish/deploy workflow — never auto-cancelled)',
+        ),
+      );
+      expect(harness.reportText, contains('plan: 1 cancel, 0 delete, 1 keep'));
+    });
+
+    test('--max-age-hours 0 disables the age rule', () async {
+      final harness = Harness();
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--max-age-hours',
+          '0',
+          '--dry-run',
+        ]),
+        0,
+      );
+      expect(harness.reportText, contains('plan: 1 cancel, 2 delete, 5 keep'));
+    });
+
+    test('the plan header names the active-run age cap', () async {
+      final harness = Harness();
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--max-age-hours',
+          '24',
+          '--dry-run',
+        ]),
+        0,
+      );
+      expect(
+        harness.report.firstWhere((line) => line.startsWith('janitor: owner')),
+        'janitor: owner arrrrny, 1 repo(s), older than 30d, '
+        'active older than 24h, cap 1000, rate floor 500',
+      );
+    });
+
+    test('a failed pull-request read is a read failure, not a plan', () async {
+      final harness = Harness(
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+              <Map<String, Object?>>[
+                prRunJson(id: 700, pullRequests: [42]),
+              ],
+            ),
+            'GET /repos/arrrrny/zorphy/pulls': jsonReply(<String, Object?>{
+              'message': 'pulls exploded',
+            }, status: 500),
+          },
+        ),
+      );
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--dry-run',
+          '--json',
+        ]),
+        1,
+      );
+      expect(harness.reportText, contains('read failed'));
+      expect(harness.reportText, contains('arrrrny/zorphy: HTTP 500'));
+      expect(harness.reportText, contains('pulls exploded'));
+      expect(harness.json['cancelled'], 0);
+    });
+
+    test('a dropped pull-request read exits 1', () async {
+      final harness = Harness(
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+              <Map<String, Object?>>[
+                prRunJson(id: 700, pullRequests: [42]),
+              ],
+            ),
+          },
+        ),
+        transportFailures: <String>{'GET /repos/arrrrny/zorphy/pulls'},
+      );
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--dry-run',
+        ]),
+        1,
+      );
+      expect(harness.reportText, contains('read failed'));
+      expect(harness.reportText, contains('connection closed'));
+    });
+
+    test('a rate floor reached during the pull-request read exits 3', () async {
+      final harness = Harness(
+        api: FixtureApi(
+          remaining: 501,
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+              <Map<String, Object?>>[
+                prRunJson(id: 700, pullRequests: [42]),
+              ],
+            ),
+            'GET /repos/arrrrny/zorphy/pulls': jsonReply(<Object?>[]),
+          },
+        ),
+      );
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--dry-run',
+          '--json',
+        ]),
+        3,
+      );
+      expect(harness.json['stoppedByRateFloor'], isTrue);
+      expect(harness.reportText, contains('rate floor'));
+    });
 
     test(
       '--owner naming the authenticated user reads the authenticated listing',
@@ -351,10 +692,49 @@ void main() {
       final document = harness.json;
       expect(document['cancelled'], 2);
       expect(document['deleted'], 5);
+      expect(document['skipped'], 0);
       expect(document['kept'], 10);
       expect(document['failed'], 0);
       expect(document['dryRun'], isFalse);
     });
+
+    test(
+      'a cancel refused as not queued (409) is skipped, not failed',
+      () async {
+        final harness = Harness(
+          sequences: <String, List<GitHubReply>>{
+            'POST /repos/arrrrny/zuraffa/actions/runs/490/cancel':
+                <GitHubReply>[
+                  GitHubReply(
+                    statusCode: 409,
+                    body:
+                        '{"message":"Cannot cancel a workflow run that has not '
+                        'been queued yet"}',
+                  ),
+                ],
+          },
+        );
+        expect(
+          await harness.run(<String>['--yes', '--json', '--concurrency', '1']),
+          0,
+        );
+        final document = harness.json;
+        expect(document['cancelled'], 1);
+        expect(document['deleted'], 5);
+        expect(document['skipped'], 1);
+        expect(document['failed'], 0);
+        expect(
+          harness.reportText,
+          contains('cancel arrrrny/zuraffa#490 skipped: HTTP 409'),
+        );
+        expect(
+          harness.reportText,
+          contains(
+            'janitor: 1 cancelled, 5 deleted, 1 skipped, 10 kept, 0 failed',
+          ),
+        );
+      },
+    );
 
     test('a mutation that fails is counted, named and exits 1', () async {
       final harness = Harness(
@@ -656,6 +1036,83 @@ void main() {
       },
     );
 
+    test(
+      'a cancel refused as gone or not queued is skipped, not failed',
+      () async {
+        for (final status in <int>[404, 409]) {
+          final lines = <String>[];
+          final outcome = await executeJanitorPlan(
+            planOf(<JanitorAction>[action(JanitorActionKind.cancel, 1)]),
+            client((_) async => GitHubReply(statusCode: status)),
+            concurrency: 1,
+            audit: lines.add,
+          );
+          expect(outcome.skipped, 1, reason: 'HTTP $status');
+          expect(outcome.failed, 0, reason: 'HTTP $status');
+          expect(outcome.cancelled, 0, reason: 'HTTP $status');
+          expect(outcome.forRepo('o/r').skipped, 1, reason: 'HTTP $status');
+          expect(outcome.forRepo('o/r').failed, 0, reason: 'HTTP $status');
+          expect(lines, <String>[
+            'cancel o/r#1 skipped: HTTP $status',
+          ], reason: 'HTTP $status');
+        }
+      },
+    );
+
+    test(
+      'a delete 404 is skipped while a delete 409 stays a failure',
+      () async {
+        final gone = await executeJanitorPlan(
+          planOf(<JanitorAction>[action(JanitorActionKind.delete, 3)]),
+          client((_) async => GitHubReply(statusCode: 404)),
+          concurrency: 1,
+        );
+        expect(gone.skipped, 1);
+        expect(gone.failed, 0);
+        expect(gone.forRepo('o/r').skipped, 1);
+
+        final conflict = await executeJanitorPlan(
+          planOf(<JanitorAction>[action(JanitorActionKind.delete, 3)]),
+          client((_) async => GitHubReply(statusCode: 409)),
+          concurrency: 1,
+        );
+        expect(conflict.skipped, 0);
+        expect(conflict.failed, 1);
+        expect(conflict.failures.single.statusCode, 409);
+      },
+    );
+
+    test(
+      'a skipped action is not counted as not run when the floor stops it',
+      () async {
+        final requests = <GitHubRequest>[];
+        final outcome = await executeJanitorPlan(
+          planOf(<JanitorAction>[
+            action(JanitorActionKind.cancel, 1),
+            action(JanitorActionKind.cancel, 2),
+            action(JanitorActionKind.cancel, 3),
+          ]),
+          GitHubClient(
+            FakeGitHub((request) async {
+              requests.add(request);
+              return switch (requests.length) {
+                1 => GitHubReply(statusCode: 409),
+                2 => GitHubReply(statusCode: 202),
+                _ => throw RateFloorReached(null, null, 500),
+              };
+            }),
+            rateFloor: 0,
+            maxAttempts: 1,
+          ),
+          concurrency: 1,
+        );
+        expect(outcome.skipped, 1);
+        expect(outcome.cancelled, 1);
+        expect(outcome.stoppedByRateFloor, isTrue);
+        expect(outcome.notRun, 1);
+      },
+    );
+
     test('the rate floor stops the run and counts what was not run', () async {
       final requests = <GitHubRequest>[];
       final outcome = await executeJanitorPlan(
@@ -703,5 +1160,69 @@ void main() {
         expect(message.length, 201);
       },
     );
+  });
+
+  group('the default transport', () {
+    test('one timed-out read does not poison later reads', () async {
+      // Bug 1: JanitorCommand shared one HttpGitHubTransport across the read
+      // phase, so one stalled repo's timeout closed that client and every
+      // later read failed with it. The default path must give each read its
+      // own client, so the stall is isolated. Deterministic at concurrency 1
+      // with the stalled repo first: on the shared transport the later repos
+      // hit the closed client and all four report read failures; with a
+      // per-request transport only the stalled repo does.
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((request) {
+        if (request.uri.path == '/repos/arrrrny/stallme/actions/runs') {
+          return; // hang: the client times out and closes its own transport
+        }
+        final response = request.response
+          ..statusCode = 200
+          ..headers.set('content-type', 'application/json');
+        response.write('{"workflow_runs": []}');
+        unawaited(response.close());
+      });
+      final reports = <String>[];
+      final command = JanitorCommand(
+        apiBase: 'http://127.0.0.1:${server.port}',
+        requestTimeout: const Duration(milliseconds: 300),
+        resolveToken: () async => 'test-token',
+        now: () => DateTime.utc(2026, 12, 11, 12),
+        sleep: (duration) async {},
+        report: reports.add,
+        emit: (_) {},
+      );
+      int code;
+      try {
+        code = await command.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'stallme,ok1,ok2,ok3',
+          '--concurrency',
+          '1',
+        ]);
+      } catch (error) {
+        fail('the shared transport was poisoned by the stalled read: $error');
+      }
+      expect(
+        code,
+        1,
+        reason: 'one read failed, so the run did not complete cleanly',
+      );
+      final readFailures = reports
+          .where((line) => line.startsWith('janitor: read failed'))
+          .toList();
+      expect(
+        readFailures,
+        hasLength(1),
+        reason:
+            'only the stalled repo fails to read; on the shared transport '
+            'the closed client would fail every later read too: '
+            '${reports.join('\n')}',
+      );
+      expect(readFailures.single, contains('stallme'));
+    });
   });
 }

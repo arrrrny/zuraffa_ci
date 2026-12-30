@@ -67,6 +67,88 @@ export 'src/report.dart'
         renderPlan,
         renderResults,
         renderScopeNotice;
+// Issue #333: expose the train/status/sweep_progress/command_progress
+// subsystems through the primary barrel. These root libraries own parts, so
+// the exports come from the roots (a part cannot be exported directly —
+// `export_of_non_library`).
+export 'src/train_plan.dart'
+    show
+        LocalTrainFs,
+        ReleaseKind,
+        TrainFs,
+        TrainLeft,
+        TrainPackage,
+        TrainPlan,
+        TrainStop,
+        TrainTarget,
+        exclusionReason,
+        isScratchCheckout,
+        planVersions,
+        tierOf,
+        trainExclusions,
+        versionRewrites;
+export 'src/train_runner.dart'
+    show
+        HostedTrainRegistry,
+        LocalTrainIo,
+        PublishAttempt,
+        StopOutcome,
+        TrainIo,
+        TrainRecord,
+        TrainRegistry,
+        TrainRunner,
+        TrainSummary,
+        alreadyExistsSince,
+        buildGroupCommand,
+        runTrainCommand,
+        Pause;
+export 'src/sweep_progress.dart'
+    show
+        ShardProgress,
+        ShardState,
+        SweepProgress,
+        SweepTotals,
+        parseEta,
+        runSweepProgressCommand,
+        sweepRunnerAlive;
+export 'src/release_audit.dart'
+    show
+        ReleaseAudit,
+        ReleaseFinding,
+        ReleaseVerdict,
+        isMemberPubspec,
+        pubspecField,
+        registryLabel,
+        splitPrefixes,
+        unpublishable,
+        GitStep;
+export 'src/status.dart'
+    show
+        OperationStatus,
+        OperationVerdict,
+        ProcessSample,
+        StatusProbe,
+        isProgressEventDocument,
+        normalizeStatusDocument,
+        parseCpuTime,
+        parseElapsed,
+        parseProcessTable,
+        processTreeCpuTime,
+        renderSeconds,
+        renderStatusDocument,
+        sampleProcessTreeCpu;
+export 'src/command_progress.dart'
+    show
+        CommandCounter,
+        CommandProfile,
+        LocalRunHandle,
+        RunHandle,
+        describeLog,
+        profileFor,
+        readStatusFile,
+        runCommand,
+        spawnLocal,
+        SpawnFn;
 export 'src/run_progress.dart' show RunProgress;
 export 'src/runner.dart' show JobResult, LocalCiRunner, StepResult;
 export 'src/secrets.dart' show SecretMasker, resolveSecrets;

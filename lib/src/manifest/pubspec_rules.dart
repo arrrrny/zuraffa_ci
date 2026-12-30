@@ -15,6 +15,13 @@ void _checkBannedDependencies(
       // held for consumers outside the family, not for the family itself
       // (issue #285).
       if (banned.key == 'zuraffa' && _isZuraffaFamily(package.name)) continue;
+      // zuraffa_flutter exports its flutter_test-backed widget driver from
+      // lib/ (zuraffa_codegen#2001), so package:flutter_test is a real
+      // runtime dependency of that facade, not a misdeclared dev dependency
+      // (zuraffa_codegen#2079 tracks moving the backend out of lib/).
+      if (banned.key == 'flutter_test' && package.name == 'zuraffa_flutter') {
+        continue;
+      }
       violations.add(
         ManifestViolation(
           path: package.path,

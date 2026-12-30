@@ -62,6 +62,10 @@ Future<RunHandle> spawnLocal(
     command.sublist(1),
     workingDirectory: workingDirectory,
   );
+  // Close the child's stdin before returning: a child that blocks reading it
+  // would otherwise keep the pipe open and never see EOF, hanging the run's
+  // end. This mirrors what `processRun` in `process.dart` relies on.
+  await process.stdin.close();
   return LocalRunHandle(process);
 }
 
@@ -136,18 +140,36 @@ Future<int> runCommand(
     return 2;
   }
 
+  // An unknown --profile is a usage error (exit 2), not a silent fallback to
+  // the detected profile: a typo must not silently change how the output is
+  // read.
   final profileOption = args['profile'] as String?;
-  final profile = profileOption == null
-      ? profileFor(command)
-      : CommandProfile.values.firstWhere(
-          (value) => value.name == profileOption,
-          orElse: () => profileFor(command),
-        );
+  final CommandProfile profile;
+  if (profileOption == null) {
+    profile = profileFor(command);
+  } else {
+    final matched = CommandProfile.values.where(
+      (value) => value.name == profileOption,
+    );
+    if (matched.isEmpty) {
+      err('run: unknown --profile $profileOption');
+      err(
+        'run: valid profiles: '
+        '${CommandProfile.values.map((value) => value.name).join(', ')}',
+      );
+      return 2;
+    }
+    profile = matched.first;
+  }
 
   final statusPath = args['status'] as String?;
   final logPath = args['log'] as String?;
   final clock = now ?? DateTime.now;
   final startedAt = clock();
+  // Monotonic stopwatches for the reported durations: a wall-clock jump (NTP,
+  // a manual clock change) can never yield a negative elapsed or age.
+  final elapsedWatch = Stopwatch()..start();
+  final silentWatch = Stopwatch()..start();
   final quiet = args['quiet'] as bool;
   final wantsJson = args['json'] as bool;
   final counter = CommandCounter(profile);
@@ -155,8 +177,58 @@ Future<int> runCommand(
 
   var processPid = 0;
   var lastOutputAt = startedAt;
+
+  /// CPU time as of the last output: the anchor the heartbeat judges the whole
+  /// silence window against. Null until the first output's sample lands (or if
+  /// the sampler keeps failing), which falls back to two flat 1-second ticks.
+  Duration? cpuAtLastOutput;
+
+  /// Consecutive flat 1-second samples; the fallback verdict when there is no
+  /// window anchor. Reset by any new output and by any advancing/regressed tick.
+  var consecutiveFlat = 0;
+
+  /// Guards the fire-and-forget anchor sample against a stale overwrite.
+  var outputSeq = 0;
+
+  /// At most one anchor scan is in flight; outputs during it set this and are
+  /// re-anchored by a catch-up when the scan lands, so sampling cost no longer
+  /// tracks the output rate (see fireAnchor).
+  var anchorInFlight = false;
+
+  /// Outputs that arrived during the in-flight anchor scan; re-fire once it lands.
+  var anchorDirty = false;
   var alive = true;
   var finished = false;
+
+  /// The status document, built from monotonic stopwatches so the durations
+  /// in it cannot go negative on a wall-clock jump.
+  Map<String, Object?> buildPayload({
+    required OperationVerdict verdict,
+    int? exitCode,
+    Duration? cpu,
+    bool timedOut = false,
+    String? detail,
+  }) {
+    return <String, Object?>{
+      'command': command.join(' '),
+      'profile': profile.name,
+      'pid': processPid,
+      'alive': alive,
+      'verdict': verdict.name,
+      'phase': counter.phase,
+      'elapsedSeconds': elapsedWatch.elapsed.inSeconds,
+      'cpuSeconds': cpu?.inSeconds,
+      'lastOutputAgeSeconds': silentWatch.elapsed.inSeconds,
+      'done': counter.completed,
+      'total': null,
+      'failed': counter.failed,
+      'etaSeconds': null,
+      'exitCode': exitCode,
+      'timedOut': timedOut,
+      'logPath': logPath,
+      'detail': ?detail,
+    };
+  }
 
   void publish({
     required OperationVerdict verdict,
@@ -168,30 +240,18 @@ Future<int> runCommand(
     if (sink == null || statusPath == null) {
       return;
     }
-    final elapsed = clock().difference(startedAt);
-    final silent = clock().difference(lastOutputAt);
     try {
       sink(
         statusPath,
-        jsonEncode(<String, Object?>{
-          'command': command.join(' '),
-          'profile': profile.name,
-          'pid': processPid,
-          'alive': alive,
-          'verdict': verdict.name,
-          'phase': counter.phase,
-          'elapsedSeconds': elapsed.inSeconds,
-          'cpuSeconds': cpu?.inSeconds,
-          'lastOutputAgeSeconds': silent.inSeconds,
-          'done': counter.completed,
-          'total': null,
-          'failed': counter.failed,
-          'etaSeconds': null,
-          'exitCode': exitCode,
-          'timedOut': timedOut,
-          'logPath': logPath,
-          'detail': ?detail,
-        }),
+        jsonEncode(
+          buildPayload(
+            verdict: verdict,
+            exitCode: exitCode,
+            cpu: cpu,
+            timedOut: timedOut,
+            detail: detail,
+          ),
+        ),
       );
     } on FileSystemException catch (error) {
       // A document that cannot be written is a report, never a crash: the
@@ -230,9 +290,59 @@ Future<int> runCommand(
   }
   processPid = handle.pid;
 
+  // Register the child's termination with the shared registry while it runs,
+  // so an abort (SIGINT/SIGTERM) stops it instead of leaking it, and unregister
+  // once the run settles. The process-group spawn unification across
+  // StepProcess/train/zci run is a separate refactor; this mirrors what
+  // `processRun` does. The registration is removed in the `finally` below.
+  final terminate = handle.terminate;
+  final cleanup = CleanupRegistry.instance;
+  cleanup.register(terminate);
+
+  var logFailed = false;
+  var sampling = false;
+
+  /// Fires one anchor scan; if outputs arrived while it ran, re-fires so the
+  /// window anchor tracks the newest output instead of stranding on a stale
+  /// value. At most one scan is ever in flight, which is what coalesces a burst
+  /// into one scan plus one catch-up.
+  void fireAnchor() {
+    anchorInFlight = true;
+    anchorDirty = false;
+    outputSeq++;
+    final seq = outputSeq;
+    final sampler = cpuTime ?? sampleProcessTreeCpu;
+    unawaited(
+      sampler(handle.pid).then(
+        (value) {
+          anchorInFlight = false;
+          if (seq == outputSeq) cpuAtLastOutput = value;
+          if (anchorDirty) fireAnchor();
+        },
+        onError: (Object _) {
+          anchorInFlight = false;
+          if (seq == outputSeq) cpuAtLastOutput = null;
+          if (anchorDirty) fireAnchor();
+        },
+      ),
+    );
+  }
+
   void observe(List<int> chunk) {
     counter.feed(chunk);
     lastOutputAt = clock();
+    silentWatch.reset();
+    // A new output re-bases the flat streak and re-anchors the window: the
+    // process is producing, so neither a stale streak nor a stale anchor may
+    // hang it. The anchor scan is coalesced — at most one is in flight, and
+    // outputs during it only re-arm a catch-up (fireAnchor) — so sampling cost
+    // no longer tracks the output rate on chatty commands.
+    consecutiveFlat = 0;
+    if (anchorInFlight) {
+      anchorDirty = true;
+    } else {
+      fireAnchor();
+    }
     try {
       // Appended and flushed per write: a `tail -f` on the log must see what
       // arrived, which is exactly what the buffered-log workaround could not
@@ -248,7 +358,11 @@ Future<int> runCommand(
     } on FileSystemException catch (error) {
       // A write that escapes the listener kills the wrapper and leaves the
       // command running unwatched: publish the failure, stop the command, and
-      // let the run settle with its own exit code instead.
+      // let the run settle with its own exit code instead. Stop the child
+      // ONCE, not once per chunk — a chatty child would otherwise be signalled
+      // on every write that fails.
+      if (logFailed) return;
+      logFailed = true;
       alive = false;
       err('run: ${error.message}: ${error.path}');
       handle.terminate();
@@ -269,103 +383,154 @@ Future<int> runCommand(
   publish(verdict: OperationVerdict.aliveProgressing);
 
   final timer = Timer.periodic(Duration(seconds: heartbeatSeconds), (_) async {
-    final silent = clock().difference(lastOutputAt);
-    if (silent.inSeconds < heartbeatSeconds) {
-      return;
+    // A tick that is already sampling must let this one pass: two overlapping
+    // samples would publish out-of-order verdicts and read the same pid twice.
+    if (sampling) return;
+    sampling = true;
+    try {
+      final silent = clock().difference(lastOutputAt);
+      if (silent.inSeconds < heartbeatSeconds) {
+        return;
+      }
+      final silentAt = lastOutputAt;
+      final before = await (cpuTime ?? sampleProcessTreeCpu)(handle.pid);
+      await Future<void>.delayed(sampleWindow);
+      final after = await (cpuTime ?? sampleProcessTreeCpu)(handle.pid);
+      if (finished) {
+        // The run ended while this tick was sampling: the terminal document is
+        // the truth, and a heartbeat must never overwrite it with a stale one.
+        return;
+      }
+      if (lastOutputAt != silentAt) {
+        // Output arrived while the CPU was being sampled: the process is
+        // working, and a verdict computed from the earlier silence would
+        // overwrite the fresh progress write with a stale one.
+        publish(
+          verdict: OperationVerdict.aliveProgressing,
+          cpu: after ?? before,
+        );
+        return;
+      }
+      // An unreadable sample proves nothing, and never a hang; a tree sum that
+      // shrank is inconclusive too, since a descendant exiting between the two
+      // samples takes its CPU out of the sum while the root keeps working.
+      final readable = before != null && after != null;
+      final advanced = readable && after > before;
+      final regressed = readable && after < before;
+      if (advanced || regressed) {
+        consecutiveFlat = 0;
+      } else if (readable) {
+        consecutiveFlat++;
+      }
+      // Judge CPU across the whole silence window, not a 1-second slice of a
+      // coarsely-granular clock: a process under 100% of a core accrues 0 or 1
+      // whole seconds per second and reads flat on a single 1-second sample
+      // while still working. Only a window flat across the CPU anchor — or, with
+      // no anchor yet (or a failing sampler), two consecutive flat 1-second
+      // samples — is a hang. A shrinking tree sum is inconclusive, not a hang.
+      final windowFlat =
+          cpuAtLastOutput != null && after != null && after == cpuAtLastOutput;
+      final flatRequired = cpuAtLastOutput == null
+          ? consecutiveFlat >= 2
+          : windowFlat;
+      publish(
+        verdict: readable && !advanced && !regressed && flatRequired
+            ? OperationVerdict.suspectedHang
+            : OperationVerdict.aliveQuiet,
+        cpu: after ?? before,
+      );
+      err(
+        '[run] heartbeat: no output for ${silent.inSeconds}s '
+        '(elapsed ${clock().difference(startedAt).inSeconds}s, '
+        '${advanced
+            ? 'cpu advancing'
+            : regressed
+            ? 'cpu dropped (a descendant exited)'
+            : 'cpu flat (${cpuAtLastOutput == null
+                  ? 'no window sample'
+                  : after == cpuAtLastOutput
+                  ? 'window flat'
+                  : 'window advanced'})'})',
+      );
+    } finally {
+      sampling = false;
     }
-    final silentAt = lastOutputAt;
-    final before = await (cpuTime ?? sampleProcessTreeCpu)(handle.pid);
-    await Future<void>.delayed(sampleWindow);
-    final after = await (cpuTime ?? sampleProcessTreeCpu)(handle.pid);
-    if (finished) {
-      // The run ended while this tick was sampling: the terminal document is
-      // the truth, and a heartbeat must never overwrite it with a stale one.
-      return;
-    }
-    if (lastOutputAt != silentAt) {
-      // Output arrived while the CPU was being sampled: the process is
-      // working, and a verdict computed from the earlier silence would
-      // overwrite the fresh progress write with a stale one.
-      publish(verdict: OperationVerdict.aliveProgressing, cpu: after ?? before);
-      return;
-    }
-    // An unreadable sample proves nothing, and never a hang; a tree sum that
-    // shrank is inconclusive too, since a descendant exiting between the two
-    // samples takes its CPU out of the sum while the root keeps working.
-    // Only a readable, unchanged CPU time is that shape.
-    final readable = before != null && after != null;
-    final advanced = readable && after > before;
-    final regressed = readable && after < before;
-    publish(
-      verdict: readable && !advanced && !regressed
-          ? OperationVerdict.suspectedHang
-          : OperationVerdict.aliveQuiet,
-      cpu: after ?? before,
-    );
-    err(
-      '[run] heartbeat: no output for ${silent.inSeconds}s '
-      '(elapsed ${clock().difference(startedAt).inSeconds}s, '
-      '${advanced
-          ? 'cpu advancing'
-          : regressed
-          ? 'cpu dropped (a descendant exited)'
-          : 'cpu flat'})',
-    );
   });
 
-  var timedOut = false;
-  int exitCode;
-  if (maxSeconds > 0) {
-    exitCode = await handle.exitCode.timeout(
-      Duration(seconds: maxSeconds),
-      onTimeout: () {
-        timedOut = true;
-        handle.terminate();
-        return -1;
-      },
-    );
-    if (timedOut) {
-      // Asked politely, then not: a command that ignores SIGTERM must not
-      // outlive its own deadline.
+  try {
+    var timedOut = false;
+    int exitCode;
+    if (maxSeconds > 0) {
       exitCode = await handle.exitCode.timeout(
-        Duration(seconds: killAfterSeconds),
+        Duration(seconds: maxSeconds),
         onTimeout: () {
-          handle.kill();
-          return 137;
+          timedOut = true;
+          handle.terminate();
+          return -1;
         },
       );
+      if (timedOut) {
+        // Asked politely, then not: a command that ignores SIGTERM must not
+        // outlive its own deadline.
+        exitCode = await handle.exitCode.timeout(
+          Duration(seconds: killAfterSeconds),
+          onTimeout: () {
+            handle.kill();
+            return 137;
+          },
+        );
+      }
+    } else {
+      exitCode = await handle.exitCode;
     }
-  } else {
-    exitCode = await handle.exitCode;
-  }
 
-  timer.cancel();
-  for (final subscription in subscriptions) {
-    await subscription.cancel();
-  }
-  counter.flush();
-  alive = false;
-
-  finished = true;
-  // On POSIX a signalled child exits with `-signal`; the shell reports
-  // `128 + signal` (SIGTERM → 143), and that is the code this returns.
-  final shellExitCode = exitCode < 0 ? 128 - exitCode : exitCode;
-  final verdict = timedOut
-      ? OperationVerdict.failed
-      : (exitCode == 0 ? OperationVerdict.done : OperationVerdict.failed);
-  publish(
-    verdict: verdict,
-    exitCode: shellExitCode,
-    timedOut: timedOut,
-    cpu: await (cpuTime ?? sampleProcessTreeCpu)(handle.pid),
-  );
-  if (wantsJson && statusPath != null) {
-    final document = readStatusFile(statusPath);
-    if (document != null) {
-      out(document);
+    timer.cancel();
+    for (final subscription in subscriptions) {
+      await subscription.cancel();
     }
+    counter.flush();
+    alive = false;
+    finished = true;
+    // On POSIX a signalled child exits with `-signal`; the shell reports
+    // `128 + signal` (SIGTERM → 143), and that is the code this returns.
+    final shellExitCode = exitCode < 0 ? 128 - exitCode : exitCode;
+    final verdict = timedOut
+        ? OperationVerdict.failed
+        : (exitCode == 0 ? OperationVerdict.done : OperationVerdict.failed);
+    final finalCpu = await (cpuTime ?? sampleProcessTreeCpu)(handle.pid);
+    publish(
+      verdict: verdict,
+      exitCode: shellExitCode,
+      timedOut: timedOut,
+      cpu: finalCpu,
+    );
+    if (wantsJson) {
+      if (statusPath == null) {
+        // --json without --status: print the final document to stdout directly
+        // rather than emitting nothing and exiting 0.
+        out(
+          jsonEncode(
+            buildPayload(
+              verdict: verdict,
+              exitCode: shellExitCode,
+              timedOut: timedOut,
+              cpu: finalCpu,
+            ),
+          ),
+        );
+      } else {
+        final document = readStatusFile(statusPath);
+        if (document != null) {
+          out(document);
+        }
+      }
+    }
+    return shellExitCode;
+  } finally {
+    // The child is done (or the run is aborting): stop watching it on the
+    // next signal.
+    cleanup.unregister(terminate);
   }
-  return shellExitCode;
 }
 
 /// Writes [document] to [path] by rename, so a reader sees one whole document.

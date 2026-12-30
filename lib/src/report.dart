@@ -89,6 +89,7 @@ String renderJson({
             ),
             'status': result.status,
             'seconds': result.seconds,
+            'summary': mask(result.summary),
             'notes': result.notes.map(mask).toList(),
             'gaps': result.gaps.map(mask).toList(),
             'steps': result.steps

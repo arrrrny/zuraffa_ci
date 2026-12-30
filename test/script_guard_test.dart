@@ -375,4 +375,84 @@ jobs:
       });
     });
   });
+
+  group('issue 325: arithmetic shift and chained test commands', () {
+    test('an arithmetic bit-shift is not a heredoc: the dart test after it is capped', () {
+      expect(
+        applyTestConcurrency('(( x = 1 << 4 ))\ndart test', 2),
+        '(( x = 1 << 4 ))\ndart test -j 2',
+      );
+    });
+
+    test('a flutter clean after an arithmetic bit-shift is still skipped', () {
+      final result = interceptDestructiveCacheCommands(
+        '(( x = 1 << 4 ))\nflutter clean\n',
+      );
+      expect(result.skipped, <String>['flutter clean']);
+      expect(
+        result.script,
+        contains('SKIPPED-DESTRUCTIVE-CACHE-CMD: flutter clean'),
+      );
+      expect(result.script, contains('(( x = 1 << 4 ))'));
+    });
+
+    test('dart test && dart test caps both segments', () {
+      expect(
+        applyTestConcurrency('dart test && dart test', 2),
+        'dart test -j 2 && dart test -j 2',
+      );
+      expect(
+        applyTestTimeout('dart test && dart test', '90s'),
+        'dart test --timeout 90s && dart test --timeout 90s',
+      );
+    });
+
+    test('an explicit -j on the first segment does not leak to the second', () {
+      expect(
+        applyTestConcurrency('dart test -j 1 && dart test', 2),
+        'dart test -j 1 && dart test -j 2',
+      );
+    });
+
+    test('dart test && flutter test caps each with its own runner flag', () {
+      expect(
+        applyTestConcurrency('dart test && flutter test', 2),
+        'dart test -j 2 && flutter test --concurrency=2',
+      );
+    });
+
+    test('a real heredoc body is still untouched (negative control)', () {
+      const script = 'cat <<EOF\ndart test\nEOF\n';
+      expect(applyTestConcurrency(script, 2), script);
+      expect(applyTestTimeout(script, '90s'), script);
+    });
+
+    test('chained with ; || and | caps each segment', () {
+      expect(
+        applyTestConcurrency('dart test ; dart test', 2),
+        'dart test -j 2 ; dart test -j 2',
+      );
+      expect(
+        applyTestConcurrency('dart test || dart test', 2),
+        'dart test -j 2 || dart test -j 2',
+      );
+      expect(
+        applyTestConcurrency('dart test | dart test', 2),
+        'dart test -j 2 | dart test -j 2',
+      );
+    });
+
+    test('an escaped separator is not a command separator', () {
+      expect(
+        applyTestConcurrency(r'dart test \; dart test', 2),
+        r'dart test -j 2 \; dart test',
+      );
+    });
+
+    test('a heredoc after arithmetic on the same line still closes (arithDepth decrements)', () {
+      const script = '(( x = 1 )) <<EOF\ndart test\nEOF\n';
+      expect(applyTestConcurrency(script, 2), script);
+      expect(applyTestTimeout(script, '90s'), script);
+    });
+  });
 }

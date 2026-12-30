@@ -23,6 +23,7 @@ class JanitorFailure {
 class RepoOutcome {
   int cancelled = 0;
   int deleted = 0;
+  int skipped = 0;
   int failed = 0;
 }
 
@@ -33,6 +34,7 @@ class JanitorOutcome {
   RateSnapshot rate;
   int cancelled = 0;
   int deleted = 0;
+  int skipped = 0;
   int failed = 0;
 
   /// Planned mutations the run never attempted, because the budget ran out.
@@ -114,6 +116,13 @@ Future<JanitorOutcome> executeJanitorPlan(
           repo.deleted += 1;
         }
         audit?.call(action.auditLine);
+      } else if (_skippable(action, reply.statusCode)) {
+        outcome.skipped += 1;
+        repo.skipped += 1;
+        audit?.call(
+          '${action.verb} ${action.repo}#${action.runId} '
+          'skipped: HTTP ${reply.statusCode}',
+        );
       } else {
         final failure = JanitorFailure(
           action,
@@ -142,7 +151,18 @@ Future<JanitorOutcome> executeJanitorPlan(
   outcome.stoppedByRateFloor = stopped;
   if (stopped) {
     outcome.notRun =
-        actions.length - (outcome.cancelled + outcome.deleted + outcome.failed);
+        actions.length -
+        (outcome.cancelled +
+            outcome.deleted +
+            outcome.skipped +
+            outcome.failed);
   }
   return outcome;
 }
+
+/// GitHub refusing a mutation because there is nothing left to mutate is not
+/// a failure: a cancel of a run that is already gone (404) or was never queued
+/// (409), and a delete of a run already gone (404).
+bool _skippable(JanitorAction action, int statusCode) =>
+    statusCode == 404 ||
+    (action.kind == JanitorActionKind.cancel && statusCode == 409);

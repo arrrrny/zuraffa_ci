@@ -26,16 +26,19 @@ import 'package:yaml/yaml.dart';
 
 import 'train_plan.dart';
 part 'train/io.dart';
+part 'train/io_publish.dart';
+part 'train/io_process.dart';
 part 'train/registry.dart';
 part 'train/trainer.dart';
 
-/// The tracked paths of [lines] that are neither the train's own version files
-/// nor build output it ignores.
+/// The paths of [lines] that are neither the train's own version files nor
+/// build output it ignores — modified, added, OR untracked non-ignored. An
+/// untracked file counts as foreign dirt: publishing it would ship the
+/// maintainer's unsaved work (issue #296).
 List<String> _foreignDirt(List<String> lines, Set<String> versionPaths) =>
     <String>[
       for (final line in lines)
-        if (!line.startsWith('??') &&
-            !_isIgnored(_porcelainPath(line)) &&
+        if (!_isIgnored(_porcelainPath(line)) &&
             !versionPaths.contains(_porcelainPath(line)))
           _porcelainPath(line),
     ];

@@ -212,7 +212,7 @@ class WorkspaceCommand {
     try {
       args = parser.parse(arguments);
     } on FormatException catch (error) {
-      emitError('workspace: ${error.message}\n\n$parser');
+      emitError('workspace: ${error.message}\n\n${parser.usage}');
       return 2;
     }
     if (args['help'] as bool) {

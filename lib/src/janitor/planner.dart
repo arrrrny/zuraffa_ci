@@ -37,6 +37,7 @@ class JanitorAction {
     required this.workflow,
     required this.createdAt,
     this.supersededBy,
+    this.reason,
   });
 
   final JanitorActionKind kind;
@@ -51,13 +52,17 @@ class JanitorAction {
   /// The newer run of the same workflow on the same branch, for a cancel.
   final int? supersededBy;
 
+  /// Why a cancel is stale, as a short phrase for the audit line. Null on a
+  /// hand-built action that only names [supersededBy].
+  final String? reason;
+
   String get verb => kind == JanitorActionKind.cancel ? 'cancel' : 'delete';
 
   /// The one line a mutation prints. It is the audit trail: what was touched,
   /// why, and what made it stale.
   String get auditLine => kind == JanitorActionKind.cancel
       ? 'cancel $repo#$runId ($workflow, ${branch ?? '(no branch)'}, '
-            'superseded by $supersededBy)'
+            '${reason ?? 'superseded by $supersededBy'})'
       : 'delete $repo#$runId ($workflow, ${isoSeconds(createdAt)})';
 
   /// The same line without the run id, for a report that names the run once.
@@ -103,6 +108,7 @@ class JanitorPlan {
     required this.dropped,
     required this.olderThan,
     required this.now,
+    this.maxActiveAge,
   });
 
   final List<JanitorRepoPlan> repos;
@@ -116,6 +122,12 @@ class JanitorPlan {
   final int dropped;
   final Duration olderThan;
   final DateTime now;
+
+  /// Active runs older than this are cancelled even when they are the newest
+  /// run of their workflow on the branch — including a release/publish/deploy
+  /// run the never-cancel policy would otherwise protect. Null disables the
+  /// age rule.
+  final Duration? maxActiveAge;
 
   List<JanitorAction> get cancels => <JanitorAction>[
     for (final repo in repos) ...repo.cancels,
@@ -141,13 +153,24 @@ JanitorPlan planJanitor({
   required DateTime now,
   required Duration olderThan,
   int cap = 1000,
+  Duration? maxActiveAge,
+  Map<String, Set<int>> openPullRequestsByRepo = const <String, Set<int>>{},
 }) {
-  final cutoff = now.toUtc().subtract(olderThan);
+  final utcNow = now.toUtc();
+  final cutoff = utcNow.subtract(olderThan);
   final names = runsByRepo.keys.toList()..sort();
 
   final drafts = <_RepoDraft>[
     for (final name in names)
-      _draftFor(name, runsByRepo[name]!, cutoff, olderThan),
+      _draftFor(
+        name,
+        runsByRepo[name]!,
+        cutoff,
+        olderThan,
+        utcNow,
+        maxActiveAge,
+        openPullRequestsByRepo,
+      ),
   ];
 
   // The cap: cancels first, across repos in name order, then deletes.
@@ -195,7 +218,8 @@ JanitorPlan planJanitor({
     capReached: capReached,
     dropped: dropped,
     olderThan: olderThan,
-    now: now.toUtc(),
+    now: utcNow,
+    maxActiveAge: maxActiveAge,
   );
 }
 
@@ -214,9 +238,13 @@ _RepoDraft _draftFor(
   List<WorkflowRun> runs,
   DateTime cutoff,
   Duration olderThan,
+  DateTime now,
+  Duration? maxActiveAge,
+  Map<String, Set<int>> openPullRequestsByRepo,
 ) {
   final draft = _RepoDraft(repo, runs.length);
   final ordered = <WorkflowRun>[...runs]..sort(_newestFirst);
+  final openPullRequests = openPullRequestsByRepo[repo];
 
   // The first run seen for a branch is that branch's head. Runs arrive newest
   // first, and the sort makes that true even for a fixture written out of
@@ -236,6 +264,36 @@ _RepoDraft _draftFor(
 
     if (run.active) {
       final newest = workflowHead[_workflowBranchKey(run)]!;
+      final ageExceeded =
+          maxActiveAge != null &&
+          run.createdAt.isBefore(now.subtract(maxActiveAge));
+      // An explicit age cap cancels a run active longer than allowed even when
+      // it is the newest run of its workflow on the branch — including a
+      // release/publish/deploy run the never-cancel policy would otherwise
+      // protect (a release stuck past the cap is stale). A superseded run keeps
+      // the supersession path below.
+      if (_isNonCancelable(run) && newest.id == run.id && ageExceeded) {
+        draft.cancels.add(
+          JanitorAction(
+            kind: JanitorActionKind.cancel,
+            repo: repo,
+            runId: run.id,
+            branch: run.headBranch,
+            workflow: run.name,
+            createdAt: run.createdAt,
+            reason: 'active longer than ${maxActiveAge.inHours}h',
+          ),
+        );
+        continue;
+      }
+      if (_isNonCancelable(run)) {
+        final why = run.headBranch == null
+            ? 'tag build — never auto-cancelled'
+            : 'release/publish/deploy workflow — never auto-cancelled';
+        draft.kept.add('keep $repo#${run.id} ($why)');
+        continue;
+      }
+      final prs = run.pullRequestNumbers;
       if (newest.id != run.id) {
         draft.cancels.add(
           JanitorAction(
@@ -246,6 +304,35 @@ _RepoDraft _draftFor(
             workflow: run.name,
             createdAt: run.createdAt,
             supersededBy: newest.id,
+            reason: 'superseded by ${newest.id}',
+          ),
+        );
+      } else if (prs.isNotEmpty &&
+          openPullRequests != null &&
+          !prs.any(openPullRequests.contains)) {
+        draft.cancels.add(
+          JanitorAction(
+            kind: JanitorActionKind.cancel,
+            repo: repo,
+            runId: run.id,
+            branch: run.headBranch,
+            workflow: run.name,
+            createdAt: run.createdAt,
+            reason:
+                'PR ${prs.map((number) => '#$number').join(', ')} '
+                'closed or merged',
+          ),
+        );
+      } else if (ageExceeded) {
+        draft.cancels.add(
+          JanitorAction(
+            kind: JanitorActionKind.cancel,
+            repo: repo,
+            runId: run.id,
+            branch: run.headBranch,
+            workflow: run.name,
+            createdAt: run.createdAt,
+            reason: 'active longer than ${maxActiveAge.inHours}h',
           ),
         );
       } else {
@@ -295,12 +382,22 @@ _RepoDraft _draftFor(
 
   draft.notes.add(
     '${draft.totalRuns} run(s) read, '
-    '${draft.cancels.length} superseded, ${draft.deletes.length} past the window',
+    '${draft.cancels.length} cancelled, ${draft.deletes.length} past the window',
   );
   return draft;
 }
 
 String _branchKey(WorkflowRun run) => run.headBranch ?? '\u0000tag';
+
+/// A run pass 1 must never cancel: a tag build has no branch to supersede on,
+/// and a release/publish/deploy workflow is a shipping operation — cancelling
+/// it mid-run leaves a half-released version.
+bool _isNonCancelable(WorkflowRun run) =>
+    run.headBranch == null ||
+    RegExp(
+      r'\b(release|publish|deploy)\b',
+      caseSensitive: false,
+    ).hasMatch(run.name);
 
 /// Supersession is scoped to one workflow on one branch: a newer run of a
 /// different workflow on the same branch is not a replacement. The workflow is

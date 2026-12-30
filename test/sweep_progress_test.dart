@@ -312,6 +312,33 @@ void main() {
 
       expect(sweepRunnerAlive(absent.path, 424242), isFalse);
     });
+
+    test(
+      'shard-out-10 is not a runner for shard-out-1 (no prefix collision)',
+      () async {
+        final process = await Process.start('sh', <String>[
+          '-c',
+          'while true; do sleep 1; done; # mutation_test '
+              '${p.join(dir.path, 'shard-out-10')} cfg.xml',
+        ]);
+        addTearDown(process.kill);
+        var alive = false;
+        for (var attempt = 0; attempt < 40 && !alive; attempt += 1) {
+          if (sweepRunnerAlive(dir.path, 10)) {
+            alive = true;
+          } else {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+        }
+        expect(alive, isTrue, reason: 'shard-out-10 should look alive');
+
+        expect(
+          sweepRunnerAlive(dir.path, 1),
+          isFalse,
+          reason: 'shard-out-10 must not falsely answer for shard-out-1',
+        );
+      },
+    );
   });
 
   test('a partial sweep says so instead of reading as complete', () async {
@@ -467,6 +494,17 @@ void main() {
       expect(lines.single, 'usage: zci sweep-progress <measure-dir> [--json]');
     });
 
+    test('--help exits 0 without a directory', () async {
+      final lines = <String>[];
+
+      final code = await runSweepProgressCommand(<String>[
+        '--help',
+      ], emit: lines.add);
+
+      expect(code, 0);
+      expect(lines.join('\n'), contains('usage: zci sweep-progress'));
+    });
+
     test('a flag before the directory is not the directory', () async {
       File(p.join(dir.path, 'shard-0.log'))
           .writeAsStringSync('Total [(7/9)] ~1s\n');
@@ -506,6 +544,80 @@ void main() {
 
       expect(code, 0);
       expect(lines.join('\n'), contains('PROGRESS 0/0'));
+    });
+  });
+
+  group('matchesShardCommandLine', () {
+    test('shard-out-10 is not a match for shard-out-1', () {
+      expect(
+        matchesShardCommandLine(
+          'mutation_test -f all -o /dir/shard-out-10 cfg.xml',
+          '/dir/shard-out-1',
+        ),
+        isFalse,
+      );
+    });
+
+    test('shard-out-1 matches its own output directory', () {
+      expect(
+        matchesShardCommandLine(
+          'mutation_test -f all -o /dir/shard-out-1 cfg.xml',
+          '/dir/shard-out-1',
+        ),
+        isTrue,
+      );
+    });
+
+    test('shard-out-1 matches a path nested under it', () {
+      expect(
+        matchesShardCommandLine(
+          'mutation_test -f all -o /dir/shard-out-1/sub cfg.xml',
+          '/dir/shard-out-1',
+        ),
+        isTrue,
+      );
+    });
+  });
+  group('the ps invocation', () {
+    test(
+      'asks ps for a wide command line and matches the shard output directory',
+      () {
+        final recorded = <String>[];
+        final outDir = p.join('/measure/dir', 'shard-out-3');
+        final longCommandLine =
+            'mutation_test -f all -o ${'x' * 250}$outDir cfg.xml';
+        expect(longCommandLine.length, greaterThanOrEqualTo(300));
+
+        final listing = ProcessResult(0, 0, '$longCommandLine\n', '');
+
+        final alive = sweepRunnerAlive(
+          '/measure/dir',
+          3,
+          runSync: (executable, arguments) {
+            recorded
+              ..clear()
+              ..addAll([executable, ...arguments]);
+            return listing;
+          },
+        );
+
+        expect(recorded, ['ps', '-axww', '-o', 'command=']);
+        expect(alive, isTrue);
+      },
+    );
+
+    test('answers false for a listing without the shard output directory', () {
+      final longCommandLine =
+          'mutation_test -f all -o ${'x' * 250}/measure/dir/shard-out-4 cfg.xml';
+      final listing = ProcessResult(0, 0, '$longCommandLine\n', '');
+
+      final alive = sweepRunnerAlive(
+        '/measure/dir',
+        3,
+        runSync: (executable, arguments) => listing,
+      );
+
+      expect(alive, isFalse);
     });
   });
 }

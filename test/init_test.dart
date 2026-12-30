@@ -367,4 +367,167 @@ void main() {
       expect(errors.join('\n'), contains('ZCI_WORKFLOW_REF'));
     });
   });
+
+  group('ref and branch validation', () {
+    test('a moving --ref exits 2', () async {
+      for (final moving in <String>['master', 'main', 'HEAD', 'develop']) {
+        expect(
+          await scaffold('kernel', extra: <String>['--ref', moving]),
+          2,
+          reason: '--ref $moving',
+        );
+        expect(target.listSync(), isEmpty, reason: '--ref $moving');
+      }
+    });
+
+    test('an empty or whitespace --ref exits 2', () async {
+      for (final empty in <String>['', '   ']) {
+        expect(
+          await scaffold('kernel', extra: <String>['--ref', empty]),
+          2,
+          reason: '--ref "$empty"',
+        );
+        expect(target.listSync(), isEmpty);
+      }
+    });
+
+    test('a tag --ref is accepted and pinned', () async {
+      expect(await scaffold('kernel', extra: <String>['--ref', 'v1.5.12']), 0);
+      expect(
+        read('.github/workflows/ci.yml'),
+        contains('reusable-dart.yml@v1.5.12'),
+      );
+    });
+
+    test('a commit SHA --ref is accepted and pinned', () async {
+      const sha = '0123456789abcdef0123456789abcdef01234567';
+      expect(await scaffold('kernel', extra: <String>['--ref', sha]), 0);
+      expect(
+        read('.github/workflows/ci.yml'),
+        contains('reusable-dart.yml@$sha'),
+      );
+    });
+
+    test('a moving --mutation-ref exits 2', () async {
+      expect(
+        await scaffold(
+          'app',
+          extra: <String>['--mutation', '--mutation-ref', 'main'],
+        ),
+        2,
+      );
+      expect(target.listSync(), isEmpty);
+    });
+
+    test('an invalid --default-branch exits 2', () async {
+      for (final invalid in <String>['bad branch', 'a:b', '']) {
+        expect(
+          await scaffold(
+            'kernel',
+            extra: <String>['--default-branch', invalid],
+          ),
+          2,
+          reason: '--default-branch "$invalid"',
+        );
+        expect(target.listSync(), isEmpty);
+      }
+    });
+
+    test('a plain --default-branch is accepted', () async {
+      expect(
+        await scaffold(
+          'kernel',
+          extra: <String>['--default-branch', 'release/1.5'],
+        ),
+        0,
+      );
+      expect(
+        read('.github/workflows/ci.yml'),
+        contains('branches: [release/1.5]'),
+      );
+    });
+  });
+
+  group('generated hooks', () {
+    test('pre_commit is NUL-delimited and space-safe (kernel)', () async {
+      expect(await scaffold('kernel'), 0);
+      final hook = read('hooks/pre_commit.sh');
+      expect(
+        hook,
+        contains(
+          "git diff --cached -z --name-only --diff-filter=ACMR -- '*.dart'",
+        ),
+      );
+      expect(
+        hook,
+        contains('xargs -0 -r dart format --output=none --set-exit-if-changed'),
+      );
+      expect(hook, contains('xargs -0 -r dart analyze --fatal-infos'));
+      expect(hook, isNot(contains('printf')));
+      expect(hook, isNot(contains('xargs dart format')));
+      expect(hook, isNot(contains('--diff-filter=ACM --')));
+    });
+
+    test('pre_commit uses flutter analyze for ecosystem-flutter', () async {
+      expect(await scaffold('ecosystem-flutter'), 0);
+      final hook = read('hooks/pre_commit.sh');
+      expect(hook, contains('xargs -0 -r flutter analyze --fatal-infos'));
+      expect(hook, isNot(contains('xargs -0 -r dart analyze')));
+    });
+
+    test(
+      'pre_commit excludes generated zorphy files only for federated-plugin',
+      () async {
+        expect(await scaffold('federated-plugin'), 0);
+        final hook = read('hooks/pre_commit.sh');
+        expect(hook, contains(r"grep -zvE '\.zorphy\.dart$'"));
+        expect(hook, contains('--diff-filter=ACMR'));
+
+        final plain = Directory.systemTemp.createTempSync('zci_init_plain_');
+        try {
+          expect(
+            await init().run(['--profile', 'kernel', '--dir', plain.path]),
+            0,
+          );
+          expect(
+            File(p.join(plain.path, 'hooks/pre_commit.sh')).readAsStringSync(),
+            isNot(contains('zorphy')),
+          );
+        } finally {
+          plain.deleteSync(recursive: true);
+        }
+      },
+    );
+
+    test('pre_push does not forward git remote/url args', () async {
+      expect(await scaffold('kernel'), 0);
+      final hook = read('hooks/pre_push.sh');
+      expect(hook, contains('exec sh scripts/local_ci.sh'));
+      expect(hook, isNot(contains(r'"$@')));
+    });
+  });
+
+  test('scaffolded shell scripts are executable on POSIX', () async {
+    expect(
+      Platform.isWindows,
+      isFalse,
+      reason: 'the executable bit is a POSIX property',
+    );
+    expect(await scaffold('kernel'), 0);
+
+    for (final path in <String>[
+      'scripts/local_ci.sh',
+      'scripts/zci_engine.sh',
+      'scripts/install_hooks.sh',
+      'hooks/pre_commit.sh',
+      'hooks/pre_push.sh',
+    ]) {
+      final mode = File(p.join(target.path, path)).statSync().mode;
+      expect(
+        (mode & 0x49) == 0x49,
+        isTrue,
+        reason: '$path is not executable',
+      ); // 0x49 == 0o111: u/g/o execute bits
+    }
+  });
 }
