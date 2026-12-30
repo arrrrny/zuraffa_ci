@@ -256,8 +256,8 @@ void main() {
         // The tool is pinned to the released zuraffa_codegen the fleet resolves.
         expect(
           all,
-          contains('dart pub global activate zuraffa_codegen 8.0.0-dev.66'),
-          reason: '$file: the proof job must pin zuraffa_codegen 8.0.0-dev.66',
+          contains('dart pub global activate zuraffa_codegen 8.0.0-dev.70'),
+          reason: '$file: the proof job must pin zuraffa_codegen 8.0.0-dev.70',
         );
         // The job runs the proof gate through zuper, which runs the brief's
         // `zfa proof check` and applies ExitProtocol (fail on non-zero).

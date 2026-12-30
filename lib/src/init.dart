@@ -106,6 +106,19 @@ class ZciInit {
     return ref;
   }
 
+  static final _pinPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._/-]*$');
+  static const _movingRefs = {'master', 'main', 'HEAD', 'develop'};
+
+  /// True when [value] cannot pin/branch a caller: pattern or moving ref.
+  bool _pin(String flag, String value, {bool rejectMoving = true}) {
+    if (!_pinPattern.hasMatch(value) ||
+        (rejectMoving && _movingRefs.contains(value))) {
+      emitError('init: $flag "$value" is not a fixed ref or branch');
+      return true;
+    }
+    return false;
+  }
+
   /// Parses and runs `init --profile <profile> [options]`.
   Future<int> run(List<String> arguments) async {
     final parser = ArgParser()
@@ -199,11 +212,15 @@ class ZciInit {
       );
       return 2;
     }
+    final defaultBranch = args['default-branch'] as String;
+    if (_pin('--ref', ref)) return 2;
+    if (mutationRef != null && _pin('--mutation-ref', mutationRef)) return 2;
+    if (_pin('--default-branch', defaultBranch, rejectMoving: false)) return 2;
     final files = _files(
       profile,
       ref,
       mutation: mutation,
-      defaultBranch: args['default-branch'] as String,
+      defaultBranch: defaultBranch,
       mutationRef: mutationRef ?? '',
     );
 
@@ -228,6 +245,9 @@ class ZciInit {
       File(path)
         ..parent.createSync(recursive: true)
         ..writeAsStringSync(file.content);
+      if (file.path.endsWith('.sh') && !Platform.isWindows) {
+        Process.runSync('chmod', ['+x', path]);
+      }
       emit('init: wrote $path');
     }
 
@@ -378,20 +398,21 @@ jobs:
   /// The mutation gate repository that publishes the shared workflows.
   static const String _mutationGate = 'arrrrny/zuraffa_mutation_gate';
 
-  String _preCommitHook(String profile) =>
-      '''#!/usr/bin/env bash
+  String _preCommitHook(String profile) {
+    final zorphy = profile == 'federated-plugin'
+        ? r" | { grep -zvE '\.zorphy\.dart$' || true; }"
+        : '';
+    return '''#!/usr/bin/env bash
 # hooksman pre-commit source: format + analyze the staged Dart files, then the
 # manifest contract for the $profile profile.
 # Install with scripts/install_hooks.sh; bypass with HOOKSMAN=0 or SKIP=1.
 set -euo pipefail
 
-staged="\$(git diff --cached --name-only --diff-filter=ACM -- '*.dart')"
-if [ -n "\$staged" ]; then
-  printf '%s\\n' "\$staged" | xargs dart format --output=none --set-exit-if-changed
-  printf '%s\\n' "\$staged" | xargs dart analyze --fatal-infos
-fi
+git diff --cached -z --name-only --diff-filter=ACMR -- '*.dart'$zorphy | xargs -0 -r dart format --output=none --set-exit-if-changed
+git diff --cached -z --name-only --diff-filter=ACMR -- '*.dart'$zorphy | xargs -0 -r ${profile == 'ecosystem-flutter' ? 'flutter analyze' : 'dart analyze'} --fatal-infos
 dart run zuraffa_ci:zci manifest-check --profile $profile
 ''';
+  }
 
   String _usage(ArgParser parser) =>
       '''
@@ -575,5 +596,5 @@ if [ -n "$upstream" ] && ! git merge-base --is-ancestor "$upstream" HEAD; then
   echo "  or push with --force-with-lease after checking every merged PR." >&2
   exit 1
 fi
-exec sh scripts/local_ci.sh "$@"
+exec sh scripts/local_ci.sh
 ''';

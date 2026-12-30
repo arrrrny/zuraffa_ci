@@ -11,4 +11,4 @@ if [ -n "$upstream" ] && ! git merge-base --is-ancestor "$upstream" HEAD; then
   echo "  or push with --force-with-lease after checking every merged PR." >&2
   exit 1
 fi
-exec sh scripts/local_ci.sh "$@"
+exec sh scripts/local_ci.sh

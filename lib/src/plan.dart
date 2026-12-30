@@ -341,6 +341,79 @@ bool _isCompileOfMutation(String command) {
   return false;
 }
 
+/// The packages a `[package]:[executable]` mutation entry point can name.
+const Set<String> _mutationPackages = <String>{
+  'zuraffa_mutation_gate',
+  'zuraffa_mutation_test',
+};
+
+/// True when [command] invokes `echo` or `printf`, whose arguments are text
+/// and never an invocation of a mutation command (#339).
+bool _isEchoOrPrintf(String command) {
+  final first = _shellWord.firstMatch(command);
+  if (first == null) return false;
+  final word = first.group(1) ?? first.group(2) ?? first.group(3)!;
+  return word == 'echo' || word == 'printf';
+}
+
+/// True when [command] invokes a mutation command rather than merely
+/// mentioning one (#339): an echo/printf argument, a `dart run` of an
+/// example or unknown script path, or any string carrying a mutation
+/// package name as text is not a sweep; a script path naming the real gate
+/// CLI mutates (#385). Only a bare mutation executable (or a path to one)
+/// or a `dart run` of a mutation package:exe or bare mutation command
+/// counts.
+bool _invokesMutationCommand(String command) {
+  if (_isEchoOrPrintf(command)) return false;
+  final words = <String>[];
+  for (final match in _shellWord.allMatches(command)) {
+    words.add(match.group(1) ?? match.group(2) ?? match.group(3)!);
+  }
+  if (words.isEmpty) return false;
+  final target = _invocationTarget(words);
+  if (target == null) return false;
+  if (target.contains(':')) {
+    final pkg = target.substring(0, target.indexOf(':'));
+    return _mutationPackages.contains(pkg);
+  }
+  final basename = target.contains('/')
+      ? target.substring(target.lastIndexOf('/') + 1)
+      : target;
+  if (basename.endsWith('.dart')) {
+    // A script path: the example sweeps nothing and an unknown path is text,
+    // but the real gate CLI invoked by script path mutates. Scope the
+    // exemption to the example/unknown scripts, not the gate (#385: the
+    // blanket exemption misclassified `dart run bin/zmutation_gate.dart
+    // ratchet` as text).
+    final tool = basename.substring(0, basename.length - '.dart'.length);
+    return _mutationCommands.contains(tool);
+  }
+  return _mutationCommands.contains(basename);
+}
+
+/// The entry point of [words]: the first word, or for `dart` with global
+/// flags followed by `run`, the run target. `null` when the command is not a
+/// plain program invocation we can name.
+String? _invocationTarget(List<String> words) {
+  if (words[0] == 'dart') {
+    var i = 1;
+    while (i < words.length) {
+      if (!words[i].startsWith('-')) break;
+      i++;
+    }
+    if (i < words.length && words[i] == 'run') {
+      i++;
+      while (i < words.length) {
+        if (!words[i].startsWith('-')) break;
+        i++;
+      }
+      return i < words.length ? words[i] : null;
+    }
+    return null;
+  }
+  return words.first;
+}
+
 MutationScope mutationScopeOf(CiJob job) {
   var scope = MutationScope.none;
   final emittedScope = <String>{};
@@ -355,11 +428,20 @@ MutationScope mutationScopeOf(CiJob job) {
       // A compile of a mutation binary builds it; it runs no mutation (#232).
       if (_isCompileOfMutation(command)) continue;
       sawNonCompileCommand = true;
-      if (!_mutationCommands.any(command.contains)) continue;
+      // #339: only an actual invocation is a mutation sweep. An echo/printf
+      // argument, a `dart run <script>.dart` path, or any string that merely
+      // mentions a mutation package name is text, not a sweep; a mutation
+      // sweep job's conservative fallback still sees the command and stays
+      // full.
+      if (!_invokesMutationCommand(command)) continue;
       // The certification decision reads evidence; it mutates nothing.
-      if (RegExp(r'zmutation_gate\s+certify\b').hasMatch(command)) continue;
+      if (RegExp(r'zmutation_gate(\.dart)?\s+certify\b').hasMatch(command)) {
+        continue;
+      }
       // Restoring the tree a sweep mutated is cleanup, not a sweep.
-      if (RegExp(r'zmutation_gate\s+tree-guard\b').hasMatch(command)) continue;
+      if (RegExp(r'zmutation_gate(\.dart)?\s+tree-guard\b').hasMatch(command)) {
+        continue;
+      }
       if (command.contains('--aggregate-shards')) continue;
       if (!_changedSliceFlags.any(command.contains) &&
           !_consumesEmittedScope(command, emittedScope)) {

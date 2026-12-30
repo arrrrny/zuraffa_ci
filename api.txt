@@ -58,7 +58,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   spawnLocal (function: Future<RunHandle> Function(List<String>, {String? workingDirectory}))
   spawnProcessGroup (function: Future<ProcessGroupHandle> Function(String, List<String>, {Map<String, String>? environment, bool includeParentEnvironment = true, ProcessStartMode mode, String? workingDirectory}))
   splitPrefixes (function: List<String> Function(String?))
-  sweepRunnerAlive (function: bool Function(String, int))
+  sweepRunnerAlive (function: bool Function(String, int, {ProcessResult Function(String, List<String>)? runSync}))
   tierOf (function: int Function(String))
   totalMemoryBytes (function: int? Function())
   unpublishable (function: bool Function(String))
@@ -387,7 +387,9 @@ package:zuraffa_ci/zuraffa_ci.dart:
     delete (enum constant: JanitorActionKind)
     values (static const getter: List<JanitorActionKind>)
   JanitorCommand (class extends Object):
-    new (constructor: JanitorCommand Function({void Function(String)? emit, Client? httpClient, DateTime Function()? now, void Function(String)? report, Future<String?> Function()? resolveToken, Future<void> Function(Duration)? sleep, GitHubTransport? transport}))
+    new (constructor: JanitorCommand Function({String? apiBase, void Function(String)? emit, Client? httpClient, DateTime Function()? now, void Function(String)? report, Duration? requestTimeout, Future<String?> Function()? resolveToken, Future<void> Function(Duration)? sleep, GitHubTransport? transport}))
+    apiBase (getter: String?)
+    requestTimeout (getter: Duration?)
     run (method: Future<int> Function(List<String>))
   JanitorFailure (class extends Object):
     new (constructor: JanitorFailure Function(JanitorAction, int, String))
@@ -719,9 +721,10 @@ package:zuraffa_ci/zuraffa_ci.dart:
     exitCode (getter: int)
     succeeded (getter: bool)
   PublishCheck (class extends Object):
-    new (constructor: PublishCheck Function({Client? client, void Function(String)? emit, Future<ProcessResult> Function(String, List<String>, String)? gitProcess, DateTime Function()? now, Duration pollInterval = Duration(seconds: 5), required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess, Future<void> Function(Duration)? sleep}))
+    new (constructor: PublishCheck Function({Client? client, void Function(String)? emit, void Function(String)? emitError, Future<ProcessResult> Function(String, List<String>, String)? gitProcess, DateTime Function()? now, Duration pollInterval = Duration(seconds: 5), required String root, Future<ProcessResult> Function(String, List<String>, String)? runProcess, Future<void> Function(Duration)? sleep}))
     client (getter: Client)
     emit (getter: void Function(String))
+    emitError (getter: void Function(String))
     gitProcess (getter: Future<ProcessResult> Function(String, List<String>, String))
     now (getter: DateTime Function())
     pollInterval (getter: Duration)
