@@ -177,6 +177,26 @@ Future<int> runCommand(
 
   var processPid = 0;
   var lastOutputAt = startedAt;
+
+  /// CPU time as of the last output: the anchor the heartbeat judges the whole
+  /// silence window against. Null until the first output's sample lands (or if
+  /// the sampler keeps failing), which falls back to two flat 1-second ticks.
+  Duration? cpuAtLastOutput;
+
+  /// Consecutive flat 1-second samples; the fallback verdict when there is no
+  /// window anchor. Reset by any new output and by any advancing/regressed tick.
+  var consecutiveFlat = 0;
+
+  /// Guards the fire-and-forget anchor sample against a stale overwrite.
+  var outputSeq = 0;
+
+  /// At most one anchor scan is in flight; outputs during it set this and are
+  /// re-anchored by a catch-up when the scan lands, so sampling cost no longer
+  /// tracks the output rate (see fireAnchor).
+  var anchorInFlight = false;
+
+  /// Outputs that arrived during the in-flight anchor scan; re-fire once it lands.
+  var anchorDirty = false;
   var alive = true;
   var finished = false;
 
@@ -282,10 +302,47 @@ Future<int> runCommand(
   var logFailed = false;
   var sampling = false;
 
+  /// Fires one anchor scan; if outputs arrived while it ran, re-fires so the
+  /// window anchor tracks the newest output instead of stranding on a stale
+  /// value. At most one scan is ever in flight, which is what coalesces a burst
+  /// into one scan plus one catch-up.
+  void fireAnchor() {
+    anchorInFlight = true;
+    anchorDirty = false;
+    outputSeq++;
+    final seq = outputSeq;
+    final sampler = cpuTime ?? sampleProcessTreeCpu;
+    unawaited(
+      sampler(handle.pid).then(
+        (value) {
+          anchorInFlight = false;
+          if (seq == outputSeq) cpuAtLastOutput = value;
+          if (anchorDirty) fireAnchor();
+        },
+        onError: (Object _) {
+          anchorInFlight = false;
+          if (seq == outputSeq) cpuAtLastOutput = null;
+          if (anchorDirty) fireAnchor();
+        },
+      ),
+    );
+  }
+
   void observe(List<int> chunk) {
     counter.feed(chunk);
     lastOutputAt = clock();
     silentWatch.reset();
+    // A new output re-bases the flat streak and re-anchors the window: the
+    // process is producing, so neither a stale streak nor a stale anchor may
+    // hang it. The anchor scan is coalesced — at most one is in flight, and
+    // outputs during it only re-arm a catch-up (fireAnchor) — so sampling cost
+    // no longer tracks the output rate on chatty commands.
+    consecutiveFlat = 0;
+    if (anchorInFlight) {
+      anchorDirty = true;
+    } else {
+      fireAnchor();
+    }
     try {
       // Appended and flushed per write: a `tail -f` on the log must see what
       // arrived, which is exactly what the buffered-log workaround could not
@@ -357,12 +414,27 @@ Future<int> runCommand(
       // An unreadable sample proves nothing, and never a hang; a tree sum that
       // shrank is inconclusive too, since a descendant exiting between the two
       // samples takes its CPU out of the sum while the root keeps working.
-      // Only a readable, unchanged CPU time is that shape.
       final readable = before != null && after != null;
       final advanced = readable && after > before;
       final regressed = readable && after < before;
+      if (advanced || regressed) {
+        consecutiveFlat = 0;
+      } else if (readable) {
+        consecutiveFlat++;
+      }
+      // Judge CPU across the whole silence window, not a 1-second slice of a
+      // coarsely-granular clock: a process under 100% of a core accrues 0 or 1
+      // whole seconds per second and reads flat on a single 1-second sample
+      // while still working. Only a window flat across the CPU anchor — or, with
+      // no anchor yet (or a failing sampler), two consecutive flat 1-second
+      // samples — is a hang. A shrinking tree sum is inconclusive, not a hang.
+      final windowFlat =
+          cpuAtLastOutput != null && after != null && after == cpuAtLastOutput;
+      final flatRequired = cpuAtLastOutput == null
+          ? consecutiveFlat >= 2
+          : windowFlat;
       publish(
-        verdict: readable && !advanced && !regressed
+        verdict: readable && !advanced && !regressed && flatRequired
             ? OperationVerdict.suspectedHang
             : OperationVerdict.aliveQuiet,
         cpu: after ?? before,
@@ -374,7 +446,11 @@ Future<int> runCommand(
             ? 'cpu advancing'
             : regressed
             ? 'cpu dropped (a descendant exited)'
-            : 'cpu flat'})',
+            : 'cpu flat (${cpuAtLastOutput == null
+                  ? 'no window sample'
+                  : after == cpuAtLastOutput
+                  ? 'window flat'
+                  : 'window advanced'})'})',
       );
     } finally {
       sampling = false;

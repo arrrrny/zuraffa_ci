@@ -887,4 +887,92 @@ void main() {
       expect(result.stdout, contains('token=fake-token'));
     });
   });
+
+  group('truncated pagination', () {
+    test('an empty page before reaching total_count throws', () async {
+      // GitHub caps filtered run queries and can answer an empty page early
+      // while total_count is still higher: the walk must fail closed instead
+      // of presenting a partial history as complete.
+      final fixture = jsonDecode(
+        File('test/fixtures/janitor/runs_zuraffa.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final run =
+          (fixture['workflow_runs'] as List<Object?>).first
+              as Map<String, Object?>;
+      final built = _scripted(<Object>[
+        jsonReply(<String, Object?>{
+          'total_count': 250,
+          'workflow_runs': <Map<String, Object?>>[run],
+        }),
+        jsonReply(<String, Object?>{
+          'total_count': 250,
+          'workflow_runs': <Object?>[],
+        }),
+      ]);
+
+      await expectLater(
+        built.client.listRuns('arrrrny/zuraffa'),
+        throwsA(
+          isA<GitHubFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('truncated pagination'),
+          ),
+        ),
+      );
+    });
+
+    test('exhausting maxPages before total_count throws', () async {
+      // maxPages: 1 stops the walk after one full page while total_count is
+      // still 250: the truncation must be reported, naming maxPages.
+      final fixture = jsonDecode(
+        File('test/fixtures/janitor/runs_zuraffa.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final run =
+          (fixture['workflow_runs'] as List<Object?>).first
+              as Map<String, Object?>;
+      final built = _scripted(<Object>[
+        jsonReply(<String, Object?>{
+          'total_count': 250,
+          'workflow_runs': List.filled(100, run),
+        }),
+      ]);
+
+      await expectLater(
+        built.client.listRuns('arrrrny/zuraffa', maxPages: 1),
+        throwsA(
+          isA<GitHubFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('maxPages=1'),
+          ),
+        ),
+      );
+    });
+
+    test('an exact total_count still returns normally', () async {
+      final fixture = jsonDecode(
+        File('test/fixtures/janitor/runs_zuraffa.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final runs = (fixture['workflow_runs'] as List<Object?>).take(2).toList();
+      final built = _scripted(<Object>[
+        jsonReply(<String, Object?>{'total_count': 2, 'workflow_runs': runs}),
+      ]);
+
+      final result = await built.client.listRuns('arrrrny/zuraffa');
+
+      expect(result, hasLength(2));
+    });
+
+    test('an empty repo (total_count 0) returns an empty list', () async {
+      final built = _scripted(<Object>[
+        jsonReply(<String, Object?>{
+          'total_count': 0,
+          'workflow_runs': <Object?>[],
+        }),
+      ]);
+
+      expect(await built.client.listRuns('arrrrny/zuraffa'), isEmpty);
+    });
+  });
 }

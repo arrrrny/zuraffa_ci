@@ -129,6 +129,70 @@ $redLine
         'executables:\n',
       );
     });
+
+    test('preserves the blank separator after a dependencies block', () {
+      expect(
+        normalizeApiGolden(
+          'environment:\n  sdk: ^3.0.0\n'
+          'dependencies:\n  foo: ^1.0.0\n\nexecutables:\n',
+        ),
+        '\nexecutables:\n',
+      );
+    });
+
+    test(
+      'an interior blank in the dependencies block does not leak later lines',
+      () {
+        expect(
+          normalizeApiGolden(
+            'environment:\n  sdk: ^3.0.0\n'
+            'dependencies:\n  foo: ^1.0.0\n\n  bar: ^2.0.0\n'
+            '\nexecutables:\n',
+          ),
+          '\nexecutables:\n',
+        );
+      },
+    );
+
+    test('normalizes non-caret dependency constraints like caret ones', () {
+      final golden = '''
+environment:
+  sdk: ^3.0.0
+dependencies:
+  foo: >=3.8.0 <4.0.0
+package:example/example.dart:
+  class Greeter (>=3.9.0 <4.0.0):
+    Greeter greet (method: String Function(String))
+  anyPkg (any):
+    Any any (getter: Any)
+  exactPkg (1.2.3):
+    Exact exact (getter: Exact)
+  gitPkg ({git: 'https://example.com/x.git'}):
+    Git git (getter: Git)''';
+      final fresh = golden
+          .replaceAll('>=3.9.0 <4.0.0', '>=3.10.0 <4.0.0')
+          .replaceAll('^3.0.0', '^3.0.1');
+      expect(
+        apiGoldenDiff(normalizeApiGolden(golden), normalizeApiGolden(fresh)),
+        isEmpty,
+      );
+      expect(
+        normalizeApiGolden(golden),
+        contains('class Greeter (^<resolved>):'),
+      );
+      expect(normalizeApiGolden(golden), contains('anyPkg (^<resolved>):'));
+      expect(normalizeApiGolden(golden), contains('exactPkg (^<resolved>):'));
+      expect(normalizeApiGolden(golden), contains('gitPkg (^<resolved>):'));
+    });
+
+    test('does not modify Dart signatures or record types', () {
+      const golden = '''
+  String greet(int count)
+  makePair ({int a})
+  take ({int a, String b})
+''';
+      expect(normalizeApiGolden(golden), golden);
+    });
   });
 
   group('apiGoldenDiff', () {
@@ -423,6 +487,15 @@ $redLine
       );
     });
 
+    test('an extra positional argument is a usage error', () async {
+      final harness = Harness();
+      expect(await harness.run(root.path, <String>['check', 'extra-arg']), 2);
+      expect(
+        harness.report.single,
+        'api-golden: unexpected argument(s): extra-arg',
+      );
+    });
+
     test('--normalize with --strict is a usage error', () async {
       final harness = Harness();
       expect(
@@ -485,6 +558,15 @@ $redLine
       expect(
         harness.report.single,
         startsWith('api-golden: Could not find an option named "--nope".\n'),
+      );
+    });
+
+    test('an extra positional argument is a usage error', () async {
+      final harness = Harness();
+      expect(await harness.run(root.path, <String>['write', 'extra-arg']), 2);
+      expect(
+        harness.report.single,
+        'api-golden: unexpected argument(s): extra-arg',
       );
     });
 
@@ -586,6 +668,32 @@ $redLine
     test(
       'falls back to api_summary when the root carries no package config',
       () async {
+        final harness = Harness();
+        expect(await harness.run(root.path, <String>['write']), 0);
+        expect(harness.calls.single[2], 'api_summary');
+      },
+    );
+
+    test(
+      'a corrupt package_config.json falls back cleanly instead of throwing',
+      () async {
+        final dotDartTool = Directory(p.join(root.path, '.dart_tool'))
+          ..createSync();
+        File(p.join(dotDartTool.path, 'package_config.json'))
+            .writeAsStringSync('{ this is not json');
+        final harness = Harness();
+        expect(await harness.run(root.path, <String>['write']), 0);
+        expect(harness.calls.single[2], 'api_summary');
+      },
+    );
+
+    test(
+      'a package_config.json with a non-list packages falls back cleanly',
+      () async {
+        final dotDartTool = Directory(p.join(root.path, '.dart_tool'))
+          ..createSync();
+        File(p.join(dotDartTool.path, 'package_config.json'))
+            .writeAsStringSync(jsonEncode({'packages': 'not a list'}));
         final harness = Harness();
         expect(await harness.run(root.path, <String>['write']), 0);
         expect(harness.calls.single[2], 'api_summary');

@@ -59,8 +59,15 @@ abstract class TrainIo {
     String log,
   );
 
-  /// Resolves and publishes the package at [dir], redirecting output to [log].
-  Future<PublishAttempt> publish(String dir, String log);
+  /// Resolves and publishes the package at [dir] from a pristine clone of its
+  /// HEAD commit, redirecting output to [log]. [skipGates] bypasses the format
+  /// check when the train was given --skip; the clean clone and the lockfile
+  /// verification still run.
+  Future<PublishAttempt> publish(
+    String dir,
+    String log, {
+    bool skipGates = false,
+  });
 
   /// Writes [content] to [path].
   Future<void> writeFile(String path, String content);
@@ -194,18 +201,29 @@ class LocalTrainIo implements TrainIo {
   }
 
   @override
-  Future<PublishAttempt> publish(String dir, String log) async {
+  Future<PublishAttempt> publish(
+    String dir,
+    String log, {
+    bool skipGates = false,
+  }) async {
     // The log is shared by every package and round of the run, so only the
     // bytes this attempt appends may decide `alreadyExists`.
     final before = File(log).existsSync() ? File(log).lengthSync() : 0;
     final sink = File(log).openWrite(mode: FileMode.append);
     try {
-      Future<int> run(List<String> command) async {
+      /// Runs [command] in [workingDirectory], streaming to the shared log and
+      /// bounded by [publishTimeout]. Dart steps get the registry environment;
+      /// git steps use [runGit] and inherit the full environment instead.
+      Future<int> run(
+        List<String> command,
+        String workingDirectory, {
+        Map<String, String>? environment,
+      }) async {
         final step = await _startStep(
           command.first,
           command.sublist(1),
-          workingDirectory: dir,
-          environment: registry.isEmpty ? null : registry,
+          workingDirectory: workingDirectory,
+          environment: environment ?? (registry.isEmpty ? null : registry),
         );
         return _boundedExit(
           step.process,
@@ -215,19 +233,126 @@ class LocalTrainIo implements TrainIo {
         );
       }
 
-      final resolved = await run(<String>['dart', 'pub', 'get']);
-      if (resolved != 0) {
-        return PublishAttempt(exitCode: resolved);
+      Future<int> runGit(List<String> command, String workingDirectory) async {
+        final step = await _startStep(
+          command.first,
+          command.sublist(1),
+          workingDirectory: workingDirectory,
+          // git needs no registry overrides; inherit the full environment.
+          environment: null,
+        );
+        return _boundedExit(
+          step.process,
+          sink,
+          publishTimeout,
+          killGroup: step.killGroup,
+        );
       }
-      final code = await run(<String>['dart', 'pub', 'publish', '--force']);
-      if (code == 0) {
-        return const PublishAttempt(exitCode: 0);
+
+      // Publish from a pristine clone of the exact HEAD commit, never from the
+      // maintainer's checkout: an untracked file or a local pubspec_overrides.yaml
+      // must not reach the tarball, and the committed lockfile must still
+      // resolve. The clone is removed in `finally` on every path, including a
+      // deadline fire.
+      final ProcessResult headResult = await _git(dir, <String>[
+        'rev-parse',
+        'HEAD',
+      ]);
+      final String head = (headResult.stdout as String).trim();
+      if (head.isEmpty) {
+        sink.writeln(
+          'publishing from a clean clone failed: $dir is not a git checkout '
+          '(rev-parse HEAD produced no commit)',
+        );
+        return const PublishAttempt(exitCode: 128);
       }
-      await sink.flush();
-      return PublishAttempt(
-        exitCode: code,
-        alreadyExists: await alreadyExistsSince(log, before),
-      );
+      final clean = Directory.systemTemp.createTempSync('zci_train_clean_');
+      try {
+        // A package can live in a subdirectory of its repo — a federated
+        // member (`packages/<member>/`) has no `.git` of its own, and
+        // `git clone` only accepts a git root: clone the repo root and run
+        // the steps in the clone's mirror of the subdirectory instead.
+        final ProcessResult prefixResult = await _git(dir, <String>[
+          'rev-parse',
+          '--show-prefix',
+        ]);
+        final String prefix = (prefixResult.stdout as String).trim();
+        final String cloneRoot;
+        final String workDir;
+        if (prefix.isEmpty) {
+          cloneRoot = dir;
+          workDir = clean.path;
+        } else {
+          final String toplevel =
+              (await _git(dir, <String>[
+                    'rev-parse',
+                    '--show-toplevel',
+                  ])).stdout.trim()
+                  as String;
+          cloneRoot = toplevel;
+          workDir = p.join(clean.path, prefix.substring(0, prefix.length - 1));
+          sink.writeln(
+            'publishing $head: $dir is a subdirectory of $cloneRoot, '
+            'cloning the repo root',
+          );
+        }
+        final cloned = await runGit(<String>[
+          'git',
+          'clone',
+          '--quiet',
+          '--no-hardlinks',
+          cloneRoot,
+          clean.path,
+        ], cloneRoot);
+        if (cloned != 0) return PublishAttempt(exitCode: cloned);
+        final checkedOut = await runGit(<String>[
+          'git',
+          'checkout',
+          '--quiet',
+          '--detach',
+          head,
+        ], clean.path);
+        if (checkedOut != 0) return PublishAttempt(exitCode: checkedOut);
+
+        final flutter = await _declaresFlutter(workDir);
+        final resolved = await run(
+          flutter
+              ? <String>['flutter', 'pub', 'get', '--enforce-lockfile']
+              : <String>['dart', 'pub', 'get', '--enforce-lockfile'],
+          workDir,
+        );
+        if (resolved != 0) return PublishAttempt(exitCode: resolved);
+
+        if (skipGates) {
+          sink.writeln(
+            'format gate skipped (--skip): publishing $head from a clean clone',
+          );
+        } else {
+          final formatted = await run(<String>[
+            'dart',
+            'format',
+            '--output=none',
+            '--set-exit-if-changed',
+            '.',
+          ], workDir);
+          if (formatted != 0) return PublishAttempt(exitCode: formatted);
+        }
+
+        final published = await run(<String>[
+          'dart',
+          'pub',
+          'publish',
+          '--force',
+        ], workDir);
+        if (published == 0) return const PublishAttempt(exitCode: 0);
+        await sink.flush();
+        return PublishAttempt(
+          exitCode: published,
+          alreadyExists: await alreadyExistsSince(log, before),
+        );
+      } finally {
+        _removeTree(clean);
+      }
     } finally {
       await sink.flush();
       await sink.close();
@@ -237,6 +362,46 @@ class LocalTrainIo implements TrainIo {
   @override
   Future<void> writeFile(String path, String content) async {
     File(path).writeAsStringSync(content);
+  }
+}
+
+/// Whether the pubspec at [dir] declares Flutter — a `flutter:` section or a
+/// dependency with `sdk: flutter` — which needs `flutter pub get` instead of
+/// `dart pub get`.
+Future<bool> _declaresFlutter(String dir) async {
+  final pubspec = File(p.join(dir, 'pubspec.yaml'));
+  if (!pubspec.existsSync()) return false;
+  final Object? document;
+  try {
+    document = loadYaml(pubspec.readAsStringSync());
+  } on YamlException {
+    return false;
+  }
+  if (document is! Map) return false;
+  if (document['flutter'] != null) return true;
+  for (final section in const <String>[
+    'dependencies',
+    'dev_dependencies',
+    'dependency_overrides',
+  ]) {
+    final declared = document[section];
+    if (declared is! Map) continue;
+    for (final entry in declared.entries) {
+      final value = entry.value;
+      if (value is Map && value['sdk'] == 'flutter') return true;
+    }
+  }
+  return false;
+}
+
+/// Removes [dir] and its contents, best-effort: a scratch tree that will not
+/// delete must not fail the publish it served.
+void _removeTree(Directory dir) {
+  try {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  } on FileSystemException {
+    // The clone is scratch; a failed delete must not mask the publish's own
+    // outcome, which the caller already has.
   }
 }
 
