@@ -347,7 +347,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     root (getter: String)
     runProcess (getter: Future<ProcessResult> Function(String, List<String>, String))
     stdinIsTerminal (getter: bool)
-    install (method: Future<int> Function({bool force = false}))
+    install (method: Future<int> Function({bool force = false, String profile = 'kernel'}))
     run (method: Future<int> Function(List<String>))
     runPreCommit (method: Future<int> Function({String profile = 'kernel'}))
     runPrePush (method: Future<int> Function({bool bypassStackCheck = false, List<String>? refs}))
