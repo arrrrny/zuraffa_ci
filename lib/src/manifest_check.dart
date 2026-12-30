@@ -10,6 +10,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
 import 'workspace_command.dart';
+import 'coverage/exemptions.dart';
 
 part 'manifest/federated.dart';
 part 'manifest/lockstep.dart';
