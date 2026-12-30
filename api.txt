@@ -58,7 +58,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   sampleProcessTreeCpu (function: Future<Duration?> Function(int))
   spawnLocal (function: Future<RunHandle> Function(List<String>, {String? workingDirectory}))
   splitPrefixes (function: List<String> Function(String?))
-  sweepRunnerAlive (function: bool Function(String, int))
+  sweepRunnerAlive (function: bool Function(String, int, {ProcessResult Function(String, List<String>)? runSync}))
   tierOf (function: int Function(String))
   totalMemoryBytes (function: int? Function())
   unpublishable (function: bool Function(String))
