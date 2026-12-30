@@ -41,6 +41,14 @@ on:
         description: The line-coverage floor enforced in the test job's single suite run (0 opts out to a plain dart test run, no coverage).
         type: number
         default: 0
+      upload-coverage-artifact:
+        description: "Upload coverage/lcov.info and coverage/lcov.head as an artifact so a PR mutation caller can reuse the coverage without a second suite run. Default false: off keeps today's behavior (no upload)."
+        type: boolean
+        default: false
+      coverage-artifact-name:
+        description: The name of the uploaded coverage artifact (default 'pr-coverage').
+        type: string
+        default: 'pr-coverage'
       working-directory:
         description: The package root, for a monorepo caller.
         type: string
@@ -113,6 +121,22 @@ jobs:
           dart run zuraffa_ci:zci coverage
           --min ${{ inputs.coverage-min }}
           --test-concurrency ${{ inputs.test-concurrency }}
+      # Record the commit the coverage measured and upload it with the lcov, so
+      # a PR mutation caller can reuse the coverage without a second suite run
+      # (issue #376). Gated on the same conditions as the floor: a floor was
+      # enforced AND the caller opted in. Off keeps today's default behavior.
+      - name: write coverage/lcov.head
+        if: inputs.coverage-min != '0' && inputs.upload-coverage-artifact == true
+        run: git rev-parse HEAD > coverage/lcov.head
+      - name: upload coverage artifact
+        if: inputs.coverage-min != '0' && inputs.upload-coverage-artifact == true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.4.0
+        with:
+          name: ${{ inputs.coverage-artifact-name }}
+          path: |
+            coverage/lcov.info
+            coverage/lcov.head
+          if-no-files-found: error
 
   # The proof gate (arrrrny/zuraffa#2508 criterion 1): runs `zfa proof check`
   # -- the package chain, or the consumer-app hygiene for an app profile —
