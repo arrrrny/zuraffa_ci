@@ -2033,12 +2033,17 @@ void main() {
       final step = await _runNestedUntilSettled(runNested);
       final verdict = _nestedVerdict(step);
       if (verdict == _NestedVerdict.notStarted) {
-        // Every start was starved: the nested runner never reached the test,
-        // so there is no classification to judge. Inconclusive, not red.
-        markTestSkipped(
-          'the nested runner never reached the test in $_nestedAttempts '
-          'attempts (last exit ${step.exitCode}):\n${step.output.join('\n')}',
-        );
+        final detail =
+            'the nested runner never reached the test in $_nestedAttempts '
+            'attempts (last exit ${step.exitCode}):\n${step.output.join('\n')}';
+        if (_failOnNestedStarvation(Platform.environment)) {
+          // Hosted certification is fail-closed: five consecutive startup
+          // failures on a dedicated runner are a real harness defect.
+          fail(detail);
+        }
+        // Local multi-agent hosts can starve nested VM compilation; mark
+        // inconclusive locally rather than flapping.
+        markTestSkipped(detail);
         return;
       }
       expect(
@@ -2167,6 +2172,25 @@ void main() {
         _NestedVerdict.notStarted,
       );
     });
+
+    test(
+      'nested starvation fails closed under GITHUB_ACTIONS and skips locally',
+      () {
+        expect(
+          _failOnNestedStarvation(const <String, String>{
+            'GITHUB_ACTIONS': 'true',
+          }),
+          isTrue,
+        );
+        expect(
+          _failOnNestedStarvation(const <String, String>{
+            'GITHUB_ACTIONS': 'false',
+          }),
+          isFalse,
+        );
+        expect(_failOnNestedStarvation(const <String, String>{}), isFalse);
+      },
+    );
 
     test('a starved start is retried, a settled verdict is not', () async {
       final runs = <StepResult>[
@@ -2560,6 +2584,12 @@ enum _NestedVerdict {
 }
 
 /// Reads a nested run's [step] into a [_NestedVerdict].
+/// Hosted certification fails closed: five consecutive nested-VM startup
+/// failures on a dedicated runner are a real harness defect, while a shared
+/// local multi-agent host can legitimately starve compilation.
+bool _failOnNestedStarvation(Map<String, String> environment) =>
+    environment['GITHUB_ACTIONS'] == 'true';
+
 _NestedVerdict _nestedVerdict(StepResult step) {
   if (step.timedOutTests == 1 && step.calibrations.isNotEmpty) {
     return _NestedVerdict.classified;

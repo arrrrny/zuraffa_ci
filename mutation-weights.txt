@@ -6719,3 +6719,20 @@ lib/src/train/io.dart 152
 # mutant-span lib/src/train/io.dart 525 525
 # mutant-span lib/src/train/io.dart 527 527
 # mutant-span lib/src/train/io.dart 552 552
+lib/api_summary/api_summary.dart 0
+lib/api_summary/src/api_builder.dart 0
+lib/api_summary/src/api_declaration.dart 0
+lib/api_summary/src/api_facet.dart 0
+lib/api_summary/src/api_summary_customizer.dart 0
+lib/api_summary/src/api_type.dart 0
+lib/api_summary/src/constant_renderer.dart 0
+lib/api_summary/src/extensions.dart 0
+lib/api_summary/src/js_facet.dart 0
+lib/api_summary/src/json_utils.dart 0
+lib/api_summary/src/member_sorting.dart 0
+lib/api_summary/src/meta_facet.dart 0
+lib/api_summary/src/node.dart 0
+lib/api_summary/src/sealed_subtypes.dart 0
+lib/api_summary/src/text_renderer.dart 0
+lib/api_summary/src/uri_sorting.dart 0
+lib/api_summary/src/verify.dart 0

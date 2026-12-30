@@ -24,9 +24,16 @@ void main() {
 
     setUpAll(() async => root = await _packageRoot());
 
-    test('every lib/src source is listed in mutation-scope.xml', () {
-      final sources = _dartSources('lib/src', root: root);
-      expect(sources, isNotEmpty, reason: 'no sources found under lib/src');
+    test('every lib/src and lib/api_summary source is listed in mutation-scope.xml', () {
+      final sources = <String>[
+        ..._dartSources('lib/src', root: root),
+        ..._dartSources('lib/api_summary', root: root),
+      ]..sort();
+      expect(
+        sources,
+        isNotEmpty,
+        reason: 'no sources found under lib/src or lib/api_summary',
+      );
 
       final scoped = _scopedFiles(File('$root/mutation-scope.xml'));
 
