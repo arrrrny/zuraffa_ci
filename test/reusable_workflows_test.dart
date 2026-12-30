@@ -522,6 +522,21 @@ $withLines''');
     },
   );
 
+  test('the ci.yml test job carries the raised 35-minute cap (issue #387)', () {
+    // Issue #387: the test job's 20-minute job cap killed check_coverage
+    // mid-run on loaded hosts ("step exceeded 1200s", exit 1 that was not a
+    // code failure). The job timeout is the cap GitHub enforces, so it rises
+    // to 35; analyze and dogfood keep their own budgets — the issue scopes
+    // the change to the test job, whose coverage suite is the slow one.
+    final doc = document('ci.yml');
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    expect(
+      (jobs['test'] as Map<Object?, Object?>)['timeout-minutes'],
+      35,
+      reason: 'the test job timeout-minutes should be 35 (issue #387)',
+    );
+  });
+
   test('the federated manifest job excludes generated *.zorphy.dart from its format gate', () {
     // Issue #249: the blanket `dart format --set-exit-if-changed .` is red on a
     // committed generated `*.zorphy.dart` — the zorphy emitter emits them
