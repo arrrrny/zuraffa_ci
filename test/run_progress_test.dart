@@ -55,40 +55,58 @@ void main() {
       expect(plan.unit, 'jobs');
     });
 
-    test('jobs are numbered over the total and reset the step counters', () {
-      final run = progress()..start(jobs: 2);
+    test(
+      'jobs are numbered over the total and each job starts its phase at zero',
+      () {
+        final run = progress()..start(jobs: 2);
 
-      run.jobStarted('analyze', steps: 2);
-      clock.advance(const Duration(seconds: 1));
-      run.stepFinished('analyze', 'format', passed: true);
+        run.jobStarted('analyze', steps: 2);
+        clock.advance(const Duration(seconds: 1));
+        run.stepFinished('analyze', 'format', passed: true);
 
-      run.jobStarted('test', steps: 1);
+        run.jobStarted('test', steps: 1);
 
-      final second = events.last;
-      expect(second.phase, 'job 2/2: test');
-      expect(second.total, 1);
-      expect(second.completed, 0);
-      expect(second.unit, 'steps');
-    });
+        final second = events.last;
+        expect(second.phase, 'job 2/2: test');
+        expect(second.total, 1);
+        expect(second.completed, 0);
+        expect(second.unit, 'steps');
+      },
+    );
 
     test('interleaved jobs keep their step counters apart', () {
       final run = progress()..start(jobs: 2);
       run.jobStarted('analyze', steps: 2);
       run.jobStarted('test', steps: 1);
 
-      // analyze settles a step while test owns the phase line: its count
-      // must not land in test's phase.
+      // analyze settles a step while test owns the phase line: its count must
+      // be tracked and emitted, labeled with its job, not dropped.
       run.stepFinished('analyze', 'format', passed: true);
-      expect(events.last.phase, 'job 2/2: test');
-      expect(events.last.completed, 0);
+      final analyzeEvent = events.last;
+      expect(analyzeEvent.phase, 'job 2/2: test');
+      expect(
+        analyzeEvent.completed,
+        1,
+        reason: "analyze's step must not be dropped",
+      );
+      expect(analyzeEvent.detail, 'analyze: step: format (pass)');
 
+      // a step started in analyze is shown too (the old code swallowed it)
       final before = events.length;
       run.stepStarted('analyze', 'lint');
-      expect(events, hasLength(before), reason: 'not test\'s step to show');
+      expect(
+        events.length,
+        before + 1,
+        reason: "analyze's stepStarted must not be dropped",
+      );
+      expect(events.last.detail, 'analyze: step: lint');
+      expect(events.last.completed, 1);
 
+      // test's own step still lands in its phase, unlabeled (it owns the phase)
       run.stepFinished('test', 'suite', passed: true);
       expect(events.last.phase, 'job 2/2: test');
       expect(events.last.completed, 1);
+      expect(events.last.detail, 'step: suite (pass)');
       expect(events.last.total, 1);
     });
 
@@ -122,6 +140,23 @@ void main() {
       clock.advance(const Duration(seconds: 6));
       run.record('00:02 +12 -3: three failed');
       expect(events.last.detail, 'tests +12 -3 failed');
+    });
+
+    test('a record names its job and reports that job\'s step count', () {
+      final run = progress()..start(jobs: 2);
+      run.jobStarted('analyze', steps: 2);
+      run.jobStarted('test', steps: 1);
+      run.stepFinished('analyze', 'format', passed: true); // analyze count 1
+
+      clock.advance(const Duration(seconds: 6));
+      run.record('00:01 +5: a passing test', job: 'analyze');
+      expect(events.last.completed, 1, reason: 'analyze step count');
+      expect(events.last.detail, 'tests +5');
+
+      clock.advance(const Duration(seconds: 6));
+      run.record('00:02 +7: another', job: 'test');
+      expect(events.last.completed, 0, reason: 'test count is untouched');
+      expect(events.last.detail, 'tests +7');
     });
 
     test('a record without counters is not progress', () {
