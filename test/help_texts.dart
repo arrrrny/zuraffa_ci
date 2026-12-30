@@ -236,3 +236,126 @@ validation runs.
 
 Exit codes: 0 the golden matches, 1 the golden differs or api_summary failed,
 2 usage.''';
+
+const String versionHelp = r'''Usage: zci version [--satisfies <constraint>]
+
+Prints the engine version -- just the number, for a script to read -- or with
+--satisfies answers whether it satisfies a pub constraint such as ^1.0.0:
+exit 0 satisfied, exit 1 not, exit 2 a bad constraint.
+
+    --satisfies    Exit 0 when this engine satisfies the constraint, 1 when not.
+-h, --help         Show this help.''';
+
+const String hooksHelp =
+    r'''Usage: zci hooks <install|uninstall|status|run> [options]
+
+Installs the git hooks that run the same gates a merge needs:
+
+  pre-commit  dart format and dart analyze over the staged Dart files, then
+              manifest-check --profile <profile>
+  pre-push    stacked-PR integrity: refuses a push that drops merge commits
+              already on the remote branch (STACK_REBASE_OK=1 bypasses it)
+
+Only hooks carrying the "# zci-hooks: managed by `zci hooks`" marker
+are overwritten or removed, so a repo can adopt hooksman later without a
+fight. Hooks are written to the directory git actually uses
+(`git rev-parse --git-path hooks`, honouring core.hooksPath).
+
+    --force      Overwrite a hook that zci does not manage.
+    --profile    manifest-check profile the pre-commit hook runs.
+                 [kernel (default), ecosystem-dart, ecosystem-flutter, federated-plugin, app]
+-h, --help       ''';
+
+const String fileLengthCheckHelp = r'''Usage: zci file-length-check [options]
+
+Enforce a physical line-count ceiling on hand-written .dart files.
+
+  --max-lines <int>     Ceiling (default 600). Exit 2 when < 1
+                        or not an integer (fail closed).
+  --roots <csv>         Comma-separated roots or globs, relative to the
+                        repository root (default "lib").
+                        A literal root that does not exist exits 2.
+  --exclude <glob>      Extra glob patterns to skip (repeatable). The
+                        generated-output excludes are always active and cannot
+                        be removed.
+  --allowlist <path>    Ratchet allowlist: one "<path> <baseline-lines>" per
+                        line (comments with #). An entry that is stale, that
+                        is now <= --max-lines, or whose file grew past the
+                        baseline exits 1 — allowlists only shrink, never rot.
+  --format <text|json>  Output (default text). Deterministic and sorted; no
+                        timestamps or absolute paths.
+
+Counting: POSIX wc -l strict — the count is the number of newline characters,
+so a file without a trailing newline counts one line fewer than it has
+visual lines.
+
+Exit codes: 0 pass, 1 violation or allowlist problem, 2 config error or zero
+non-excluded files matched (fail closed).
+
+    --max-lines    The ceiling; fail closed when below 1 or not an integer.
+                   (defaults to "600")
+    --roots        Comma-separated roots or globs, relative to the repository root.
+                   (defaults to "lib")
+    --exclude      Extra glob patterns to skip; the generated-output excludes are always active.
+    --allowlist    Ratchet allowlist (path + recorded baseline). Only shrinks.
+    --format       Output format; deterministic, no timestamps or absolute paths.
+                   [text (default), json]
+-h, --help         ''';
+
+const String proofCheckHelp = r'''Usage: zci proof-check [--app <path>]
+
+Runs `zfa proof check --json` (the package chain) or, with --app, `zfa proof
+check --app <path> --json` (consumer-app hygiene), validates a committed
+.zfa/proof_allowlist.json (every entry needs reason+issue+expires), and exits
+through the zfa ExitProtocol: 0 pass, 1 fail, and 2 on a usage error. The tool version is pinned by
+the caller (zuraffa_codegen 8.0.0-dev.66 in the reusable workflows).
+
+    --app     Audit the consumer application at <path> instead of the package chain.
+-h, --help    ''';
+
+const String statusHelp = r'''    --pid            The step process to probe.
+    --phase          The phase name to echo back.
+    --log            The step log; its mtime is the last output.
+    --done           Units of work finished.
+    --total          Units of work planned.
+    --exit-code      The exit code, once the step has ended.
+    --status-file    Print a status document `zci run` wrote, or a normalized ProgressEvent snapshot, instead of probing.
+    --json           Print the snapshot as JSON.
+-h, --help           ''';
+
+const String runHelp =
+    r'''    --status               Write the status document here.
+    --log                  Write the command output here, flushed per write.
+    --profile              Override the detected command profile.
+    --cwd                  Working directory for the command.
+    --heartbeat-seconds    How long silence must last before a heartbeat is written.
+    --max-seconds          Stop the command after this long.
+    --kill-after           How long after the stop to kill outright.
+    --quiet                Do not echo the output.
+    --json                 Print the final document.
+-h, --help                 ''';
+
+const String trainHelp =
+    r'''    --version        The fleet target version, e.g. 8.0.0-dev.51.
+    --version-for    A per-repo version, as <repo>=<version>. Repeatable.
+    --root           Directory holding the checkouts. Default: ~/Developer, ~/releases.
+    --log-dir        Where logs and the summary live.
+    --registry       The registry the train dedupes against.
+    --only           Comma-separated repo name prefixes.
+    --skip           Forward --skip to each repo path.
+    --dry-run        Print the plan, change nothing.
+    --resume         Skip the repos already ok.
+    --list           List the fleet and its kinds.
+-h, --help           ''';
+
+const String releaseAuditHelp =
+    r'''    --root        Directory holding the checkouts. Default: cwd.
+    --branch      The branch a clone gets. Default: each repo's origin/HEAD.
+    --only        Comma-separated repo name prefixes.
+    --skip        Comma-separated repo name prefixes outside the fleet.
+    --no-fetch    Audit what is on disk.
+    --json        Print the findings as JSON.
+-h, --help        ''';
+
+const String sweepProgressUsage =
+    r'''usage: zci sweep-progress <measure-dir> [--json]''';
