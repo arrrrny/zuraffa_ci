@@ -192,8 +192,8 @@ class StepProcess {
       ...env,
     };
 
-    // The primitive spawns the step in its own process group (setsid, else the
-    // python3 setpgid wrapper, else direct) and owns the handle: the abort and
+    // The primitive spawns the step in its own process group (see
+    // lib/src/process_group.dart) and owns the handle: the abort and
     // watchdog paths below signal the whole group through it, so a step's
     // grandchildren die with it. `processEnvironment` is the complete child
     // environment (secrets already stripped), which the primitive takes as-is
