@@ -452,6 +452,18 @@ int? parseEta(String eta) {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
+/// Whether [line] is a `mutation_test` process sweeping [outDir].
+///
+/// The output directory is matched as a path/token boundary, not a raw
+/// substring: `shard-out-1` must not match a command line carrying
+/// `shard-out-10`, `shard-out-11`, … — a prefix collision that would report a
+/// dead shard as alive.
+bool matchesShardCommandLine(String line, String outDir) {
+  if (!line.contains('mutation_test')) return false;
+  final suffix = r'(?:/|\s|$)';
+  return RegExp('${RegExp.escape(outDir)}$suffix').hasMatch(line);
+}
+
 /// Whether a `mutation_test` process is sweeping [measureDir]'s shard [shard].
 ///
 /// The engine is spawned as `mutation_test -f all -o` followed by
@@ -474,7 +486,7 @@ bool sweepRunnerAlive(String measureDir, int shard) {
     final listing = result.stdout.toString();
     return listing
         .split('\n')
-        .any((line) => line.contains('mutation_test') && line.contains(outDir));
+        .any((line) => matchesShardCommandLine(line, outDir));
   } on ProcessException {
     return true;
   }
@@ -493,6 +505,10 @@ Future<int> runSweepProgressCommand(
   final positional = arguments.where((a) => !a.startsWith('-')).toList();
   final void Function(String line) write =
       emit ?? (line) => stdout.writeln(line);
+  if (arguments.contains('--help') || arguments.contains('-h')) {
+    write('usage: zci sweep-progress <measure-dir> [--json]');
+    return 0;
+  }
   if (positional.isEmpty) {
     write('usage: zci sweep-progress <measure-dir> [--json]');
     return 2;
