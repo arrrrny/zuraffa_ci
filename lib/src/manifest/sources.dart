@@ -11,6 +11,9 @@ void _checkSources(
     r'source:zuraffa'
     r'_core@([^\s|]+)',
   );
+  // Per-check, not process-global: a pubspec.lock rewritten between checks
+  // must be re-read instead of served from a stale cache.
+  final lockVersions = <String, String?>{};
   for (final package in packages) {
     // One walk and one read per file feeds both source scanners.
     for (final file in _dartFiles(package.directory)) {
@@ -22,7 +25,11 @@ void _checkSources(
       final relative = p.relative(file.path, from: root);
       // The nearest lock decides: a nested package with its own lock must not
       // be graded against the monorepo root's resolution.
-      final resolved = _resolvedZuraffaCore(root, file.parent.path);
+      final resolved = _resolvedZuraffaCore(
+        root,
+        file.parent.path,
+        lockVersions,
+      );
       // The banned-symbol scan runs on the comment-stripped text so an
       // explanatory comment that names what the code does not use
       // (zuraffa-generated zfa_scope.dart: 'with no package:provider or
@@ -84,15 +91,17 @@ void _checkSources(
 ///
 /// One read per lock file, keyed by its path: a package tree may hold many
 /// nested packages sharing the workspace root's lock.
-final Map<String, String?> _lockVersions = <String, String?>{};
-
-String? _resolvedZuraffaCore(String root, String directory) {
+String? _resolvedZuraffaCore(
+  String root,
+  String directory,
+  Map<String, String?> lockVersions,
+) {
   var current = p.normalize(directory);
   final rootPath = p.normalize(root);
   while (true) {
     final lock = File(p.join(current, 'pubspec.lock'));
     if (lock.existsSync()) {
-      final version = _lockVersions.putIfAbsent(
+      final version = lockVersions.putIfAbsent(
         lock.path,
         () => _zuraffaCoreVersion(lock),
       );
