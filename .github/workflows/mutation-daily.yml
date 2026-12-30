@@ -46,7 +46,6 @@ jobs:
   # a missing shard, never as a survivor. 350 stays under the 6-hour ceiling.
   mutation:
     runs-on: ubuntu-latest
-    needs: test
     timeout-minutes: 350
     strategy:
       fail-fast: false

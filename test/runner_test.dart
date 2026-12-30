@@ -2361,6 +2361,136 @@ jobs:
       );
     });
   });
+  group('step summary and step env expansion', () {
+    late Directory repo;
+    late Directory runnerTemp;
+    late CiWorkflow workflow;
+
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('zuraffa_ci_stepenv_');
+      runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_stepenv_t_');
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(r'''
+name: step env
+on:
+  pull_request:
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: write the step summary
+        run: |
+          echo "### summary works" >> "$GITHUB_STEP_SUMMARY"
+          grep -q "summary works" "$GITHUB_STEP_SUMMARY"
+  stepenvrun:
+    runs-on: ubuntu-latest
+    steps:
+      - name: expand step env in run
+        env:
+          FOO: bar
+        run: test "${{ env.FOO }}" = "bar" && echo ok > stepenv.txt
+  stepenvwd:
+    runs-on: ubuntu-latest
+    steps:
+      - name: make the directory
+        run: mkdir -p sub
+      - name: expand step env in working-directory
+        env:
+          DIR: sub
+        working-directory: ${{ env.DIR }}
+        run: pwd > wd.txt
+  summaryagg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: append the first summary block
+        run: echo "first block" >> "$GITHUB_STEP_SUMMARY"
+      - name: append the second summary block
+        run: echo "second block" >> "$GITHUB_STEP_SUMMARY"
+''');
+      workflow = WorkflowLoader(repo.path).loadAll().single;
+    });
+
+    tearDown(() {
+      repo.deleteSync(recursive: true);
+      runnerTemp.deleteSync(recursive: true);
+    });
+
+    LocalCiRunner runner() => LocalCiRunner(
+      repoRoot: repo.path,
+      runnerTemp: runnerTemp,
+      baseBranch: 'master',
+      verbose: false,
+    );
+
+    Future<List<JobResult>> runJobs(Set<String> jobs) => runner().runPlan(
+      PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: jobs,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow),
+    );
+
+    test(
+      'a step writing to GITHUB_STEP_SUMMARY succeeds with a real path',
+      () async {
+        final results = await runJobs(<String>{'summary'});
+        expect(
+          results.single.status,
+          'PASS',
+          reason: results.single.steps
+              .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+              .join(' | '),
+        );
+      },
+    );
+
+    test(
+      'the job result aggregates per-step GITHUB_STEP_SUMMARY content',
+      () async {
+        final results = await runJobs(<String>{'summaryagg'});
+        expect(results.single.status, 'PASS');
+        expect(
+          results.single.summary,
+          '### append the first summary block\nfirst block\n\n'
+          '### append the second summary block\nsecond block',
+        );
+      },
+    );
+
+    test('step env in step.run resolves env.FOO from step.env', () async {
+      final results = await runJobs(<String>{'stepenvrun'});
+      expect(
+        results.single.status,
+        'PASS',
+        reason: results.single.steps
+            .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+            .join(' | '),
+      );
+      expect(File(p.join(repo.path, 'stepenv.txt')).existsSync(), isTrue);
+    });
+
+    test(
+      'step env in step.workingDirectory resolves env.DIR from step.env',
+      () async {
+        final results = await runJobs(<String>{'stepenvwd'});
+        expect(
+          results.single.status,
+          'PASS',
+          reason: results.single.steps
+              .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+              .join(' | '),
+        );
+        final wd = File(p.join(repo.path, 'sub', 'wd.txt'));
+        expect(
+          wd.existsSync(),
+          isTrue,
+          reason: 'the step must run in the expanded directory',
+        );
+        expect(wd.readAsStringSync().trim(), endsWith(p.join('sub')));
+      },
+    );
+  });
 }
 
 Future<String> _packageRoot() async {
