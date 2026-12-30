@@ -13,6 +13,7 @@ class JobResult {
     required this.notes,
     required this.seconds,
     this.gaps = const <String>[],
+    this.summary = '',
     this.offPlatform = false,
     this.foreignOs,
     this.continueOnError = false,
@@ -23,6 +24,11 @@ class JobResult {
   final Map<String, String> matrix;
   final List<StepResult> steps;
   final List<String> notes;
+
+  /// The aggregated per-step `$GITHUB_STEP_SUMMARY` content, one
+  /// `### <step name>` block per step that wrote any, in step order — what a
+  /// job's run summary would carry. Empty when no step wrote one.
+  final String summary;
 
   /// True when the job targets an OS this host is not: it was skipped without
   /// a pass or a fail verdict.

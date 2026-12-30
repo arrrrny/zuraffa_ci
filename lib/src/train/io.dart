@@ -1,5 +1,5 @@
-/// The train's side effects: the injected IO seam, its local
-/// implementation, and the bounded process runner they share.
+/// The train's side effects: the injected IO seam and its local
+/// implementation, with the git helpers its methods share.
 part of '../train_runner.dart';
 
 /// The result of one publish attempt.

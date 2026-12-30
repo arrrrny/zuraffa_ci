@@ -300,6 +300,14 @@ class GitHubClient {
         reply = await transport.send(request);
       } on TransportFailure {
         if (!idempotent || attempt >= maxAttempts) rethrow;
+        // Re-check the budget before retrying: a reply dropped it to or below
+        // the floor, and retrying would spend a request it cannot afford. The
+        // rate-limited path below is the one exception — it waits out the
+        // reset and must still be allowed its retry.
+        final left = rate.remaining;
+        if (left != null && left <= rateFloor) {
+          throw RateFloorReached(left, rate.resetAt, rateFloor);
+        }
         await _sleep(_backoff(attempt));
         continue;
       }
@@ -311,6 +319,12 @@ class GitHubClient {
         continue;
       }
       if (_transient(reply) && idempotent && attempt < maxAttempts) {
+        // Same re-check: the transient reply just observed a budget at the
+        // floor, so the retry would be wasted.
+        final left = rate.remaining;
+        if (left != null && left <= rateFloor) {
+          throw RateFloorReached(left, rate.resetAt, rateFloor);
+        }
         await _sleep(_backoff(attempt));
         continue;
       }
@@ -511,19 +525,21 @@ class GitHubClient {
   }
 }
 
-/// `GITHUB_TOKEN`, else whatever `gh auth token` prints, else null.
+/// `GITHUB_TOKEN`, else `GH_TOKEN`, else whatever `gh auth token` prints,
+/// else null.
 ///
-/// Both are named in the usage error, because a caller that has one and not the
-/// other needs to know which one this run looked for.
+/// All three sources are named in the usage error, because a caller that has
+/// one and not the other needs to know which one this run looked for.
 Future<String?> resolveGithubToken({
   Map<String, String>? environment,
   Future<String?> Function()? ghToken,
 }) async {
-  final env = (environment ?? Platform.environment)['GITHUB_TOKEN'];
-  if (env != null && env.trim().isNotEmpty) return env.trim();
-  final token = await (ghToken ?? _ghAuthToken)();
-  if (token == null) return null;
-  final trimmed = token.trim();
+  final env = (environment ?? Platform.environment);
+  final fromEnv = env['GITHUB_TOKEN'] ?? env['GH_TOKEN'];
+  if (fromEnv != null && fromEnv.trim().isNotEmpty) return fromEnv.trim();
+  final fromGh = await (ghToken ?? _ghAuthToken)();
+  if (fromGh == null) return null;
+  final trimmed = fromGh.trim();
   return trimmed.isEmpty ? null : trimmed;
 }
 
