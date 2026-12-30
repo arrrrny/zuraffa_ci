@@ -522,18 +522,19 @@ $withLines''');
     },
   );
 
-  test('the ci.yml test job carries the raised 35-minute cap (issue #387)', () {
-    // Issue #387: the test job's 20-minute job cap killed check_coverage
-    // mid-run on loaded hosts ("step exceeded 1200s", exit 1 that was not a
-    // code failure). The job timeout is the cap GitHub enforces, so it rises
-    // to 35; analyze and dogfood keep their own budgets — the issue scopes
-    // the change to the test job, whose coverage suite is the slow one.
-    final doc = document('ci.yml');
-    final jobs = doc['jobs'] as Map<Object?, Object?>;
+  test('the ci.yml test job carries the 60-minute budget (issue #383)', () {
+    // Pins issue #383: the full-coverage step (check_coverage.sh over the
+    // whole suite) was SIGTERM'd at the 20-minute ci.yml test-job cap under
+    // 4-way agent load on a 2-core host. The cap must sit above the
+    // full-suite runtime under load; 60 follows the issue #287 precedent
+    // (reusable-flutter analyze/test raised 30→60 for the same failure).
+    final ci = document('ci.yml');
+    final jobs = ci['jobs'] as Map<Object?, Object?>;
+    final test = jobs['test'] as Map<Object?, Object?>;
     expect(
-      (jobs['test'] as Map<Object?, Object?>)['timeout-minutes'],
-      35,
-      reason: 'the test job timeout-minutes should be 35 (issue #387)',
+      test['timeout-minutes'],
+      60,
+      reason: 'ci.yml test job timeout-minutes should be 60 (issue #383)',
     );
   });
 
