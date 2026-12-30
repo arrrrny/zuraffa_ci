@@ -383,11 +383,31 @@ void main() {
       expect(harness.reportText, contains('plan: 0 cancel, 0 delete, 1 keep'));
     });
 
-    // The fixture's only active run is the Release #599, which #298
-    // (fix "never auto-cancel … release/publish/deploy runs") protects, so this
-    // test cannot exercise the age cancel with it. These two focused tests use a
-    // crafted runs page instead: one non-protected run for the age cancel, one
-    // release run for the never-cancel rule.
+    test('--max-age-hours cancels an active run past its age', () async {
+      final harness = Harness();
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--max-age-hours',
+          '24',
+          '--dry-run',
+          '-v',
+        ]),
+        0,
+      );
+      expect(
+        harness.reportText,
+        contains(
+          'cancel arrrrny/zorphy#599 '
+          '(Release, v3.8.0, active longer than 24h)',
+        ),
+      );
+      expect(harness.reportText, contains('plan: 2 cancel, 2 delete, 4 keep'));
+    });
+
     test(
       '--max-age-hours cancels a non-protected active run past its age',
       () async {
