@@ -612,6 +612,92 @@ void main() {
       expect(registryLabel('https://example.com'), 'example.com');
     });
   });
+
+  group('issue 302 fixes', () {
+    test('candidateRepos discovers a git worktree whose .git is a file', () {
+      Directory(p.join(root.path, 'zuraffa_wt')).createSync();
+      File(p.join(root.path, 'zuraffa_wt', '.git')).createSync();
+      Directory(p.join(root.path, 'zuraffa_nogit')).createSync();
+
+      final audit = auditFor(const <String, String>{});
+      final repos = audit.candidateRepos(root.path);
+
+      expect(repos, contains('zuraffa_wt'));
+      expect(repos, isNot(contains('zuraffa_nogit')));
+    });
+
+    test('a failed git fetch is unreadable, not a stale audit', () async {
+      final audit = auditFor(
+        masterAnswers(),
+        failures: {'fetch -q --tags origin': 1},
+        versions: {
+          'zuraffa_a': ['1.0.0'],
+        },
+      );
+
+      final finding = await audit.auditRepo('zuraffa_a');
+
+      expect(finding.verdict, ReleaseVerdict.unreadable);
+      expect(finding.detail, contains('git fetch failed (exit 1)'));
+    });
+
+    test(
+      'a federated repo fails and names the member that is not published',
+      () async {
+        final audit = auditFor(
+          <String, String>{
+            'rev-parse --abbrev-ref origin/HEAD': 'origin/master',
+            'rev-parse --verify origin/master': 'abc123',
+            'show origin/master:pubspec.yaml':
+                'name: zuraffa_ws\npublish_to: none\nversion: 0.0.1\n',
+            'ls-tree -r --name-only origin/master -- packages':
+                'packages/a/pubspec.yaml\npackages/b/pubspec.yaml\n',
+            'show origin/master:packages/a/pubspec.yaml':
+                'name: zuraffa_a\nversion: 1.0.0\n',
+            'show origin/master:packages/b/pubspec.yaml':
+                'name: zuraffa_b\nversion: 2.0.0\n',
+            'rev-list -n 1 v1.0.0': 'aaa',
+            'merge-base --is-ancestor aaa origin/master': '',
+            'rev-list -n 1 v2.0.0': 'bbb',
+            'merge-base --is-ancestor bbb origin/master': '',
+          },
+          versions: {
+            'zuraffa_a': ['1.0.0'],
+          },
+        );
+
+        final finding = await audit.auditRepo('zuraffa_a', fetch: false);
+
+        expect(finding.isFailure, isTrue);
+        expect(finding.detail, contains('packages/b'));
+      },
+    );
+
+    test(
+      'an untagged published version on the branch is not reported ok',
+      () async {
+        final audit = auditFor(
+          <String, String>{
+            ...masterAnswers(tagCommit: ''),
+            'rev-parse HEAD': 'f00dfeed',
+            'merge-base --is-ancestor f00dfeed origin/master': '',
+          },
+          versions: {
+            'zuraffa_a': ['1.0.0'],
+          },
+        );
+
+        final finding = await audit.auditRepo('zuraffa_a', fetch: false);
+
+        expect(finding.verdict, ReleaseVerdict.unreadable);
+        expect(finding.detail, contains('missing tag'));
+        expect(
+          finding.detail,
+          contains('cannot confirm which commit was published'),
+        );
+      },
+    );
+  });
 }
 
 /// A [Stdout] that records what the CLI writes, so a test can assert on
