@@ -578,44 +578,46 @@ void main() {
       );
     });
   });
-group('the ps invocation', () {
-  test(
-    'asks ps for a wide command line and matches the shard output directory',
-    () {
-      final recorded = <String>[];
-      final outDir = p.join('/measure/dir', 'shard-out-3');
-      final longCommandLine =
-          'mutation_test -f all -o ${'x' * 250}$outDir cfg.xml';
-      expect(longCommandLine.length, greaterThanOrEqualTo(300));
+  group('the ps invocation', () {
+    test(
+      'asks ps for a wide command line and matches the shard output directory',
+      () {
+        final recorded = <String>[];
+        final outDir = p.join('/measure/dir', 'shard-out-3');
+        final longCommandLine =
+            'mutation_test -f all -o ${'x' * 250}$outDir cfg.xml';
+        expect(longCommandLine.length, greaterThanOrEqualTo(300));
 
+        final listing = ProcessResult(0, 0, '$longCommandLine\n', '');
+
+        final alive = sweepRunnerAlive(
+          '/measure/dir',
+          3,
+          runSync: (executable, arguments) {
+            recorded
+              ..clear()
+              ..addAll([executable, ...arguments]);
+            return listing;
+          },
+        );
+
+        expect(recorded, ['ps', '-axww', '-o', 'command=']);
+        expect(alive, isTrue);
+      },
+    );
+
+    test('answers false for a listing without the shard output directory', () {
+      final longCommandLine =
+          'mutation_test -f all -o ${'x' * 250}/measure/dir/shard-out-4 cfg.xml';
       final listing = ProcessResult(0, 0, '$longCommandLine\n', '');
 
-      final alive = sweepRunnerAlive('/measure/dir', 3, runSync: (
-        executable,
-        arguments,
-      ) {
-        recorded
-          ..clear()
-          ..addAll([executable, ...arguments]);
-        return listing;
-      });
+      final alive = sweepRunnerAlive(
+        '/measure/dir',
+        3,
+        runSync: (executable, arguments) => listing,
+      );
 
-      expect(recorded, ['ps', '-axww', '-o', 'command=']);
-      expect(alive, isTrue);
-    },
-  );
-
-  test('answers false for a listing without the shard output directory', () {
-    final longCommandLine =
-        'mutation_test -f all -o ${'x' * 250}/measure/dir/shard-out-4 cfg.xml';
-    final listing = ProcessResult(0, 0, '$longCommandLine\n', '');
-
-    final alive = sweepRunnerAlive('/measure/dir', 3, runSync: (
-      executable,
-      arguments,
-    ) => listing);
-
-    expect(alive, isFalse);
+      expect(alive, isFalse);
+    });
   });
-});
 }
