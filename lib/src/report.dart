@@ -78,7 +78,10 @@ String renderJson({
     // gates that fail in ways no step explains.
     'engine': engineVersion,
     'totalSeconds': total,
-    'passed': !allOffPlatform && results.every((result) => !result.blocking),
+    'passed':
+        results.isNotEmpty &&
+        !allOffPlatform &&
+        results.every((result) => !result.blocking),
     'jobs': results
         .map(
           (result) => <String, Object?>{
@@ -131,9 +134,10 @@ String renderJson({
 
 /// `12.4s` or `3m05s`.
 String formatSeconds(double seconds) {
-  if (seconds < 60) return '${seconds.toStringAsFixed(1)}s';
-  final minutes = seconds ~/ 60;
-  final remainder = (seconds - minutes * 60).round();
+  if (seconds < 59.95) return '${seconds.toStringAsFixed(1)}s';
+  final total = seconds.round();
+  final minutes = total ~/ 60;
+  final remainder = total % 60;
   return '${minutes}m${remainder.toString().padLeft(2, '0')}s';
 }
 

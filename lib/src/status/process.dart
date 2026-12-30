@@ -38,7 +38,11 @@ Duration? parseElapsed(String value) {
   var days = 0;
   final dash = rest.indexOf('-');
   if (dash > 0) {
-    days = int.tryParse(rest.substring(0, dash)) ?? 0;
+    final parsedDays = int.tryParse(rest.substring(0, dash));
+    if (parsedDays == null) {
+      return null;
+    }
+    days = parsedDays;
     rest = rest.substring(dash + 1);
   }
   final parts = rest.split(':');

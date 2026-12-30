@@ -58,11 +58,14 @@ class RunProgress {
   int _jobsTotal = 0;
   int _jobsStarted = 0;
   int _jobsSettled = 0;
-  int _stepsDone = 0;
 
-  /// The job the phase line currently names. Jobs interleave under
-  /// `--parallel`, so a step event is only counted into the phase when it
-  /// belongs to this job.
+  /// Completed steps per job. Jobs interleave under `--parallel`, so the
+  /// counter is per job: a step that belongs to another job is tracked and
+  /// emitted instead of being dropped into whichever job owns the phase line.
+  final Map<String, int> _stepsDoneByJob = <String, int>{};
+
+  /// The job the phase line currently names. It labels progress when a step
+  /// belongs to a different job, but never gates it.
   String? _phaseJob;
 
   /// Counters the `dart test` / `flutter test` reporters write, `\r`-ended.
@@ -75,10 +78,12 @@ class RunProgress {
     _reporter.phase('plan', unit: 'jobs', total: jobs);
   }
 
-  /// A job left the pending set and is active.
+  /// A job left the pending set and is active. It starts its own counter at
+  /// zero; every other job's counter is left intact, so starting a job neither
+  /// resets nor loses the work already done by a concurrent one.
   void jobStarted(String label, {int steps = 0}) {
     _jobsStarted += 1;
-    _stepsDone = 0;
+    _stepsDoneByJob[label] = 0;
     _phaseJob = label;
     _reporter.phase(
       'job $_jobsStarted/$_jobsTotal: $label',
@@ -87,31 +92,44 @@ class RunProgress {
     );
   }
 
-  /// One step of [job] began.
+  /// One step of [job] began. Emitted even when [job] is not the phase job:
+  /// the count is that job's own and the detail names it, so a concurrent
+  /// job's step is never dropped into the phase job's place.
   void stepStarted(String job, String name) {
-    if (job != _phaseJob) return;
-    _reporter.update(_stepsDone, detail: 'step: $name', force: true);
-  }
-
-  /// One step of [job] settled, passing or not.
-  void stepFinished(String job, String name, {required bool passed}) {
-    if (job != _phaseJob) return;
-    _stepsDone += 1;
     _reporter.update(
-      _stepsDone,
-      detail: 'step: $name (${passed ? 'pass' : 'fail'})',
+      _stepsDoneByJob[job] ?? 0,
+      detail: _labelJob(job, 'step: $name'),
       force: true,
     );
   }
 
-  /// Reads a raw output record for counters a test runner wrote.
-  void record(String record) {
+  /// One step of [job] settled, passing or not.
+  void stepFinished(String job, String name, {required bool passed}) {
+    final done = (_stepsDoneByJob[job] ?? 0) + 1;
+    _stepsDoneByJob[job] = done;
+    _reporter.update(
+      done,
+      detail: _labelJob(job, 'step: $name (${passed ? 'pass' : 'fail'})'),
+      force: true,
+    );
+  }
+
+  /// Puts [job] in front of [detail] when it is not the job the phase line
+  /// names, so a concurrent job's step is not read as the phase job's.
+  String _labelJob(String job, String detail) =>
+      job == _phaseJob ? detail : '$job: $detail';
+
+  /// Reads a raw output record for counters a test runner wrote. [job] names
+  /// the job the counters belong to; without it the phase job's count is the
+  /// completed figure and the counters land in the detail.
+  void record(String record, {String? job}) {
     final counters = _testCounters.firstMatch(record);
     if (counters == null) return;
     final passed = int.parse(counters.group(1)!);
     final failed = int.tryParse(counters.group(2) ?? '') ?? 0;
+    final target = job ?? _phaseJob;
     _reporter.update(
-      _stepsDone,
+      target == null ? 0 : (_stepsDoneByJob[target] ?? 0),
       detail: 'tests +$passed${failed > 0 ? ' -$failed failed' : ''}',
     );
   }
@@ -135,11 +153,13 @@ class RunProgress {
     );
   }
 
-  /// A job settled (ran, failed or was skipped), moving the plan forward.
+  /// A job settled (ran, failed or was skipped), moving the plan forward. The
+  /// settle event carries the phase job's count — the settle API has no
+  /// per-job label — so the progress line keeps moving as jobs complete.
   void jobSettled({required String outcome}) {
     _jobsSettled += 1;
     _reporter.update(
-      _stepsDone,
+      _phaseJob == null ? 0 : (_stepsDoneByJob[_phaseJob] ?? 0),
       detail: 'job $_jobsSettled/$_jobsTotal settled: $outcome',
       force: true,
     );

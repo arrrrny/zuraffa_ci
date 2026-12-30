@@ -39,6 +39,17 @@ void main() {
       expect(formatSeconds(65), '1m05s');
       expect(formatSeconds(600), '10m00s');
     });
+
+    test(
+      'rounds the total before splitting minutes: 119.6 is 2m00s not 1m60s',
+      () {
+        expect(formatSeconds(59.9), '59.9s');
+        expect(formatSeconds(59.96), '1m00s');
+        expect(formatSeconds(119.6), '2m00s');
+        expect(formatSeconds(65), '1m05s');
+        expect(formatSeconds(600), '10m00s');
+      },
+    );
   });
 
   group('renderResults', () {
@@ -201,6 +212,22 @@ void main() {
         decoded['passed'],
         isTrue,
         reason: 'the CLI exits 0 when only advisory jobs fail',
+      );
+    });
+
+    test('an empty results set does not report passed', () {
+      final decoded = jsonDecode(
+        renderJson(
+          repoRoot: '/repo',
+          results: <JobResult>[],
+          plans: <WorkflowPlan>[],
+        ),
+      ) as Map<String, Object?>;
+
+      expect(
+        decoded['passed'],
+        isFalse,
+        reason: 'a run that graded nothing is not a pass',
       );
     });
 

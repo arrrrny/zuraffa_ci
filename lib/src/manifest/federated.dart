@@ -42,7 +42,11 @@ bool _testMentions(String directory, String marker) {
   for (final file in _walk(test)) {
     if (!file.path.endsWith('.dart')) continue;
     final source = _readSource(file);
-    if (source != null && _mentions(source, marker)) return true;
+    if (source == null) continue;
+    // A marked file is scanner data, not subject code; and a mention inside a
+    // comment or string literal is not a real reference (issue #313).
+    if (source.contains(ManifestCheck.ignoreMarker)) continue;
+    if (_mentions(_maskCommentsAndStrings(source), marker)) return true;
   }
   return false;
 }
@@ -186,7 +190,12 @@ void _checkFederatedPlugin(
       for (final file in _dartFiles(interface.directory)) {
         final source = _readSource(file);
         if (source == null) continue;
-        for (final match in _flutterImport.allMatches(source)) {
+        // A marked file is scanner data, not subject code; and an import inside
+        // a comment or string literal is not a Flutter dependency (issue #313).
+        if (source.contains(ManifestCheck.ignoreMarker)) continue;
+        for (final match in _flutterImport.allMatches(
+          _maskCommentsAndStrings(source),
+        )) {
           violations.add(
             ManifestViolation(
               path: p.relative(file.path, from: root),
