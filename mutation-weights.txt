@@ -6600,3 +6600,20 @@ lib/src/proof/proof_check.dart 7
 # mutant-span lib/src/release_audit.dart 318 318
 # mutant-span lib/src/release_audit.dart 319 319
 # mutant-span lib/src/release_audit.dart 327 327
+lib/api_summary/api_summary.dart 0
+lib/api_summary/src/api_builder.dart 0
+lib/api_summary/src/api_declaration.dart 0
+lib/api_summary/src/api_facet.dart 0
+lib/api_summary/src/api_summary_customizer.dart 0
+lib/api_summary/src/api_type.dart 0
+lib/api_summary/src/constant_renderer.dart 0
+lib/api_summary/src/extensions.dart 0
+lib/api_summary/src/js_facet.dart 0
+lib/api_summary/src/json_utils.dart 0
+lib/api_summary/src/member_sorting.dart 0
+lib/api_summary/src/meta_facet.dart 0
+lib/api_summary/src/node.dart 0
+lib/api_summary/src/sealed_subtypes.dart 0
+lib/api_summary/src/text_renderer.dart 0
+lib/api_summary/src/uri_sorting.dart 0
+lib/api_summary/src/verify.dart 0

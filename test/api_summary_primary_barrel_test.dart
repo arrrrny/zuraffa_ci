@@ -118,4 +118,30 @@ class Leaky {
       ),
     );
   });
+
+  test('a stale golden file fails verification with ApiSummaryVerificationException', () async {
+    final dir = await _writeFixture(
+      name: 'drift_fixture',
+      primaryLib: '''
+int answer() => 42;
+''',
+      modelLib: '',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    await File('${dir.path}/golden.txt').writeAsString('outdated golden\n');
+
+    await expectLater(
+      expectApiSummaryClean(
+        packagePath: dir.path,
+        goldenFilePath: 'golden.txt',
+      ),
+      throwsA(
+        isA<ApiSummaryVerificationException>().having(
+          (e) => e.message,
+          'message',
+          isNotEmpty,
+        ),
+      ),
+    );
+  });
 }
