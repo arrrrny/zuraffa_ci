@@ -66,4 +66,6 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter analyze --fatal-infos
-      - run: flutter test --concurrency=${{ inputs.test-concurrency }}
+      - env:
+          INPUT_TEST_CONCURRENCY: ${{ inputs.test-concurrency }}
+        run: flutter test "--concurrency=$INPUT_TEST_CONCURRENCY"

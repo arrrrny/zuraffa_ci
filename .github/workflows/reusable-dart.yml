@@ -81,14 +81,18 @@ jobs:
       - run: dart pub get
       - run: dart analyze --fatal-infos
       - run: dart format --set-exit-if-changed .
-      - run: >-
+      - env:
+          INPUT_MANIFEST_PROFILE: ${{ inputs.manifest-profile }}
+        run: >-
           dart run zuraffa_ci:zci manifest-check
-          --profile ${{ inputs.manifest-profile }}
+          --profile "$INPUT_MANIFEST_PROFILE"
       - name: file-length-check (600-LOC ceiling)
         if: inputs.max-file-lines != '0'
+        env:
+          INPUT_MAX_FILE_LINES: ${{ inputs.max-file-lines }}
         run: >-
           dart run zuraffa_ci:zci file-length-check
-          --max-lines "${{ inputs.max-file-lines }}"
+          --max-lines "$INPUT_MAX_FILE_LINES"
 
   test:
     needs: analyze
@@ -114,13 +118,18 @@ jobs:
       # run twice; without one (the default), the plain suite runs as today.
       - name: test
         if: inputs.coverage-min == '0'
-        run: dart test -j ${{ inputs.test-concurrency }}
+        env:
+          INPUT_TEST_CONCURRENCY: ${{ inputs.test-concurrency }}
+        run: dart test -j "$INPUT_TEST_CONCURRENCY"
       - name: test with the coverage floor
         if: inputs.coverage-min != '0'
+        env:
+          INPUT_COVERAGE_MIN: ${{ inputs.coverage-min }}
+          INPUT_TEST_CONCURRENCY: ${{ inputs.test-concurrency }}
         run: >-
           dart run zuraffa_ci:zci coverage
-          --min ${{ inputs.coverage-min }}
-          --test-concurrency ${{ inputs.test-concurrency }}
+          --min "$INPUT_COVERAGE_MIN"
+          --test-concurrency "$INPUT_TEST_CONCURRENCY"
       # Record the commit the coverage measured and upload it with the lcov, so
       # a PR mutation caller can reuse the coverage without a second suite run
       # (issue #376). Gated on the same conditions as the floor: a floor was
@@ -169,6 +178,11 @@ jobs:
       # app profile. Non-zero exit (red / skew / conflict) or an unproven
       # allowlist entry fails this job.
       - name: zfa proof check
-        run: >-
-          dart run zuraffa_ci:zci proof-check
-          ${{ inputs.manifest-profile == 'app' && '--app .' || '' }}
+        env:
+          INPUT_MANIFEST_PROFILE: ${{ inputs.manifest-profile }}
+        run: |
+          case "$INPUT_MANIFEST_PROFILE" in
+            app) set -- --app . ;;
+            *) set -- ;;
+          esac
+          dart run zuraffa_ci:zci proof-check "$@"

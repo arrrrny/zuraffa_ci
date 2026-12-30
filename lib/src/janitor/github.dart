@@ -129,10 +129,15 @@ class HttpGitHubTransport implements GitHubTransport {
     http.Client? client,
     this.timeout = const Duration(seconds: 60),
     this.base = 'https://api.github.com',
-  }) : client = client ?? http.Client(),
+  }) : _client = client ?? http.Client(),
        _ownsClient = client == null;
 
-  final http.Client client;
+  /// The client this transport talks through. One passed in belongs to the
+  /// caller and is never closed here; one created here is closed by [close]
+  /// and, after a stalled-request timeout, replaced so a retry gets a fresh
+  /// connection pool instead of a permanently closed client.
+  http.Client get client => _client;
+  http.Client _client;
   final bool _ownsClient;
   final String token;
   final Duration timeout;
@@ -140,7 +145,7 @@ class HttpGitHubTransport implements GitHubTransport {
 
   /// Closes the client, but only when this instance created it.
   void close() {
-    if (_ownsClient) client.close();
+    if (_ownsClient) _client.close();
   }
 
   @override
@@ -156,7 +161,7 @@ class HttpGitHubTransport implements GitHubTransport {
     // it is wrapped so every caller handles it as a transport error instead of
     // dying on a stack trace with no summary.
     try {
-      final streamed = await client.send(message).timeout(timeout);
+      final streamed = await _client.send(message).timeout(timeout);
       // `send` bounds the headers only: the body arrives as a stream after
       // them, and a connection that stalls mid-body would hang fromStream
       // forever, so the same bound wraps the whole body read.
@@ -173,10 +178,14 @@ class HttpGitHubTransport implements GitHubTransport {
       // The timeout bounds the wait, not the socket: `Response.fromStream`
       // keeps its subscription on a stalled body, and a headers timeout
       // leaves the request in flight. A client this transport created is
-      // closed to release the connection (an injected one belongs to the
-      // caller and is left alone); afterwards the transport fails fast
-      // instead of leaking a second stalled request.
-      if (_ownsClient) client.close();
+      // closed to release the stalled connection (an injected one belongs to
+      // the caller and is left alone) and immediately replaced, so the
+      // janitor's next retry gets a working client instead of failing fast
+      // forever with `Client is already closed`.
+      if (_ownsClient) {
+        _client.close();
+        _client = http.Client();
+      }
       throw TransportFailure(request, error);
     } on IOException catch (error) {
       throw TransportFailure(request, error);
