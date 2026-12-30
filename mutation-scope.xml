@@ -93,7 +93,7 @@
     <file>lib/src/strings.dart</file>
     <file>lib/src/sweep_progress.dart</file>
     <file>lib/src/train/io.dart</file>
-    <file>lib/src/train/io_process.dart</file>
+    <file>lib/src/train/process.dart</file>
     <file>lib/src/train/io_publish.dart</file>
     <file>lib/src/train/registry.dart</file>
     <file>lib/src/train/trainer.dart</file>

@@ -1,5 +1,6 @@
-/// The bounded process runner behind the train's side effects: process-group
-/// deadlines, PATH resolution and the step/exit helpers they share.
+/// The bounded process runner the train shares: the process-group argv
+/// decision, the PATH-resolved step start, and the output-draining runner
+/// that kills a step's whole group at its deadline.
 part of '../train_runner.dart';
 
 /// The `timeout` convention exit code: the deadline fired and the step died.
