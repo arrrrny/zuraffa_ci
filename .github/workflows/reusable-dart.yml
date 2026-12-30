@@ -128,7 +128,7 @@ jobs:
           INPUT_TEST_CONCURRENCY: ${{ inputs.test-concurrency }}
         run: >-
           dart run zuraffa_ci:zci coverage
---min "$INPUT_COVERAGE_MIN"
+          --min "$INPUT_COVERAGE_MIN"
           --test-concurrency "$INPUT_TEST_CONCURRENCY"
       # Record the commit the coverage measured and upload it with the lcov, so
       # a PR mutation caller can reuse the coverage without a second suite run
