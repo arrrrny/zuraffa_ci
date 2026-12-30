@@ -73,6 +73,35 @@ class Recorder {
   Map<String, Object?> get last => documents.last;
 }
 
+/// The sentinel a scripted CPU sample uses to answer with a failure (an erred
+/// future, never a synchronous throw — a synchronous throw in the output path
+/// would escape into the stream listener).
+class _CpuFailure {
+  const _CpuFailure();
+}
+
+/// A CPU sampler that answers [script] calls in order: a [Duration] is
+/// returned, a [_CpuFailure] throws (as an erred future), and calls past the
+/// script keep answering [fallback]. The script is consumed synchronously at
+/// each call, so the call order equals the script order regardless of how the
+/// sampler is awaited.
+Future<Duration?> Function(int) scriptedCpu(
+  List<Object> script, {
+  Duration fallback = const Duration(seconds: 1),
+}) {
+  var i = 0;
+  return (int pid) {
+    if (i >= script.length) return Future<Duration?>.value(fallback);
+    final value = script[i++];
+    if (value is _CpuFailure) {
+      final failed = Completer<Duration?>();
+      failed.completeError(StateError('cpu sample failed'));
+      return failed.future;
+    }
+    return Future<Duration?>.value(value as Duration);
+  };
+}
+
 void main() {
   group('profile detection', () {
     test('names the commands the fleet runs', () {
@@ -625,6 +654,235 @@ void main() {
 
       await handle.finish(0);
       await future;
+    });
+
+    test(
+      'a silent window that advanced CPU is alive-quiet, not suspected-hang',
+      () async {
+        // The 1-second samples are flat, but the silence window moved the CPU
+        // clock: the process is working, not hung. The old 1-second-only
+        // verdict published suspected-hang here — this is the bug (#337).
+        var level = const Duration(seconds: 0);
+        final future = run(
+          <String>['--status', '/tmp/s.json', '--', 'bash', 'silent.sh'],
+          heartbeat: const Duration(seconds: 1),
+          cpu: (int pid) {
+            // Read the level at call time, not on a later microtask, so the
+            // anchor captures the value the output was emitted under.
+            final captured = level;
+            return Future<Duration?>.value(captured);
+          },
+        );
+
+        await handle.say('step 1\n'); // anchors the window at 0s
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        level = const Duration(seconds: 5); // the window advances CPU
+        clock = clock.add(const Duration(seconds: 3));
+        await waitUntil(
+          () => recorder.last['verdict'] == 'aliveQuiet',
+          'aliveQuiet verdict (window advanced)',
+        );
+
+        expect(recorder.last['verdict'], 'aliveQuiet');
+        expect(recorder.last['cpuSeconds'], 5);
+        expect(errors.join('\n'), contains('window advanced'));
+
+        await handle.finish(0);
+        await future;
+      },
+    );
+
+    test(
+      'a silent window flat across CPU and two heartbeats is suspected-hang',
+      () async {
+        // Both the window and two consecutive 1-second samples are flat: a
+        // real hang, still suspected-hang after the window fix.
+        final future = run(
+          <String>['--status', '/tmp/s.json', '--', 'bash', 'stuck.sh'],
+          heartbeat: const Duration(seconds: 1),
+          cpu: (_) async => const Duration(seconds: 3),
+        );
+
+        await handle.say('working\n'); // anchors the window at 3s
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        clock = clock.add(const Duration(seconds: 3));
+        await waitUntil(
+          () => recorder.last['verdict'] == 'suspectedHang',
+          'suspectedHang verdict (window flat, two flat ticks)',
+        );
+
+        expect(recorder.last['verdict'], 'suspectedHang');
+        expect(errors.join('\n'), contains('window flat'));
+
+        await handle.finish(0);
+        await future;
+      },
+    );
+
+    test(
+      'an unreadable CPU sample is alive-quiet, never a suspected hang',
+      () async {
+        // The kept rule: an unreadable (null) sample proves nothing and never
+        // a hang. The window logic must not turn a null sample into a
+        // suspected-hang.
+        final future = run(
+          <String>['--status', '/tmp/s.json', '--', 'bash', 'unknown.sh'],
+          heartbeat: const Duration(seconds: 1),
+          cpu: (_) async => null,
+        );
+
+        clock = clock.add(const Duration(seconds: 3));
+        await waitUntil(
+          () => recorder.last['verdict'] == 'aliveQuiet',
+          'aliveQuiet verdict (unreadable samples)',
+        );
+
+        expect(recorder.last['verdict'], 'aliveQuiet');
+
+        await handle.finish(0);
+        await future;
+      },
+    );
+
+    test('a new output resets the window tracker', () async {
+      // Phase 1 — cpuAtLastOutput is null (the anchor samples fail), so the
+      // two-consecutive-flat fallback governs: two flat ticks hang, a new
+      // output resets the streak, and one flat tick after it is quiet again.
+      final phase1 = run(
+        <String>['--status', '/tmp/s.json', '--', 'bash', 'silent.sh'],
+        heartbeat: const Duration(seconds: 1),
+        cpu: scriptedCpu(<Object>[
+          const _CpuFailure(), // output 1 anchor sample fails -> anchor null
+          const Duration(seconds: 2), // tick1 before
+          const Duration(seconds: 2), // tick1 after (flat, CF 1 -> aliveQuiet)
+          const Duration(seconds: 2), // tick2 before
+          const Duration(
+            seconds: 2,
+          ), // tick2 after (flat, CF 2 -> suspectedHang)
+          const _CpuFailure(), // output 2 anchor sample fails -> anchor null, CF reset 0
+          const Duration(seconds: 2), // tick3 before
+          const Duration(seconds: 2), // tick3 after (flat, CF 1 -> aliveQuiet)
+        ]),
+      );
+      final phase1Handle = handle;
+      await handle.say('out1\n');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      clock = clock.add(const Duration(seconds: 2));
+      await waitUntil(
+        () => recorder.last['verdict'] == 'suspectedHang',
+        'phase1 tick2 hang (two flat ticks, no anchor)',
+      );
+      await handle.say('out2\n'); // new output resets the streak
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      clock = clock.add(const Duration(seconds: 2));
+      await waitUntil(
+        () => recorder.last['verdict'] == 'aliveQuiet',
+        'phase1 tick3 quiet after the reset',
+      );
+      expect(recorder.last['verdict'], 'aliveQuiet');
+      await phase1Handle.finish(0);
+      await phase1;
+
+      // Phase 2 — the window anchor is re-based by a new output: the same
+      // flat CPU reads alive-quiet before the output (window advanced vs the
+      // old anchor) and suspected-hang after it (window flat vs the new
+      // anchor), proving the anchor was re-based.
+      handle = FakeHandle();
+      recorder = Recorder();
+      errors = <String>[];
+      clock = DateTime.utc(2026, 12, 18, 9);
+      final phase2 = run(
+        <String>['--status', '/tmp/s.json', '--', 'bash', 'silent.sh'],
+        heartbeat: const Duration(seconds: 1),
+        cpu: scriptedCpu(<Object>[
+          const Duration(seconds: 0), // output 1 anchor
+          const Duration(seconds: 5), // tick1 before
+          const Duration(
+            seconds: 5,
+          ), // tick1 after (window advanced vs 0 -> aliveQuiet)
+          const Duration(seconds: 5), // output 2 anchor (re-based to 5)
+          const Duration(seconds: 5), // tick2 before
+          const Duration(
+            seconds: 5,
+          ), // tick2 after (window flat vs 5 -> suspectedHang)
+        ]),
+      );
+      final phase2Handle = handle;
+      await handle.say('out1\n');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      clock = clock.add(const Duration(seconds: 2));
+      await waitUntil(
+        () => recorder.last['verdict'] == 'aliveQuiet',
+        'phase2 tick1 window advanced',
+      );
+      expect(recorder.last['verdict'], 'aliveQuiet');
+      await handle.say('out2\n'); // re-bases the anchor to 5s
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      clock = clock.add(const Duration(seconds: 2));
+      await waitUntil(
+        () => recorder.last['verdict'] == 'suspectedHang',
+        'phase2 tick2 window flat after the rebase',
+      );
+      expect(recorder.last['verdict'], 'suspectedHang');
+      await phase2Handle.finish(0);
+      await phase2;
+    });
+
+    test('coalesces anchor sampling: a burst during one scan adds no scan, then re-anchors', () async {
+      // The review's perf finding: observe() fired one full ps scan per output
+      // chunk, so sampling cost tracked the output rate on chatty commands.
+      // Coalescing keeps one scan in flight and re-anchors to the newest output
+      // when it lands. Fails on the unfixed tree (one scan per chunk), passes
+      // once the anchor scan is coalesced.
+      final gate = Completer<Duration?>();
+      var scans = 0;
+      final future = run(
+        <String>['--status', '/tmp/s.json', '--', 'bash', 'silent.sh'],
+        heartbeat: const Duration(
+          seconds: 30,
+        ), // no heartbeat tick during the test
+        cpu: (int pid) {
+          scans++;
+          if (scans == 1) {
+            return gate.future; // hold the first anchor scan in flight
+          }
+          return Future<Duration?>.value(const Duration(seconds: 7));
+        },
+      );
+
+      await handle.say('a\n');
+      await waitUntil(() => scans == 1, 'first anchor scan in flight');
+      final beforeBurst = recorder.documents.length;
+      // Burst three more outputs while the first scan is in flight.
+      await handle.say('b\n');
+      await handle.say('c\n');
+      await handle.say('d\n');
+      // Every chunk is observed (each observe publishes a status doc): wait for
+      // the whole burst to be processed, then assert no extra scan started while
+      // one was in flight. The gate holds the first scan, so the coalesced code
+      // stays at one scan no matter how many outputs arrived. (Unfixed code
+      // fires one scan per chunk -> scans == 4 here, so this fails pre-fix.)
+      await waitUntil(
+        () => recorder.documents.length >= beforeBurst + 3,
+        'burst observed',
+      );
+      expect(
+        scans,
+        1,
+        reason: 'anchor sampling coalesced while one scan was in flight',
+      );
+
+      // Releasing the in-flight scan must re-anchor to the newest output (one
+      // catch-up scan), not strand the anchor on the pre-burst value.
+      gate.complete(const Duration(seconds: 7));
+      await waitUntil(
+        () => scans >= 2,
+        'catch-up re-anchors after the in-flight scan lands',
+      );
+
+      await handle.finish(0);
+      expect(await future, 0);
+      expect(recorder.last['verdict'], 'done');
     });
 
     test(
