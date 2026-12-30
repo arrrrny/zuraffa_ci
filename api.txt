@@ -5,9 +5,9 @@ executables:
   local_ci
   zci: local_ci
 package:zuraffa_ci/zuraffa_ci.dart:
-  engineVersionLine (static const getter: String = 'zuraffa_ci 1.5.13')
+  engineVersionLine (static const getter: String = 'zuraffa_ci 1.5.14')
   packageName (static const getter: String = 'zuraffa_ci')
-  packageVersion (static const getter: String = '1.5.13')
+  packageVersion (static const getter: String = '1.5.14')
   trainExclusions (static const getter: Map<String, String> = {'zorphy': 'own 3.9.x line and its own release process', 'zuraffa_ci': 'own semver (1.x), tooling rather than a published plugin', 'zuraffa_mutation_gate': 'own semver (0.x), tooling rather than a plugin', 'zuraffa_browser': 'private app', 'zuraffa_browser_core': 'private library', 'zuraffa_flutter': 'published by zuraffa/scripts/publish.sh in the same run', 'zuraffa-zed': 'a Zed extension, shipped as a PR to the extensions repo', 'zuraffa-demo': 'not a published package', 'zuraffa-speckit': 'not a published package'})
   alreadyExistsSince (function: Future<bool> Function(String, int))
   apiGoldenDiff (function: List<String> Function(String, String))
@@ -347,7 +347,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     root (getter: String)
     runProcess (getter: Future<ProcessResult> Function(String, List<String>, String))
     stdinIsTerminal (getter: bool)
-    install (method: Future<int> Function({bool force = false}))
+    install (method: Future<int> Function({bool force = false, String profile = 'kernel'}))
     run (method: Future<int> Function(List<String>))
     runPreCommit (method: Future<int> Function({String profile = 'kernel'}))
     runPrePush (method: Future<int> Function({bool bypassStackCheck = false, List<String>? refs}))
@@ -806,7 +806,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
     heartbeat (method: void Function({Duration? cpuAfter, Duration? cpuBefore, required Duration silence}))
     jobSettled (method: void Function({required String outcome}))
     jobStarted (method: void Function(String, {int steps = 0}))
-    record (method: void Function(String))
+    record (method: void Function(String, {String? job}))
     start (method: void Function({required int jobs}))
     stepFinished (method: void Function(String, String, {required bool passed}))
     stepStarted (method: void Function(String, String))
@@ -1012,10 +1012,11 @@ package:zuraffa_ci/zuraffa_ci.dart:
     run (method: Future<int> Function(List<String>))
     topologicalOrder (method: List<WorkspacePackage> Function(List<WorkspacePackage>))
   WorkspacePackage (class extends Object):
-    new (constructor: WorkspacePackage Function({Map<String, String> dependencies = {}, Map<String, String> devDependencies = {}, required String directory, required String name, required String path}))
+    new (constructor: WorkspacePackage Function({Map<String, String> dependencies = {}, Map<String, String> devDependencies = {}, required String directory, bool hasFlutterEnvironment = false, required String name, required String path}))
     dependencies (getter: Map<String, String>)
     devDependencies (getter: Map<String, String>)
     directory (getter: String)
+    hasFlutterEnvironment (getter: bool)
     name (getter: String)
     path (getter: String)
     usesFlutter (getter: bool)

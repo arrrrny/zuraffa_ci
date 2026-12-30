@@ -63,5 +63,15 @@ void main() {
       expect(formatStepDuration(65), '1m5s');
       expect(formatStepDuration(120), '2m0s');
     });
+
+    test(
+      'rounds the total before splitting minutes: 119.6 is 2m0s not 1m60s',
+      () {
+        expect(formatStepDuration(1.25), '1.3s');
+        expect(formatStepDuration(65), '1m5s');
+        expect(formatStepDuration(119.6), '2m0s');
+        expect(formatStepDuration(120), '2m0s');
+      },
+    );
   });
 }

@@ -351,10 +351,8 @@ runs:
 
     Future<List<JobResult>> runWorkflow() async {
       final workflow = WorkflowLoader(repo.path).loadAll().single;
-      final plan = PlanBuilder(
-        includeMutationSweeps: false,
-        hostOs: 'linux',
-      ).buildForWorkflow(workflow);
+      final plan = PlanBuilder(includeMutationSweeps: false)
+          .buildForWorkflow(workflow);
       return LocalCiRunner(
         repoRoot: repo.path,
         runnerTemp: runnerTemp,
@@ -434,10 +432,8 @@ runs:
 
     Future<List<JobResult>> runWorkflow() async {
       final workflow = WorkflowLoader(repo.path).loadAll().single;
-      final plan = PlanBuilder(
-        includeMutationSweeps: false,
-        hostOs: 'linux',
-      ).buildForWorkflow(workflow);
+      final plan = PlanBuilder(includeMutationSweeps: false)
+          .buildForWorkflow(workflow);
       return LocalCiRunner(
         repoRoot: repo.path,
         runnerTemp: runnerTemp,

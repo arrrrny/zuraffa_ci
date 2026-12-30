@@ -795,7 +795,12 @@ jobs:
           .where((line) => line.startsWith('worktree '))
           .map((line) => line.substring('worktree '.length))
           .toList();
-      final extra = mergeWorktrees.where((path) => path != repo.path).toList();
+      final repoPath = Directory(repo.path).resolveSymbolicLinksSync();
+      final extra = mergeWorktrees
+          .where(
+            (path) => Directory(path).resolveSymbolicLinksSync() != repoPath,
+          )
+          .toList();
       expect(
         extra,
         hasLength(1),
@@ -888,8 +893,11 @@ jobs:
                 .where((line) => line.startsWith('worktree '))
                 .map((line) => line.substring('worktree '.length))
                 .toList();
+        final repoPath = Directory(repo.path).resolveSymbolicLinksSync();
         final extra = mergeWorktrees
-            .where((path) => path != repo.path)
+            .where(
+              (path) => Directory(path).resolveSymbolicLinksSync() != repoPath,
+            )
             .toList();
         expect(
           extra,

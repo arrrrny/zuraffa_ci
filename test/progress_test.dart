@@ -697,6 +697,23 @@ void main() {
 
       expect(cpu, const Duration(days: 1, hours: 2, minutes: 3, seconds: 4));
     });
+
+    test('the legacy helper stays root-omitting: the root cpu is never summed', () async {
+      // The consolidation boundary: the coverage heartbeat moved to the
+      // root-inclusive status/process.dart implementation; this helper keeps
+      // the pinned descendants-only contract (rootPid's own cpu excluded) so
+      // the two must not be confused downstream.
+      const table =
+          '100 1 00:00:10\n'
+          '200 100 00:00:05\n';
+      final cpu = await processTreeCpuTime(
+        100,
+        runProcess: (arguments) async => ProcessResult(1, 0, table, ''),
+      );
+
+      // Root 100's own 10s is excluded; only the descendant 200's 5s is summed.
+      expect(cpu, const Duration(seconds: 5));
+    });
   });
 
   group('history location', () {

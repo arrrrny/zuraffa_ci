@@ -1016,6 +1016,25 @@ dependencies:
     );
   });
 
+  group('CLI surface (subprocess)', () {
+    Future<ProcessResult> runCli(List<String> arguments) => Process.run(
+      Platform.resolvedExecutable,
+      <String>['run', 'bin/local_ci.dart', ...arguments],
+    );
+
+    test(
+      'a malformed argument prints parser usage, not Instance of ArgParser',
+      () async {
+        final result = await runCli(<String>['publish-check', '--bogus-flag']);
+        final err = result.stderr.toString();
+
+        expect(result.exitCode, 2);
+        expect(err, isNot(contains("Instance of 'ArgParser'")));
+        expect(err, contains('--package'));
+      },
+    );
+  });
+
   group('transient registry errors are retried until live (issue 319)', () {
     Future<int> runWithFlaky(Object firstError) async {
       var attempts = 0;

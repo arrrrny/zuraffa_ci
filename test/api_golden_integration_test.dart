@@ -18,6 +18,12 @@ void main() {
     repoRoot = Directory.current;
   });
 
+  // Subprocess-heavy: `dart run` compiles and runs the vendored analyzer on
+  // the scratch package. Under full-suite load (-j 2, shared host) that
+  // exceeds the 120s suite default (dart_test.yaml) and the test spuriously
+  // failed with TimeoutException while passing in isolation (issue #399).
+  // A generous ceiling lets the real end-to-end work finish under load; the
+  // assertions below are unchanged.
   test(
     'zci api-golden write then check succeed on a scratch package',
     () async {
@@ -75,7 +81,7 @@ int scratchAnswer(int input) => input * 2;
         reason: 'zci api-golden check:\n${check.stdout}\n${check.stderr}',
       );
     },
-    // Drives the real analyzer via api_summary, so it is inherently slow:
+// Drives the real analyzer via api_summary, so it is inherently slow:
     // ~28s alone but >120s (the dart_test.yaml global) under the coverage
     // suite on a loaded shared host. The cap is a hang-guard, not a loosened
     // assertion — write must still succeed and the written golden must still

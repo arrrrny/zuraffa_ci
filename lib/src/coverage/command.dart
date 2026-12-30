@@ -48,6 +48,7 @@ import '../paths.dart';
 import '../process.dart';
 import '../progress.dart';
 import '../sha256.dart';
+import '../status.dart' show sampleProcessTreeCpu;
 import '../workspace_command.dart' show ProcessStep, StreamingProcessStep;
 import 'exemptions.dart';
 import 'lcov.dart';

@@ -165,8 +165,11 @@ It also enforces the strict single-registry law, in every profile:
 - `dual-host-drift` — a package that exists on `pub.zuzu.dev` must declare
   `publish_to: https://pub.zuzu.dev`, and a pub.dev-only package (`zorphy*`,
   `zuraffa*`) must never target `pub.zuzu.dev`.
-- `zuzu-override-of-pubdev-package` — no `dependency_overrides` entry and no
-  `hosted: https://pub.zuzu.dev` dependency may target a pub.dev-only package.
+- `zuzu-override-of-pubdev-package` — a dependency on a pub.dev-only package
+  must not be hosted on `pub.zuzu.dev`; a `dependency_overrides` entry is
+  judged by the host it resolves through, so a `path:`/`git:`/bare override
+  (which cannot reach the registry) is lawful, while a `pub.zuzu.dev`-hosted
+  override is a violation.
 - `reverse-registry-leakage` — a pub.dev package must not depend on a package
   hosted on `pub.zuzu.dev`.
 

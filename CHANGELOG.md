@@ -1,3 +1,9 @@
+## 1.5.14
+
+### Fixed
+
+- `manifest-check` allows `flutter_test` in production dependencies for `zuraffa_flutter`: its testing barrel exports the flutter_test-backed widget driver from `lib/` (zuraffa_codegen#2001), so the ban stays for every other package (zuraffa_codegen#2079 tracks moving the backend out of `lib/`).
+
 ## 1.5.13
 
 ### Added

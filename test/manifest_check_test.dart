@@ -98,6 +98,30 @@ dev_dependencies:
       expect(await check().run(<String>['--profile', 'ecosystem-flutter']), 0);
     });
 
+    test('zuraffa_flutter may declare flutter_test in production '
+        'dependencies', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zuraffa_flutter
+dependencies:
+  flutter_test:
+    sdk: flutter
+''');
+
+      expect(await check().run(<String>['--profile', 'ecosystem-flutter']), 0);
+    });
+
+    test('a non-family package still fails on flutter_test in production '
+        'dependencies', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zuraffa_ui_testing
+dependencies:
+  flutter_test:
+    sdk: flutter
+''');
+
+      expect(await check().run(<String>['--profile', 'ecosystem-flutter']), 1);
+    });
+
     test('kernel does not apply the dependency bans', () async {
       write(root.path, 'pubspec.yaml', '''
 name: demo
@@ -790,33 +814,32 @@ dependencies:
       );
     });
 
-    test('a committed dependency_overrides block fails every profile when it '
-        'targets a pub.dev-only package', () async {
-      write(root.path, 'pubspec.yaml', '''
+    test(
+      'a committed dependency_overrides block that is a bare version override '
+      'passes every profile (it cannot reach the registry)',
+      () async {
+        write(root.path, 'pubspec.yaml', '''
 name: demo
+version: 1.0.0
 dependency_overrides:
   zorphy_annotation: 3.6.2
 ''');
 
-      for (final profile in ManifestCheck.profiles) {
-        lines.clear();
-        expect(
-          await check().run(<String>['--profile', profile]),
-          1,
-          reason: profile,
-        );
-        expect(output(), contains('pubspec.yaml'), reason: profile);
-        if (profile == 'app') {
+        for (final profile in ManifestCheck.profiles) {
+          lines.clear();
           expect(
-            output(),
-            contains('zuzu-override-of-pubdev-package'),
+            await check().run(<String>['--profile', profile]),
+            0,
             reason: profile,
           );
-        } else {
-          expect(output(), contains('dependency_overrides'), reason: profile);
+          expect(
+            output(),
+            isNot(contains('zuzu-override-of-pubdev-package')),
+            reason: profile,
+          );
         }
-      }
-    });
+      },
+    );
 
     test(
       'an app may still override a package that is not pub.dev-only',
@@ -906,27 +929,31 @@ dependencies:
       },
     );
 
-    test('a committed pubspec_overrides.yaml override of a pub.dev-only '
-        'package fails every profile', () async {
-      write(root.path, 'pubspec.yaml', 'name: demo\n');
-      write(root.path, 'pubspec_overrides.yaml', '''
+    test(
+      'a committed pubspec_overrides.yaml bare override of a pub.dev-only '
+      'package passes every profile (it cannot reach the registry)',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'pubspec_overrides.yaml', '''
 dependency_overrides:
   zorphy_annotation: 3.6.2
 ''');
 
-      for (final profile in ManifestCheck.profiles) {
-        lines.clear();
-        expect(
-          await check().run(<String>['--profile', profile]),
-          1,
-          reason: profile,
-        );
-        expect(output(), contains('pubspec_overrides.yaml'), reason: profile);
-        if (profile != 'app') {
-          expect(output(), contains('dependency_overrides'), reason: profile);
+        for (final profile in ManifestCheck.profiles) {
+          lines.clear();
+          expect(
+            await check().run(<String>['--profile', profile]),
+            0,
+            reason: profile,
+          );
+          expect(
+            output(),
+            isNot(contains('zuzu-override-of-pubdev-package')),
+            reason: profile,
+          );
         }
-      }
-    });
+      },
+    );
 
     test('an empty pubspec_overrides.yaml override is clean', () async {
       write(root.path, 'pubspec.yaml', 'name: demo\n');
@@ -1016,18 +1043,22 @@ dependency_overrides:
     });
 
     test(
-      'a staged pubspec_overrides.yaml registry override is still checked',
+      'a staged pubspec_overrides.yaml bare override is not a registry split',
       () async {
         git(<String>['init', '-q']);
-        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
         write(root.path, 'pubspec_overrides.yaml', '''
 dependency_overrides:
   zorphy_annotation: 3.6.2
 ''');
         git(<String>['add', '--', 'pubspec_overrides.yaml']);
 
-        expect(await check().run(<String>['--profile', 'kernel']), 1);
-        expect(output(), contains('zuzu-override-of-pubdev-package'));
+        expect(
+          await check().run(<String>['--profile', 'kernel']),
+          0,
+          reason: output(),
+        );
+        expect(output(), isNot(contains('zuzu-override-of-pubdev-package')));
       },
     );
 
@@ -1251,31 +1282,28 @@ dependencies:
       },
     );
 
-    test(
-      'dependency_overrides must not target a pub.dev-only package',
-      () async {
-        write(root.path, 'pubspec.yaml', '''
+    test('a bare dependency_overrides entry of a pub.dev-only package passes in app', () async {
+      write(root.path, 'pubspec.yaml', '''
 name: demo
+version: 1.0.0
 dependency_overrides:
   zorphy_annotation: 3.8.2
 ''');
 
-        expect(await runRegistry('app'), 1);
-        expect(output(), contains('zuzu-override-of-pubdev-package'));
-        expect(output(), contains('must not target pub.dev-only package'));
-      },
-    );
+      expect(await runRegistry('app'), 0, reason: output());
+      expect(output(), isNot(contains('zuzu-override-of-pubdev-package')));
+    });
 
-    test('pubspec_overrides.yaml is scanned too', () async {
-      write(root.path, 'pubspec.yaml', 'name: demo\n');
+    test('a bare pubspec_overrides.yaml override of a pub.dev-only package '
+        'passes in app', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
       write(root.path, 'pubspec_overrides.yaml', '''
 dependency_overrides:
   zuraffa_core: ^1.0.0
 ''');
 
-      expect(await runRegistry('app'), 1);
-      expect(output(), contains('pubspec_overrides.yaml'));
-      expect(output(), contains('zuraffa_core'));
+      expect(await runRegistry('app'), 0, reason: output());
+      expect(output(), isNot(contains('zuzu-override-of-pubdev-package')));
     });
 
     test('a pubspec without a name is skipped by the registry law', () async {
@@ -1329,18 +1357,19 @@ dependencies:
     );
 
     test(
-      'a dual-host package still cannot override a pub.dev-only package',
+      'a bare override of a pub.dev-only package passes even from a dual-host '
+      'package (the override cannot reach the registry)',
       () async {
         write(root.path, 'pubspec.yaml', '''
 name: dart_web_scraper
+version: 1.0.0
 publish_to: $zuzu
 dependency_overrides:
   zorphy_annotation: 3.8.2
 ''');
 
-        expect(await runRegistry('app'), 1);
-        expect(output(), contains('zuzu-override-of-pubdev-package'));
-        expect(output(), contains('zorphy_annotation'));
+        expect(await runRegistry('app'), 0, reason: output());
+        expect(output(), isNot(contains('zuzu-override-of-pubdev-package')));
       },
     );
 
@@ -1584,20 +1613,21 @@ dependencies:
     );
 
     test(
-      'a non-app override of a pub.dev-only package is reported once',
+      'a bare non-app override of a pub.dev-only package is not reported',
       () async {
         write(root.path, 'pubspec.yaml', '''
 name: demo
+version: 1.0.0
 dependency_overrides:
   zorphy_annotation: 3.8.2
 ''');
 
-        expect(await runRegistry('kernel'), 1);
+        expect(await runRegistry('kernel'), 0, reason: output());
         final violations = lines
             .where((line) => line.startsWith('  '))
             .toList();
-        expect(violations, hasLength(1), reason: output());
-        expect(output(), contains('zuzu-override-of-pubdev-package'));
+        expect(violations, isEmpty, reason: output());
+        expect(output(), isNot(contains('zuzu-override-of-pubdev-package')));
       },
     );
 
@@ -1755,6 +1785,109 @@ dependencies:
         expect(ManifestCheck.isDualHostAllowed(name), isTrue, reason: name);
       }
       expect(ManifestCheck.isDualHostAllowed('http'), isFalse);
+    });
+  });
+
+  group('overrides are judged by host, not by section', () {
+    test(
+      '(a) a path override of a pub.dev-only package passes every profile',
+      () async {
+        write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+dependency_overrides:
+  zuraffa_core:
+    path: ../zuraffa_core
+''');
+
+        for (final profile in ManifestCheck.profiles) {
+          lines.clear();
+          expect(
+            await check().run(<String>['--profile', profile]),
+            0,
+            reason: '$profile: ${output()}',
+          );
+          expect(
+            output(),
+            isNot(contains('zuzu-override-of-pubdev-package')),
+            reason: profile,
+          );
+        }
+      },
+    );
+
+    test(
+      '(b) a pub.zuzu.dev-hosted override of a pub.dev-only package fails',
+      () async {
+        // 1. the hosted override in the main pubspec.yaml
+        write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+dependency_overrides:
+  zuraffa_core:
+    hosted: https://pub.zuzu.dev
+    version: ^1.0.0
+''');
+        expect(
+          await check().run(<String>['--profile', 'kernel']),
+          1,
+          reason: output(),
+        );
+        expect(output(), contains('zuzu-override-of-pubdev-package'));
+        expect(output(), contains("'zuraffa_core' is hosted on"));
+
+        // 2. the same hosted override in a committed pubspec_overrides.yaml is
+        // checked too (keeps the "pubspec_overrides.yaml is scanned" coverage)
+        final initArgs = <String>['init', '-q'];
+        final init = Process.runSync(
+          'git',
+          initArgs,
+          workingDirectory: root.path,
+        );
+        expect(init.exitCode, 0, reason: 'git ${initArgs.join(' ')}');
+        write(root.path, 'pubspec.yaml', 'name: demo\nversion: 1.0.0\n');
+        write(root.path, 'pubspec_overrides.yaml', '''
+dependency_overrides:
+  zuraffa_core:
+    hosted: https://pub.zuzu.dev
+    version: ^1.0.0
+''');
+        final addArgs = <String>['add', '--', 'pubspec_overrides.yaml'];
+        final add = Process.runSync(
+          'git',
+          addArgs,
+          workingDirectory: root.path,
+        );
+        expect(add.exitCode, 0, reason: 'git ${addArgs.join(' ')}');
+        expect(
+          await check().run(<String>['--profile', 'kernel']),
+          1,
+          reason: output(),
+        );
+        expect(output(), contains('zuzu-override-of-pubdev-package'));
+        expect(output(), contains('pubspec_overrides.yaml'));
+      },
+    );
+
+    test('(c) a hosted override of a non-pub.dev-only package stays clean '
+        '(isPubDevExclusive still gates the rule)', () async {
+      // zikzak_core lives on pub.zuzu.dev but is not pub.dev-only, so
+      // overriding it (even hosted) is not a zuzu-override violation. app
+      // keeps this isolated from the separate committed-overrides removal rule.
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+dependency_overrides:
+  zikzak_core:
+    hosted: https://pub.zuzu.dev
+    version: ^1.0.0
+''');
+      expect(
+        await check().run(<String>['--profile', 'app']),
+        0,
+        reason: output(),
+      );
+      expect(output(), isNot(contains('zuzu-override-of-pubdev-package')));
     });
   });
 
@@ -2111,6 +2244,18 @@ dependency_overrides:
         contains('manifest-check: Could not find an option named'),
       );
     });
+
+    test(
+      'a malformed argument prints parser usage, not Instance of ArgParser',
+      () async {
+        final result = await runCli(<String>['manifest-check', '--bogus-flag']);
+        final err = result.stderr.toString();
+
+        expect(result.exitCode, 2);
+        expect(err, isNot(contains("Instance of 'ArgParser'")));
+        expect(err, contains('--profile'));
+      },
+    );
 
     test('a missing profile names itself on stderr', () async {
       final result = await runCli(<String>['manifest-check']);
@@ -2722,6 +2867,178 @@ dependencies:
       );
 
       expect(await check().run(<String>['--profile', 'app']), 0);
+    });
+  });
+
+  group('issue #313 - comments and raw strings in manifest scanning', () {
+    Future<int> runFederated() =>
+        check().run(<String>['--profile', 'federated-plugin']);
+
+    void cleanFederatedTree() {
+      write(root.path, 'pubspec.yaml', '''
+name: demo
+version: 1.0.0
+flutter:
+  plugin:
+    platforms:
+      android:
+        default_package: demo_android
+      ios:
+        default_package: demo_ios
+''');
+      write(root.path, 'lib/demo.dart', 'library;\n');
+      write(root.path, 'api.txt', 'class Demo;\n');
+      write(
+        root.path,
+        'packages/demo_platform_interface/pubspec.yaml',
+        'name: demo_platform_interface\nversion: 1.0.0\n'
+            'dependencies:\n  zuraffa_core: ^1.0.0\n',
+      );
+      write(
+        root.path,
+        'packages/demo_platform_interface/lib/demo_platform_interface.dart',
+        'library;\n',
+      );
+      write(
+        root.path,
+        'packages/demo_platform_interface/api.txt',
+        'class DemoPlatformInterface;\n',
+      );
+      write(
+        root.path,
+        'packages/demo_platform_interface/test/conformance_test.dart',
+        'void main() { ZfaPlatformConformanceSuite(); }\n',
+      );
+      write(
+        root.path,
+        'packages/demo_android/pubspec.yaml',
+        'name: demo_android\nversion: 1.0.0\n',
+      );
+      write(
+        root.path,
+        'packages/demo_ios/pubspec.yaml',
+        'name: demo_ios\nversion: 1.0.0\n',
+      );
+    }
+
+    test(
+      'a nested block comment hides what it names (no false positive)',
+      () async {
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(
+          root.path,
+          'lib/nested.dart',
+          'library;\n'
+              '/* outer /* inner */ package:get_it GetIt.instance CancelToken */\n'
+              'int answer() => 42;\n',
+        );
+
+        expect(
+          await check().run(<String>['--profile', 'kernel']),
+          0,
+          reason: output(),
+        );
+      },
+    );
+
+    test('a raw string with an escaped quote does not expose a following '
+        'comment (no false positive)', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/raw.dart',
+        "library;\n"
+            "final p = r'C:\\';\n"
+            '// no GetIt.instance or CancelToken here\n'
+            'final q = 1;\n',
+      );
+
+      expect(
+        await check().run(<String>['--profile', 'kernel']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a real banned symbol after a raw string is still flagged', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/raw2.dart',
+        "library;\n"
+            "final p = r'C:\\';\n"
+            'final token = CancelToken();\n',
+      );
+
+      expect(await check().run(<String>['--profile', 'kernel']), 1);
+      expect(output(), contains('CancelToken'));
+    });
+
+    test('_checkPrivateSrcImports skips an ignoreMarker file (no false '
+        'positive)', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/src/home.dart',
+        '// zci-manifest-check: ignore-file\n'
+            "import 'package:zuraffa/src/router/router.dart';\n",
+      );
+
+      expect(
+        await check().run(<String>['--profile', 'app']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('_checkPrivateSrcImports ignores a private import inside a multiline '
+        'string (no false positive)', () async {
+      write(root.path, 'pubspec.yaml', 'name: demo\n');
+      write(
+        root.path,
+        'lib/src/home.dart',
+        "const docs = '''\n"
+            "import 'package:zuraffa/src/router/router.dart';\n"
+            "''';\n",
+      );
+
+      expect(
+        await check().run(<String>['--profile', 'app']),
+        0,
+        reason: output(),
+      );
+    });
+
+    test('a multiline string holding a flutter import does not flag the '
+        'platform interface (no false positive)', () async {
+      cleanFederatedTree();
+      write(
+        root.path,
+        'packages/demo_platform_interface/lib/src/data.dart',
+        "const docs = '''\n"
+            "import 'package:flutter/material.dart';\n"
+            "''';\n"
+            'library;\n',
+      );
+
+      expect(await runFederated(), 0, reason: output());
+    });
+
+    test('a comment mentioning the conformance suite does not satisfy the '
+        'federated gate (no false negative)', () async {
+      cleanFederatedTree();
+      write(
+        root.path,
+        'packages/demo_platform_interface/test/conformance_test.dart',
+        '// ZfaPlatformConformanceSuite is documented, not referenced here.\n'
+            'library;\n',
+      );
+
+      expect(await runFederated(), 1);
+      expect(
+        output(),
+        contains('no test referencing ZfaPlatformConformanceSuite'),
+      );
     });
   });
 }

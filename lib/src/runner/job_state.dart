@@ -63,8 +63,9 @@ Map<String, String> parseKeyValues(String contents) {
 
 /// A human step duration: seconds under a minute, `1m5s` above it.
 String formatStepDuration(double seconds) {
-  if (seconds < 60) return '${seconds.toStringAsFixed(1)}s';
-  final minutes = seconds ~/ 60;
-  final remainder = seconds - minutes * 60;
-  return '${minutes}m${remainder.toStringAsFixed(0)}s';
+  if (seconds < 59.95) return '${seconds.toStringAsFixed(1)}s';
+  final total = seconds.round();
+  final minutes = total ~/ 60;
+  final remainder = total % 60;
+  return '${minutes}m${remainder}s';
 }

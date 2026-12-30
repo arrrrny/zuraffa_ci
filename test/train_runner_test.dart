@@ -1678,12 +1678,12 @@ exit 0
     });
 
     test('a publish that outlives its timeout fails and cleans up', () async {
-      final binPath = fakeDart(publishDelay: 1);
+      final binPath = fakeDart(publishDelay: 5);
       final log = p.join(logs.path, 'publish.log');
 
       final attempt = await ioWithFake(
         binPath,
-        publishTimeout: const Duration(milliseconds: 200),
+        publishTimeout: const Duration(seconds: 2),
       ).publish(repo.path, log);
 
       expect(attempt.exitCode, 124);
@@ -2049,11 +2049,9 @@ exit 0
       'an exit 0 is not a timeout when a grandchild holds the pipe',
       () async {
         final script = File(p.join(dir.path, 'holder.sh'))
-          ..writeAsStringSync('#!/bin/bash\n( sleep 2 ) &\nexit 0\n');
+          ..writeAsStringSync('#!/bin/bash\n( sleep 5 ) &\nexit 0\n');
         Process.runSync('chmod', <String>['+x', script.path]);
-        final io = LocalTrainIo(
-          scriptTimeout: const Duration(milliseconds: 200),
-        );
+        final io = LocalTrainIo(scriptTimeout: const Duration(seconds: 2));
 
         final code = await io.runScript(
           dir.path,
