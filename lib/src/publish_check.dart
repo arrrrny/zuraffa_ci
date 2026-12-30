@@ -1,6 +1,7 @@
 /// The `zci publish-check` subcommand: clean-worktree dry run + pub.dev wait.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 

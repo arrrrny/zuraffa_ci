@@ -199,6 +199,35 @@ void main() {
       final built = build();
       expect(await built.client.authenticatedLogin(), 'arrrrny');
     });
+
+    test(
+      'open pull request numbers come from the state=open listing',
+      () async {
+        final built = build(
+          api: FixtureApi(
+            overrides: <String, GitHubReply>{
+              'GET /repos/arrrrny/zuraffa/pulls': jsonReply(<Object?>[
+                <String, Object?>{'number': 491},
+                <String, Object?>{'number': 'nope'},
+                <String, Object?>{'number': 470},
+              ]),
+            },
+          ),
+        );
+
+        final numbers = await built.client.listOpenPullRequestNumbers(
+          'arrrrny/zuraffa',
+        );
+
+        expect(numbers, <int>{491, 470});
+        final reads = built.transport.requests
+            .where((request) => request.path == '/repos/arrrrny/zuraffa/pulls')
+            .toList();
+        expect(reads, hasLength(1));
+        expect(reads.single.query['state'], 'open');
+        expect(reads.single.query['per_page'], '100');
+      },
+    );
   });
 
   group('the rate budget', () {
@@ -708,6 +737,51 @@ void main() {
     test('completed means exactly completed', () {
       expect(run('completed').completed, isTrue);
       expect(run('in_progress').completed, isFalse);
+    });
+
+    test('parse reads the event and the pull request numbers', () {
+      final parsed = WorkflowRun.parse(<String, Object?>{
+        'id': 7,
+        'workflow_id': 3,
+        'name': 'CI Gate',
+        'head_branch': 'feat/x',
+        'event': 'pull_request',
+        'status': 'queued',
+        'conclusion': null,
+        'created_at': '2026-12-10T08:00:00Z',
+        'pull_requests': <Object?>[
+          <String, Object?>{'number': 42},
+          'junk',
+          <String, Object?>{'number': 'not-an-int'},
+        ],
+      });
+      expect(parsed, isNotNull);
+      expect(parsed!.event, 'pull_request');
+      expect(parsed.pullRequestNumbers, <int>[42]);
+    });
+
+    test('parse defaults event and pull requests when absent or mistyped', () {
+      final absent = WorkflowRun.parse(<String, Object?>{
+        'id': 8,
+        'name': 'CI',
+        'head_branch': 'master',
+        'status': 'queued',
+        'created_at': '2026-12-10T08:00:00Z',
+      });
+      expect(absent!.event, isNull);
+      expect(absent.pullRequestNumbers, isEmpty);
+
+      final mistyped = WorkflowRun.parse(<String, Object?>{
+        'id': 9,
+        'name': 'CI',
+        'head_branch': 'master',
+        'event': 5,
+        'status': 'queued',
+        'created_at': '2026-12-10T08:00:00Z',
+        'pull_requests': <String, Object?>{'number': 1},
+      });
+      expect(mistyped!.event, isNull);
+      expect(mistyped.pullRequestNumbers, isEmpty);
     });
   });
 

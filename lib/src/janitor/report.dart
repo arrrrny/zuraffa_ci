@@ -15,9 +15,12 @@ List<String> renderJanitorPlan({
   required int rateFloor,
   required bool verbose,
 }) {
+  final activeCap = plan.maxActiveAge == null
+      ? ''
+      : ', active older than ${plan.maxActiveAge!.inHours}h';
   final lines = <String>[
     'janitor: owner $owner, ${plan.repos.length} repo(s), '
-        'older than ${plan.olderThan.inDays}d, cap ${plan.cap}, '
+        'older than ${plan.olderThan.inDays}d$activeCap, cap ${plan.cap}, '
         'rate floor $rateFloor',
   ];
   final width = plan.repos
@@ -67,8 +70,8 @@ List<String> renderJanitorSummary(
   }
   lines.add(
     'janitor: ${outcome.cancelled} cancelled, '
-    '${outcome.deleted} deleted, ${plan.kept} kept, '
-    '${outcome.failed} failed',
+    '${outcome.deleted} deleted, ${outcome.skipped} skipped, '
+    '${plan.kept} kept, ${outcome.failed} failed',
   );
   if (outcome.stoppedByRateFloor) {
     lines.add(
@@ -90,6 +93,7 @@ String renderJanitorJson({
   final payload = <String, Object?>{
     'cancelled': outcome.cancelled,
     'deleted': outcome.deleted,
+    'skipped': outcome.skipped,
     'kept': plan.kept,
     'failed': outcome.failed,
     'repos': <Map<String, Object?>>[
@@ -98,6 +102,7 @@ String renderJanitorJson({
           'repo': repo.repo,
           'cancelled': outcome.repos[repo.repo]?.cancelled ?? 0,
           'deleted': outcome.repos[repo.repo]?.deleted ?? 0,
+          'skipped': outcome.repos[repo.repo]?.skipped ?? 0,
           'failed': outcome.repos[repo.repo]?.failed ?? 0,
           'kept': repo.keptCount,
           'runs': repo.totalRuns,

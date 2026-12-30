@@ -12,11 +12,15 @@ final DateTime now = DateTime.utc(2026, 12, 11, 12);
 JanitorPlan plan({
   Duration olderThan = const Duration(days: 30),
   int cap = 1000,
+  Duration? maxActiveAge,
+  Map<String, Set<int>> openPullRequestsByRepo = const <String, Set<int>>{},
 }) => planJanitor(
   runsByRepo: fixtureRuns(),
   now: now,
   olderThan: olderThan,
   cap: cap,
+  maxActiveAge: maxActiveAge,
+  openPullRequestsByRepo: openPullRequestsByRepo,
 );
 
 List<String> refs(Iterable<JanitorAction> actions) => <String>[
@@ -51,7 +55,7 @@ void main() {
       );
       expect(repoPlan.notes, <String>[
         '${repoPlan.totalRuns} run(s) read, '
-            '${repoPlan.cancels.length} superseded, '
+            '${repoPlan.cancels.length} cancelled, '
             '${repoPlan.deletes.length} past the window',
       ]);
     });
@@ -308,6 +312,172 @@ void main() {
     });
   });
 
+  group('the closed-PR and active-age rules', () {
+    WorkflowRun run(
+      int id, {
+      String branch = 'feat/x',
+      List<int> prs = const <int>[],
+      String status = 'in_progress',
+      DateTime? createdAt,
+    }) => WorkflowRun(
+      id: id,
+      workflowId: 1,
+      name: 'CI Gate',
+      headBranch: branch,
+      status: status,
+      conclusion: null,
+      createdAt: createdAt ?? DateTime.utc(2026, 12, 11, 8),
+      event: 'pull_request',
+      pullRequestNumbers: prs,
+    );
+
+    JanitorPlan planOf(
+      List<WorkflowRun> runs, {
+      Duration? maxActiveAge,
+      Map<String, Set<int>> open = const <String, Set<int>>{},
+    }) => planJanitor(
+      runsByRepo: <String, List<WorkflowRun>>{'arrrrny/zuraffa': runs},
+      now: now,
+      olderThan: const Duration(days: 30),
+      maxActiveAge: maxActiveAge,
+      openPullRequestsByRepo: open,
+    );
+
+    test('an active run whose pull request is no longer open is cancelled', () {
+      final built = planOf(
+        <WorkflowRun>[
+          run(10, prs: <int>[42]),
+        ],
+        open: <String, Set<int>>{
+          'arrrrny/zuraffa': <int>{7},
+        },
+      );
+      expect(refs(built.cancels), <String>['arrrrny/zuraffa#10']);
+      expect(
+        built.cancels.single.auditLine,
+        'cancel arrrrny/zuraffa#10 '
+        '(CI Gate, feat/x, PR #42 closed or merged)',
+      );
+      expect(built.cancels.single.supersededBy, isNull);
+    });
+
+    test('an active run whose pull request is still open is kept', () {
+      final built = planOf(
+        <WorkflowRun>[
+          run(10, prs: <int>[42]),
+        ],
+        open: <String, Set<int>>{
+          'arrrrny/zuraffa': <int>{42},
+        },
+      );
+      expect(built.cancels, isEmpty);
+      expect(
+        built.repos.single.kept.single,
+        contains('newest run of its workflow'),
+      );
+    });
+
+    test('a run with several pull requests needs none of them open', () {
+      final kept = planOf(
+        <WorkflowRun>[
+          run(10, prs: <int>[42, 43]),
+        ],
+        open: <String, Set<int>>{
+          'arrrrny/zuraffa': <int>{43},
+        },
+      );
+      expect(kept.cancels, isEmpty);
+
+      final closed = planOf(
+        <WorkflowRun>[
+          run(10, prs: <int>[42, 43]),
+        ],
+        open: <String, Set<int>>{
+          'arrrrny/zuraffa': <int>{7},
+        },
+      );
+      expect(
+        closed.cancels.single.auditLine,
+        'cancel arrrrny/zuraffa#10 '
+        '(CI Gate, feat/x, PR #42, #43 closed or merged)',
+      );
+    });
+
+    test('a run without pull request numbers or a known open set is kept', () {
+      final push = planOf(
+        <WorkflowRun>[run(10)],
+        open: <String, Set<int>>{'arrrrny/zuraffa': <int>{}},
+      );
+      expect(push.cancels, isEmpty);
+
+      final unknown = planOf(<WorkflowRun>[
+        run(11, prs: <int>[42]),
+      ]);
+      expect(unknown.cancels, isEmpty);
+    });
+
+    test(
+      'an active run past the age cap is cancelled even as the workflow tip',
+      () {
+        final built = planOf(<WorkflowRun>[
+          run(10, createdAt: DateTime.utc(2026, 12, 10, 11)),
+        ], maxActiveAge: const Duration(hours: 24));
+        expect(refs(built.cancels), <String>['arrrrny/zuraffa#10']);
+        expect(
+          built.cancels.single.auditLine,
+          'cancel arrrrny/zuraffa#10 '
+          '(CI Gate, feat/x, active longer than 24h)',
+        );
+      },
+    );
+
+    test(
+      'an active run exactly at the age cap is kept, one second older is not',
+      () {
+        final atCap = planOf(<WorkflowRun>[
+          run(10, createdAt: DateTime.utc(2026, 12, 10, 12)),
+        ], maxActiveAge: const Duration(hours: 24));
+        expect(atCap.cancels, isEmpty);
+
+        final past = planOf(<WorkflowRun>[
+          run(10, createdAt: DateTime.utc(2026, 12, 10, 11, 59, 59)),
+        ], maxActiveAge: const Duration(hours: 24));
+        expect(refs(past.cancels), <String>['arrrrny/zuraffa#10']);
+      },
+    );
+
+    test('supersession outranks the closed-PR and age rules', () {
+      final built = planOf(
+        <WorkflowRun>[
+          run(11, prs: <int>[42], createdAt: DateTime.utc(2026, 12, 11, 10)),
+          run(10, prs: <int>[42], createdAt: DateTime.utc(2026, 12, 9, 10)),
+        ],
+        maxActiveAge: const Duration(hours: 24),
+        open: <String, Set<int>>{'arrrrny/zuraffa': <int>{}},
+      );
+      expect(refs(built.cancels), <String>[
+        'arrrrny/zuraffa#11',
+        'arrrrny/zuraffa#10',
+      ]);
+      expect(built.cancels[0].auditLine, contains('PR #42 closed or merged)'));
+      expect(built.cancels[1].auditLine, contains('superseded by 11)'));
+    });
+
+    test('the closed-PR rule outranks the age rule', () {
+      final built = planOf(
+        <WorkflowRun>[
+          run(10, prs: <int>[42], createdAt: DateTime.utc(2026, 12, 10, 10)),
+        ],
+        maxActiveAge: const Duration(hours: 24),
+        open: <String, Set<int>>{'arrrrny/zuraffa': <int>{}},
+      );
+      expect(
+        built.cancels.single.auditLine,
+        endsWith('PR #42 closed or merged)'),
+      );
+    });
+  });
+
   group('JanitorAction', () {
     JanitorAction action(JanitorActionKind kind) => JanitorAction(
       kind: kind,
@@ -370,9 +540,27 @@ void main() {
         verbose: false,
       );
 
-      expect(lines.first, startsWith('janitor: owner arrrrny'));
-      expect(lines.first, contains('rate floor 500'));
+      expect(
+        lines.first,
+        'janitor: owner arrrrny, 2 repo(s), older than 30d, '
+        'cap 1000, rate floor 500',
+      );
       expect(lines.last, startsWith('plan: '));
+    });
+
+    test('the plan header names the active-run age cap when one is set', () {
+      final lines = renderJanitorPlan(
+        plan: plan(maxActiveAge: const Duration(hours: 24)),
+        owner: 'arrrrny',
+        rateFloor: 500,
+        verbose: false,
+      );
+
+      expect(
+        lines.first,
+        'janitor: owner arrrrny, 2 repo(s), older than 30d, '
+        'active older than 24h, cap 1000, rate floor 500',
+      );
     });
 
     test('verbose adds each action and each kept run', () {
@@ -400,6 +588,7 @@ void main() {
       final outcome = JanitorOutcome()
         ..cancelled = 2
         ..deleted = 1
+        ..skipped = 3
         ..failed = 1
         ..notRun = 4
         ..stoppedByRateFloor = true;
@@ -415,14 +604,22 @@ void main() {
           'failed: denied',
         ),
       );
-      expect(lines, contains(contains('2 cancelled, 1 deleted')));
+      expect(
+        lines,
+        contains(
+          'janitor: 2 cancelled, 1 deleted, 3 skipped, 10 kept, 1 failed',
+        ),
+      );
       expect(lines, contains(contains('rate floor')));
       expect(lines, contains(contains('4 mutation(s) not run')));
     });
 
-    test('the JSON report carries each failure', () {
+    test('the JSON report carries each failure and the skip counts', () {
       final built = plan();
-      final outcome = JanitorOutcome();
+      final outcome = JanitorOutcome()
+        ..cancelled = 1
+        ..skipped = 2;
+      outcome.forRepo('arrrrny/zuraffa').skipped = 2;
       final failure = JanitorFailure(built.cancels.first, 403, 'denied');
       outcome.failures.add(failure);
 
@@ -430,6 +627,20 @@ void main() {
         renderJanitorJson(plan: built, outcome: outcome, dryRun: false),
       ) as Map<String, Object?>;
 
+      expect(payload['cancelled'], 1);
+      expect(payload['skipped'], 2);
+      final repos = (payload['repos'] as List<Object?>)
+          .cast<Map<String, Object?>>();
+      expect(
+        repos.firstWhere(
+          (repo) => repo['repo'] == 'arrrrny/zuraffa',
+        )['skipped'],
+        2,
+      );
+      expect(
+        repos.firstWhere((repo) => repo['repo'] == 'arrrrny/zorphy')['skipped'],
+        0,
+      );
       expect(payload['failures'], <Map<String, Object?>>[
         <String, Object?>{
           'repo': failure.action.repo,
@@ -439,6 +650,96 @@ void main() {
           'message': 'denied',
         },
       ]);
+    });
+  });
+
+  group('pass 1 never cancels an active tag build or a release/publish/deploy run', () {
+    JanitorPlan planOfRuns(List<WorkflowRun> runs) => planJanitor(
+      runsByRepo: <String, List<WorkflowRun>>{'arrrrny/zuraffa': runs},
+      now: now,
+      olderThan: const Duration(days: 30),
+    );
+
+    WorkflowRun activeRun(
+      int id,
+      String name,
+      String? branch,
+      int hour, {
+      int? workflowId,
+    }) => WorkflowRun(
+      id: id,
+      workflowId: workflowId,
+      name: name,
+      headBranch: branch,
+      status: 'in_progress',
+      conclusion: null,
+      createdAt: DateTime.utc(2026, 12, 11, hour),
+    );
+
+    test(
+      'two active tag builds of one workflow are both kept, zero cancels',
+      () {
+        // A tag build has no branch, so the planner folds every tag build of a
+        // workflow into one family. Cancelling the older one would kill a build
+        // still running. 'Build' is deliberately not a release/publish/deploy
+        // name, so this isolates the tag-build rule from the name rule.
+        final built = planOfRuns(<WorkflowRun>[
+          activeRun(701, 'Build', null, 6, workflowId: 10),
+          activeRun(700, 'Build', null, 5, workflowId: 10),
+        ]);
+        expect(refs(built.cancels), isEmpty);
+        final keptLines = built.repos.single.kept;
+        expect(
+          keptLines,
+          contains(
+            'keep arrrrny/zuraffa#700 (tag build — never auto-cancelled)',
+          ),
+        );
+        expect(
+          keptLines,
+          contains(
+            'keep arrrrny/zuraffa#701 (tag build — never auto-cancelled)',
+          ),
+        );
+      },
+    );
+
+    test('active release/publish/deploy workflows are kept, zero cancels', () {
+      // Each pair is one workflow on master with an older active run a newer
+      // active run superseded. None of the three names may be cancelled.
+      final built = planOfRuns(<WorkflowRun>[
+        activeRun(711, 'Publish package', 'master', 6, workflowId: 20),
+        activeRun(710, 'Publish package', 'master', 5, workflowId: 20),
+        activeRun(721, 'Release', 'master', 6, workflowId: 21),
+        activeRun(720, 'Release', 'master', 5, workflowId: 21),
+        activeRun(731, 'Deploy prod', 'master', 6, workflowId: 22),
+        activeRun(730, 'Deploy prod', 'master', 5, workflowId: 22),
+      ]);
+      expect(refs(built.cancels), isEmpty);
+      final keptLines = built.repos.single.kept;
+      expect(
+        keptLines,
+        contains(
+          'keep arrrrny/zuraffa#710 (release/publish/deploy workflow — never auto-cancelled)',
+        ),
+      );
+      expect(
+        keptLines,
+        contains(
+          'keep arrrrny/zuraffa#730 (release/publish/deploy workflow — never auto-cancelled)',
+        ),
+      );
+    });
+
+    test('a superseded CI run on a branch is still cancelled', () {
+      // Negative control: the exemption is not over-broad. 'CI' matches none of
+      // the protected names and the run has a branch, so the older one still
+      // dies exactly as before.
+      final built = planOfRuns(<WorkflowRun>[
+        activeRun(741, 'CI', 'feat/foo', 6, workflowId: 30),
+        activeRun(740, 'CI', 'feat/foo', 5, workflowId: 30),
+      ]);
+      expect(refs(built.cancels), <String>['arrrrny/zuraffa#740']);
     });
   });
 }

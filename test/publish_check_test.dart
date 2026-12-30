@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -961,5 +962,151 @@ dependencies:
         ]);
       },
     );
+  });
+
+  group('transient registry errors are retried until live (issue 319)', () {
+    Future<int> runWithFlaky(Object firstError) async {
+      var attempts = 0;
+      final client = MockClient((request) async {
+        attempts += 1;
+        if (attempts == 1) throw firstError;
+        if (request.url.path == '/api/packages/demo') {
+          return http.Response(
+            jsonEncode(<String, Object>{
+              'name': 'demo',
+              'versions': <Object>[
+                <String, Object>{'version': '1.0.0'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{"version":"1.0.0"}', 200);
+      });
+
+      final code = await check(client: client).run(<String>[
+        '--package',
+        'demo',
+        '--version',
+        '1.0.0',
+        '--wait-live',
+        '--wait-seconds',
+        '10',
+      ]);
+      expect(attempts, greaterThanOrEqualTo(2));
+      expect(output(), contains('is live'));
+      return code;
+    }
+
+    test('TimeoutException on the first attempt retries and exits 0', () async {
+      expect(await runWithFlaky(TimeoutException('stalled registry')), 0);
+    });
+
+    test('SocketException on the first attempt retries and exits 0', () async {
+      expect(await runWithFlaky(SocketException('stalled socket')), 0);
+    });
+
+    test(
+      'a registry that stalls past the deadline exits 1 without hanging',
+      () async {
+        final client = MockClient(
+          (request) => Completer<http.Response>().future, // never completes
+        );
+        final command = PublishCheck(
+          root: root.path,
+          runProcess: fakeRun,
+          client: client,
+          emit: lines.add,
+          pollInterval: const Duration(seconds: 1),
+          sleep: (duration) async {
+            clock = clock.add(duration);
+            if (clock.difference(DateTime(2026)).inHours >= 1) {
+              throw StateError('the poll never stopped');
+            }
+          },
+          now: () => clock,
+        );
+        final stopwatch = Stopwatch()..start();
+        final code = await command
+            .run(<String>[
+              '--package',
+              'demo',
+              '--version',
+              '1.0.0',
+              '--wait-live',
+              '--wait-seconds',
+              '2',
+            ])
+            .timeout(const Duration(seconds: 8));
+        stopwatch.stop();
+        expect(code, 1, reason: 'must exit 1 at the deadline, not hang');
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 6)));
+        expect(output(), contains('timed out after 2s'));
+      },
+    );
+  });
+
+  group('per-request budget cannot overshoot --wait-seconds (PR #363)', () {
+    test('a fast first GET followed by a stalling second GET exits at '
+        '--wait-seconds, not past it', () async {
+      // The first GET consumes budget (simulated by advancing the fake
+      // clock), so the second GET must be budgeted on the remaining
+      // deadline instead of a value captured before the first GET.
+      var fakeClock = DateTime(2026, 1, 1);
+      var firstListingDone = false;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/packages/demo') {
+          if (!firstListingDone) {
+            firstListingDone = true;
+            fakeClock = fakeClock.add(const Duration(seconds: 6));
+          }
+          return http.Response(
+            jsonEncode(<String, Object>{
+              'name': 'demo',
+              'versions': <Object>[
+                <String, Object>{'version': '1.0.0'},
+              ],
+            }),
+            200,
+          );
+        }
+        return Completer<http.Response>().future; // stalls: version doc
+      });
+      final command = PublishCheck(
+        root: root.path,
+        runProcess: fakeRun,
+        client: client,
+        emit: lines.add,
+        pollInterval: const Duration(seconds: 3),
+        sleep: (duration) async {
+          fakeClock = fakeClock.add(duration);
+        },
+        now: () => fakeClock,
+      );
+      final stopwatch = Stopwatch()..start();
+      final code = await command
+          .run(<String>[
+            '--package',
+            'demo',
+            '--version',
+            '1.0.0',
+            '--wait-live',
+            '--wait-seconds',
+            '8',
+          ])
+          .timeout(const Duration(seconds: 20));
+      stopwatch.stop();
+      expect(code, 1, reason: 'must exit 1 at the deadline');
+      // The stalling second GET is budgeted on the ~2s left when it starts
+      // (8s - 6s consumed by the first GET), so the poll exits at the
+      // deadline. The old code reused the 8s budget captured before the
+      // first GET and the poll ran ~6s past it.
+      expect(
+        stopwatch.elapsed,
+        lessThan(const Duration(seconds: 5)),
+        reason: 'the poll must not run past --wait-seconds',
+      );
+      expect(output(), contains('timed out after 8s'));
+    });
   });
 }
