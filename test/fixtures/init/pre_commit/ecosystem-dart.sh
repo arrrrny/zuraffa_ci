@@ -4,9 +4,6 @@
 # Install with scripts/install_hooks.sh; bypass with HOOKSMAN=0 or SKIP=1.
 set -euo pipefail
 
-staged="$(git diff --cached --name-only --diff-filter=ACM -- '*.dart')"
-if [ -n "$staged" ]; then
-  printf '%s\n' "$staged" | xargs dart format --output=none --set-exit-if-changed
-  printf '%s\n' "$staged" | xargs dart analyze --fatal-infos
-fi
+git diff --cached -z --name-only --diff-filter=ACMR -- '*.dart' | xargs -0 -r dart format --output=none --set-exit-if-changed
+git diff --cached -z --name-only --diff-filter=ACMR -- '*.dart' | xargs -0 -r dart analyze --fatal-infos
 dart run zuraffa_ci:zci manifest-check --profile ecosystem-dart
