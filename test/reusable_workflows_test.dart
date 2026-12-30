@@ -68,6 +68,31 @@ void main() {
     }
   });
 
+  test('run: blocks bind workflow inputs through env, never inline them', () {
+    for (final file in reusableWorkflows) {
+      final doc = document(file);
+      final jobs = doc['jobs'] as Map<Object?, Object?>;
+      for (final entry in jobs.entries) {
+        final job = entry.value as Map<Object?, Object?>;
+        final steps = (job['steps'] ?? <Object?>[]) as List<Object?>;
+        for (var i = 0; i < steps.length; i++) {
+          final step = steps[i] as Map<Object?, Object?>;
+          final run = step['run'];
+          if (run == null) continue;
+          final text = run is String ? run : (run as List<Object?>).join(' ');
+          expect(
+            text.contains(r'${{ inputs.'),
+            isFalse,
+            reason:
+                '$file: job ${entry.key} step ${i + 1} interpolates a '
+                'workflow input inside run: — bind it through env: and '
+                'expand the quoted variable instead',
+          );
+        }
+      }
+    }
+  });
+
   test('every reusable workflow expands into runnable jobs when called', () {
     for (final file in reusableWorkflows) {
       final caller = Directory.systemTemp.createTempSync(
@@ -436,6 +461,11 @@ $withLines''');
         'boundCoverageMin': testJob.inputs['coverage-min'],
         'coverage': runs('zci coverage'),
         'coverageRun': stepRun('zci coverage'),
+        'coverageEnv': (job['steps'] as List<Object?>)
+            .cast<Map<Object?, Object?>>()
+            .firstWhere(
+              (s) => (s['run'] as String? ?? '').contains('zci coverage'),
+            )['env'],
         'plainTest': runs('dart test -j'),
       };
     }
@@ -469,13 +499,24 @@ $withLines''');
     );
     expect(
       heavy['coverageRun'],
-      contains(r'--min ${{ inputs.coverage-min }}'),
-      reason: 'the coverage step forwards --min from the input',
+      contains(r'--min "$INPUT_COVERAGE_MIN"'),
+      reason: 'the coverage step expands the env-bound --min from the input',
     );
     expect(
       heavy['coverageRun'],
-      contains(r'--test-concurrency ${{ inputs.test-concurrency }}'),
-      reason: 'the coverage step forwards --test-concurrency from the input',
+      contains(r'--test-concurrency "$INPUT_TEST_CONCURRENCY"'),
+      reason: 'the coverage step expands the env-bound concurrency cap',
+    );
+    final coverageEnv = heavy['coverageEnv'] as Map<Object?, Object?>;
+    expect(
+      coverageEnv['INPUT_COVERAGE_MIN'],
+      r'${{ inputs.coverage-min }}',
+      reason: 'the floor input crosses into the step as an env value',
+    );
+    expect(
+      coverageEnv['INPUT_TEST_CONCURRENCY'],
+      r'${{ inputs.test-concurrency }}',
+      reason: 'the concurrency input crosses into the step as an env value',
     );
 
     // The default caller: today's 20-minute cap and a plain suite, no floor.
@@ -620,13 +661,19 @@ $withLines''');
     final run = step['run'] as String;
     expect(
       run,
-      contains(r'--roots "${{ inputs.file-length-roots }}"'),
-      reason: 'the file-length-check step must pass --roots from the input',
+      contains(r'--roots "$INPUT_FILE_LENGTH_ROOTS"'),
+      reason: 'the file-length-check step expands the env-bound --roots',
     );
     expect(
       run,
       contains('--max-lines'),
       reason: 'the file-length-check step must still pass --max-lines',
+    );
+    final env = step['env'] as Map<Object?, Object?>;
+    expect(
+      env['INPUT_FILE_LENGTH_ROOTS'],
+      r'${{ inputs.file-length-roots }}',
+      reason: 'the roots input crosses into the step as an env value',
     );
 
     // And it still expands cleanly when called with the new input bound.
@@ -711,21 +758,31 @@ jobs:
         final proof = proofJob.job.steps.firstWhere(
           (s) => (s.run ?? '').contains('proof-check'),
         );
-        final expanded = ctx.expand(proof.run!);
+        // The profile crosses into the step as an env value, and the shell
+        // `case` maps it to the arguments — no input lands inline in run:.
+        final envValue = proof.env['INPUT_MANIFEST_PROFILE'];
+        expect(envValue, isNotNull, reason: entry.key);
+        expect(
+          ctx.expand(envValue!),
+          profile,
+          reason: '${entry.key}: the env value resolves to the caller profile',
+        );
+        final script = proof.run!;
+        expect(script, contains('proof-check'), reason: entry.key);
         if (profile == 'app') {
           expect(
-            expanded,
-            contains('--app .'),
+            script,
+            contains('app) set -- --app . ;;'),
             reason: '${entry.key} manifest-profile=app must pass --app .',
           );
         } else {
           expect(
-            expanded,
-            isNot(contains('--app')),
+            script,
+            contains('*) set -- ;;'),
             reason:
-                '${entry.key} manifest-profile=$profile must not pass --app',
+                '${entry.key} manifest-profile=$profile must fall through to '
+                'no extra arguments — only the app case arms --app',
           );
-          expect(expanded, contains('proof-check'));
         }
       }
     }

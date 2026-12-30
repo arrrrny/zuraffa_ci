@@ -76,6 +76,33 @@ void main() {
       expect(records, <String>['tail']);
     });
 
+    test(
+      'a record is masked before it reaches onRecord, streamed or trailing',
+      () async {
+        final records = <String>[];
+        final process = StepProcess(
+          runnerTemp: runnerTemp,
+          masker: SecretMasker(const <String>['token-value']),
+          emit: (_) {},
+          verbose: false,
+          allowClean: false,
+          testConcurrency: null,
+          onRecord: records.add,
+        );
+        await run(
+          process,
+          "printf 'count +12 of token-value\\rtail token-value'",
+        );
+
+        expect(
+          records.join('\n'),
+          contains('***'),
+          reason: 'the live progress lane is output too',
+        );
+        expect(records.join('\n'), isNot(contains('token-value')));
+      },
+    );
+
     test('records end at whichever of \\r or \\n comes first', () async {
       final records = <String>[];
       await run(step(onRecord: records.add), r"printf 'a\nb\rc\r\nd'");

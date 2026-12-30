@@ -625,32 +625,81 @@ void main() {
       expect(reply.json, <String, Object?>{'login': 'arrrrny'});
     });
 
-    test('a timeout releases an owned client instead of leaking it', () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(() => server.close(force: true));
-      // Accept the request and never answer: headers stall until the timeout.
-      server.listen((_) {});
-      final transport = HttpGitHubTransport(
-        token: 't',
-        timeout: const Duration(milliseconds: 300),
-        base: 'http://127.0.0.1:${server.port}',
-      );
-      addTearDown(transport.close);
+    test(
+      'a timeout replaces an owned client so the retry still works',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        var stalled = true;
+        server.listen((request) async {
+          if (stalled) {
+            // Hold the first request open and never answer: its headers stall
+            // until the transport timeout fires.
+            return;
+          }
+          request.response.statusCode = 200;
+          request.response.write('{"login": "arrrrny"}');
+          await request.response.close();
+        });
+        final transport = HttpGitHubTransport(
+          token: 't',
+          timeout: const Duration(milliseconds: 300),
+          base: 'http://127.0.0.1:${server.port}',
+        );
+        addTearDown(transport.close);
 
-      await expectLater(
-        transport.send(GitHubRequest('GET', '/user')),
-        throwsA(isA<TransportFailure>()),
-      );
+        await expectLater(
+          transport.send(GitHubRequest('GET', '/user')),
+          throwsA(isA<TransportFailure>()),
+        );
+        stalled = false;
 
-      // The stalled connection went with the client: a second send fails at
-      // once instead of stalling for a second whole timeout.
-      final watch = Stopwatch()..start();
-      await expectLater(
-        transport.send(GitHubRequest('GET', '/user')),
-        throwsA(isA<TransportFailure>()),
-      );
-      expect(watch.elapsed, lessThan(const Duration(milliseconds: 200)));
-    });
+        // The stalled connection went with the closed client; the transport
+        // replaced the client it owns, so the janitor's retry answers instead
+        // of failing forever with `Client is already closed`.
+        final reply = await transport.send(GitHubRequest('GET', '/user'));
+        expect(reply.statusCode, 200);
+        expect(reply.json, <String, Object?>{'login': 'arrrrny'});
+      },
+    );
+
+    test(
+      'a timeout leaves an injected client untouched for its caller',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        var stalled = true;
+        server.listen((request) async {
+          if (stalled) return;
+          request.response.statusCode = 200;
+          await request.response.close();
+        });
+        final injected = http.Client();
+        addTearDown(injected.close);
+        final transport = HttpGitHubTransport(
+          token: 't',
+          client: injected,
+          timeout: const Duration(milliseconds: 300),
+          base: 'http://127.0.0.1:${server.port}',
+        );
+
+        await expectLater(
+          transport.send(GitHubRequest('GET', '/user')),
+          throwsA(isA<TransportFailure>()),
+        );
+        stalled = false;
+
+        // A client the caller injected belongs to the caller: the timeout must
+        // not close or replace it — the caller's own next request still works.
+        final probe = await injected.send(
+          http.Request(
+            'GET',
+            Uri.parse('http://127.0.0.1:${server.port}/alive'),
+          ),
+        );
+        expect(probe.statusCode, 200);
+      },
+    );
   });
 
   group('transient retries', () {

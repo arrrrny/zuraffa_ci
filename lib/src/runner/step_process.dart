@@ -319,7 +319,9 @@ class StepProcess {
           var end = recordEnd(pending);
           while (end != -1) {
             final event = pending.substring(0, end);
-            if (event.isNotEmpty) onRecord!(event);
+            // The progress lane is output too: mask before it leaves, exactly
+            // like the recorded line above.
+            if (event.isNotEmpty) onRecord!(masker.mask(event));
             pending = pending.substring(end + 1);
             end = recordEnd(pending);
           }
@@ -348,7 +350,7 @@ class StepProcess {
         final remainder = buffer.toString();
         if (remainder.isNotEmpty) record(remainder);
         final trailing = records.toString();
-        if (trailing.isNotEmpty) onRecord?.call(trailing);
+        if (trailing.isNotEmpty) onRecord?.call(masker.mask(trailing));
       }
 
       final drained = Future.wait(<Future<void>>[

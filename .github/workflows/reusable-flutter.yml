@@ -51,14 +51,18 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --fatal-infos
       - run: dart format --set-exit-if-changed .
-      - run: >-
+      - env:
+          INPUT_MANIFEST_PROFILE: ${{ inputs.manifest-profile }}
+        run: >-
           dart run zuraffa_ci:zci manifest-check
-          --profile ${{ inputs.manifest-profile }}
+          --profile "$INPUT_MANIFEST_PROFILE"
       - name: file-length-check (600-LOC ceiling)
         if: inputs.max-file-lines != '0'
+        env:
+          INPUT_MAX_FILE_LINES: ${{ inputs.max-file-lines }}
         run: >-
           dart run zuraffa_ci:zci file-length-check
-          --max-lines "${{ inputs.max-file-lines }}"
+          --max-lines "$INPUT_MAX_FILE_LINES"
 
   test:
     needs: analyze
@@ -74,7 +78,9 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: flutter test --concurrency=${{ inputs.test-concurrency }}
+      - env:
+          INPUT_TEST_CONCURRENCY: ${{ inputs.test-concurrency }}
+        run: flutter test "--concurrency=$INPUT_TEST_CONCURRENCY"
 
   # The proof gate (arrrrny/zuraffa#2508 criterion 1): runs `zfa proof check`
   # -- the package chain, or the consumer-app hygiene for an app profile —
@@ -102,6 +108,11 @@ jobs:
       # app profile. Non-zero exit (red / skew / conflict) or an unproven
       # allowlist entry fails this job.
       - name: zfa proof check
-        run: >-
-          dart run zuraffa_ci:zci proof-check
-          ${{ inputs.manifest-profile == 'app' && '--app .' || '' }}
+        env:
+          INPUT_MANIFEST_PROFILE: ${{ inputs.manifest-profile }}
+        run: |
+          case "$INPUT_MANIFEST_PROFILE" in
+            app) set -- --app . ;;
+            *) set -- ;;
+          esac
+          dart run zuraffa_ci:zci proof-check "$@"
