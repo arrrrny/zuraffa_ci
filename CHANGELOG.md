@@ -1,3 +1,25 @@
+## 1.5.13
+
+### Added
+
+- `zci janitor` closed-PR/age cancel rules (`--max-age-hours`), 409/404 → skipped, and a daily full mutation sweep with reports (#330).
+- `zci train` hardening: reject untracked files and publish from a clean checkout (#347), incremental `summary.tsv` persistence and local "already exists" handling (#345), worktree `.git`/declared-deps/scoped version rewrites in the plan (#343), post-publish commit ordering fixes (#348), and a bounded publish-check probe (#363).
+- `zci init` validates refs/branches, makes scaffolds executable and fixes pre-commit/pre-push hooks (#370); `zci init` callers keep one latest-run concurrency group.
+- Runner/step semantics: `GITHUB_STEP_SUMMARY`, hyphenated heredocs, `step.env` and local composite actions (#356), runner scheduling correctness (#366), `expression_condition` precedence and coercions (#349), ternary/nested expression expansion (#344), `--merge-with` run root and numeric idle-minute validation (#381), restart-safe `CleanupRegistry` (#371).
+- `zci sweep-progress` anchors `shard-out-N`, passes `-ww` to `ps`, exits 0 on `--help` (#355, #396); `zci run` hardens command progress and JSON-without-status (#372), CPU is judged across the silence window (#352); `zci proof-check` keeps stdout pure JSON (#358); exported the train, status, sweep_progress and command_progress public APIs (#384); `mutationScopeOf` treats a package-name mention as a full sweep (#385); codegen pin bumped to 8.0.0-dev.70 (#378).
+
+### Fixed
+
+- Secrets and workflow loading: nested reusable workflows no longer inherit outer secrets (#340); malformed `LOCAL_CI_SECRETS` JSON fails closed (#350); reusable workflows decode UTF-8, reject traversal and bound fetches (#374); symlink-safe containment for local workflows, composite actions and working directories (#341, #353); `local_ci` honors `if-no-files-found` in artifact staging (#290).
+- Exit codes and gates: a real blocking failure outranks a hung job (#351); `app-gate` validates `--coverage-min`, forwards the make-cache dir and preserves coverage exits (#359); `script_guard` distinguishes `<<` arithmetic from heredocs and caps chained test segments (#375); coverage reuse key covers OS/SDK/config/fixtures (#357); `zci file-length-check` accepts configurable roots (#346).
+- Manifest/release checks: `manifest-check` strips comments before banned symbols (#277), exempts zuraffa umbrella deps (#286), resolves locks per check and fails closed on bare-null registry probes (#362); `release-audit` checks fetch status, recognizes worktrees, audits federated members and fixes the untagged HEAD fallback (#395); `zci api-golden` normalizes non-caret constraints, handles corrupt `package_config.json`, rejects extra positionals and preserves blank separators (#373).
+- CI timeouts raised: analyze/test 30 → 60 (#288), `ci.yml` test 20 → 35 (#391); refreshed the example lock to 1.5.12 (#291) and regenerated `api.txt` (#284); split `train/io.dart` and `release_audit.dart` into parts (#394, #379).
+
+### Changed
+
+- `zci train` publishes from a clean checkout and records summary rows as they complete (#345, #347); `zci janitor` isolates per-request transport and honors `GH_TOKEN` (#364), and never auto-cancels active tag/release/deploy runs (#342).
+- CI: cancel PR runs on close and key concurrency by PR number (#330).
+
 ## 1.5.12
 
 ### Added
