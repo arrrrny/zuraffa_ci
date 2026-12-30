@@ -934,4 +934,18 @@ pub:
       );
     });
   });
+
+  group('CLI surface (invalid option)', () {
+    test(
+      'a malformed option prints parser usage, not Instance of ArgParser',
+      () async {
+        final code = await command().run(<String>['--bogus-flag']);
+        final err = errors.join('\n');
+
+        expect(code, 2);
+        expect(err, isNot(contains("Instance of 'ArgParser'")));
+        expect(err, contains('--packages'));
+      },
+    );
+  });
 }

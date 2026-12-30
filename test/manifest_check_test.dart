@@ -2245,6 +2245,18 @@ dependency_overrides:
       );
     });
 
+    test(
+      'a malformed argument prints parser usage, not Instance of ArgParser',
+      () async {
+        final result = await runCli(<String>['manifest-check', '--bogus-flag']);
+        final err = result.stderr.toString();
+
+        expect(result.exitCode, 2);
+        expect(err, isNot(contains("Instance of 'ArgParser'")));
+        expect(err, contains('--profile'));
+      },
+    );
+
     test('a missing profile names itself on stderr', () async {
       final result = await runCli(<String>['manifest-check']);
 
