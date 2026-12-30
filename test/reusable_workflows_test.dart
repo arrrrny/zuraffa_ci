@@ -522,6 +522,22 @@ $withLines''');
     },
   );
 
+  test('the ci.yml test job carries the 60-minute budget (issue #383)', () {
+    // Pins issue #383: the full-coverage step (check_coverage.sh over the
+    // whole suite) was SIGTERM'd at the 20-minute ci.yml test-job cap under
+    // 4-way agent load on a 2-core host. The cap must sit above the
+    // full-suite runtime under load; 60 follows the issue #287 precedent
+    // (reusable-flutter analyze/test raised 30→60 for the same failure).
+    final ci = document('ci.yml');
+    final jobs = ci['jobs'] as Map<Object?, Object?>;
+    final test = jobs['test'] as Map<Object?, Object?>;
+    expect(
+      test['timeout-minutes'],
+      60,
+      reason: 'ci.yml test job timeout-minutes should be 60 (issue #383)',
+    );
+  });
+
   test('the federated manifest job excludes generated *.zorphy.dart from its format gate', () {
     // Issue #249: the blanket `dart format --set-exit-if-changed .` is red on a
     // committed generated `*.zorphy.dart` — the zorphy emitter emits them

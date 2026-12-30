@@ -42,7 +42,10 @@ jobs:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     needs: analyze
-    timeout-minutes: 20
+    # The full-coverage step runs the whole 71-file suite; 20m SIGTERM'd it
+    # under 4-way agent load (issue #383). 60 follows the issue #287 precedent
+    # for the equivalent reusable-flutter budget.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
