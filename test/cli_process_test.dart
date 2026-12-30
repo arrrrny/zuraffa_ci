@@ -371,6 +371,35 @@ jobs:
     );
   }, timeout: const Timeout(Duration(seconds: 120)));
 
+  test('an empty idle minutes env keeps the default idle timeout', () async {
+    final repo = gitRepo();
+    addTearDown(() => repo.deleteSync(recursive: true));
+    // `''` is a set-but-blank value: it must keep the runner's 15m default
+    // instead of being a usage error. A guard that only tested `raw != null`
+    // would parse the empty string and exit 2 here.
+    final result = await cli(
+      <String>['--repo', repo.path, '--dry-run'],
+      environment: <String, String>{'LOCAL_CI_STEP_IDLE_MINUTES': ''},
+    );
+    expect(result.exitCode, 0, reason: 'exit 0: ${result.stderr}');
+  });
+
+  test(
+    'a zero idle minutes env disables the watchdog without a usage error',
+    () async {
+      final repo = gitRepo();
+      addTearDown(() => repo.deleteSync(recursive: true));
+      // The negative boundary: `0` is valid and disables the watchdog, so it
+      // must stay distinguishable from the blank case above through the env
+      // path.
+      final result = await cli(
+        <String>['--repo', repo.path, '--dry-run'],
+        environment: <String, String>{'LOCAL_CI_STEP_IDLE_MINUTES': '0'},
+      );
+      expect(result.exitCode, 0, reason: 'exit 0: ${result.stderr}');
+    },
+  );
+
   test('--min-free-mb must be a non-negative integer', () async {
     final repo = gitRepo();
     addTearDown(() => repo.deleteSync(recursive: true));
