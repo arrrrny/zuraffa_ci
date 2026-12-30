@@ -438,8 +438,14 @@ void main() {
       },
     );
 
-    test('--max-age-hours keeps a release run past its age '
-        '(never auto-cancelled, #298)', () async {
+    test('--max-age-hours cancels a newest release run past its age '
+        '(age cap overrides never-cancel, #298)', () async {
+      // The merged base's planner documents: a release stuck past the
+      // active-age cap is stale, so the age cap cancels the NEWEST
+      // release/publish/deploy run where the never-cancel policy would
+      // otherwise keep it. A superseded release stays kept (see the
+      // superseded/newest test below). This updates the previous attempt's
+      // 'keep' expectation to the base's deliberate rule.
       final harness = Harness(
         api: FixtureApi(
           overrides: <String, GitHubReply>{
@@ -476,11 +482,11 @@ void main() {
       expect(
         harness.reportText,
         contains(
-          'keep arrrrny/zorphy#801 '
-          '(release/publish/deploy workflow — never auto-cancelled)',
+          'cancel arrrrny/zorphy#801 '
+          '(Release, v9.9.9, active longer than 24h)',
         ),
       );
-      expect(harness.reportText, contains('plan: 0 cancel, 0 delete, 1 keep'));
+      expect(harness.reportText, contains('plan: 1 cancel, 0 delete, 0 keep'));
     });
 
     test('a superseded release past its age is kept, a newest one is cancelled', () async {
