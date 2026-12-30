@@ -124,7 +124,9 @@ class JanitorPlan {
   final DateTime now;
 
   /// Active runs older than this are cancelled even when they are the newest
-  /// run of their workflow on the branch. Null disables the age rule.
+  /// run of their workflow on the branch — including a release/publish/deploy
+  /// run the never-cancel policy would otherwise protect. Null disables the
+  /// age rule.
   final Duration? maxActiveAge;
 
   List<JanitorAction> get cancels => <JanitorAction>[
@@ -261,6 +263,29 @@ _RepoDraft _draftFor(
     final label = run.headBranch ?? '(no branch)';
 
     if (run.active) {
+      final newest = workflowHead[_workflowBranchKey(run)]!;
+      final ageExceeded =
+          maxActiveAge != null &&
+          run.createdAt.isBefore(now.subtract(maxActiveAge));
+      // An explicit age cap cancels a run active longer than allowed even when
+      // it is the newest run of its workflow on the branch — including a
+      // release/publish/deploy run the never-cancel policy would otherwise
+      // protect (a release stuck past the cap is stale). A superseded run keeps
+      // the supersession path below.
+      if (_isNonCancelable(run) && newest.id == run.id && ageExceeded) {
+        draft.cancels.add(
+          JanitorAction(
+            kind: JanitorActionKind.cancel,
+            repo: repo,
+            runId: run.id,
+            branch: run.headBranch,
+            workflow: run.name,
+            createdAt: run.createdAt,
+            reason: 'active longer than ${maxActiveAge.inHours}h',
+          ),
+        );
+        continue;
+      }
       if (_isNonCancelable(run)) {
         final why = run.headBranch == null
             ? 'tag build — never auto-cancelled'
@@ -268,7 +293,6 @@ _RepoDraft _draftFor(
         draft.kept.add('keep $repo#${run.id} ($why)');
         continue;
       }
-      final newest = workflowHead[_workflowBranchKey(run)]!;
       final prs = run.pullRequestNumbers;
       if (newest.id != run.id) {
         draft.cancels.add(
@@ -299,8 +323,7 @@ _RepoDraft _draftFor(
                 'closed or merged',
           ),
         );
-      } else if (maxActiveAge != null &&
-          run.createdAt.isBefore(now.subtract(maxActiveAge))) {
+      } else if (ageExceeded) {
         draft.cancels.add(
           JanitorAction(
             kind: JanitorActionKind.cancel,
