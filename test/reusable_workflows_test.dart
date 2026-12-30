@@ -786,6 +786,23 @@ $withLines''');
     );
   });
 
+  test('the ci.yml dogfood job carries the 35-minute budget (issue #410)', () {
+    // Pins issue #410: the dogfood job (self-dogfood, re-runs analyze/test via
+    // scripts/local_ci.sh --job analyze --job test) was SIGTERM'd by its own
+    // 20-minute cap — its ~29m coverage step was killed at 19m45s under host
+    // load with zero test failures. The cap must sit above the full-suite
+    // runtime under load; 35 is the issue's explicit value (the test job's
+    // 60 came from #383 and stays separate).
+    final ci = document('ci.yml');
+    final jobs = ci['jobs'] as Map<Object?, Object?>;
+    final dogfood = jobs['dogfood'] as Map<Object?, Object?>;
+    expect(
+      dogfood['timeout-minutes'],
+      35,
+      reason: 'ci.yml dogfood job timeout-minutes should be 35 (issue #410)',
+    );
+  });
+
   test('the federated manifest job excludes generated *.zorphy.dart from its format gate', () {
     // Issue #249: the blanket `dart format --set-exit-if-changed .` is red on a
     // committed generated `*.zorphy.dart` — the zorphy emitter emits them
