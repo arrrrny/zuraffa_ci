@@ -618,6 +618,47 @@ packages:
         expect(await check().run(<String>['--profile', 'kernel']), 1);
       },
     );
+
+    test(
+      'a pubspec.lock change between checks is observed in the same process',
+      () async {
+        // The resolved zuraffa_core version must not be cached across checks:
+        // a pubspec.lock rewrite in one process is visible to the next check,
+        // so a bumped lock plus a bumped proof.v2 header stays clean.
+        write(root.path, 'pubspec.yaml', 'name: demo\n');
+        write(root.path, 'pubspec.lock', '''
+packages:
+  zuraffa_core:
+    version: "1.2.3"
+''');
+        write(
+          root.path,
+          'lib/gen.dart',
+          '// proof.v2 | abc123 | source:zuraffa_core@1.2.3\n',
+        );
+
+        expect(await check().run(<String>['--profile', 'kernel']), 0);
+
+        // Same process, same lock path, new version: the second check must
+        // re-read the lock and agree with the bumped header.
+        write(root.path, 'pubspec.lock', '''
+packages:
+  zuraffa_core:
+    version: "1.2.4"
+''');
+        write(
+          root.path,
+          'lib/gen.dart',
+          '// proof.v2 | abc123 | source:zuraffa_core@1.2.4\n',
+        );
+
+        expect(
+          await check().run(<String>['--profile', 'kernel']),
+          0,
+          reason: output(),
+        );
+      },
+    );
   });
 
   group('non-app zorphy_annotation floor and dependency_overrides', () {
@@ -1499,6 +1540,32 @@ dependencies:
     });
 
     test(
+      'a bare null dependency is registry-resolved (reverse-registry-leakage)',
+      () async {
+        // `private_pkg:` with no value is YAML null; pub resolves it as
+        // `private_pkg: any` from the default registry, so it must count as
+        // registry-resolved and trip the leak rule when the name is hosted on
+        // pub.zuzu.dev.
+        write(root.path, 'pubspec.yaml', '''
+name: demo
+dependencies:
+  private_pkg:
+''');
+        write(root.path, 'registry.yaml', '- private_pkg\n');
+
+        expect(
+          await runRegistry(
+            'kernel',
+            registry: p.join(root.path, 'registry.yaml'),
+          ),
+          1,
+        );
+        expect(output(), contains('reverse-registry-leakage'));
+        expect(output(), contains('private_pkg'));
+      },
+    );
+
+    test(
       'a pub.dev-only name in the catalogue is the reported drift',
       () async {
         write(root.path, 'pubspec.yaml', 'name: zorphy_annotation\n');
@@ -1806,35 +1873,44 @@ dependency_overrides:
       );
     });
 
-    test('--live survives a probe failure', () async {
+    test('--live fails closed when a probe errors', () async {
       write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
       final client = MockClient((_) async {
         throw http.ClientException('offline');
       });
 
-      expect(
-        await check(client: client)
-            .run(<String>['--profile', 'kernel', '--live']),
-        0,
-        reason: output(),
-      );
+      final code = await check(client: client)
+          .run(<String>['--profile', 'kernel', '--live']);
+      expect(code, 1, reason: output());
+      expect(output(), contains('registry probe unreachable'));
+      expect(output(), contains('zikzak_core'));
     });
 
-    test('--live times out a hung probe', () async {
+    test('--live fails closed when a probe times out', () async {
       write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
       final client = MockClient((_) async {
         await Future<void>.delayed(const Duration(milliseconds: 50));
         return http.Response('{}', 200);
       });
 
-      expect(
-        await check(
-          client: client,
-          liveProbeTimeout: const Duration(milliseconds: 5),
-        ).run(<String>['--profile', 'kernel', '--live']),
-        0,
-        reason: output(),
-      );
+      final code = await check(
+        client: client,
+        liveProbeTimeout: const Duration(milliseconds: 5),
+      ).run(<String>['--profile', 'kernel', '--live']);
+      expect(code, 1, reason: output());
+      expect(output(), contains('registry probe unreachable'));
+      expect(output(), contains('zikzak_core'));
+    });
+
+    test('--live fails closed on an HTTP 500 probe', () async {
+      write(root.path, 'pubspec.yaml', 'name: zikzak_core\n');
+      final client = MockClient((_) async => http.Response('', 500));
+
+      final code = await check(client: client)
+          .run(<String>['--profile', 'kernel', '--live']);
+      expect(code, 1, reason: output());
+      expect(output(), contains('registry probe unreachable'));
+      expect(output(), contains('zikzak_core'));
     });
 
     test('--live probes package names concurrently', () async {

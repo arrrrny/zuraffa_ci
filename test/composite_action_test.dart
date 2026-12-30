@@ -330,4 +330,180 @@ runs:
       },
     );
   });
+
+  group('a composite step env reaches the composite action steps', () {
+    late Directory repo;
+    late Directory runnerTemp;
+
+    // The file-level `write` substitutes the runner, but it targets the
+    // top-level repo; this group's workflow lives in its own repo, so it
+    // substitutes here too (review nitpick: hardcoded `runs-on:`).
+    void write(String relative, String contents) {
+      final file = File(p.join(repo.path, relative));
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        contents.replaceAll(
+          'runs-on: ubuntu-latest',
+          'runs-on: ${hostRunner()}',
+        ),
+      );
+    }
+
+    Future<List<JobResult>> runWorkflow() async {
+      final workflow = WorkflowLoader(repo.path).loadAll().single;
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
+      return LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: runnerTemp,
+        baseBranch: 'master',
+        verbose: false,
+      ).runPlan(plan);
+    }
+
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('zuraffa_ci_comp_env_');
+      runnerTemp = Directory.systemTemp.createTempSync(
+        'zuraffa_ci_comp_env_t_',
+      );
+      Process.runSync('git', <String>['-C', repo.path, 'init', '-q']);
+      write('.github/workflows/ci.yaml', r'''
+name: composite env
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: run the composite
+        id: call
+        uses: ./.github/actions/cmp
+        env:
+          FROM_CALLER: from-caller
+      - name: verify the caller env reached the composite
+        run: grep -q "saw=from-caller" seen.txt
+''');
+      write('.github/actions/cmp/action.yml', r'''
+name: cmp
+runs:
+  using: composite
+  steps:
+    - name: read the caller env
+      id: inner
+      shell: bash
+      run: echo "saw=${{ env.FROM_CALLER }}" > seen.txt
+''');
+    });
+
+    tearDown(() {
+      repo.deleteSync(recursive: true);
+      runnerTemp.deleteSync(recursive: true);
+    });
+
+    test('env on a uses: ./ step is visible inside the composite', () async {
+      final results = await runWorkflow();
+      expect(
+        results.single.status,
+        'PASS',
+        reason: results.single.steps
+            .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+            .join(' | '),
+      );
+    });
+  });
+
+  group('composite step outputs do not leak into the caller namespace', () {
+    late Directory repo;
+    late Directory runnerTemp;
+
+    // The file-level `write` substitutes the runner, but it targets the
+    // top-level repo; this group's workflow lives in its own repo, so it
+    // substitutes here too (review nitpick: hardcoded `runs-on:`).
+    void write(String relative, String contents) {
+      final file = File(p.join(repo.path, relative));
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        contents.replaceAll(
+          'runs-on: ubuntu-latest',
+          'runs-on: ${hostRunner()}',
+        ),
+      );
+    }
+
+    Future<List<JobResult>> runWorkflow() async {
+      final workflow = WorkflowLoader(repo.path).loadAll().single;
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
+      return LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: runnerTemp,
+        baseBranch: 'master',
+        verbose: false,
+      ).runPlan(plan);
+    }
+
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('zuraffa_ci_comp_iso_');
+      runnerTemp = Directory.systemTemp.createTempSync(
+        'zuraffa_ci_comp_iso_t_',
+      );
+      Process.runSync('git', <String>['-C', repo.path, 'init', '-q']);
+      write('.github/workflows/ci.yaml', r'''
+name: composite isolation
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: outer build step
+        id: build
+        run: |
+          echo "result=caller-result" >> "$GITHUB_OUTPUT"
+          echo "outer=outer-value" >> "$GITHUB_OUTPUT"
+      - name: run the composite
+        id: call
+        uses: ./.github/actions/cmp
+      - name: verify both namespaces
+        run: |
+          test "${{ steps.build.outputs.result }}" = "caller-result"
+          test "${{ steps.build.outputs.outer }}" = "outer-value"
+          test "${{ steps.call.outputs.result }}" = "internal-result"
+''');
+      write('.github/actions/cmp/action.yml', r'''
+name: cmp
+outputs:
+  result:
+    value: ${{ steps.build.outputs.result }}
+runs:
+  using: composite
+  steps:
+    - name: inner build
+      id: build
+      shell: bash
+      run: echo "result=internal-result" >> "$GITHUB_OUTPUT"
+''');
+    });
+
+    tearDown(() {
+      repo.deleteSync(recursive: true);
+      runnerTemp.deleteSync(recursive: true);
+    });
+
+    test('an internal step id does not overwrite the caller step outputs, '
+        'while declared action.outputs still reach the caller', () async {
+      final results = await runWorkflow();
+      expect(
+        results.single.status,
+        'PASS',
+        reason: results.single.steps
+            .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+            .join(' | '),
+      );
+    });
+  });
 }

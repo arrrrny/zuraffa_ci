@@ -56,6 +56,53 @@ void main() {
   test('api-golden --help is pinned', () async {
     expect(await help(<String>['api-golden']), '$apiGoldenHelp\n');
   });
+
+  test('version --help is pinned', () async {
+    expect(await help(<String>['version']), '$versionHelp\n');
+  });
+
+  test('hooks --help is pinned', () async {
+    expect(await help(<String>['hooks']), '$hooksHelp\n');
+  });
+
+  test('file-length-check --help is pinned', () async {
+    expect(await help(<String>['file-length-check']), '$fileLengthCheckHelp\n');
+  });
+
+  test('proof-check --help is pinned', () async {
+    expect(await help(<String>['proof-check']), '$proofCheckHelp\n');
+  });
+
+  test('status --help is pinned', () async {
+    expect(await help(<String>['status']), '$statusHelp\n');
+  });
+
+  test('run --help is pinned', () async {
+    expect(await help(<String>['run']), '$runHelp\n');
+  });
+
+  test('train --help is pinned', () async {
+    expect(await help(<String>['train']), '$trainHelp\n');
+  });
+
+  test('release-audit --help is pinned', () async {
+    expect(await help(<String>['release-audit']), '$releaseAuditHelp\n');
+  });
+
+  // sweep-progress takes a positional <measure-dir> and has no separate help
+  // text: `--help` is not a flag it understands, so it prints its usage line
+  // and exits 2. The pin locks that behavior exactly rather than inventing a
+  // help text the command does not have.
+  test('sweep-progress --help is pinned', () async {
+    final result = await Process.run(Platform.resolvedExecutable, <String>[
+      'run',
+      'bin/local_ci.dart',
+      'sweep-progress',
+      '--help',
+    ]);
+    expect(result.exitCode, 2);
+    expect(result.stdout, '$sweepProgressUsage\n');
+  });
 }
 
 const String _flatHelp =

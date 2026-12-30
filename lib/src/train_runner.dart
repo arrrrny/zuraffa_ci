@@ -27,6 +27,7 @@ import 'package:yaml/yaml.dart';
 import 'train_plan.dart';
 part 'train/io.dart';
 part 'train/process.dart';
+part 'train/io_publish.dart';
 part 'train/registry.dart';
 part 'train/trainer.dart';
 

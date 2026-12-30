@@ -1,22 +1,58 @@
 part of '../release_audit.dart';
 
+/// One publishable member of a federated branch: its pubspec path on the
+/// remote ref, its name and version.
+class _Member {
+  const _Member(this.path, this.name, this.version);
+
+  /// `packages/<name>/pubspec.yaml`, or `pubspec.yaml` for a root package.
+  final String path;
+
+  /// The `name:` field.
+  final String name;
+
+  /// The `version:` field.
+  final String version;
+}
+
+/// The outcome of auditing one member: its verdict, the registries that
+/// carry its version, the release commit and the failure detail.
+class _MemberResult {
+  _MemberResult({
+    required this.name,
+    required this.version,
+    required this.path,
+    required this.verdict,
+    required this.registries,
+    required this.releaseCommit,
+    required this.detail,
+  });
+
+  final String name;
+  final String version;
+  final String path;
+  final ReleaseVerdict verdict;
+  final List<String> registries;
+  final String? releaseCommit;
+  final String? detail;
+
+  bool get isOk => verdict == ReleaseVerdict.ok;
+}
+
 /// The git and registry half of the audit: reads a branch tree through
 /// git and asks the registries whether a version is listed.
 extension on ReleaseAudit {
-  /// The publishable `(name, version)` an `origin/<branch>` tree carries.
-  ///
-  /// A federated repository has no publishable root pubspec; its version lives on
-  /// the first `packages/*/pubspec.yaml` that is not `publish_to: none`.
-  Future<(String, String)?> _branchPackage(
-    String path,
-    String remoteRef,
-  ) async {
+  /// Every publishable member of `origin/<branch>`: the root pubspec when it
+  /// is publishable, else every `packages/*/pubspec.yaml` member in sorted
+  /// order. A federated repository has no publishable root, so all of its
+  /// publishable members are returned — never just the first.
+  Future<List<_Member>> _branchPackages(String path, String remoteRef) async {
     final rootPubspec = await _remoteFile(path, remoteRef, 'pubspec.yaml');
     if (rootPubspec != null && !unpublishable(rootPubspec)) {
       final name = pubspecField(rootPubspec, 'name');
       final version = pubspecField(rootPubspec, 'version');
       if (name != null && version != null) {
-        return (name, version);
+        return [_Member('pubspec.yaml', name, version)];
       }
     }
 
@@ -35,6 +71,7 @@ extension on ReleaseAudit {
             .where(isMemberPubspec)
             .toList()
           ..sort();
+    final result = <_Member>[];
     for (final member in members) {
       final text = await _remoteFile(path, remoteRef, member);
       if (text == null || unpublishable(text)) {
@@ -43,10 +80,97 @@ extension on ReleaseAudit {
       final name = pubspecField(text, 'name');
       final version = pubspecField(text, 'version');
       if (name != null && version != null) {
-        return (name, version);
+        result.add(_Member(member, name, version));
       }
     }
-    return null;
+    return result;
+  }
+
+  /// Audits one member: whether its version is on a registry and whether its
+  /// release commit is on the branch. An untagged version that is published
+  /// and on the branch is `unreadable` — local `HEAD` cannot say which commit
+  /// was published, so it must never claim `ok`.
+  Future<_MemberResult> _auditMember(
+    String path,
+    String remoteRef,
+    _Member member,
+  ) async {
+    final onRegistries = <String>[];
+    final unreadable = <String>[];
+    for (final registry in registries) {
+      final lists = await _listsVersion(registry, member.name, member.version);
+      if (lists == true) {
+        onRegistries.add(registry);
+      } else if (lists == null) {
+        unreadable.add(registry);
+      }
+    }
+
+    // The release tag: `v$version`, or `<name>-v$version` when the member
+    // uses that convention.
+    var tag = 'v${member.version}';
+    var tagCommit = await _text(path, <String>['rev-list', '-n', '1', tag]);
+    if (tagCommit.isEmpty) {
+      final alternate = '${member.name}-v${member.version}';
+      final altCommit = await _text(path, <String>[
+        'rev-list',
+        '-n',
+        '1',
+        alternate,
+      ]);
+      if (altCommit.isNotEmpty) {
+        tag = alternate;
+        tagCommit = altCommit;
+      }
+    }
+    final releaseCommit = tagCommit.isNotEmpty
+        ? tagCommit
+        : await _text(path, <String>['rev-parse', 'HEAD']);
+
+    var onBranch = true;
+    if (releaseCommit.isNotEmpty) {
+      final result = await git(path, <String>[
+        'merge-base',
+        '--is-ancestor',
+        releaseCommit,
+        remoteRef,
+      ]);
+      onBranch = result.exitCode == 0;
+    }
+
+    var verdict = ReleaseVerdict.ok;
+    String? detail;
+    if (onRegistries.isEmpty && unreadable.isNotEmpty) {
+      verdict = ReleaseVerdict.unreadable;
+      detail =
+          'could not ask ${unreadable.join(', ')} about '
+          '${member.name} ${member.version}';
+    } else if (onRegistries.isEmpty) {
+      verdict = ReleaseVerdict.unpublished;
+      detail = '${member.name} ${member.version} is on no audited registry';
+    } else if (!onBranch) {
+      final what = tagCommit.isNotEmpty ? tag : releaseCommit.substring(0, 8);
+      verdict = ReleaseVerdict.offBranch;
+      detail =
+          '$what is not an ancestor of $remoteRef — a clone of the '
+          'branch cannot see the release '
+          '(${onRegistries.join(', ')} has ${member.version})';
+    } else if (tagCommit.isEmpty) {
+      verdict = ReleaseVerdict.unreadable;
+      detail =
+          'missing tag $tag; HEAD is on $remoteRef but cannot confirm '
+          'which commit was published';
+    }
+
+    return _MemberResult(
+      name: member.name,
+      version: member.version,
+      path: member.path,
+      verdict: verdict,
+      registries: onRegistries,
+      releaseCommit: releaseCommit.isEmpty ? null : releaseCommit,
+      detail: detail,
+    );
   }
 
   /// The contents of [file] as [remoteRef] has it, or null when it is absent.

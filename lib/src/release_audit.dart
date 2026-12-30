@@ -179,7 +179,8 @@ class ReleaseAudit {
       if (!name.startsWith('zuraffa') && !name.startsWith('zorphy')) {
         continue;
       }
-      if (!Directory(p.join(entity.path, '.git')).existsSync()) {
+      final gitPath = p.join(entity.path, '.git');
+      if (!Directory(gitPath).existsSync() && !File(gitPath).existsSync()) {
         continue;
       }
       names.add(name);
@@ -196,7 +197,20 @@ class ReleaseAudit {
   }) async {
     final path = p.join(base ?? root, repo);
     if (fetch) {
-      await git(path, <String>['fetch', '-q', '--tags', 'origin']);
+      final fetchResult = await git(path, <String>[
+        'fetch',
+        '-q',
+        '--tags',
+        'origin',
+      ]);
+      if (fetchResult.exitCode != 0) {
+        return ReleaseFinding(
+          repo: repo,
+          branch: '?',
+          verdict: ReleaseVerdict.unreadable,
+          detail: 'git fetch failed (exit ${fetchResult.exitCode})',
+        );
+      }
     }
 
     final branchName = branch ?? await _defaultBranch(path);
@@ -223,8 +237,8 @@ class ReleaseAudit {
       );
     }
 
-    final described = await _branchPackage(path, remoteRef);
-    if (described == null) {
+    final members = await _branchPackages(path, remoteRef);
+    if (members.isEmpty) {
       return ReleaseFinding(
         repo: repo,
         branch: branchName,
@@ -232,8 +246,6 @@ class ReleaseAudit {
         detail: 'no publishable pubspec with a version on $remoteRef',
       );
     }
-    final name = described.$1;
-    final version = described.$2;
 
     final ahead = int.tryParse(
       await _text(path, <String>['rev-list', '--count', '$remoteRef..HEAD']),
@@ -242,62 +254,41 @@ class ReleaseAudit {
       await _text(path, <String>['rev-list', '--count', 'HEAD..$remoteRef']),
     );
 
-    final onRegistries = <String>[];
-    final unreadable = <String>[];
-    for (final registry in registries) {
-      final lists = await _listsVersion(registry, name, version);
-      if (lists == true) {
-        onRegistries.add(registry);
-      } else if (lists == null) {
-        unreadable.add(registry);
-      }
+    final statuses = <_MemberResult>[];
+    for (final member in members) {
+      statuses.add(await _auditMember(path, remoteRef, member));
     }
 
-    final tag = 'v$version';
-    final tagCommit = await _text(path, <String>['rev-list', '-n', '1', tag]);
-    final releaseCommit = tagCommit.isNotEmpty
-        ? tagCommit
-        : await _text(path, <String>['rev-parse', 'HEAD']);
-
-    var onBranch = true;
-    if (releaseCommit.isNotEmpty) {
-      final result = await git(path, <String>[
-        'merge-base',
-        '--is-ancestor',
-        releaseCommit,
-        remoteRef,
-      ]);
-      onBranch = result.exitCode == 0;
-    }
-
+    final failing = statuses.where((s) => !s.isOk).toList();
     final ReleaseVerdict verdict;
     String? detail;
-    if (onRegistries.isEmpty && unreadable.isNotEmpty) {
-      verdict = ReleaseVerdict.unreadable;
-      detail = 'could not ask ${unreadable.join(', ')} about $name $version';
-    } else if (onRegistries.isEmpty) {
-      verdict = ReleaseVerdict.unpublished;
-      detail = '$name $version is on no audited registry';
-    } else if (!onBranch) {
-      final what = tagCommit.isNotEmpty ? tag : releaseCommit.substring(0, 8);
-      verdict = ReleaseVerdict.offBranch;
-      detail =
-          '$what is not an ancestor of $remoteRef — a clone of the branch '
-          'cannot see the release (${onRegistries.join(', ')} has $version)';
-    } else {
+    if (failing.isEmpty) {
       verdict = ReleaseVerdict.ok;
+      detail = null;
+    } else {
+      verdict = failing.first.verdict;
+      detail = statuses.length == 1 && failing.length == 1
+          ? failing.first.detail
+          : failing
+                .map((s) => '${s.path} (${s.name} ${s.version}): ${s.detail}')
+                .join('; ');
     }
+    final primary = statuses.first;
+    // The aggregate's identity fields must describe the failing member, not
+    // the first (possibly OK) member; single-member and all-ok repos keep
+    // describing themselves through [primary].
+    final reference = failing.isNotEmpty ? failing.first : primary;
 
     return ReleaseFinding(
       repo: repo,
       branch: branchName,
       verdict: verdict,
-      package: name,
-      version: version,
-      registries: onRegistries,
+      package: reference.name,
+      version: reference.version,
+      registries: reference.registries,
       ahead: ahead ?? 0,
       behind: behind ?? 0,
-      releaseCommit: releaseCommit.isEmpty ? null : releaseCommit,
+      releaseCommit: reference.releaseCommit,
       detail: detail,
     );
   }
