@@ -199,6 +199,35 @@ void main() {
       final built = build();
       expect(await built.client.authenticatedLogin(), 'arrrrny');
     });
+
+    test(
+      'open pull request numbers come from the state=open listing',
+      () async {
+        final built = build(
+          api: FixtureApi(
+            overrides: <String, GitHubReply>{
+              'GET /repos/arrrrny/zuraffa/pulls': jsonReply(<Object?>[
+                <String, Object?>{'number': 491},
+                <String, Object?>{'number': 'nope'},
+                <String, Object?>{'number': 470},
+              ]),
+            },
+          ),
+        );
+
+        final numbers = await built.client.listOpenPullRequestNumbers(
+          'arrrrny/zuraffa',
+        );
+
+        expect(numbers, <int>{491, 470});
+        final reads = built.transport.requests
+            .where((request) => request.path == '/repos/arrrrny/zuraffa/pulls')
+            .toList();
+        expect(reads, hasLength(1));
+        expect(reads.single.query['state'], 'open');
+        expect(reads.single.query['per_page'], '100');
+      },
+    );
   });
 
   group('the rate budget', () {
@@ -227,6 +256,82 @@ void main() {
         built.transport.requests,
         hasLength(1),
         reason: 'a floor stop must spend no request at all',
+      );
+    });
+  });
+
+  group('the rate floor re-checked on retries', () {
+    test(
+      'a transient reply that drops below the floor stops the retry',
+      () async {
+        // The floor is checked before attempt 1 only. A reply that observes the
+        // budget at or below it mid-retry must stop the run instead of spending
+        // a request the budget cannot afford; the retry would only hit the same
+        // wall (or burn the reservation) after a pointless back-off.
+        final built = build(
+          rateFloor: 500,
+          sequences: <String, List<GitHubReply>>{
+            'GET /repos/arrrrny/zuraffa/actions/runs': <GitHubReply>[
+              jsonReply(
+                <String, Object?>{},
+                status: 503,
+                headers: const {'x-ratelimit-remaining': '100'},
+              ),
+              jsonReply(<String, Object?>{'workflow_runs': <Object?>[]}),
+            ],
+          },
+        );
+
+        await expectLater(
+          built.client.listRuns('arrrrny/zuraffa'),
+          throwsA(isA<RateFloorReached>()),
+        );
+        expect(
+          built.client.requestCount,
+          1,
+          reason: 'the dropped budget must not spend a retry request',
+        );
+      },
+    );
+
+    test('a transport failure after the budget is spent stops before retrying', () async {
+      // The budget was already at the floor when the transient attempt failed:
+      // retrying it would spend a request the floor says not to spend. The
+      // rate-limited attempt itself still retries (its own wait is the point),
+      // but the retry that follows a transport failure must stop.
+      var calls = 0;
+      final transport = FakeGitHub((request) async {
+        calls += 1;
+        if (calls == 1) {
+          return jsonReply(
+            <String, Object?>{},
+            status: 429,
+            headers: const {
+              'x-ratelimit-remaining': '0',
+              'x-ratelimit-reset': '${FixtureApi.resetEpoch}',
+            },
+          );
+        }
+        if (calls == 2) throw TransportFailure(request, 'connection closed');
+        return jsonReply(<String, Object?>{'workflow_runs': <Object?>[]});
+      });
+      final client = GitHubClient(
+        transport,
+        rateFloor: 500,
+        maxAttempts: 4,
+        maxBackoff: Duration.zero,
+        now: () => DateTime.utc(2026, 12, 11, 12),
+        sleep: (duration) async {},
+      );
+
+      await expectLater(
+        client.listRuns('arrrrny/zuraffa'),
+        throwsA(isA<RateFloorReached>()),
+      );
+      expect(
+        calls,
+        2,
+        reason: 'the budget-exhausted transport failure must not be retried',
       );
     });
   });
@@ -364,6 +469,41 @@ void main() {
       expect(token, 'from-env');
     });
 
+    test(
+      'GH_TOKEN is honored when GITHUB_TOKEN is unset and loses to it',
+      () async {
+        // GH_TOKEN is the standard gh/fleet variable; a caller that set only it
+        // must not fall through to (or fail for want of) a token.
+        expect(
+          await resolveGithubToken(
+            environment: <String, String>{'GH_TOKEN': ' from-gh-token '},
+            ghToken: () async => 'from-gh',
+          ),
+          'from-gh-token',
+          reason: 'GH_TOKEN is honored when GITHUB_TOKEN is unset',
+        );
+        expect(
+          await resolveGithubToken(
+            environment: <String, String>{
+              'GITHUB_TOKEN': 'from-github',
+              'GH_TOKEN': 'from-gh-token',
+            },
+            ghToken: () async => 'from-gh',
+          ),
+          'from-github',
+          reason: 'GITHUB_TOKEN still wins when both are set',
+        );
+        expect(
+          await resolveGithubToken(
+            environment: <String, String>{'GH_TOKEN': '   '},
+            ghToken: () async => 'from-gh',
+          ),
+          'from-gh',
+          reason: 'an empty GH_TOKEN falls through to gh',
+        );
+      },
+    );
+
     test('gh supplies the token when the environment has none', () async {
       expect(
         await resolveGithubToken(
@@ -485,32 +625,81 @@ void main() {
       expect(reply.json, <String, Object?>{'login': 'arrrrny'});
     });
 
-    test('a timeout releases an owned client instead of leaking it', () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(() => server.close(force: true));
-      // Accept the request and never answer: headers stall until the timeout.
-      server.listen((_) {});
-      final transport = HttpGitHubTransport(
-        token: 't',
-        timeout: const Duration(milliseconds: 300),
-        base: 'http://127.0.0.1:${server.port}',
-      );
-      addTearDown(transport.close);
+    test(
+      'a timeout replaces an owned client so the retry still works',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        var stalled = true;
+        server.listen((request) async {
+          if (stalled) {
+            // Hold the first request open and never answer: its headers stall
+            // until the transport timeout fires.
+            return;
+          }
+          request.response.statusCode = 200;
+          request.response.write('{"login": "arrrrny"}');
+          await request.response.close();
+        });
+        final transport = HttpGitHubTransport(
+          token: 't',
+          timeout: const Duration(milliseconds: 300),
+          base: 'http://127.0.0.1:${server.port}',
+        );
+        addTearDown(transport.close);
 
-      await expectLater(
-        transport.send(GitHubRequest('GET', '/user')),
-        throwsA(isA<TransportFailure>()),
-      );
+        await expectLater(
+          transport.send(GitHubRequest('GET', '/user')),
+          throwsA(isA<TransportFailure>()),
+        );
+        stalled = false;
 
-      // The stalled connection went with the client: a second send fails at
-      // once instead of stalling for a second whole timeout.
-      final watch = Stopwatch()..start();
-      await expectLater(
-        transport.send(GitHubRequest('GET', '/user')),
-        throwsA(isA<TransportFailure>()),
-      );
-      expect(watch.elapsed, lessThan(const Duration(milliseconds: 200)));
-    });
+        // The stalled connection went with the closed client; the transport
+        // replaced the client it owns, so the janitor's retry answers instead
+        // of failing forever with `Client is already closed`.
+        final reply = await transport.send(GitHubRequest('GET', '/user'));
+        expect(reply.statusCode, 200);
+        expect(reply.json, <String, Object?>{'login': 'arrrrny'});
+      },
+    );
+
+    test(
+      'a timeout leaves an injected client untouched for its caller',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        var stalled = true;
+        server.listen((request) async {
+          if (stalled) return;
+          request.response.statusCode = 200;
+          await request.response.close();
+        });
+        final injected = http.Client();
+        addTearDown(injected.close);
+        final transport = HttpGitHubTransport(
+          token: 't',
+          client: injected,
+          timeout: const Duration(milliseconds: 300),
+          base: 'http://127.0.0.1:${server.port}',
+        );
+
+        await expectLater(
+          transport.send(GitHubRequest('GET', '/user')),
+          throwsA(isA<TransportFailure>()),
+        );
+        stalled = false;
+
+        // A client the caller injected belongs to the caller: the timeout must
+        // not close or replace it — the caller's own next request still works.
+        final probe = await injected.send(
+          http.Request(
+            'GET',
+            Uri.parse('http://127.0.0.1:${server.port}/alive'),
+          ),
+        );
+        expect(probe.statusCode, 200);
+      },
+    );
   });
 
   group('transient retries', () {
@@ -709,6 +898,51 @@ void main() {
       expect(run('completed').completed, isTrue);
       expect(run('in_progress').completed, isFalse);
     });
+
+    test('parse reads the event and the pull request numbers', () {
+      final parsed = WorkflowRun.parse(<String, Object?>{
+        'id': 7,
+        'workflow_id': 3,
+        'name': 'CI Gate',
+        'head_branch': 'feat/x',
+        'event': 'pull_request',
+        'status': 'queued',
+        'conclusion': null,
+        'created_at': '2026-12-10T08:00:00Z',
+        'pull_requests': <Object?>[
+          <String, Object?>{'number': 42},
+          'junk',
+          <String, Object?>{'number': 'not-an-int'},
+        ],
+      });
+      expect(parsed, isNotNull);
+      expect(parsed!.event, 'pull_request');
+      expect(parsed.pullRequestNumbers, <int>[42]);
+    });
+
+    test('parse defaults event and pull requests when absent or mistyped', () {
+      final absent = WorkflowRun.parse(<String, Object?>{
+        'id': 8,
+        'name': 'CI',
+        'head_branch': 'master',
+        'status': 'queued',
+        'created_at': '2026-12-10T08:00:00Z',
+      });
+      expect(absent!.event, isNull);
+      expect(absent.pullRequestNumbers, isEmpty);
+
+      final mistyped = WorkflowRun.parse(<String, Object?>{
+        'id': 9,
+        'name': 'CI',
+        'head_branch': 'master',
+        'event': 5,
+        'status': 'queued',
+        'created_at': '2026-12-10T08:00:00Z',
+        'pull_requests': <String, Object?>{'number': 1},
+      });
+      expect(mistyped!.event, isNull);
+      expect(mistyped.pullRequestNumbers, isEmpty);
+    });
   });
 
   test('isoSeconds is second-stable UTC with a Z', () {
@@ -885,6 +1119,94 @@ void main() {
 
       expect(result.exitCode, 0, reason: '${result.stderr}');
       expect(result.stdout, contains('token=fake-token'));
+    });
+  });
+
+  group('truncated pagination', () {
+    test('an empty page before reaching total_count throws', () async {
+      // GitHub caps filtered run queries and can answer an empty page early
+      // while total_count is still higher: the walk must fail closed instead
+      // of presenting a partial history as complete.
+      final fixture = jsonDecode(
+        File('test/fixtures/janitor/runs_zuraffa.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final run =
+          (fixture['workflow_runs'] as List<Object?>).first
+              as Map<String, Object?>;
+      final built = _scripted(<Object>[
+        jsonReply(<String, Object?>{
+          'total_count': 250,
+          'workflow_runs': <Map<String, Object?>>[run],
+        }),
+        jsonReply(<String, Object?>{
+          'total_count': 250,
+          'workflow_runs': <Object?>[],
+        }),
+      ]);
+
+      await expectLater(
+        built.client.listRuns('arrrrny/zuraffa'),
+        throwsA(
+          isA<GitHubFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('truncated pagination'),
+          ),
+        ),
+      );
+    });
+
+    test('exhausting maxPages before total_count throws', () async {
+      // maxPages: 1 stops the walk after one full page while total_count is
+      // still 250: the truncation must be reported, naming maxPages.
+      final fixture = jsonDecode(
+        File('test/fixtures/janitor/runs_zuraffa.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final run =
+          (fixture['workflow_runs'] as List<Object?>).first
+              as Map<String, Object?>;
+      final built = _scripted(<Object>[
+        jsonReply(<String, Object?>{
+          'total_count': 250,
+          'workflow_runs': List.filled(100, run),
+        }),
+      ]);
+
+      await expectLater(
+        built.client.listRuns('arrrrny/zuraffa', maxPages: 1),
+        throwsA(
+          isA<GitHubFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('maxPages=1'),
+          ),
+        ),
+      );
+    });
+
+    test('an exact total_count still returns normally', () async {
+      final fixture = jsonDecode(
+        File('test/fixtures/janitor/runs_zuraffa.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final runs = (fixture['workflow_runs'] as List<Object?>).take(2).toList();
+      final built = _scripted(<Object>[
+        jsonReply(<String, Object?>{'total_count': 2, 'workflow_runs': runs}),
+      ]);
+
+      final result = await built.client.listRuns('arrrrny/zuraffa');
+
+      expect(result, hasLength(2));
+    });
+
+    test('an empty repo (total_count 0) returns an empty list', () async {
+      final built = _scripted(<Object>[
+        jsonReply(<String, Object?>{
+          'total_count': 0,
+          'workflow_runs': <Object?>[],
+        }),
+      ]);
+
+      expect(await built.client.listRuns('arrrrny/zuraffa'), isEmpty);
     });
   });
 }

@@ -1449,6 +1449,52 @@ void main() {
         reason: 'nothing to cover is a 100% vacuous pass, never a negative',
       );
     });
+
+    test(
+      'an empty lcov under a non-empty lib/ fails closed against a floor',
+      () async {
+        // The instrument ran and wrote nothing: with lib/ sources present and
+        // a floor required, 0 measured lines is a failure, never a vacuous
+        // pass — the gate cannot know the suite covered anything.
+        final harness = Harness(lcovText: '');
+        expect(
+          await harness.run(root, <String>['--min', '80', '--no-exempt']),
+          1,
+        );
+        expect(harness.reportText, contains('coverage: FAIL'));
+        expect(harness.reportText, isNot(contains('VACUOUS PASS')));
+
+        final asJson = Harness(lcovText: '');
+        expect(
+          await asJson.run(root, <String>[
+            '--min',
+            '80',
+            '--no-exempt',
+            '--json',
+          ]),
+          1,
+        );
+        expect(asJson.json['vacuous'], isFalse);
+        expect(asJson.json['passed'], isFalse);
+        expect(
+          asJson.json['percent'],
+          0,
+          reason: 'nothing was measured — the report must not claim 100%',
+        );
+      },
+    );
+
+    test(
+      'a 0-line lcov still passes vacuously when no floor is required',
+      () async {
+        final harness = Harness(lcovText: '');
+        expect(
+          await harness.run(root, <String>['--min', '0', '--no-exempt']),
+          0,
+        );
+        expect(harness.reportText, contains('VACUOUS PASS'));
+      },
+    );
   });
 
   group('the report', () {
@@ -1748,6 +1794,75 @@ end_of_record
         isTrue,
         reason: 'above the floor passes too',
       );
+    });
+
+    test('the floor compares exact rationals, not floored doubles', () async {
+      // 9/11 = 81.8181…% sits strictly below an 81.82% floor, but
+      // `81.82 * 100` floors down to 8181.0 in IEEE-754, so the old
+      // `(percent * 100).floor()` comparison let the shortfall through.
+      final at = root.resolveSymbolicLinksSync();
+      final lcovText = <String>[
+        'SF:$at/lib/src/a.dart',
+        'DA:1,1',
+        'DA:2,1',
+        'DA:3,1',
+        'DA:4,1',
+        'DA:5,1',
+        'DA:6,1',
+        'DA:7,1',
+        'DA:8,1',
+        'DA:9,0',
+        'LF:11',
+        'LH:9',
+        'end_of_record',
+        'SF:$at/lib/src/b.dart',
+        'DA:1,1',
+        'DA:2,0',
+        'LF:2',
+        'LH:1',
+        'end_of_record',
+      ].join('\n');
+
+      final below = Harness(lcovText: lcovText);
+      expect(
+        await below.run(root, <String>['--min', '81.82', '--no-exempt']),
+        1,
+      );
+      expect(below.reportText, contains('coverage: FAIL'));
+
+      final asJson = Harness(lcovText: lcovText);
+      expect(
+        await asJson.run(root, <String>[
+          '--min',
+          '81.82',
+          '--no-exempt',
+          '--json',
+        ]),
+        1,
+      );
+      expect(asJson.json['passed'], isFalse);
+
+      // One basis point of slack passes: the boundary itself is exact.
+      final above = Harness(lcovText: lcovText);
+      expect(
+        await above.run(root, <String>['--min', '81.81', '--no-exempt']),
+        0,
+      );
+      expect(above.reportText, contains('coverage: pass'));
+
+      // Exact equality meets the floor: 1/2 covered against a 50% floor is a
+      // pass, so the comparison is inclusive on the boundary itself.
+      final equalityLcov = <String>[
+        'SF:$at/lib/src/a.dart',
+        'DA:1,1',
+        'DA:2,0',
+        'LF:2',
+        'LH:1',
+        'end_of_record',
+      ].join('\n');
+      final exact = Harness(lcovText: equalityLcov);
+      expect(await exact.run(root, <String>['--min', '50', '--no-exempt']), 0);
+      expect(exact.reportText, contains('coverage: pass'));
     });
 
     test('zero lines after exemptions is a vacuous pass, said twice', () async {
@@ -3010,6 +3125,337 @@ void main() {
         expect(third.calls, isNotEmpty, reason: 'a changed input re-runs');
       },
     );
+
+    test(
+      'a non-.dart fixture under test/ invalidates --reuse-coverage',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        File(p.join(root.path, 'test', 'fixtures', 'data.json'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{"v": 1}');
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        File(p.join(root.path, 'test', 'fixtures', 'data.json'))
+            .writeAsStringSync('{"v": 2}');
+        final miss = Harness(cacheDir: cache);
+        expect(
+          await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          miss.calls,
+          isNotEmpty,
+          reason: 'a non-.dart fixture under test/ is part of the reuse key',
+        );
+      },
+    );
+
+    test('editing dart_test.yaml invalidates --reuse-coverage', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_cache_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+      File(p.join(root.path, 'dart_test.yaml'))
+          .writeAsStringSync('# coverage fixture\n');
+
+      final seeded = Harness(cacheDir: cache);
+      expect(
+        await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(seeded.calls, isNotEmpty);
+
+      File(p.join(root.path, 'dart_test.yaml'))
+          .writeAsStringSync('# coverage fixture\n# touched\n');
+      final miss = Harness(cacheDir: cache);
+      expect(
+        await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(
+        miss.calls,
+        isNotEmpty,
+        reason: 'dart_test.yaml is part of the reuse key',
+      );
+    });
+
+    test(
+      'editing pubspec_overrides.yaml invalidates --reuse-coverage',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        File(p.join(root.path, 'pubspec_overrides.yaml'))
+            .writeAsStringSync('dependency_overrides: {}\n');
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        File(p.join(root.path, 'pubspec_overrides.yaml'))
+            .writeAsStringSync('dependency_overrides:\n  demo: 1.0.1\n');
+        final miss = Harness(cacheDir: cache);
+        expect(
+          await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          miss.calls,
+          isNotEmpty,
+          reason: 'pubspec_overrides.yaml is part of the reuse key',
+        );
+      },
+    );
+
+    test(
+      'a different hostOs produces a distinct reuse key (no cross-OS reuse)',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+
+        final linux = Harness(cacheDir: cache, hostOs: 'linux');
+        expect(
+          await linux.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(linux.calls, isNotEmpty);
+
+        final macos = Harness(cacheDir: cache, hostOs: 'macos');
+        expect(
+          await macos.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          macos.calls,
+          isNotEmpty,
+          reason: 'a cached linux measurement is never reused on macOS',
+        );
+      },
+    );
+
+    test(
+      'a binary fixture under test/ is hashed as bytes and invalidates',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        final binary = File(p.join(root.path, 'test', 'fixtures', 'blob.bin'))
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(<int>[0xFF, 0xFE, 0x00, 0x01, 0x0D, 0x0A]);
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+          reason: 'a binary fixture must not crash the reuse key',
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        binary.writeAsBytesSync(<int>[0xFF, 0xFE, 0x00, 0x02, 0x0D, 0x0A]);
+        final miss = Harness(cacheDir: cache);
+        expect(
+          await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          miss.calls,
+          isNotEmpty,
+          reason: 'a binary fixture under test/ is part of the reuse key',
+        );
+      },
+    );
+
+    test('a non-.dart file under lib/ does not affect the key (lib stays .dart-only)', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_cache_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+
+      final seeded = Harness(cacheDir: cache);
+      expect(
+        await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(seeded.calls, isNotEmpty);
+
+      File(p.join(root.path, 'lib', 'data.json')).writeAsStringSync('{"v": 1}');
+      final unchanged = Harness(cacheDir: cache);
+      expect(
+        await unchanged.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(
+        unchanged.calls,
+        isEmpty,
+        reason:
+            'lib/ is .dart-only in the reuse key; a non-Dart file there '
+            'does not invalidate',
+      );
+    });
+
+    test(
+      'a symlinked directory under test/ invalidates --reuse-coverage',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        // A symlinked directory under test/ holding a non-Dart fixture: the key
+        // must cover its content, so changing the target must miss (review:
+        // "Reuse key drops symlinked directories").
+        final target = Directory.systemTemp.createTempSync(
+          'zci_symlink_target_',
+        );
+        addTearDown(() => target.deleteSync(recursive: true));
+        final link = Link(p.join(root.path, 'test', 'linked'))
+          ..createSync(target.path);
+        addTearDown(() => link.deleteSync());
+        File(p.join(target.path, 'data.json'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{"v": 1}');
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        File(p.join(target.path, 'data.json')).writeAsStringSync('{"v": 2}');
+        final miss = Harness(cacheDir: cache);
+        expect(
+          await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          miss.calls,
+          isNotEmpty,
+          reason: 'a symlinked directory under test/ is part of the reuse key',
+        );
+      },
+    );
+
+    test('a symlinked file under test/ invalidates --reuse-coverage', () async {
+      final root = fixturePackage();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final cache = Directory.systemTemp.createTempSync('zci_cache_');
+      addTearDown(() => cache.deleteSync(recursive: true));
+      final targetDir = Directory.systemTemp.createTempSync(
+        'zci_symlink_file_',
+      );
+      addTearDown(() => targetDir.deleteSync(recursive: true));
+      final target = File(p.join(targetDir.path, 'data.json'))
+        ..writeAsStringSync('{"v": 1}');
+      final link = Link(p.join(root.path, 'test', 'linked.json'))
+        ..createSync(target.path);
+      addTearDown(() => link.deleteSync());
+
+      final seeded = Harness(cacheDir: cache);
+      expect(
+        await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(seeded.calls, isNotEmpty);
+
+      target.writeAsStringSync('{"v": 2}');
+      final miss = Harness(cacheDir: cache);
+      expect(
+        await miss.run(root, <String>['--min', '50', '--reuse-coverage']),
+        0,
+      );
+      expect(
+        miss.calls,
+        isNotEmpty,
+        reason: 'a symlinked file under test/ is part of the reuse key',
+      );
+    });
+
+    test(
+      'a symlink cycle under test/ does not hang and keeps one stable key',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+        final link = Link(p.join(root.path, 'test', 'loop'))
+          ..createSync(p.join(root.path, 'test'));
+        addTearDown(() => link.deleteSync());
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+          reason: 'a symlink cycle must not hang or fail the run',
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        // The cycle is present in both runs: the key must be stable, so the
+        // measurement is reused and the run did not loop on the cycle.
+        final reuse = Harness(cacheDir: cache);
+        expect(
+          await reuse.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(
+          reuse.calls,
+          isEmpty,
+          reason: 'a symlink cycle must not change the reuse key',
+        );
+      },
+    );
+
+    test(
+      'a broken symlink under test/ is skipped and contributes no key entry',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        final cache = Directory.systemTemp.createTempSync('zci_cache_');
+        addTearDown(() => cache.deleteSync(recursive: true));
+
+        final seeded = Harness(cacheDir: cache);
+        expect(
+          await seeded.run(root, <String>['--min', '50', '--reuse-coverage']),
+          0,
+        );
+        expect(seeded.calls, isNotEmpty);
+
+        // Add a broken symlink: it cannot contribute a key entry, so the key
+        // (and the cached measurement) must be unchanged — no crash, no miss.
+        final broken = Link(p.join(root.path, 'test', 'broken.json'))
+          ..createSync('/nonexistent/zci-target-1');
+        addTearDown(() => broken.deleteSync());
+        final unchanged = Harness(cacheDir: cache);
+        expect(
+          await unchanged.run(root, <String>[
+            '--min',
+            '50',
+            '--reuse-coverage',
+          ]),
+          0,
+        );
+        expect(
+          unchanged.calls,
+          isEmpty,
+          reason: 'a broken symlink contributes no key entry',
+        );
+      },
+    );
   });
 
   group('acceptance', () {
@@ -3132,6 +3578,48 @@ void main() {
       expect(reused.calls, isEmpty);
       expect(reused.reportText, contains('reusing the previous measurement'));
     });
+
+    test(
+      'batch mode emits the suite/batches phase once, before the batch loop',
+      () async {
+        final root = fixturePackage();
+        addTearDown(() => root.deleteSync(recursive: true));
+        // Three test files plus the bootstrap batch: --batch-size 1 yields four
+        // batches, so the old per-batch phase would fire four times.
+        for (final name in <String>[
+          'b_test.dart',
+          'c_test.dart',
+          'd_test.dart',
+        ]) {
+          File(p.join(root.path, 'test', name))
+              .writeAsStringSync('void main() {}\n');
+        }
+        final harness = Harness();
+        final code = await harness.run(root, <String>[
+          '--min',
+          '0',
+          '--batch-size',
+          '1',
+          '--progress',
+          'json',
+        ]);
+        expect(code, 0, reason: harness.reportText);
+        final events = harness.report
+            .where((line) => line.trimLeft().startsWith('{'))
+            .map((line) => jsonDecode(line) as Map<String, Object?>)
+            .toList();
+        final batchPhaseStarts = events.where(
+          (event) => event['phase'] == 'suite' && event['unit'] == 'batches',
+        );
+        expect(
+          batchPhaseStarts,
+          hasLength(1),
+          reason:
+              'the suite/batches phase opens once before the batch loop, '
+              'not once per batch',
+        );
+      },
+    );
   });
 
   group('fast and bounded coverage (#149)', () {

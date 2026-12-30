@@ -98,6 +98,15 @@ String _readMeasured(String path) {
   }
 }
 
+/// Exact floor comparison in integer basis points: `covered / lines >= min`
+/// without IEEE-754 rounding, whose double `.floor()` lets a ratio strictly
+/// below the floor through when `min * 100` rounds down (9/11 covered against
+/// an 81.82% floor passed while short by two lines' worth of basis points).
+bool _meetsFloor(int covered, int lines, double min) {
+  final minBps = (min * 100).round();
+  return covered * 10000 >= minBps * lines;
+}
+
 int _reportMeasurement({
   required void Function(String) report,
   required void Function(String) emit,
@@ -136,6 +145,36 @@ int _reportMeasurement({
   }
 
   if (lines == 0) {
+    final hasPolicyExclusion =
+        measurement.exemptedLines > 0 ||
+        measurement.exemptedFiles.isNotEmpty ||
+        measurement.generated.isNotEmpty;
+    if (min > 0 && measurement.files.isEmpty && !hasPolicyExclusion) {
+      // The instrument ran and measured nothing while the tree has sources
+      // and no policy excused them: an empty report is a failure, never
+      // coverage — a gate that passes it has measured no suite at all.
+      report(
+        'coverage: FAIL — 0 executable lines measured (empty LCOV) against '
+        'the required $min% floor',
+      );
+      if (asJson) {
+        emit(
+          _json(
+            package: package,
+            min: min,
+            vacuous: false,
+            files: measurement.files,
+            covered: covered,
+            lines: lines,
+            exemptedLines: measurement.exemptedLines,
+            exemptedFiles: measurement.exemptedFiles,
+            generated: measurement.generated,
+            suiteRed: false,
+          ),
+        );
+      }
+      return 1;
+    }
     report(
       'coverage: VACUOUS PASS — 0 executable lines in the measured tree '
       'after exemptions',
@@ -164,7 +203,7 @@ int _reportMeasurement({
     'coverage: $package $covered / $lines executable lines covered '
     '(${percent.toStringAsFixed(2)}%)',
   );
-  final passed = (percent * 100).floor() >= (min * 100).floor();
+  final passed = _meetsFloor(covered, lines, min);
   final short = measurement.files
       .where((file) => file.lines > 0 && file.uncovered > 0)
       .toList();
@@ -224,14 +263,19 @@ String _json({
   required List<String> generated,
   required bool suiteRed,
 }) {
-  final percent = lines == 0 ? 100.0 : (covered / lines) * 100;
+  final percent = lines == 0
+      ? (vacuous ? 100.0 : 0.0)
+      : (covered / lines) * 100;
+  final floorMet = lines == 0
+      ? (vacuous || min <= 0)
+      : _meetsFloor(covered, lines, min);
   final payload = <String, Object?>{
     'package': package,
     'covered': covered,
     'lines': lines,
     'percent': double.parse(percent.toStringAsFixed(2)),
     'min': min,
-    'passed': !suiteRed && (percent * 100).floor() >= (min * 100).floor(),
+    'passed': !suiteRed && floorMet,
     'vacuous': vacuous,
     'suiteRed': suiteRed,
     'files': <Map<String, Object?>>[

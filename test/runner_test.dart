@@ -226,6 +226,22 @@ jobs:
           name: empty-garbage
           path: does-not-exist
           if-no-files-found: nonsense
+  counter_emitter:
+    runs-on: ubuntu-latest
+    steps:
+      - name: first
+        run: "true"
+      - name: second
+        run: "true"
+      - name: emit test counters
+        run: |
+          sleep 1
+          printf '00:01 +5: a passing test\\r'
+  phase_holder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: hold the phase line
+        run: sleep 3
 ''';
 
 void main() {
@@ -283,6 +299,121 @@ void main() {
       File(p.join(repo.path, '..', 'escaped.txt')).existsSync(),
       isFalse,
       reason: 'the step must never run outside the workspace',
+    );
+  });
+
+  test(
+    'a working-directory reached through a symlink outside the workspace is a '
+    'config error',
+    () async {
+      final outside = Directory.systemTemp.createTempSync(
+        'zuraffa_ci_outside_',
+      );
+      addTearDown(outside.deleteSync);
+      Link(p.join(repo.path, 'escape-link')).createSync(outside.path);
+      File(p.join(repo.path, '.github/workflows/escape_symlink.yaml'))
+          .writeAsStringSync('''
+name: escape symlink
+on:
+  pull_request:
+jobs:
+  escape:
+    runs-on: ubuntu-latest
+    steps:
+      - name: run through the symlinked cwd
+        working-directory: escape-link
+        run: echo ran > escaped-marker.txt
+''');
+      final workflow = WorkflowLoader(repo.path)
+          .loadAll()
+          .firstWhere((w) => w.name == 'escape symlink');
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: <String>{'escape'},
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
+
+      await expectLater(runner().runPlan(plan), throwsA(isA<CiConfigError>()));
+      expect(
+        File(p.join(outside.path, 'escaped-marker.txt')).existsSync(),
+        isFalse,
+        reason: 'the step must never run through the symlinked directory',
+      );
+    },
+  );
+
+  test(
+    'a working-directory reached through an in-repo symlink still runs',
+    () async {
+      Directory(p.join(repo.path, 'real')).createSync(recursive: true);
+      File(p.join(repo.path, 'real', 'ok.txt')).writeAsStringSync('ok');
+      Link(p.join(repo.path, 'alias')).createSync(p.join(repo.path, 'real'));
+      File(p.join(repo.path, '.github/workflows/pos_symlink.yaml'))
+          .writeAsStringSync('''
+name: pos symlink
+on:
+  pull_request:
+jobs:
+  pos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: run through the in-repo symlinked cwd
+        working-directory: alias
+        run: test -f ok.txt && echo preserved
+''');
+      final workflow = WorkflowLoader(repo.path)
+          .loadAll()
+          .firstWhere((w) => w.name == 'pos symlink');
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: <String>{'pos'},
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
+
+      final results = await runner().runPlan(plan);
+      expect(
+        results.single.status,
+        'PASS',
+        reason: 'an in-repo symlink must resolve inside the workspace',
+      );
+    },
+  );
+
+  test('a repository root reached through a symlink still runs', () async {
+    final real = Directory.systemTemp.createTempSync('zuraffa_ci_realroot_');
+    addTearDown(() => real.deleteSync(recursive: true));
+    final rootLink = p.join(
+      real.parent.path,
+      'rootlink-${p.basename(real.path)}',
+    );
+    Link(rootLink).createSync(real.path);
+    Directory(p.join(real.path, '.github', 'workflows'))
+        .createSync(recursive: true);
+    File(p.join(real.path, '.github/workflows/ci.yaml')).writeAsStringSync('''
+name: pos root link
+on:
+  pull_request:
+jobs:
+  pos:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+''');
+    final plan = PlanBuilder(
+      includeMutationSweeps: false,
+      jobFilter: <String>{'pos'},
+      hostOs: 'linux',
+    ).buildForWorkflow(WorkflowLoader(rootLink).loadAll().single);
+    final results = await LocalCiRunner(
+      repoRoot: rootLink,
+      runnerTemp: runnerTemp,
+      baseBranch: 'master',
+      verbose: false,
+    ).runPlan(plan);
+    expect(
+      results.single.status,
+      'PASS',
+      reason: 'a root spelled through a symlink must resolve inside itself',
     );
   });
 
@@ -353,6 +484,32 @@ void main() {
       order.indexOf('fast_dependent'),
       lessThan(order.indexOf('slow')),
       reason: 'the dependent of the fast job must not wait for the slow wave',
+    );
+  });
+
+  test('a test-counter record names the emitting job\'s step count', () async {
+    initGit();
+    final events = <ProgressEvent>[];
+    final progress = RunProgress(emit: events.add, minInterval: Duration.zero)
+      ..start(jobs: 2);
+
+    final results = await LocalCiRunner(
+      repoRoot: repo.path,
+      runnerTemp: runnerTemp,
+      baseBranch: 'master',
+      verbose: false,
+      parallelism: 2,
+      progress: progress,
+    ).runPlan(planFor(<String>{'counter_emitter', 'phase_holder'}));
+
+    expect(results.map((result) => result.status), everyElement('PASS'));
+    final record = events.singleWhere((event) => event.detail == 'tests +5');
+    expect(
+      record.completed,
+      2,
+      reason:
+          'counter_emitter settled two steps before the record; the phase '
+          'job has none',
     );
   });
 
@@ -1311,11 +1468,13 @@ jobs:
         semanticsPlanAll(<String>{'skipped', 'skipped_dep'}),
       );
 
-      // A dependent skipped by `needs` is recorded in the runner's skip set,
-      // not as a result row - what matters is that it never ran.
+      // The dependent of an if-skipped job is skipped, recorded as a SKIPPED
+      // result (issue #305) with the needs-failed reason, and never ran.
+      final skippedDep = results.firstWhere((r) => r.jobId == 'skipped_dep');
+      expect(skippedDep.status, 'SKIPPED');
       expect(
-        results.map((result) => result.jobId),
-        isNot(contains('skipped_dep')),
+        skippedDep.notes.join('\n'),
+        contains('skipped because a `needs` job failed'),
       );
       expect(
         File(p.join(semanticsRepo.path, 'dependent-ran.txt')).existsSync(),
@@ -2034,6 +2193,345 @@ void main() {
       expect(calls, _nestedAttempts);
       expect(_nestedVerdict(step), _NestedVerdict.notStarted);
     });
+  });
+
+  group('issue 305: scheduling fixes', () {
+    /// Writes [ci] (and [callee] as the reusable workflow it calls) into a
+    /// fresh checkout, plans and runs it with `keepGoing`, and returns the
+    /// results plus the repo root (for file assertions). Temp dirs are
+    /// cleaned up on teardown. `keepGoing` keeps the loop alive past a
+    /// failure so dependents are evaluated - skipped, or run by their `if:`
+    /// - instead of the runner stopping before it reaches them; that
+    /// evaluation is what these defects concern.
+    Future<({List<JobResult> results, Directory repo})> runIssue305({
+      required String ci,
+      String? callee,
+      Map<String, String> secrets = const <String, String>{},
+    }) async {
+      final repo = Directory.systemTemp.createTempSync('zuraffa_ci_305_');
+      final temp = Directory.systemTemp.createTempSync('zuraffa_ci_305t_');
+      addTearDown(() {
+        if (repo.existsSync()) repo.deleteSync(recursive: true);
+        if (temp.existsSync()) temp.deleteSync(recursive: true);
+      });
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(ci);
+      if (callee != null) {
+        File(p.join(workflows.path, 'callee.yml')).writeAsStringSync(callee);
+      }
+      final workflow = WorkflowLoader(repo.path)
+          .loadAll()
+          .firstWhere((w) => w.file.endsWith('ci.yaml'));
+      final plan = PlanBuilder(
+        includeMutationSweeps: false,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow);
+      final results = await LocalCiRunner(
+        repoRoot: repo.path,
+        runnerTemp: temp,
+        verbose: false,
+        keepGoing: true,
+        secrets: secrets,
+      ).runPlan(plan);
+      return (results: results, repo: repo);
+    }
+
+    test('a needs: cycle throws CiConfigError naming both jobs', () async {
+      await expectLater(
+        runIssue305(
+          ci: '''
+name: cycle
+on: [pull_request]
+jobs:
+  cyc_a:
+    runs-on: ubuntu-latest
+    needs: [cyc_b]
+    steps:
+      - run: echo a
+  cyc_b:
+    runs-on: ubuntu-latest
+    needs: [cyc_a]
+    steps:
+      - run: echo b
+''',
+        ),
+        throwsA(
+          isA<CiConfigError>().having(
+            (error) => error.toString(),
+            'message',
+            allOf(contains('cyc_a'), contains('cyc_b')),
+          ),
+        ),
+      );
+    });
+
+    test(
+      'a dependent skipped by a failed needs is recorded as SKIPPED',
+      () async {
+        final run = await runIssue305(
+          ci: '''
+name: skip
+on: [pull_request]
+jobs:
+  bad:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  dependent:
+    needs: [bad]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo should-not-run
+''',
+        );
+
+        expect(run.results.firstWhere((r) => r.jobId == 'bad').status, 'FAIL');
+        final skipped = run.results.firstWhere((r) => r.jobId == 'dependent');
+        expect(skipped.status, 'SKIPPED');
+        expect(
+          skipped.notes.join('\n'),
+          contains('skipped because a `needs` job failed'),
+        );
+        expect(
+          File(p.join(run.repo.path, 'should-not-run')).existsSync(),
+          isFalse,
+          reason: 'a skipped job must not run',
+        );
+      },
+    );
+
+    test(
+      "if: always() && inputs.cleanup == 'yes' runs the dependent",
+      () async {
+        final run = await runIssue305(
+          ci: '''
+name: reusable-inputs
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    with:
+      cleanup: 'yes'
+''',
+          callee: '''
+name: callee
+on:
+  workflow_call:
+    inputs:
+      cleanup:
+        type: string
+jobs:
+  cleanup_fails:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  report:
+    needs: [cleanup_fails]
+    if: always() && inputs.cleanup == 'yes'
+    runs-on: ubuntu-latest
+    steps:
+      - run: touch report-ran.txt
+''',
+        );
+        expect(
+          File(p.join(run.repo.path, 'report-ran.txt')).existsSync(),
+          isTrue,
+          reason: 'the if-gated dependent must run when inputs.cleanup is yes',
+        );
+        expect(
+          run.results.any(
+            (r) => r.jobId.endsWith('report') && r.status == 'PASS',
+          ),
+          isTrue,
+          reason: 'the running dependent is recorded with a verdict',
+        );
+      },
+    );
+
+    test('a callee with secrets: {} cannot see the outer token in _runsDespiteFailedNeeds', () async {
+      final run = await runIssue305(
+        ci: '''
+name: reusable-secrets
+on: [pull_request]
+jobs:
+  call:
+    uses: ./.github/workflows/callee.yml
+    secrets: {}
+''',
+        callee: '''
+name: callee
+on:
+  workflow_call:
+    secrets:
+      TOKEN:
+        required: false
+jobs:
+  cleanup_fails:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  report2:
+    needs: [cleanup_fails]
+    if: always() && secrets.TOKEN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: touch report2-ran.txt
+''',
+        secrets: {'TOKEN': 's3cret'},
+      );
+      expect(
+        File(p.join(run.repo.path, 'report2-ran.txt')).existsSync(),
+        isFalse,
+        reason: 'an empty secrets mapping must not leak the outer TOKEN',
+      );
+      // The executor re-gates a started job with the job's own secrets, so a
+      // leaked start would still end SKIPPED with a job-if note. The observable
+      // of the _runsDespiteFailedNeeds fix is that runPlan itself skips the
+      // callee using its own (empty) secrets - the needs-failed note - rather
+      // than starting it on the leaked TOKEN and letting the executor re-gate.
+      final report2 = run.results.firstWhere(
+        (r) => r.jobId.endsWith('report2'),
+      );
+      expect(report2.status, 'SKIPPED');
+      expect(
+        report2.notes.join('\n'),
+        contains('skipped because a `needs` job failed'),
+        reason:
+            'runPlan must decide with the callee\'s own empty secrets, '
+            'not leak the outer TOKEN and start it for the executor to skip',
+      );
+    });
+  });
+  group('step summary and step env expansion', () {
+    late Directory repo;
+    late Directory runnerTemp;
+    late CiWorkflow workflow;
+
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('zuraffa_ci_stepenv_');
+      runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_stepenv_t_');
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(r'''
+name: step env
+on:
+  pull_request:
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: write the step summary
+        run: |
+          echo "### summary works" >> "$GITHUB_STEP_SUMMARY"
+          grep -q "summary works" "$GITHUB_STEP_SUMMARY"
+  stepenvrun:
+    runs-on: ubuntu-latest
+    steps:
+      - name: expand step env in run
+        env:
+          FOO: bar
+        run: test "${{ env.FOO }}" = "bar" && echo ok > stepenv.txt
+  stepenvwd:
+    runs-on: ubuntu-latest
+    steps:
+      - name: make the directory
+        run: mkdir -p sub
+      - name: expand step env in working-directory
+        env:
+          DIR: sub
+        working-directory: ${{ env.DIR }}
+        run: pwd > wd.txt
+  summaryagg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: append the first summary block
+        run: echo "first block" >> "$GITHUB_STEP_SUMMARY"
+      - name: append the second summary block
+        run: echo "second block" >> "$GITHUB_STEP_SUMMARY"
+''');
+      workflow = WorkflowLoader(repo.path).loadAll().single;
+    });
+
+    tearDown(() {
+      repo.deleteSync(recursive: true);
+      runnerTemp.deleteSync(recursive: true);
+    });
+
+    LocalCiRunner runner() => LocalCiRunner(
+      repoRoot: repo.path,
+      runnerTemp: runnerTemp,
+      baseBranch: 'master',
+      verbose: false,
+    );
+
+    Future<List<JobResult>> runJobs(Set<String> jobs) => runner().runPlan(
+      PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: jobs,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow),
+    );
+
+    test(
+      'a step writing to GITHUB_STEP_SUMMARY succeeds with a real path',
+      () async {
+        final results = await runJobs(<String>{'summary'});
+        expect(
+          results.single.status,
+          'PASS',
+          reason: results.single.steps
+              .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+              .join(' | '),
+        );
+      },
+    );
+
+    test(
+      'the job result aggregates per-step GITHUB_STEP_SUMMARY content',
+      () async {
+        final results = await runJobs(<String>{'summaryagg'});
+        expect(results.single.status, 'PASS');
+        expect(
+          results.single.summary,
+          '### append the first summary block\nfirst block\n\n'
+          '### append the second summary block\nsecond block',
+        );
+      },
+    );
+
+    test('step env in step.run resolves env.FOO from step.env', () async {
+      final results = await runJobs(<String>{'stepenvrun'});
+      expect(
+        results.single.status,
+        'PASS',
+        reason: results.single.steps
+            .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+            .join(' | '),
+      );
+      expect(File(p.join(repo.path, 'stepenv.txt')).existsSync(), isTrue);
+    });
+
+    test(
+      'step env in step.workingDirectory resolves env.DIR from step.env',
+      () async {
+        final results = await runJobs(<String>{'stepenvwd'});
+        expect(
+          results.single.status,
+          'PASS',
+          reason: results.single.steps
+              .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+              .join(' | '),
+        );
+        final wd = File(p.join(repo.path, 'sub', 'wd.txt'));
+        expect(
+          wd.existsSync(),
+          isTrue,
+          reason: 'the step must run in the expanded directory',
+        );
+        expect(wd.readAsStringSync().trim(), endsWith(p.join('sub')));
+      },
+    );
   });
 }
 

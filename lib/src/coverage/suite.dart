@@ -114,6 +114,9 @@ class _SuiteRun {
         <String>[bootstrap],
       ];
       final reports = <LcovReport>[];
+      // Open the batch phase once, before the loop: re-opening it per batch
+      // reset the phase timer and broke the duration/ETA log.
+      progress?.phase('suite', unit: 'batches', total: batches.length);
       for (var i = 0; i < batches.length; i++) {
         final isBootstrap = i == batches.length - 1;
         final batchDir = Directory(p.join(workdir.path, 'batch_$i'))
@@ -121,7 +124,6 @@ class _SuiteRun {
         final batchRaw = p.join(batchDir.path, 'raw');
         final batchLcov = p.join(batchDir.path, 'lcov.info');
         suiteDetail = 'batch ${i + 1}/${batches.length}';
-        progress?.phase('suite', unit: 'batches', total: batches.length);
         progress?.update(i, total: batches.length, detail: suiteDetail);
         try {
           final failed = await _runOneBatch(
@@ -192,7 +194,7 @@ class _SuiteRun {
     final heartbeat = progress == null
         ? null
         : Timer.periodic(heartbeatInterval, (_) async {
-            final cpu = await processTreeCpuTime(pid);
+            final cpu = await sampleProcessTreeCpu(pid);
             if (!suiteRunning) return;
             progress!.tick(detail: suiteDetail, cpu: cpu);
           });

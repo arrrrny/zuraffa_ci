@@ -68,6 +68,31 @@ void main() {
     }
   });
 
+  test('run: blocks bind workflow inputs through env, never inline them', () {
+    for (final file in reusableWorkflows) {
+      final doc = document(file);
+      final jobs = doc['jobs'] as Map<Object?, Object?>;
+      for (final entry in jobs.entries) {
+        final job = entry.value as Map<Object?, Object?>;
+        final steps = (job['steps'] ?? <Object?>[]) as List<Object?>;
+        for (var i = 0; i < steps.length; i++) {
+          final step = steps[i] as Map<Object?, Object?>;
+          final run = step['run'];
+          if (run == null) continue;
+          final text = run is String ? run : (run as List<Object?>).join(' ');
+          expect(
+            text.contains(r'${{ inputs.'),
+            isFalse,
+            reason:
+                '$file: job ${entry.key} step ${i + 1} interpolates a '
+                'workflow input inside run: — bind it through env: and '
+                'expand the quoted variable instead',
+          );
+        }
+      }
+    }
+  });
+
   test('every reusable workflow expands into runnable jobs when called', () {
     for (final file in reusableWorkflows) {
       final caller = Directory.systemTemp.createTempSync(
@@ -260,7 +285,14 @@ ${withLines.join('\n')}
     final ci = document('ci.yml');
     final concurrency = ci['concurrency'] as Map<Object?, Object?>;
     expect(concurrency['cancel-in-progress'], true);
-    expect(concurrency['group'], r'${{ github.workflow }}-${{ github.ref }}');
+    expect(
+      concurrency['group'],
+      r'${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}',
+    );
+    expect(
+      (ci['on'] as Map<Object?, Object?>)['pull_request'],
+      containsPair('types', containsAll(<String>['closed'])),
+    );
 
     final workflows = Directory(p.join(root, '.github', 'workflows'));
     for (final file in workflows.listSync().whereType<File>()) {
@@ -429,6 +461,11 @@ $withLines''');
         'boundCoverageMin': testJob.inputs['coverage-min'],
         'coverage': runs('zci coverage'),
         'coverageRun': stepRun('zci coverage'),
+        'coverageEnv': (job['steps'] as List<Object?>)
+            .cast<Map<Object?, Object?>>()
+            .firstWhere(
+              (s) => (s['run'] as String? ?? '').contains('zci coverage'),
+            )['env'],
         'plainTest': runs('dart test -j'),
       };
     }
@@ -462,13 +499,24 @@ $withLines''');
     );
     expect(
       heavy['coverageRun'],
-      contains(r'--min ${{ inputs.coverage-min }}'),
-      reason: 'the coverage step forwards --min from the input',
+      contains(r'--min "$INPUT_COVERAGE_MIN"'),
+      reason: 'the coverage step expands the env-bound --min from the input',
     );
     expect(
       heavy['coverageRun'],
-      contains(r'--test-concurrency ${{ inputs.test-concurrency }}'),
-      reason: 'the coverage step forwards --test-concurrency from the input',
+      contains(r'--test-concurrency "$INPUT_TEST_CONCURRENCY"'),
+      reason: 'the coverage step expands the env-bound concurrency cap',
+    );
+    final coverageEnv = heavy['coverageEnv'] as Map<Object?, Object?>;
+    expect(
+      coverageEnv['INPUT_COVERAGE_MIN'],
+      r'${{ inputs.coverage-min }}',
+      reason: 'the floor input crosses into the step as an env value',
+    );
+    expect(
+      coverageEnv['INPUT_TEST_CONCURRENCY'],
+      r'${{ inputs.test-concurrency }}',
+      reason: 'the concurrency input crosses into the step as an env value',
     );
 
     // The default caller: today's 20-minute cap and a plain suite, no floor.
@@ -489,6 +537,254 @@ $withLines''');
       defaults['plainTest'],
       isTrue,
       reason: 'the default runs the plain suite',
+    );
+  });
+
+  test('reusable-dart.yml adds upload-coverage-artifact / coverage-artifact-name and uploads the coverage head (issue #376)', () {
+    // Pins issue #376: the reusable test job gains an opt-in artifact upload so
+    // a caller with its own floor keeps the single suite run and still hands a
+    // PR mutation caller the coverage. Default off (existing behavior
+    // unchanged); when on AND a floor is set, the job writes coverage/lcov.head
+    // (`git rev-parse HEAD`) and uploads lcov.info + lcov.head under the named
+    // artifact, SHA-pinned, if-no-files-found: error. Structure is asserted on
+    // the raw document (the plan does not bind `with` expressions); the plan
+    // checks gate activity on/off/no-floor.
+    final doc = document('reusable-dart.yml');
+    final call = ((doc['on'] ?? doc[true]) as Map)['workflow_call'] as Map;
+    final inputs = call['inputs'] as Map<Object?, Object?>;
+
+    // The new inputs, with the acceptance defaults.
+    final uploadInput = inputs['upload-coverage-artifact'];
+    expect(
+      uploadInput,
+      isNotNull,
+      reason: 'upload-coverage-artifact input is missing',
+    );
+    expect(
+      (uploadInput as Map)['type'],
+      'boolean',
+      reason: 'upload-coverage-artifact must be a boolean input',
+    );
+    expect(
+      uploadInput['default'],
+      isFalse,
+      reason: 'upload-coverage-artifact must default to false',
+    );
+
+    final nameInput = inputs['coverage-artifact-name'];
+    expect(
+      nameInput,
+      isNotNull,
+      reason: 'coverage-artifact-name input is missing',
+    );
+    expect(
+      (nameInput as Map)['type'],
+      'string',
+      reason: 'coverage-artifact-name must be a string input',
+    );
+    expect(
+      nameInput['default'],
+      'pr-coverage',
+      reason: "coverage-artifact-name must default to 'pr-coverage'",
+    );
+
+    // The test job's raw steps.
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    final testJob = jobs['test'] as Map<Object?, Object?>;
+    final steps = (testJob['steps'] as List<Object?>)
+        .cast<Map<Object?, Object?>>();
+
+    // The upload step: actions/upload-artifact pinned to a 40-hex sha, named
+    // from coverage-artifact-name, if-no-files-found: error, uploading both
+    // lcov.info and lcov.head, gated on the floor AND the opt-in.
+    final uploadRaw = steps.firstWhere(
+      (s) =>
+          s['uses'] is String &&
+          (s['uses'] as String).startsWith('actions/upload-artifact@'),
+    );
+    final uploadUses = uploadRaw['uses'] as String;
+    expect(
+      RegExp(r'^actions/upload-artifact@[0-9a-f]{40}$').hasMatch(uploadUses),
+      isTrue,
+      reason: 'actions/upload-artifact must be pinned to a 40-hex commit sha',
+    );
+    final uploadWith = uploadRaw['with'] as Map<Object?, Object?>;
+    expect(
+      uploadWith['name'],
+      r'${{ inputs.coverage-artifact-name }}',
+      reason: 'the upload name must be coverage-artifact-name',
+    );
+    expect(
+      uploadWith['if-no-files-found'],
+      'error',
+      reason: 'the upload must set if-no-files-found: error',
+    );
+    final uploadPath = uploadWith['path'] is String
+        ? uploadWith['path'] as String
+        : (uploadWith['path'] as List).join('\n');
+    expect(
+      uploadPath,
+      contains('coverage/lcov.info'),
+      reason: 'the upload must include coverage/lcov.info',
+    );
+    expect(
+      uploadPath,
+      contains('coverage/lcov.head'),
+      reason: 'the upload must include coverage/lcov.head',
+    );
+    final uploadIf = '${uploadRaw['if'] ?? ''}';
+    expect(
+      uploadIf,
+      contains('upload-coverage-artifact'),
+      reason: 'the upload must be gated on upload-coverage-artifact',
+    );
+    expect(
+      uploadIf,
+      contains("coverage-min != '0'"),
+      reason: 'the upload must be gated on a non-zero coverage-min',
+    );
+
+    // The head write step: records the commit into coverage/lcov.head, gated
+    // on the same floor + opt-in.
+    final headRaw = steps.firstWhere(
+      (s) =>
+          s['run'] is String &&
+          (s['run'] as String).contains('rev-parse HEAD') &&
+          (s['run'] as String).contains('coverage/lcov.head'),
+    );
+    expect(
+      (headRaw['run'] as String).trim(),
+      contains('git rev-parse HEAD > coverage/lcov.head'),
+      reason:
+          'the head write must record the commit SHA into coverage/lcov.head',
+    );
+    final headIf = '${headRaw['if'] ?? ''}';
+    expect(
+      headIf,
+      contains('upload-coverage-artifact'),
+      reason: 'the head write must be gated on upload-coverage-artifact',
+    );
+    expect(
+      headIf,
+      contains("coverage-min != '0'"),
+      reason: 'the head write must be gated on a non-zero coverage-min',
+    );
+
+    // Gate activity via the plan: on+floor runs both; off+floor and
+    // on+no-floor run neither.
+    bool stepActive(
+      Map<String, String> withInputs,
+      bool Function(CiStep) match,
+    ) {
+      final dir = Directory.systemTemp.createTempSync('zuraffa_ci_376_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final wf = Directory(p.join(dir.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(
+        p.join(wf.path, 'reusable-dart.yml'),
+      ).writeAsStringSync(File(path('reusable-dart.yml')).readAsStringSync());
+      final withLines = withInputs.entries
+          .map((e) => '      ${e.key}: ${e.value}')
+          .join('\n');
+      File(p.join(wf.path, 'caller.yml')).writeAsStringSync('''
+name: caller
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    uses: ./.github/workflows/reusable-dart.yml
+    with:
+$withLines''');
+      final workflows = WorkflowLoader(dir.path).loadForEvent('pull_request');
+      expect(workflows, hasLength(1), reason: 'the caller loads');
+      final plan = PlanBuilder(includeMutationSweeps: false)
+          .build(workflows)
+          .single;
+      final testJobPlan = plan.jobs.firstWhere(
+        (j) => j.job.id.contains('test') && !j.job.id.contains('analyze'),
+      );
+      final ctx = ExpressionContext(
+        repoRoot: Directory.current.path,
+        runnerTemp: Directory.systemTemp.createTempSync('zci_ctx_'),
+        inputs: testJobPlan.inputs,
+      );
+      return testJobPlan.job.steps.any(
+        (s) =>
+            match(s) &&
+            (s.ifCondition == null ||
+                (evaluateCondition(s.ifCondition!, ctx) ?? false)),
+      );
+    }
+
+    // On + floor: the head write and the upload both run.
+    expect(
+      stepActive(<String, String>{
+        'coverage-min': '90',
+        'upload-coverage-artifact': 'true',
+      }, (s) => s.isUploadArtifact),
+      isTrue,
+      reason: 'upload on + floor must upload',
+    );
+    expect(
+      stepActive(
+        <String, String>{
+          'coverage-min': '90',
+          'upload-coverage-artifact': 'true',
+        },
+        (s) =>
+            (s.run ?? '').contains('rev-parse HEAD') &&
+            (s.run ?? '').contains('coverage/lcov.head'),
+      ),
+      isTrue,
+      reason: 'upload on + floor must write lcov.head',
+    );
+
+    // Off + floor: neither runs (default behavior unchanged).
+    expect(
+      stepActive(<String, String>{
+        'coverage-min': '90',
+        'upload-coverage-artifact': 'false',
+      }, (s) => s.isUploadArtifact),
+      isFalse,
+      reason: 'upload off must not upload, even with a floor',
+    );
+    expect(
+      stepActive(
+        <String, String>{
+          'coverage-min': '90',
+          'upload-coverage-artifact': 'false',
+        },
+        (s) =>
+            (s.run ?? '').contains('rev-parse HEAD') &&
+            (s.run ?? '').contains('coverage/lcov.head'),
+      ),
+      isFalse,
+      reason: 'upload off must not write lcov.head',
+    );
+
+    // On + no floor: the plain suite runs, neither writes nor uploads.
+    expect(
+      stepActive(<String, String>{
+        'coverage-min': '0',
+        'upload-coverage-artifact': 'true',
+      }, (s) => s.isUploadArtifact),
+      isFalse,
+      reason: 'upload on with coverage-min 0 must not upload (no floor)',
+    );
+    expect(
+      stepActive(
+        <String, String>{
+          'coverage-min': '0',
+          'upload-coverage-artifact': 'true',
+        },
+        (s) =>
+            (s.run ?? '').contains('rev-parse HEAD') &&
+            (s.run ?? '').contains('coverage/lcov.head'),
+      ),
+      isFalse,
+      reason: 'upload on with coverage-min 0 must not write lcov.head',
     );
   });
 
@@ -514,6 +810,39 @@ $withLines''');
       }
     },
   );
+
+  test('the ci.yml test job carries the 60-minute budget (issue #383)', () {
+    // Pins issue #383: the full-coverage step (check_coverage.sh over the
+    // whole suite) was SIGTERM'd at the 20-minute ci.yml test-job cap under
+    // 4-way agent load on a 2-core host. The cap must sit above the
+    // full-suite runtime under load; 60 follows the issue #287 precedent
+    // (reusable-flutter analyze/test raised 30→60 for the same failure).
+    final ci = document('ci.yml');
+    final jobs = ci['jobs'] as Map<Object?, Object?>;
+    final test = jobs['test'] as Map<Object?, Object?>;
+    expect(
+      test['timeout-minutes'],
+      60,
+      reason: 'ci.yml test job timeout-minutes should be 60 (issue #383)',
+    );
+  });
+
+  test('the ci.yml dogfood job carries the 35-minute budget (issue #410)', () {
+    // Pins issue #410: the dogfood job (self-dogfood, re-runs analyze/test via
+    // scripts/local_ci.sh --job analyze --job test) was SIGTERM'd by its own
+    // 20-minute cap — its ~29m coverage step was killed at 19m45s under host
+    // load with zero test failures. The cap must sit above the full-suite
+    // runtime under load; 35 is the issue's explicit value (the test job's
+    // 60 came from #383 and stays separate).
+    final ci = document('ci.yml');
+    final jobs = ci['jobs'] as Map<Object?, Object?>;
+    final dogfood = jobs['dogfood'] as Map<Object?, Object?>;
+    expect(
+      dogfood['timeout-minutes'],
+      35,
+      reason: 'ci.yml dogfood job timeout-minutes should be 35 (issue #410)',
+    );
+  });
 
   test('the federated manifest job excludes generated *.zorphy.dart from its format gate', () {
     // Issue #249: the blanket `dart format --set-exit-if-changed .` is red on a
@@ -598,13 +927,19 @@ $withLines''');
     final run = step['run'] as String;
     expect(
       run,
-      contains(r'--roots "${{ inputs.file-length-roots }}"'),
-      reason: 'the file-length-check step must pass --roots from the input',
+      contains(r'--roots "$INPUT_FILE_LENGTH_ROOTS"'),
+      reason: 'the file-length-check step expands the env-bound --roots',
     );
     expect(
       run,
       contains('--max-lines'),
       reason: 'the file-length-check step must still pass --max-lines',
+    );
+    final env = step['env'] as Map<Object?, Object?>;
+    expect(
+      env['INPUT_FILE_LENGTH_ROOTS'],
+      r'${{ inputs.file-length-roots }}',
+      reason: 'the roots input crosses into the step as an env value',
     );
 
     // And it still expands cleanly when called with the new input bound.
@@ -689,23 +1024,57 @@ jobs:
         final proof = proofJob.job.steps.firstWhere(
           (s) => (s.run ?? '').contains('proof-check'),
         );
-        final expanded = ctx.expand(proof.run!);
+        // The profile crosses into the step as an env value, and the shell
+        // `case` maps it to the arguments — no input lands inline in run:.
+        final envValue = proof.env['INPUT_MANIFEST_PROFILE'];
+        expect(envValue, isNotNull, reason: entry.key);
+        expect(
+          ctx.expand(envValue!),
+          profile,
+          reason: '${entry.key}: the env value resolves to the caller profile',
+        );
+        final script = proof.run!;
+        expect(script, contains('proof-check'), reason: entry.key);
         if (profile == 'app') {
           expect(
-            expanded,
-            contains('--app .'),
+            script,
+            contains('app) set -- --app . ;;'),
             reason: '${entry.key} manifest-profile=app must pass --app .',
           );
         } else {
           expect(
-            expanded,
-            isNot(contains('--app')),
+            script,
+            contains('*) set -- ;;'),
             reason:
-                '${entry.key} manifest-profile=$profile must not pass --app',
+                '${entry.key} manifest-profile=$profile must fall through to '
+                'no extra arguments — only the app case arms --app',
           );
-          expect(expanded, contains('proof-check'));
         }
       }
+    }
+  });
+
+  test('the proof gate pins zuraffa_codegen 8.0.0-dev.70 and no stale 66', () {
+    // Pins issue #334: the three reusable proof workflows activate the
+    // zuraffa_codegen the fleet resolves (8.0.0-dev.70). The old pin
+    // (8.0.0-dev.66) must be gone from all three, and each must carry the
+    // exact activate string with the new version.
+    for (final file in const [
+      'reusable-dart.yml',
+      'reusable-federated-plugin.yml',
+      'reusable-flutter.yml',
+    ]) {
+      final text = File(path(file)).readAsStringSync();
+      expect(
+        text,
+        contains('dart pub global activate zuraffa_codegen 8.0.0-dev.70'),
+        reason: '$file must activate zuraffa_codegen 8.0.0-dev.70',
+      );
+      expect(
+        text,
+        isNot(contains('8.0.0-dev.66')),
+        reason: '$file must not carry the stale 8.0.0-dev.66 pin',
+      );
     }
   });
 }

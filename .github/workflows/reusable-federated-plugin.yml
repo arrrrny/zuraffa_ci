@@ -67,10 +67,13 @@ jobs:
       - run: dart run zuraffa_ci:zci manifest-check --profile federated-plugin
       - name: file-length-check (600-LOC ceiling)
         if: inputs.max-file-lines != '0'
+        env:
+          INPUT_MAX_FILE_LINES: ${{ inputs.max-file-lines }}
+          INPUT_FILE_LENGTH_ROOTS: ${{ inputs.file-length-roots }}
         run: >-
           dart run zuraffa_ci:zci file-length-check
-          --max-lines "${{ inputs.max-file-lines }}"
-          --roots "${{ inputs.file-length-roots }}"
+          --max-lines "$INPUT_MAX_FILE_LINES"
+          --roots "$INPUT_FILE_LENGTH_ROOTS"
 
   workspace:
     needs: manifest
@@ -85,15 +88,17 @@ jobs:
         with:
           channel: stable
       - run: dart pub get
-      - run: >-
+      - env:
+          INPUT_TEST_CONCURRENCY: ${{ inputs.test-concurrency }}
+        run: >-
           dart run zuraffa_ci:zci workspace all
-          --test-concurrency ${{ inputs.test-concurrency }}
+          --test-concurrency "$INPUT_TEST_CONCURRENCY"
 
   # The proof gate (arrrrny/zuraffa#2508 criterion 1): a federated plugin is a
   # package, so this runs `zfa proof check --json` (the package chain) and fails
   # the job on any non-zero exit (the zfa ExitProtocol: 0 pass / 1 fail / 3 skew
   # / 4 conflict) or an unproven allowlist entry. The tool is pinned to the
-  # released zuraffa_codegen the fleet resolves (8.0.0-dev.66).
+  # released zuraffa_codegen the fleet resolves (8.0.0-dev.70).
   proof:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -109,7 +114,7 @@ jobs:
       - run: dart --version
       - run: dart pub get
       # Pin the zfa tool to the released zuraffa_codegen the fleet resolves.
-      - run: dart pub global activate zuraffa_codegen 8.0.0-dev.66
+      - run: dart pub global activate zuraffa_codegen 8.0.0-dev.70
       - run: echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
       # The proof gate: the package chain (a federated plugin is a package).
       # Non-zero exit (red / skew / conflict) or an unproven allowlist entry

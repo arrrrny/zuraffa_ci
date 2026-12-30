@@ -51,14 +51,18 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --fatal-infos
       - run: dart format --set-exit-if-changed .
-      - run: >-
+      - env:
+          INPUT_MANIFEST_PROFILE: ${{ inputs.manifest-profile }}
+        run: >-
           dart run zuraffa_ci:zci manifest-check
-          --profile ${{ inputs.manifest-profile }}
+          --profile "$INPUT_MANIFEST_PROFILE"
       - name: file-length-check (600-LOC ceiling)
         if: inputs.max-file-lines != '0'
+        env:
+          INPUT_MAX_FILE_LINES: ${{ inputs.max-file-lines }}
         run: >-
           dart run zuraffa_ci:zci file-length-check
-          --max-lines "${{ inputs.max-file-lines }}"
+          --max-lines "$INPUT_MAX_FILE_LINES"
 
   test:
     needs: analyze
@@ -74,13 +78,15 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: flutter test --concurrency=${{ inputs.test-concurrency }}
+      - env:
+          INPUT_TEST_CONCURRENCY: ${{ inputs.test-concurrency }}
+        run: flutter test "--concurrency=$INPUT_TEST_CONCURRENCY"
 
   # The proof gate (arrrrny/zuraffa#2508 criterion 1): runs `zfa proof check`
   # -- the package chain, or the consumer-app hygiene for an app profile —
   # and fails the job on any non-zero exit (the zfa ExitProtocol: 0 pass /
   # 1 fail / 3 skew / 4 conflict) or an unproven allowlist entry. The tool is
-  # pinned to the released zuraffa_codegen the fleet resolves (8.0.0-dev.66).
+  # pinned to the released zuraffa_codegen the fleet resolves (8.0.0-dev.70).
   proof:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -96,12 +102,17 @@ jobs:
       - run: dart --version
       - run: flutter pub get
       # Pin the zfa tool to the released zuraffa_codegen the fleet resolves.
-      - run: dart pub global activate zuraffa_codegen 8.0.0-dev.66
+      - run: dart pub global activate zuraffa_codegen 8.0.0-dev.70
       - run: echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
       # The proof gate: the package chain, or the consumer-app hygiene for an
       # app profile. Non-zero exit (red / skew / conflict) or an unproven
       # allowlist entry fails this job.
       - name: zfa proof check
-        run: >-
-          dart run zuraffa_ci:zci proof-check
-          ${{ inputs.manifest-profile == 'app' && '--app .' || '' }}
+        env:
+          INPUT_MANIFEST_PROFILE: ${{ inputs.manifest-profile }}
+        run: |
+          case "$INPUT_MANIFEST_PROFILE" in
+            app) set -- --app . ;;
+            *) set -- ;;
+          esac
+          dart run zuraffa_ci:zci proof-check "$@"

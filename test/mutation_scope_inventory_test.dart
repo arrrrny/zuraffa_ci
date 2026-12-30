@@ -95,7 +95,7 @@ void main() {
       // or with the aggregate's `--shards N` is only discovered after every
       // shard has run, as a red aggregate over a complete sweep.
       final workflow = loadYaml(
-        File('$root/.github/workflows/ci.yml').readAsStringSync(),
+        File('$root/.github/workflows/mutation-daily.yml').readAsStringSync(),
       ) as Map<Object?, Object?>;
       final jobs = workflow['jobs'] as Map<Object?, Object?>;
 
@@ -138,7 +138,7 @@ void main() {
       // shard. `--shard-budget` is what divides a heavy file; without it the
       // heaviest file is an indivisible slice whatever the shard count.
       final workflow = loadYaml(
-        File('$root/.github/workflows/ci.yml').readAsStringSync(),
+        File('$root/.github/workflows/mutation-daily.yml').readAsStringSync(),
       ) as Map<Object?, Object?>;
       final jobs = workflow['jobs'] as Map<Object?, Object?>;
       final mutation = jobs['mutation'] as Map<Object?, Object?>;

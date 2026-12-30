@@ -9,6 +9,7 @@ import 'package:yaml/yaml.dart';
 import 'strings.dart';
 
 import 'model.dart';
+import 'paths.dart';
 import 'reusable_workflows.dart';
 
 part 'workflow_loader/loader.dart';

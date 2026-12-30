@@ -39,6 +39,19 @@ void main() {
         }, reason: 'key $key');
       }
     });
+
+    test('a heredoc key may use a hyphen', () {
+      expect(parseKeyValues('my-key<<EOF\nhello\nEOF'), <String, String>{
+        'my-key': 'hello',
+      });
+    });
+
+    test('a hyphenated heredoc key parses with the value verbatim', () {
+      expect(
+        parseKeyValues('build-id<<DELIM\nsha-abc\nDELIM\n'),
+        <String, String>{'build-id': 'sha-abc'},
+      );
+    });
   });
 
   group('formatStepDuration', () {
@@ -50,5 +63,15 @@ void main() {
       expect(formatStepDuration(65), '1m5s');
       expect(formatStepDuration(120), '2m0s');
     });
+
+    test(
+      'rounds the total before splitting minutes: 119.6 is 2m0s not 1m60s',
+      () {
+        expect(formatStepDuration(1.25), '1.3s');
+        expect(formatStepDuration(65), '1m5s');
+        expect(formatStepDuration(119.6), '2m0s');
+        expect(formatStepDuration(120), '2m0s');
+      },
+    );
   });
 }

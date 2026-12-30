@@ -129,10 +129,15 @@ class HttpGitHubTransport implements GitHubTransport {
     http.Client? client,
     this.timeout = const Duration(seconds: 60),
     this.base = 'https://api.github.com',
-  }) : client = client ?? http.Client(),
+  }) : _client = client ?? http.Client(),
        _ownsClient = client == null;
 
-  final http.Client client;
+  /// The client this transport talks through. One passed in belongs to the
+  /// caller and is never closed here; one created here is closed by [close]
+  /// and, after a stalled-request timeout, replaced so a retry gets a fresh
+  /// connection pool instead of a permanently closed client.
+  http.Client get client => _client;
+  http.Client _client;
   final bool _ownsClient;
   final String token;
   final Duration timeout;
@@ -140,7 +145,7 @@ class HttpGitHubTransport implements GitHubTransport {
 
   /// Closes the client, but only when this instance created it.
   void close() {
-    if (_ownsClient) client.close();
+    if (_ownsClient) _client.close();
   }
 
   @override
@@ -156,7 +161,7 @@ class HttpGitHubTransport implements GitHubTransport {
     // it is wrapped so every caller handles it as a transport error instead of
     // dying on a stack trace with no summary.
     try {
-      final streamed = await client.send(message).timeout(timeout);
+      final streamed = await _client.send(message).timeout(timeout);
       // `send` bounds the headers only: the body arrives as a stream after
       // them, and a connection that stalls mid-body would hang fromStream
       // forever, so the same bound wraps the whole body read.
@@ -173,10 +178,14 @@ class HttpGitHubTransport implements GitHubTransport {
       // The timeout bounds the wait, not the socket: `Response.fromStream`
       // keeps its subscription on a stalled body, and a headers timeout
       // leaves the request in flight. A client this transport created is
-      // closed to release the connection (an injected one belongs to the
-      // caller and is left alone); afterwards the transport fails fast
-      // instead of leaking a second stalled request.
-      if (_ownsClient) client.close();
+      // closed to release the stalled connection (an injected one belongs to
+      // the caller and is left alone) and immediately replaced, so the
+      // janitor's next retry gets a working client instead of failing fast
+      // forever with `Client is already closed`.
+      if (_ownsClient) {
+        _client.close();
+        _client = http.Client();
+      }
       throw TransportFailure(request, error);
     } on IOException catch (error) {
       throw TransportFailure(request, error);
@@ -300,6 +309,14 @@ class GitHubClient {
         reply = await transport.send(request);
       } on TransportFailure {
         if (!idempotent || attempt >= maxAttempts) rethrow;
+        // Re-check the budget before retrying: a reply dropped it to or below
+        // the floor, and retrying would spend a request it cannot afford. The
+        // rate-limited path below is the one exception — it waits out the
+        // reset and must still be allowed its retry.
+        final left = rate.remaining;
+        if (left != null && left <= rateFloor) {
+          throw RateFloorReached(left, rate.resetAt, rateFloor);
+        }
         await _sleep(_backoff(attempt));
         continue;
       }
@@ -311,6 +328,12 @@ class GitHubClient {
         continue;
       }
       if (_transient(reply) && idempotent && attempt < maxAttempts) {
+        // Same re-check: the transient reply just observed a budget at the
+        // floor, so the retry would be wasted.
+        final left = rate.remaining;
+        if (left != null && left <= rateFloor) {
+          throw RateFloorReached(left, rate.resetAt, rateFloor);
+        }
         await _sleep(_backoff(attempt));
         continue;
       }
@@ -364,6 +387,21 @@ class GitHubClient {
     return repos;
   }
 
+  /// The numbers of the open pull requests in [repo].
+  Future<Set<int>> listOpenPullRequestNumbers(String repo) async {
+    final items = await _pages(
+      GitHubRequest(
+        'GET',
+        '/repos/$repo/pulls',
+        query: const <String, String>{'state': 'open'},
+      ),
+    );
+    return <int>{
+      for (final item in items)
+        if (item['number'] is int) item['number'] as int,
+    };
+  }
+
   /// Every run in [repo], newest first, in pages of 100.
   Future<List<WorkflowRun>> listRuns(String repo, {int maxPages = 500}) async {
     final items = await _pages(
@@ -383,6 +421,8 @@ class GitHubClient {
     int maxPages = 500,
   }) async {
     final items = <Map<String, Object?>>[];
+    int? lastTotal;
+    GitHubReply? lastReply;
     for (var page = 1; page <= maxPages; page += 1) {
       final reply = await call(
         GitHubRequest(
@@ -395,6 +435,7 @@ class GitHubClient {
           },
         ),
       );
+      lastReply = reply;
       if (!reply.ok) throw GitHubFailure(base, reply);
       final body = reply.json;
       final Object? listed = itemsKey == null
@@ -415,13 +456,42 @@ class GitHubClient {
           if (item is Map<String, Object?>) item,
       ];
       items.addAll(batch);
-      if (batch.isEmpty) break;
       final total = body is Map<String, Object?> ? body['total_count'] : null;
+      if (total is int) lastTotal = total;
+      if (batch.isEmpty) {
+        // Fail closed: an empty page before reaching total_count means the
+        // listing is truncated, not complete.
+        if (lastTotal != null && items.length < lastTotal) {
+          throw GitHubFailure(
+            base,
+            GitHubReply(
+              statusCode: reply.statusCode,
+              headers: reply.headers,
+              body:
+                  'truncated pagination: received ${items.length} of $lastTotal items',
+            ),
+          );
+        }
+        break;
+      }
       if (total is int) {
         if (items.length >= total) break;
       } else if (batch.length < perPage) {
         break;
       }
+    }
+    if (lastTotal != null && items.length < lastTotal) {
+      // maxPages was exhausted before the walk reached total_count.
+      final last = lastReply!;
+      throw GitHubFailure(
+        base,
+        GitHubReply(
+          statusCode: last.statusCode,
+          headers: last.headers,
+          body:
+              'truncated pagination: received ${items.length} of $lastTotal items (maxPages=$maxPages)',
+        ),
+      );
     }
     return items;
   }
@@ -464,19 +534,21 @@ class GitHubClient {
   }
 }
 
-/// `GITHUB_TOKEN`, else whatever `gh auth token` prints, else null.
+/// `GITHUB_TOKEN`, else `GH_TOKEN`, else whatever `gh auth token` prints,
+/// else null.
 ///
-/// Both are named in the usage error, because a caller that has one and not the
-/// other needs to know which one this run looked for.
+/// All three sources are named in the usage error, because a caller that has
+/// one and not the other needs to know which one this run looked for.
 Future<String?> resolveGithubToken({
   Map<String, String>? environment,
   Future<String?> Function()? ghToken,
 }) async {
-  final env = (environment ?? Platform.environment)['GITHUB_TOKEN'];
-  if (env != null && env.trim().isNotEmpty) return env.trim();
-  final token = await (ghToken ?? _ghAuthToken)();
-  if (token == null) return null;
-  final trimmed = token.trim();
+  final env = (environment ?? Platform.environment);
+  final fromEnv = env['GITHUB_TOKEN'] ?? env['GH_TOKEN'];
+  if (fromEnv != null && fromEnv.trim().isNotEmpty) return fromEnv.trim();
+  final fromGh = await (ghToken ?? _ghAuthToken)();
+  if (fromGh == null) return null;
+  final trimmed = fromGh.trim();
   return trimmed.isEmpty ? null : trimmed;
 }
 

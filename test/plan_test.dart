@@ -786,5 +786,164 @@ jobs:
         reason: 'the quoted path is consumed whole',
       );
     });
+
+    test(
+      'an echo that merely names a mutation package is not a sweep (#339)',
+      () {
+        expect(
+          mutationScopeOf(
+            mutationJob('verify', <String>[
+              'echo "coverage: zuraffa_mutation_gate \$COVERED / \$TOTAL executable '
+                  'lines (\$PCT%) < floor \$FLOOR%"',
+            ]),
+          ),
+          MutationScope.none,
+          reason: 'an echo argument is text, not an invocation (#339)',
+        );
+      },
+    );
+
+    test(
+      'a printf that merely names a mutation package is not a sweep (#339)',
+      () {
+        expect(
+          mutationScopeOf(
+            mutationJob('verify', <String>[
+              "printf 'coverage: zuraffa_mutation_gate %s/%s lines\\n' "
+                  '\$COVERED \$TOTAL',
+            ]),
+          ),
+          MutationScope.none,
+          reason: 'a printf argument is text, not an invocation (#339)',
+        );
+      },
+    );
+
+    test('a real sweep beside an echo mentioning the package still runs full (#339)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'echo "coverage: zuraffa_mutation_gate \$COVERED / \$TOTAL"',
+            'dart run zuraffa_mutation_gate:zmutation_gate --run '
+                'mutation-scope.xml --shard 0/4',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'the real sweep still classifies full beside the echo (#339)',
+      );
+    });
+
+    test('a changed-only sweep beside an echo stays changed (#339)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'echo "coverage: zuraffa_mutation_gate \$COVERED / \$TOTAL"',
+            'zmutation_gate --changed-only',
+          ]),
+        ),
+        MutationScope.changed,
+        reason:
+            'the changed slice still classifies changed beside the echo (#339)',
+      );
+    });
+
+    test(
+      'a dart run of a script path naming the package is not a sweep (#339)',
+      () {
+        expect(
+          mutationScopeOf(
+            mutationJob('verify', <String>[
+              'dart run bin/zuraffa_mutation_gate_example.dart',
+            ]),
+          ),
+          MutationScope.none,
+          reason: 'a script path is not a mutation invocation (#339)',
+        );
+      },
+    );
+
+    test(
+      'a dart run script path beside a real sweep still runs full (#339)',
+      () {
+        expect(
+          mutationScopeOf(
+            mutationJob('mutation', <String>[
+              'dart run bin/zuraffa_mutation_gate_example.dart',
+              'dart run zuraffa_mutation_gate:zmutation_gate --run '
+                  'mutation-scope.xml --shard 0/4',
+            ]),
+          ),
+          MutationScope.full,
+          reason: 'the real sweep still classifies full beside the script path (#339)',
+        );
+      },
+    );
+
+    test('a script-path invocation of the real gate ratchet still classifies full (#385)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'dart run bin/zmutation_gate.dart ratchet --budget 100 '
+                '--max-files 10',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'the real gate CLI swept by script path is a sweep (#385)',
+      );
+    });
+
+    test('a script-path tree-guard restore is not a sweep (#385)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            'dart run bin/zmutation_gate.dart tree-guard --restore',
+          ]),
+        ),
+        MutationScope.none,
+        reason:
+            'it restores the tree the sweep mutated; it mutates nothing (#385)',
+      );
+    });
+
+    test('a script-path certify is not a sweep (#385)', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('certify', <String>[
+            'dart run bin/zmutation_gate.dart certify --head HEAD',
+          ]),
+        ),
+        MutationScope.none,
+        reason: 'the certification decision reads evidence; it mutates nothing (#385)',
+      );
+    });
+
+    test('a `: ` shell no-op stub before a sweep still classifies full', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            ': zmutation_gate --run mutation-scope.xml',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'the no-op names the command it stubs',
+      );
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            ': dart run zuraffa_mutation_gate:zmutation_gate --run '
+                'mutation-scope.xml',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'a stubbed `dart run` invocation is still a sweep',
+      );
+    });
+
+    test('a lone `:` no-op invokes no mutation command', () {
+      expect(
+        mutationScopeOf(mutationJob('mutation', <String>[':'])),
+        MutationScope.none,
+      );
+    });
   });
 }

@@ -12,7 +12,7 @@ import 'proof_check.dart';
 /// Runs the proof gate for the current repository.
 class ProofCheckCommand {
   ProofCheckCommand({required this.root, void Function(String)? emit})
-    : emit = emit ?? stdout.writeln;
+    : emit = emit ?? stderr.writeln;
 
   /// The repository root the gate runs in.
   final String root;
@@ -40,19 +40,34 @@ class ProofCheckCommand {
       stdout.writeln(_usage(parser));
       return 0;
     }
+    if (args.rest.isNotEmpty) {
+      stderr.writeln(
+        'proof-check: unexpected argument(s): ${args.rest.join(' ')}\n'
+        '${parser.usage}',
+      );
+      return 2;
+    }
     final appPath = args['app'] as String?;
     final check = ProofCheck(root: root);
-    final result = await check.run(
-      app: appPath != null,
-      appPath: appPath ?? '.',
-    );
+    final ProofResult result;
+    try {
+      result = await check.run(app: appPath != null, appPath: appPath ?? '.');
+    } on ProcessException catch (error) {
+      stderr.writeln(
+        'proof-check: could not run ${check.zfaExecutable}: '
+        '${error.message} (activate zuraffa_codegen)',
+      );
+      return 2;
+    }
 
-    // The zfa JSON report goes to stdout for the job log; the verdict line
-    // names the exit-code protocol entry so skew/conflict are visible.
+    // The zfa JSON report goes to stdout verbatim (pure JSON for `jq`
+    // consumers); the verdict summary and any captured zfa stderr go to
+    // stderr so the stdout stream stays pure JSON.
     if (result.report.trim().isNotEmpty) stdout.write(result.report);
     emit(result.summary);
 
     if (!result.passesJob) {
+      if (result.stderr.isNotEmpty) stderr.writeln(result.stderr);
       stderr.writeln('proof-check: FAIL — ${result.summary}');
       return 1;
     }
@@ -66,7 +81,7 @@ Runs `zfa proof check --json` (the package chain) or, with --app, `zfa proof
 check --app <path> --json` (consumer-app hygiene), validates a committed
 .zfa/proof_allowlist.json (every entry needs reason+issue+expires), and exits
 through the zfa ExitProtocol: 0 pass, 1 fail, and 2 on a usage error. The tool version is pinned by
-the caller (zuraffa_codegen 8.0.0-dev.66 in the reusable workflows).
+the caller (zuraffa_codegen 8.0.0-dev.70 in the reusable workflows).
 
 ${parser.usage}''';
 }

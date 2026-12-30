@@ -175,14 +175,44 @@ class StatusProbe {
       stderr.writeln(parser.usage);
       return 2;
     }
+    if (pid <= 0) {
+      stderr.writeln('status: --pid must be a positive process id, got $pid');
+      return 2;
+    }
+
+    // Optional numeric counters: an absent/empty flag means "not given", but a
+    // non-empty non-integer value is a usage error (exit 2), never a silent
+    // null, so `--done abc` cannot masquerade as "no total".
+    String? invalidFlag;
+    int? numericFlag(String key) {
+      final raw = args[key];
+      if (raw == null) return null;
+      final text = '$raw'.trim();
+      if (text.isEmpty) return null;
+      final parsed = int.tryParse(text);
+      if (parsed == null) {
+        invalidFlag = 'status: --$key must be an integer, got "$text"';
+        return null;
+      }
+      return parsed;
+    }
+
+    final done = numericFlag('done');
+    final total = numericFlag('total');
+    final exitCode = numericFlag('exit-code');
+    if (invalidFlag != null) {
+      stderr.writeln(invalidFlag);
+      stderr.writeln(parser.usage);
+      return 2;
+    }
 
     final status = await probe(
       pid: pid,
       phase: args['phase'] as String?,
       log: args['log'] as String?,
-      done: int.tryParse('${args['done'] ?? ''}'),
-      total: int.tryParse('${args['total'] ?? ''}'),
-      exitCode: int.tryParse('${args['exit-code'] ?? ''}'),
+      done: done,
+      total: total,
+      exitCode: exitCode,
     );
 
     if (args['json'] as bool) {

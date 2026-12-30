@@ -64,30 +64,18 @@ void _checkRegistryLaw(
           final dependency = entry.key;
           if (dependency is! String) continue;
           if (ManifestCheck.isPubDevExclusive(dependency) &&
-              !ManifestCheck.isDualHostAllowed(dependency)) {
-            if (section == 'dependency_overrides') {
-              violations.add(
-                ManifestViolation(
-                  path: document.path,
-                  message:
-                      "registry rule "
-                      "'zuzu-override-of-pubdev-package': "
-                      "dependency_overrides must not target pub.dev-only "
-                      "package '$dependency'",
-                ),
-              );
-            } else if (_hostedUrl(entry.value) ==
-                ManifestCheck.pubZuzuDevHost) {
-              violations.add(
-                ManifestViolation(
-                  path: document.path,
-                  message:
-                      "registry rule "
-                      "'zuzu-override-of-pubdev-package': pub.dev-only "
-                      "package '$dependency' is hosted on ${ManifestCheck.pubZuzuDevHost}",
-                ),
-              );
-            }
+              !ManifestCheck.isDualHostAllowed(dependency) &&
+              _hostedUrl(entry.value) == ManifestCheck.pubZuzuDevHost) {
+            violations.add(
+              ManifestViolation(
+                path: document.path,
+                message:
+                    "registry rule "
+                    "'zuzu-override-of-pubdev-package': pub.dev-only "
+                    "package '$dependency' is hosted on "
+                    '${ManifestCheck.pubZuzuDevHost}',
+              ),
+            );
           }
           if (isPubDevPackage &&
               zuzuHosted.contains(dependency) &&
@@ -135,26 +123,32 @@ Set<String>? _registry(String root, String path) {
   return names;
 }
 
-Future<Set<String>> _probeZuzuRegistry(
+Future<({Set<String> hosted, List<String> unreachable})> _probeZuzuRegistry(
   http.Client client,
   Duration timeout,
   List<_ManifestPackage> packages,
 ) async {
-  final names = <String>{};
   final candidates = <String>{
     for (final package in packages)
       if (package.name != null) package.name!,
-  };
-  await Future.wait(<Future<void>>[
-    for (final name in candidates)
-      _isOnZuzuDev(client, timeout, name).then((hosted) {
-        if (hosted) names.add(name);
-      }),
-  ]);
-  return names;
+  }.toList();
+  final results = await Future.wait(
+    candidates.map((name) => _isOnZuzuDev(client, timeout, name)),
+  );
+  final hosted = <String>{};
+  final unreachable = <String>[];
+  for (var i = 0; i < candidates.length; i++) {
+    final result = results[i];
+    if (result == true) {
+      hosted.add(candidates[i]);
+    } else if (result == null) {
+      unreachable.add(candidates[i]);
+    }
+  }
+  return (hosted: hosted, unreachable: unreachable);
 }
 
-Future<bool> _isOnZuzuDev(
+Future<bool?> _isOnZuzuDev(
   http.Client client,
   Duration timeout,
   String name,
@@ -163,14 +157,22 @@ Future<bool> _isOnZuzuDev(
     final response = await client
         .get(Uri.parse('${ManifestCheck.pubZuzuDevHost}/api/packages/$name'))
         .timeout(timeout);
-    return response.statusCode == 200;
+    if (response.statusCode == 200) return true;
+    if (response.statusCode == 404) return false;
+    // Any other status (429, 5xx, ...) is unknown, not absent: the caller
+    // must fail closed rather than treat the package as not hosted.
+    return null;
   } on Exception {
-    return false;
+    // Timeout, transport error, etc. — unknown, not absent.
+    return null;
   }
 }
 
 bool _resolvesThroughRegistry(Object? entry) {
-  if (entry is String) return true;
+  // A bare `foo:` in YAML is null; pub resolves it as `foo: any` from the
+  // default registry, so it resolves through the registry like any other
+  // version constraint.
+  if (entry == null || entry is String) return true;
   if (entry is! YamlMap) return false;
   if (entry.containsKey('path') ||
       entry.containsKey('git') ||

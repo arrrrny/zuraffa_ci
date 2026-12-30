@@ -10,6 +10,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
 import 'workspace_command.dart';
+import 'coverage/exemptions.dart';
 
 part 'manifest/federated.dart';
 part 'manifest/lockstep.dart';
@@ -219,7 +220,7 @@ class ManifestCheck {
     try {
       args = parser.parse(arguments);
     } on FormatException catch (error) {
-      stderr.writeln('manifest-check: ${error.message}\n\n$parser');
+      stderr.writeln('manifest-check: ${error.message}\n\n${parser.usage}');
       return 2;
     }
     if (args['help'] as bool) {
@@ -252,9 +253,25 @@ class ManifestCheck {
     final violations = <ManifestViolation>[];
     final packages = _packages(root, violations);
     if (args['live'] as bool) {
-      pubZuzuDevPackages.addAll(
-        await _probeZuzuRegistry(client, liveProbeTimeout, packages),
+      final probe = await _probeZuzuRegistry(
+        client,
+        liveProbeTimeout,
+        packages,
       );
+      pubZuzuDevPackages.addAll(probe.hosted);
+      // Fail closed: a package whose pub.zuzu.dev probe errored (timeout,
+      // non-200/404) is not "absent" — it is unknown, and the registry laws
+      // must not silently skip it.
+      for (final name in probe.unreachable) {
+        violations.add(
+          ManifestViolation(
+            path: 'pubspec.yaml',
+            message:
+                'registry probe unreachable for $name on '
+                '${ManifestCheck.pubZuzuDevHost}',
+          ),
+        );
+      }
     }
     violations.addAll(_applyRules(profile, packages, pubZuzuDevPackages));
     if (violations.isEmpty) {
