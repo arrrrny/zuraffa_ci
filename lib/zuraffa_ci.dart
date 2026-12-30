@@ -67,6 +67,8 @@ export 'src/report.dart'
         renderPlan,
         renderResults,
         renderScopeNotice;
+// Issue #335: the one spawn/kill primitive for a whole process group.
+export 'src/process_group.dart' show ProcessGroupHandle, spawnProcessGroup;
 // Issue #333: expose the train/status/sweep_progress/command_progress
 // subsystems through the primary barrel. These root libraries own parts, so
 // the exports come from the roots (a part cannot be exported directly —

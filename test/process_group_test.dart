@@ -49,7 +49,7 @@ void main() {
         addTearDown(() async {
           final pgid = handle.pgid;
           if (pgid != null) {
-            Process.runSync('kill', <String>['-KILL', '--', '-${pgid}']);
+            Process.runSync('kill', <String>['-KILL', '--', '-$pgid']);
           }
           await handle.process.exitCode;
         });
@@ -143,8 +143,10 @@ void main() {
           <String>['/c', 'timeout', '/t', '30'],
         );
         expect(handle.pgid, isNull, reason: 'Windows runs ungrouped');
-        addTearDown(() => handle.kill());
-        handle.kill();
+        addTearDown(() async {
+          await handle.kill();
+        });
+        await handle.kill();
         await handle.process.exitCode.timeout(const Duration(seconds: 10));
       },
       tags: <String>['windows'],
