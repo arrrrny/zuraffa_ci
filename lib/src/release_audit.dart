@@ -274,19 +274,21 @@ class ReleaseAudit {
                 .join('; ');
     }
     final primary = statuses.first;
+    // The aggregate's identity fields must describe the failing member, not
+    // the first (possibly OK) member; single-member and all-ok repos keep
+    // describing themselves through [primary].
+    final reference = failing.isNotEmpty ? failing.first : primary;
 
     return ReleaseFinding(
       repo: repo,
       branch: branchName,
       verdict: verdict,
-      package: primary.name,
-      version: primary.version,
-      registries: primary.registries,
+      package: reference.name,
+      version: reference.version,
+      registries: reference.registries,
       ahead: ahead ?? 0,
       behind: behind ?? 0,
-      releaseCommit: statuses.length == 1
-          ? primary.releaseCommit
-          : (failing.first.releaseCommit ?? primary.releaseCommit),
+      releaseCommit: reference.releaseCommit,
       detail: detail,
     );
   }

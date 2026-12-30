@@ -670,6 +670,11 @@ void main() {
 
         expect(finding.isFailure, isTrue);
         expect(finding.detail, contains('packages/b'));
+        // The aggregate finding's identity fields must describe the failing
+        // member, not the OK first member (review finding on #395).
+        expect(finding.package, 'zuraffa_b');
+        expect(finding.version, '2.0.0');
+        expect(finding.registries, isEmpty);
       },
     );
 
