@@ -11,6 +11,8 @@ class WorkflowRun {
     required this.status,
     required this.conclusion,
     required this.createdAt,
+    this.event,
+    this.pullRequestNumbers = const <int>[],
   });
 
   final int id;
@@ -33,6 +35,13 @@ class WorkflowRun {
   final String? conclusion;
   final DateTime createdAt;
 
+  /// The event that triggered the run (`pull_request`, `push`, `schedule`, …).
+  final String? event;
+
+  /// The pull requests this run belongs to. Empty for a push or schedule run,
+  /// and also when the payload omits `pull_requests`.
+  final List<int> pullRequestNumbers;
+
   /// A run that is neither finished nor failed — it is holding, or about to
   /// hold, a runner slot.
   bool get active =>
@@ -54,6 +63,8 @@ class WorkflowRun {
     final branch = json['head_branch'];
     final status = json['status'];
     final conclusion = json['conclusion'];
+    final event = json['event'];
+    final rawPullRequests = json['pull_requests'];
     return WorkflowRun(
       id: id,
       workflowId: workflowId is int ? workflowId : null,
@@ -62,6 +73,13 @@ class WorkflowRun {
       status: status is String ? status : 'unknown',
       conclusion: conclusion is String ? conclusion : null,
       createdAt: createdAt.toUtc(),
+      event: event is String ? event : null,
+      pullRequestNumbers: <int>[
+        if (rawPullRequests is List<Object?>)
+          for (final pullRequest in rawPullRequests)
+            if (pullRequest is Map<String, Object?>)
+              if (pullRequest['number'] is int) pullRequest['number'] as int,
+      ],
     );
   }
 }

@@ -45,32 +45,35 @@ ScriptGuardResult interceptDestructiveCacheCommands(
 /// alone, like in [interceptDestructiveCacheCommands].
 String applyTestConcurrency(String script, int concurrency) {
   if (concurrency < 1) return script;
-  return _rewriteCodeLines(script, (line) {
-    final code = _codeOnly(line);
-    if (RegExp(r'\bdart\s+test\b').hasMatch(code)) {
-      if (RegExp(r'(^|\s)-j(\d|\s|$)|\s--concurrency[= ]').hasMatch(code)) {
-        return line;
+  return _rewriteCodeLines(
+    script,
+    (line) => _rewriteSegments(line, (segment) {
+      final code = _codeOnly(segment);
+      if (RegExp(r'\bdart\s+test\b').hasMatch(code)) {
+        if (RegExp(r'(^|\s)-j(\d|\s|$)|\s--concurrency[= ]').hasMatch(code)) {
+          return segment;
+        }
+        return _replaceCodeMatch(
+          segment,
+          code,
+          RegExp(r'\bdart\s+test\b'),
+          'dart test -j $concurrency',
+        );
       }
-      return _replaceCodeMatch(
-        line,
-        code,
-        RegExp(r'\bdart\s+test\b'),
-        'dart test -j $concurrency',
-      );
-    }
-    if (RegExp(r'\bflutter\s+test\b').hasMatch(code)) {
-      if (RegExp(r'(^|\s)-j(\d|\s|$)|\s--concurrency[= ]').hasMatch(code)) {
-        return line;
+      if (RegExp(r'\bflutter\s+test\b').hasMatch(code)) {
+        if (RegExp(r'(^|\s)-j(\d|\s|$)|\s--concurrency[= ]').hasMatch(code)) {
+          return segment;
+        }
+        return _replaceCodeMatch(
+          segment,
+          code,
+          RegExp(r'\bflutter\s+test\b'),
+          'flutter test --concurrency=$concurrency',
+        );
       }
-      return _replaceCodeMatch(
-        line,
-        code,
-        RegExp(r'\bflutter\s+test\b'),
-        'flutter test --concurrency=$concurrency',
-      );
-    }
-    return line;
-  });
+      return segment;
+    }),
+  );
 }
 
 /// Adds a per-test timeout to a bare `dart test` / `flutter test`, so an
@@ -84,21 +87,24 @@ String applyTestConcurrency(String script, int concurrency) {
 String applyTestTimeout(String script, String timeout) {
   final value = timeout.trim();
   if (value.isEmpty) return script;
-  return _rewriteCodeLines(script, (line) {
-    final code = _codeOnly(line);
-    for (final command in const <String>['dart test', 'flutter test']) {
-      final pattern = RegExp('\\b${command.replaceFirst(' ', r'\s+')}\\b');
-      if (!pattern.hasMatch(code)) continue;
-      if (RegExp(r'\s--timeout[= ]').hasMatch(code)) return line;
-      return _replaceCodeMatch(
-        line,
-        code,
-        pattern,
-        '$command --timeout $value',
-      );
-    }
-    return line;
-  });
+  return _rewriteCodeLines(
+    script,
+    (line) => _rewriteSegments(line, (segment) {
+      final code = _codeOnly(segment);
+      for (final command in const <String>['dart test', 'flutter test']) {
+        final pattern = RegExp('\\b${command.replaceFirst(' ', r'\s+')}\\b');
+        if (!pattern.hasMatch(code)) continue;
+        if (RegExp(r'\s--timeout[= ]').hasMatch(code)) return segment;
+        return _replaceCodeMatch(
+          segment,
+          code,
+          pattern,
+          '$command --timeout $value',
+        );
+      }
+      return segment;
+    }),
+  );
 }
 
 /// Replaces the first [pattern] match of [code] in [line].
@@ -115,6 +121,54 @@ String _replaceCodeMatch(
   final match = pattern.firstMatch(code);
   if (match == null) return line;
   return line.replaceRange(match.start, match.end, replacement);
+}
+
+/// One half-open span of [line] in character offsets.
+typedef _Span = ({int start, int end});
+
+/// Rewrites every unquoted segment of [line] — split on `&&`, `||`, `;`, `|`
+/// at the offsets [_codeOnly] reports, so a separator inside quotes or
+/// backslash-escaped stays inside its segment — with [rewriteSegment], then
+/// rejoins the segments with their original separators. A line with no
+/// unquoted separator is rewritten whole as a single segment.
+String _rewriteSegments(
+  String line,
+  String Function(String segment) rewriteSegment,
+) {
+  final code = _codeOnly(line);
+  final separators = <_Span>[];
+  var index = 0;
+  while (index < code.length) {
+    final char = code[index];
+    if (char == '\\' && index + 1 < code.length) {
+      index += 2; // escaped character: not a separator
+      continue;
+    }
+    if (code.startsWith('&&', index) || code.startsWith('||', index)) {
+      separators.add((start: index, end: index + 2));
+      index += 2;
+      continue;
+    }
+    if (char == ';' || char == '|') {
+      separators.add((start: index, end: index + 1));
+      index += 1;
+      continue;
+    }
+    index += 1;
+  }
+  if (separators.isEmpty) return rewriteSegment(line);
+  final parts = <String>[];
+  var cursor = 0;
+  for (final separator in separators) {
+    parts.add(line.substring(cursor, separator.start));
+    parts.add(line.substring(separator.start, separator.end));
+    cursor = separator.end;
+  }
+  parts.add(line.substring(cursor));
+  for (var i = 0; i < parts.length; i += 2) {
+    parts[i] = rewriteSegment(parts[i]);
+  }
+  return parts.join();
 }
 
 /// Applies [rewrite] to every code line of [script]. Lines inside a heredoc
@@ -148,6 +202,7 @@ List<_Heredoc> _heredocOpeners(String line) {
   final openers = <_Heredoc>[];
   String? quote;
   var index = 0;
+  var arithDepth = 0;
   while (index < line.length) {
     final char = line[index];
     if (quote != null) {
@@ -169,7 +224,24 @@ List<_Heredoc> _heredocOpeners(String line) {
       index += 2;
       continue;
     }
+    if (char == '(' && index + 1 < line.length && line[index + 1] == '(') {
+      arithDepth += 1;
+      index += 2;
+      continue;
+    }
+    if (char == ')' &&
+        index + 1 < line.length &&
+        line[index + 1] == ')' &&
+        arithDepth > 0) {
+      arithDepth -= 1;
+      index += 2;
+      continue;
+    }
     if (char == '<' && index + 1 < line.length && line[index + 1] == '<') {
+      if (arithDepth > 0) {
+        index += 2; // arithmetic bit-shift, not a heredoc opener
+        continue;
+      }
       var cursor = index + 2;
       var stripTabs = false;
       if (cursor < line.length && line[cursor] == '-') {
