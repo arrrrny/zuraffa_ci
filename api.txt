@@ -5,9 +5,9 @@ executables:
   local_ci
   zci: local_ci
 package:zuraffa_ci/zuraffa_ci.dart:
-  engineVersionLine (static const getter: String = 'zuraffa_ci 1.5.13')
+  engineVersionLine (static const getter: String = 'zuraffa_ci 1.5.14')
   packageName (static const getter: String = 'zuraffa_ci')
-  packageVersion (static const getter: String = '1.5.13')
+  packageVersion (static const getter: String = '1.5.14')
   trainExclusions (static const getter: Map<String, String> = {'zorphy': 'own 3.9.x line and its own release process', 'zuraffa_ci': 'own semver (1.x), tooling rather than a published plugin', 'zuraffa_mutation_gate': 'own semver (0.x), tooling rather than a plugin', 'zuraffa_browser': 'private app', 'zuraffa_browser_core': 'private library', 'zuraffa_flutter': 'published by zuraffa/scripts/publish.sh in the same run', 'zuraffa-zed': 'a Zed extension, shipped as a PR to the extensions repo', 'zuraffa-demo': 'not a published package', 'zuraffa-speckit': 'not a published package'})
   alreadyExistsSince (function: Future<bool> Function(String, int))
   apiGoldenDiff (function: List<String> Function(String, String))
