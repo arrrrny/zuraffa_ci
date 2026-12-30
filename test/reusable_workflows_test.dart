@@ -277,6 +277,58 @@ ${withLines.join('\n')}
     expect(before, contains('GITHUB_PATH'));
   });
 
+  test('the app pr-lane pins the zuraffa CLI version through env (A2)', () {
+    // An unpinned `dart pub global activate zuraffa` pulls whatever is on
+    // pub.dev at build time: a reproducibility hole and a supply-chain
+    // window. The lane takes a `zuraffa-version` input with a pinned
+    // default and binds it through env, never inline interpolation.
+    final doc = document('reusable-zuraffa-app.yml');
+    final on =
+        doc[true] as Map<Object?, Object?>? ??
+        doc['on'] as Map<Object?, Object?>?;
+    final call = (on?['workflow_call'] as Map<Object?, Object?>?) ?? {};
+    final inputs = call['inputs'] as Map<Object?, Object?>?;
+    final versionInput = inputs?['zuraffa-version'] as Map<Object?, Object?>?;
+    final versionDefault = versionInput?['default'] as String?;
+    expect(
+      versionDefault,
+      isNotNull,
+      reason: 'the zuraffa-version input is declared',
+    );
+    expect(
+      RegExp(r'^\d+\.\d+\.\d+').hasMatch(versionDefault ?? ''),
+      true,
+      reason: 'the default is a pinned version, not "latest" or empty',
+    );
+
+    final jobs = doc['jobs'] as Map<Object?, Object?>;
+    final lane = jobs['pr-lane'] as Map<Object?, Object?>;
+    for (final step in lane['steps'] as List<Object?>) {
+      final stepMap = step as Map<Object?, Object?>;
+      final run = stepMap['run'];
+      if (run is String && run.contains('pub global activate zuraffa')) {
+        final env = stepMap['env'] as Map<Object?, Object?>?;
+        expect(
+          env,
+          isNotNull,
+          reason: 'the activation binds the version through env',
+        );
+        expect(
+          (env!['INPUT_ZURAFFA_VERSION'] as String?) ?? '',
+          contains('inputs.zuraffa-version'),
+          reason: 'INPUT_ZURAFFA_VERSION comes from the workflow input',
+        );
+        expect(
+          run,
+          isNot(contains(r'${{ inputs.')),
+          reason: 'the version is never interpolated inline',
+        );
+        return;
+      }
+    }
+    fail('no zuraffa activation step found in the app pr-lane');
+  });
+
   test('CI is latest-run; a release workflow is never made cancelable', () {
     // The newest run certifies the cumulative HEAD: consecutive merges share
     // one workflow/ref group and cancel the superseded run. A release,

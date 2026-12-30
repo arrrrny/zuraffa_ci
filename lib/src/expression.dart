@@ -121,7 +121,9 @@ class ExpressionContext {
   /// context lookup. The prefix lookups in [_resolve] are ambiguous with this
   /// (`inputs.a == 'x'` would otherwise swallow the comparison as an input
   /// name), so they never run on a match.
-  static final RegExp _operatorLike = RegExp("==|!=|&&|\\|\\||[!()'\"]");
+  static final RegExp _operatorLike = RegExp(
+    "==|!=|<=|>=|<|>|&&|\\|\\||[!()'\"]",
+  );
 
   static final RegExp _functionCall = RegExp(
     r'^([A-Za-z_][A-Za-z0-9_-]*)\((.*)\)$',
@@ -394,6 +396,12 @@ class ExpressionContext {
     for (var i = 0; i < raw.length; i++) {
       final character = raw[i];
       if (character == "'") {
+        if (quoted && i + 1 < raw.length && raw[i + 1] == "'") {
+          // Doubled single quote escapes a literal quote inside a string.
+          buffer.write("''");
+          i += 1;
+          continue;
+        }
         quoted = !quoted;
         buffer.write(character);
         continue;
@@ -541,6 +549,7 @@ bool? evaluateCondition(
 
 bool _truthy(Object? value) {
   if (value is bool) return value;
+  if (value is num) return value != 0 && !value.isNaN;
   if (value == null) return false;
   return value.toString().isNotEmpty;
 }
