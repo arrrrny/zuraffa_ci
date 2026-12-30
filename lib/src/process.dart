@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'cleanup.dart';
+import 'process_group.dart';
 import 'runner/step_process.dart' show abortGracePeriod;
 
 /// Runs [executable] with [arguments] in [workingDirectory] to completion.
@@ -22,12 +23,14 @@ import 'runner/step_process.dart' show abortGracePeriod;
 /// suite finishes. A `\r\n` pair is one terminator, and a multi-byte UTF-8
 /// character split across two reads is decoded whole, never as two marks.
 ///
-/// [timeout] bounds the whole run: when it elapses the child is asked to stop
-/// with `SIGTERM`, and `SIGKILL` follows after [abortGracePeriod], so a child
-/// that traps or ignores the first signal cannot outlive the bound. A
-/// grandchild that inherited the output pipes does not unbind the run either:
-/// once the escalation is spent the run settles with the child's exit code and
-/// the output collected so far. The result carries the signal exit code, so a
+/// [timeout] bounds the whole run: when it elapses the child's process group
+/// is asked to stop with `SIGTERM`, and `SIGKILL` follows after
+/// [abortGracePeriod], so a child that traps or ignores the first signal
+/// cannot outlive the bound. The escalation takes the whole group, so
+/// grandchildren go too; a descendant that escaped the group and still holds
+/// an output pipe does not unbind the run either: once the escalation is
+/// spent the run settles with the child's exit code and the output collected
+/// so far. The result carries the signal exit code, so a
 /// caller reads a timeout like any other failure. While the child runs it is
 /// registered with the shared [CleanupRegistry], so an abort
 /// (`SIGINT`/`SIGTERM`) kills it too instead of leaking it; the registration
@@ -39,43 +42,35 @@ Future<ProcessResult> processRun(
   void Function(String line)? onLine,
   Duration? timeout,
 }) async {
-  final process = await Process.start(
+  final handle = await spawnProcessGroup(
     executable,
     arguments,
     workingDirectory: workingDirectory,
   );
+  final process = handle.process;
   // `Process.run` hands the child EOF on stdin; `Process.start` leaves the
   // pipe open, so a child that reads stdin would block forever. Nothing here
   // feeds it, so close it before pumping the output.
   await process.stdin.close();
 
-  // The child is gone once its exit code is in. The kill path reads this flag
-  // so it never escalates on a pid that already exited (and could be reused).
-  var exited = false;
-  final exit = process.exitCode.then((code) {
-    exited = true;
-    return code;
-  });
+  // The child's exit code, for the result. The primitive owns the group and
+  // the escalation, so the run settles when the whole tree is gone.
+  final exit = process.exitCode;
 
-  // SIGTERM is a request: a child with a cleanup handler needs a moment to
-  // honour it, and one that traps or ignores it must still not outlive the
-  // bound. The grace window is the abort path's, and the escalation ends in
-  // the uncatchable signal.
+  // SIGTERM is a request: the primitive escalates to SIGKILL after the grace
+  // window, so a child that traps or ignores the first signal cannot outlive
+  // the bound. The escalation takes the whole group, not just the direct pid.
   final escalated = Completer<void>();
-  Timer? escalateTimer;
-  void terminate() {
-    process.kill(ProcessSignal.sigterm);
-    escalateTimer ??= Timer(abortGracePeriod, () {
-      if (!exited) process.kill(ProcessSignal.sigkill);
-      if (!escalated.isCompleted) escalated.complete();
-    });
+  Future<void> terminate() async {
+    await handle.terminate(grace: abortGracePeriod);
+    if (!escalated.isCompleted) escalated.complete();
   }
 
   final cleanup = CleanupRegistry.instance;
   cleanup.register(terminate);
   final Timer? timeoutTimer = timeout == null
       ? null
-      : Timer(timeout, terminate);
+      : Timer(timeout, () => unawaited(terminate()));
 
   final stdoutBuffer = StringBuffer();
   final stderrBuffer = StringBuffer();
@@ -135,7 +130,6 @@ Future<ProcessResult> processRun(
     );
   } finally {
     timeoutTimer?.cancel();
-    escalateTimer?.cancel();
     cleanup.unregister(terminate);
   }
 }

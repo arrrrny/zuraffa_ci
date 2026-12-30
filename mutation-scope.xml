@@ -60,6 +60,7 @@
     <file>lib/src/paths.dart</file>
     <file>lib/src/plan.dart</file>
     <file>lib/src/process.dart</file>
+    <file>lib/src/process_group.dart</file>
     <file>lib/src/progress.dart</file>
     <file>lib/src/proof/allowlist.dart</file>
     <file>lib/src/proof/command.dart</file>
@@ -94,8 +95,6 @@
     <file>lib/src/strings.dart</file>
     <file>lib/src/sweep_progress.dart</file>
     <file>lib/src/train/io.dart</file>
-    <file>lib/src/train/process.dart</file>
-    <file>lib/src/train/io_publish.dart</file>
     <file>lib/src/train/registry.dart</file>
     <file>lib/src/train/trainer.dart</file>
     <file>lib/src/train_plan.dart</file>
@@ -207,54 +206,22 @@
 
     <!-- ==== runner/step_process.dart ==== -->
 
-    <!-- The non-setsid wrapper path is unreachable where the sweep runs.
-         `_hasSetsid` probes `which setsid`: on ubuntu-latest (the gate host)
-         it exists, so every `if (!_hasSetsid)` body is dead there. The
-         wrapper is the macOS fallback and is covered where it runs. Each
-         pattern is anchored to its own call site so it masks only the
-         mutant it proves.
+    <!-- The #335 adoption moved the spawn and the TERM/KILL escalation into
+         lib/src/process_group.dart (ProcessGroupHandle) and deleted the
+         non-setsid bash wrapper and its pid file, so the exclusions anchored
+         to that removed code are gone here (they mask nothing now). The
+         primitive carries its own scope and tests. What remains is the
+         watchdog/heartbeat logic in this file, whose equivalent mutants are
+         still proved: -->
 
-         The `group` wait and the pid-file read in abortStep: -->
-    <regex pattern="var group = _hasSetsid \? process\.pid : null;\n\s*if \(!_hasSetsid\) \{" />
-    <!-- The pid-file wait in the watchdog's timeout path: -->
-    <regex pattern="await Future&lt;void&gt;\.delayed\(const Duration\(milliseconds: 20\)\);" />
-    <!-- The wrapper script's job control and argv: -->
-    <regex pattern="'set -m" />
-    <regex pattern="'set \+m" />
-    <regex pattern="&lt;String&gt;\[wrapper\.path, pidFile\.path, shellExecutable, \.\.\.shellArgs\]" />
-    <!-- The wrapper delete in the scratch cleanup: on the sweep host the
-         non-setsid wrapper path never runs (see above), so wrapperFile is
-         null and the call is a no-op; dropping it changes nothing observable
-         there, and it is covered where the wrapper exists (macOS). -->
-    <regex pattern="if \(wrapperFile != null\) _deleteQuietly\(wrapperFile\);" />
-
-    <!-- The `target == null` fallbacks are unreachable on a setsid host: the
-         step runs in its own session, so its positive group id is never the
-         runner's own and `ps` exists there. The first two patterns cover the
-         watchdog's fallback; the third covers the abort path's else, whose
-         bounded wait is dead for the same reason. -->
-    <regex pattern="\} else if \(name == 'KILL'\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);" />
-    <regex pattern="process\.kill\(ProcessSignal\.sigkill\);\n\s*\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);" />
-    <regex pattern="\} else \{\n\s*process\.kill\(ProcessSignal\.sigterm\);\n\s*if \(!await waitUntilGone\(\n\s*\(\) =&gt; _processAlive\(process\.pid\),\n\s*grace: abortGracePeriod,\n\s*\)\) \{\n\s*process\.kill\(ProcessSignal\.sigkill\);\n\s*\}" />
-
-    <!-- Equivalent mutants, proved by running both spellings:
-         - bash accepts `+c` exactly like `-c` and `+TERM` exactly like
-           `-TERM` (checked against a live process group: the group died and
-           the exit status was 0), and _signalGroup discards its exit status,
-           so `|| true` vs `&& true` changes nothing anyone can read;
-         - the wrapper is executed as `bash wrapper.sh`, so its shebang is
-           never consulted;
-         - a negative Timer.periodic period is treated as zero by Dart: the
-           callback is idempotent and cancels itself, so only the tick rate
-           changes, never a verdict;
-         - the default idle window is only consulted when no idle timeout is
-           passed, and telling 900 from -900 needs a 15-minute silent step:
-           the gate's own command timeout is 900 s, so the mutant cannot be
-           observed inside the gate. -->
-    <regex pattern="'kill -\$signal -- -\$pgid 2>/dev/null \|\| true'" />
-    <regex pattern="Process\.runSync\('bash', &lt;String&gt;\[\n\s*'-c'," />
-    <regex pattern="#!/bin/bash" />
+    <!-- A negative Timer.periodic period is treated as zero by Dart: the
+         callback is idempotent and cancels itself, so only the tick rate
+         changes, never a verdict. -->
     <regex pattern="Timer\.periodic\(const Duration\(milliseconds: 100\)" />
+    <!-- The default idle window is only consulted when no idle timeout is
+         passed, and telling 900 from -900 needs a 15-minute silent step:
+         the gate's own command timeout is 900 s, so the mutant cannot be
+         observed inside the gate. -->
     <regex pattern="static const int defaultIdleTimeoutSeconds = 15 \* 60;" />
 
     <!-- ==== workflow_loader.dart ==== -->

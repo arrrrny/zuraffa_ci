@@ -17,6 +17,7 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import 'cleanup.dart';
+import 'process_group.dart';
 import 'status.dart';
 
 part 'command_progress/command_runner.dart';
