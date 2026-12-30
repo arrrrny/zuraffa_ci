@@ -234,11 +234,14 @@ this account: 53 repos, 3 stale runs to cancel, ~40,000 runs of history
 5,000 cap deleted 4,992. Both passes are planned and printed before anything is
 touched: a cleanup nobody can review before it acts is a script, not a gate.
 
-- **cancel** an `in_progress` / `queued` / `waiting` run whose own branch has a
-  newer run **of the same workflow** — a scheduled janitor run on the default
-  branch is not a supersession of another workflow's active run. The newest run
-  of a workflow on a branch is never cancelled — it is the run somebody is
-  waiting for.
+- **cancel** an `in_progress` / `queued` / `waiting` run when its own branch has
+  a newer run **of the same workflow** (a scheduled janitor run on the default
+  branch is not a supersession of another workflow's active run), when the run
+  belongs to a pull request that is no longer open, or when it is older than
+  `--max-age-hours` (default 0 = off). The newest run of a workflow on a branch
+  is kept unless the pull-request or age rule applies.
+- a cancel GitHub refuses as already gone or never queued (HTTP 404/409), and a
+  delete of a run already gone (404), count as **skipped**, not failed.
 - **delete** a `completed` run older than `--older-than` (default 30 days). The
   newest run of each branch stays whatever its age, so the head verdict is still
   readable, and a run that is not `completed` is never touched.
@@ -266,8 +269,8 @@ cancel arrrrny/zuraffa#490 (feat/x, superseded by 491)
 delete arrrrny/zuraffa#450 (CI Gate, 2026-09-15T08:00:00Z)
 ```
 
-`--json` owns stdout (`cancelled`, `deleted`, `kept`, `failed`, `repos`,
-`rateLimit`), and every human line goes to stderr. Exit codes: `0` clean, `1` a
+`--json` owns stdout (`cancelled`, `deleted`, `skipped`, `kept`, `failed`,
+`repos`, `rateLimit`), and every human line goes to stderr. Exit codes: `0` clean, `1` a
 cancel or delete failed, `2` usage (including a plan printed without `--yes`),
 `3` the rate floor stopped the run early.
 
