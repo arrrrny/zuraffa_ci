@@ -663,4 +663,61 @@ void main() {
       });
     },
   );
+
+  group('wave 2: expression contract parity (E3-E6)', () {
+    test('E3: GHA truthiness and loose equality coerce across types', () {
+      expect(evaluateCondition('0', context), isFalse);
+      expect(evaluateCondition("'0'", context), isTrue);
+      expect(evaluateCondition('false == 0', context), isTrue);
+      expect(evaluateCondition("false == ''", context), isTrue);
+      expect(evaluateCondition('null == 0', context), isTrue);
+      expect(evaluateCondition('null == false', context), isTrue);
+      expect(evaluateCondition("null == ''", context), isTrue);
+      expect(evaluateCondition("'0' == 0", context), isTrue);
+      expect(evaluateCondition("'' == 0", context), isTrue);
+      expect(evaluateCondition('true == 1', context), isTrue);
+    });
+
+    test(
+      'E4: contains(List, item) checks element membership, not substring',
+      () {
+        expect(
+          evaluateCondition(
+            "contains(fromJSON('[\"foobar\"]'), 'foo')",
+            context,
+          ),
+          isFalse,
+        );
+        expect(
+          evaluateCondition(
+            "contains(fromJSON('[\"foobar\"]'), 'FOOBAR')",
+            context,
+          ),
+          isTrue,
+        );
+        expect(evaluateCondition("contains('foobar', 'foo')", context), isTrue);
+      },
+    );
+
+    test('E5: doubled single-quote escapes survive argument splitting', () {
+      // The comma sits inside the ''-escaped literal: a wrong split hides it.
+      expect(
+        evaluateCondition("contains('it''s, fine', ',')", context),
+        isTrue,
+      );
+      expect(
+        evaluateCondition("contains('it''s, fine', 's, f')", context),
+        isTrue,
+      );
+      expect(
+        evaluateCondition("contains('it''s, fine', 'x')", context),
+        isFalse,
+      );
+    });
+
+    test('E6: strict < and > comparisons dispatch as operators', () {
+      expect(context.expand(r'${{ 1 < 2 }}'), 'true');
+      expect(context.expand(r'${{ 2 > 3 }}'), 'false');
+    });
+  });
 }

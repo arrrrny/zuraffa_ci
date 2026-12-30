@@ -13,3 +13,4 @@ mutation-test-report/
 # `dart test --coverage` writes a `<suite>.vm.json` beside every suite path;
 # a local coverage run must not leave them in the checkout.
 *.vm.json
+.mcp.json

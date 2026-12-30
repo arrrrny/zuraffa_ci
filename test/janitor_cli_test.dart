@@ -408,6 +408,107 @@ void main() {
       expect(harness.reportText, contains('plan: 2 cancel, 2 delete, 4 keep'));
     });
 
+    test(
+      '--max-age-hours cancels a non-protected active run past its age',
+      () async {
+        final harness = Harness(
+          api: FixtureApi(
+            overrides: <String, GitHubReply>{
+              'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+                <Map<String, Object?>>[
+                  <String, Object?>{
+                    'id': 800,
+                    'workflow_id': 1,
+                    'name': 'CI Gate',
+                    'head_branch': 'feat/x',
+                    'event': 'push',
+                    'status': 'in_progress',
+                    'conclusion': null,
+                    'created_at': '2026-12-10T06:00:00Z',
+                  },
+                ],
+              ),
+            },
+          ),
+        );
+        expect(
+          await harness.run(<String>[
+            '--owner',
+            'arrrrny',
+            '--repos',
+            'zorphy',
+            '--max-age-hours',
+            '24',
+            '--dry-run',
+            '-v',
+          ]),
+          0,
+        );
+        expect(
+          harness.reportText,
+          contains(
+            'cancel arrrrny/zorphy#800 '
+            '(CI Gate, feat/x, active longer than 24h)',
+          ),
+        );
+        expect(
+          harness.reportText,
+          contains('plan: 1 cancel, 0 delete, 0 keep'),
+        );
+      },
+    );
+
+    test('--max-age-hours cancels a newest release run past its age '
+        '(age cap overrides never-cancel, #298)', () async {
+      // The merged base's planner documents: a release stuck past the
+      // active-age cap is stale, so the age cap cancels the NEWEST
+      // release/publish/deploy run where the never-cancel policy would
+      // otherwise keep it. A superseded release stays kept (see the
+      // superseded/newest test below). This updates the previous attempt's
+      // 'keep' expectation to the base's deliberate rule.
+      final harness = Harness(
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+              <Map<String, Object?>>[
+                <String, Object?>{
+                  'id': 801,
+                  'workflow_id': 2,
+                  'name': 'Release',
+                  'head_branch': 'v9.9.9',
+                  'event': 'push',
+                  'status': 'in_progress',
+                  'conclusion': null,
+                  'created_at': '2026-12-10T05:00:00Z',
+                },
+              ],
+            ),
+          },
+        ),
+      );
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--max-age-hours',
+          '24',
+          '--dry-run',
+          '-v',
+        ]),
+        0,
+      );
+      expect(
+        harness.reportText,
+        contains(
+          'cancel arrrrny/zorphy#801 '
+          '(Release, v9.9.9, active longer than 24h)',
+        ),
+      );
+      expect(harness.reportText, contains('plan: 1 cancel, 0 delete, 0 keep'));
+    });
+
     test('a superseded release past its age is kept, a newest one is cancelled', () async {
       // Pins the age-cap-overrides-never-cancel rule to the NEWEST run: an
       // older Release on the same branch, superseded and past the cap, must

@@ -81,6 +81,11 @@ int scratchAnswer(int input) => input * 2;
         reason: 'zci api-golden check:\n${check.stdout}\n${check.stderr}',
       );
     },
+    // Drives the real analyzer via api_summary, so it is inherently slow:
+    // ~28s alone but >120s (the dart_test.yaml global) under the coverage
+    // suite on a loaded shared host. The cap is a hang-guard, not a loosened
+    // assertion — write must still succeed and the written golden must still
+    // pass check.
     timeout: const Timeout(Duration(minutes: 10)),
   );
 }
