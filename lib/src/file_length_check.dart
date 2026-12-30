@@ -15,6 +15,8 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import 'glob.dart';
+import 'file_length_check_glob.dart';
+import 'paths.dart';
 
 /// Generated-output patterns excluded from the ceiling by default.
 ///
@@ -351,10 +353,37 @@ class FileLengthCheck {
         );
       }
       for (final dir in expanded) {
-        _collectDartFiles(dir, excludePatterns, found, excluded);
+        _collectDartFiles(
+          _resolveRootPath(dir),
+          excludePatterns,
+          found,
+          excluded,
+        );
       }
     }
-    return (scanned: found, excluded: excluded, error: null);
+    // Overlapping roots can scan a shared file twice; report each path once.
+    final seenScanned = <String>{};
+    final scanned = <_ScannedFile>[
+      for (final f in found)
+        if (seenScanned.add(f.path)) f,
+    ];
+    final uniqueExcluded = <String>{...excluded}.toList();
+    return (scanned: scanned, excluded: uniqueExcluded, error: null);
+  }
+
+  /// The real path of a scan root: a symlinked root is resolved to its target
+  /// so `--roots linklib` (link → `lib`) scans the target instead of exiting 2,
+  /// while `_collectDartFiles` still refuses to follow symlinks during the walk.
+  String _resolveRootPath(String path) {
+    if (FileSystemEntity.typeSync(path, followLinks: false) !=
+        FileSystemEntityType.link) {
+      return path;
+    }
+    try {
+      return File(path).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return path;
+    }
   }
 
   void _collectDartFiles(
@@ -363,7 +392,7 @@ class FileLengthCheck {
     List<_ScannedFile> found,
     List<String> excluded,
   ) {
-    final type = FileSystemEntity.typeSync(path);
+    final type = FileSystemEntity.typeSync(path, followLinks: false);
     if (type == FileSystemEntityType.notFound) return;
     if (type == FileSystemEntityType.file) {
       if (p.extension(path) == '.dart') {
@@ -377,7 +406,7 @@ class FileLengthCheck {
       return;
     }
     if (type != FileSystemEntityType.directory) return;
-    final children = Directory(path).listSync()
+    final children = Directory(path).listSync(followLinks: false)
       ..sort((a, b) => a.path.compareTo(b.path));
     for (final child in children) {
       if (child is Directory) {
@@ -403,56 +432,7 @@ class FileLengthCheck {
       }
       return null;
     }
-    return _expandGlobDirs(token.split('/'), 0, root);
-  }
-
-  List<String> _expandGlobDirs(
-    List<String> segments,
-    int index,
-    String current,
-  ) {
-    if (index == segments.length) return [current];
-    final segment = segments[index];
-    if (segment.contains('?')) {
-      // A `?` pattern matches one non-`/` character per `?` (see glob.dart),
-      // and — unlike `*`, which expands directories only — a pattern with `?`
-      // also matches a file when it is the last segment, so a root like
-      // `lib/?.dart` finds the file it names.
-      final results = <String>[];
-      final children = Directory(current).listSync()
-        ..sort((a, b) => a.path.compareTo(b.path));
-      final isLast = index == segments.length - 1;
-      for (final child in children) {
-        if (!matchesGlob(segment, p.basename(child.path))) continue;
-        if (isLast) {
-          // A file root is scanned too (`_collectDartFiles` handles files).
-          results.add(child.path);
-        } else if (child is Directory) {
-          results.addAll(_expandGlobDirs(segments, index + 1, child.path));
-        }
-      }
-      return results;
-    }
-    if (segment != '*' && segment != '**') {
-      final next = p.join(current, segment);
-      if (FileSystemEntity.typeSync(next) != FileSystemEntityType.directory) {
-        return const <String>[];
-      }
-      return _expandGlobDirs(segments, index + 1, next);
-    }
-    final results = <String>[];
-    if (segment == '**') {
-      // `**` also matches zero segments.
-      results.addAll(_expandGlobDirs(segments, index + 1, current));
-    }
-    final children = Directory(current).listSync()
-      ..sort((a, b) => a.path.compareTo(b.path));
-    for (final child in children) {
-      if (child is Directory) {
-        results.addAll(_expandGlobDirs(segments, index + 1, child.path));
-      }
-    }
-    return results;
+    return expandGlobDirs(token.split('/'), 0, root);
   }
 
   bool _matchesAny(List<String> patterns, String path) =>
@@ -483,17 +463,27 @@ class FileLengthCheck {
       return (entries: <_AllowlistEntry>[], error: 'missing');
     }
     final entries = <_AllowlistEntry>[];
+    final seen = <String>{};
+    final none = <_AllowlistEntry>[];
     for (final raw in file.readAsLinesSync()) {
       final line = raw.trim();
       if (line.isEmpty || line.startsWith('#')) continue;
       final parts = line.split(RegExp(r'\s+'));
       if (parts.length != 2) {
-        return (entries: const <_AllowlistEntry>[], error: 'malformed');
+        return (entries: none, error: 'malformed');
       }
       final count = int.tryParse(parts[1]);
       if (count == null) {
-        return (entries: const <_AllowlistEntry>[], error: 'malformed');
+        return (entries: none, error: 'malformed');
       }
+      final bad = !seen.add(parts[0])
+          ? 'contains duplicate entry "${parts[0]}"'
+          : count < 1
+          ? 'has non-positive baseline for "${parts[0]}"'
+          : !insideResolved(root, p.join(root, parts[0]))
+          ? 'escapes repository root: "${parts[0]}"'
+          : null;
+      if (bad != null) return (entries: none, error: bad);
       entries.add(_AllowlistEntry(parts[0], count));
     }
     return (entries: entries, error: null);

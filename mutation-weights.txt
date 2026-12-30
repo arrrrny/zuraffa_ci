@@ -220,6 +220,33 @@ lib/src/file_length_check.dart 197
 # mutant-span lib/src/file_length_check.dart 543 543
 # mutant-span lib/src/file_length_check.dart 548 548
 # mutant-span lib/src/file_length_check.dart 553 553
+lib/src/file_length_check_glob.dart 31
+# mutant-line lib/src/file_length_check_glob.dart 22 2
+# mutant-line lib/src/file_length_check_glob.dart 32 2
+# mutant-line lib/src/file_length_check_glob.dart 34 1
+# mutant-line lib/src/file_length_check_glob.dart 38 2
+# mutant-line lib/src/file_length_check_glob.dart 39 1
+# mutant-line lib/src/file_length_check_glob.dart 44 10
+# mutant-line lib/src/file_length_check_glob.dart 45 1
+# mutant-line lib/src/file_length_check_glob.dart 46 2
+# mutant-line lib/src/file_length_check_glob.dart 49 3
+# mutant-line lib/src/file_length_check_glob.dart 52 3
+# mutant-line lib/src/file_length_check_glob.dart 54 1
+# mutant-line lib/src/file_length_check_glob.dart 59 2
+# mutant-line lib/src/file_length_check_glob.dart 60 1
+# mutant-span lib/src/file_length_check_glob.dart 22 24
+# mutant-span lib/src/file_length_check_glob.dart 32 32
+# mutant-span lib/src/file_length_check_glob.dart 34 35
+# mutant-span lib/src/file_length_check_glob.dart 38 39
+# mutant-span lib/src/file_length_check_glob.dart 39 39
+# mutant-span lib/src/file_length_check_glob.dart 44 44
+# mutant-span lib/src/file_length_check_glob.dart 45 45
+# mutant-span lib/src/file_length_check_glob.dart 46 46
+# mutant-span lib/src/file_length_check_glob.dart 49 49
+# mutant-span lib/src/file_length_check_glob.dart 52 52
+# mutant-span lib/src/file_length_check_glob.dart 54 54
+# mutant-span lib/src/file_length_check_glob.dart 59 60
+# mutant-span lib/src/file_length_check_glob.dart 60 60
 lib/src/glob.dart 14
 lib/src/hooks/command.dart 132
 lib/src/init.dart 170
