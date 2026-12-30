@@ -376,6 +376,7 @@ class CoverageCommand {
                   usesFlutter: usesFlutter,
                   tags: tags,
                   excludeTags: excludeTags,
+                  hostOs: hostOs,
                 ),
               ),
             )

@@ -66,6 +66,8 @@
     <file>lib/src/proof/proof_check.dart</file>
     <file>lib/src/publish_check.dart</file>
     <file>lib/src/release_audit.dart</file>
+    <file>lib/src/release_audit/git_and_registry.dart</file>
+    <file>lib/src/release_audit/models.dart</file>
     <file>lib/src/report.dart</file>
     <file>lib/src/reusable_workflows.dart</file>
     <file>lib/src/run_progress.dart</file>
@@ -91,6 +93,8 @@
     <file>lib/src/strings.dart</file>
     <file>lib/src/sweep_progress.dart</file>
     <file>lib/src/train/io.dart</file>
+    <file>lib/src/train/io_process.dart</file>
+    <file>lib/src/train/io_publish.dart</file>
     <file>lib/src/train/registry.dart</file>
     <file>lib/src/train/trainer.dart</file>
     <file>lib/src/train_plan.dart</file>

@@ -278,7 +278,7 @@ dependency_overrides:
     var attempt = 0;
     while (true) {
       attempt += 1;
-      if (await _isLive(package, version, base)) {
+      if (await _isLive(package, version, base, deadline: deadline)) {
         _owner._progress?.update(
           attempt,
           detail: '$package $version is live on $base',
@@ -301,15 +301,38 @@ dependency_overrides:
     }
   }
 
+  /// The budget for one request: whatever of [deadline] remains when the
+  /// request starts, capped at 20s. Recomputed per request, so a fast first
+  /// GET cannot hand a stale budget to the second and run past the overall
+  /// `--wait-seconds` deadline.
+  Duration _perRequestBudget(DateTime deadline) {
+    final remaining = deadline.difference(_owner.now());
+    if (remaining <= Duration.zero) return Duration.zero;
+    return remaining < const Duration(seconds: 20)
+        ? remaining
+        : const Duration(seconds: 20);
+  }
+
   static String _registryBase(String registry) =>
       registry.replaceFirst(RegExp(r'/+$'), '');
 
   /// True when [registry] lists [version] AND serves its version document.
-  Future<bool> _isLive(String package, String version, String registry) async {
+  ///
+  /// Every GET is bounded by the remaining [deadline] (capped at 20s) so a
+  /// stalled registry socket cannot hang the poll past `--wait-seconds`;
+  /// [TimeoutException] and [IOException] are transient misses and the caller
+  /// retries until the deadline.
+  Future<bool> _isLive(
+    String package,
+    String version,
+    String registry, {
+    required DateTime deadline,
+  }) async {
+    if (deadline.difference(_owner.now()) <= Duration.zero) return false;
     try {
-      final listing = await _owner.client.get(
-        Uri.parse('$registry/api/packages/$package'),
-      );
+      final listing = await _owner.client
+          .get(Uri.parse('$registry/api/packages/$package'))
+          .timeout(_perRequestBudget(deadline));
       if (listing.statusCode != 200) return false;
       final doc = jsonDecode(listing.body);
       final versions = doc is Map<String, Object?> ? doc['versions'] : null;
@@ -318,10 +341,15 @@ dependency_overrides:
         (entry) => entry is Map && entry['version'] == version,
       );
       if (!listed) return false;
-      final resolved = await _owner.client.get(
-        Uri.parse('$registry/api/packages/$package/versions/$version'),
-      );
+      if (deadline.difference(_owner.now()) <= Duration.zero) return false;
+      final resolved = await _owner.client
+          .get(Uri.parse('$registry/api/packages/$package/versions/$version'))
+          .timeout(_perRequestBudget(deadline));
       return resolved.statusCode == 200;
+    } on TimeoutException {
+      return false;
+    } on IOException {
+      return false;
     } on http.ClientException {
       return false;
     } on FormatException {

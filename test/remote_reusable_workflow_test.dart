@@ -89,6 +89,28 @@ void main() {
       expect(ReusableWorkflowRef.parse('arrrrny//.github/w.yml@$sha'), isNull);
     });
 
+    test('a path traversal or empty/dot path segment is rejected', () {
+      expect(ReusableWorkflowRef.parse('owner/repo/../secret@sha'), isNull);
+      expect(
+        ReusableWorkflowRef.parse(
+          'owner/repo/.github/workflows/../../x.yml@sha',
+        ),
+        isNull,
+      );
+      expect(ReusableWorkflowRef.parse('owner/repo/a/../b.yml@sha'), isNull);
+      expect(ReusableWorkflowRef.parse('owner/repo/./x.yml@sha'), isNull);
+      expect(ReusableWorkflowRef.parse('owner/repo//x.yml@sha'), isNull);
+    });
+
+    test('a traversal or whitespace in owner, repo or ref is rejected', () {
+      expect(ReusableWorkflowRef.parse('owner/./repo/x.yml@sha'), isNull);
+      expect(ReusableWorkflowRef.parse('owner/../repo/x.yml@sha'), isNull);
+      expect(ReusableWorkflowRef.parse('own er/repo/x.yml@sha'), isNull);
+      expect(ReusableWorkflowRef.parse('owner/re po/x.yml@sha'), isNull);
+      expect(ReusableWorkflowRef.parse('owner/repo/x.yml@..'), isNull);
+      expect(ReusableWorkflowRef.parse('owner/repo/x.yml@main branch'), isNull);
+    });
+
     test('a deeper local path is still local, not a remote reference', () {
       expect(ReusableWorkflowRef.parse('./lib/src/x@ref'), isNull);
     });
@@ -409,6 +431,31 @@ jobs:
     const String leaf =
         'on: [workflow_call]\njobs:\n  ok:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n';
 
+    test(
+      'a non-timeout fetch error is a named gap and the rest still resolves',
+      () async {
+        write('.github/workflows/ci.yml', '''
+on: [pull_request]
+jobs:
+  first:
+    uses: $refA
+  second:
+    uses: $refB
+''');
+        final gaps = <String>[];
+        final resolved = await resolveRemoteReusableWorkflows(
+          repoRoot: repo.path,
+          fetch: (ref) async {
+            if (ref.key == refA) throw SocketException('boom');
+            return leaf;
+          },
+          onGap: gaps.add,
+        );
+        expect(resolved.keys, <String>[refB]);
+        expect(gaps.single, contains(refA));
+      },
+    );
+
     test('fetches a batch concurrently, capped at maxConcurrent', () async {
       write('.github/workflows/ci.yml', '''
 on: [pull_request]
@@ -502,6 +549,44 @@ jobs:
       );
       expect(body, 'the-yaml');
       expect(requested, ReusableWorkflowRef.parse(remoteUses)!.rawUri);
+    });
+
+    test(
+      'a UTF-8 em-dash in the body decodes cleanly without a charset header',
+      () async {
+        final client = MockClient(
+          (request) async => http.Response.bytes(
+            utf8.encode('workflow — name'),
+            200,
+            headers: const {'content-type': 'text/plain'},
+          ),
+        );
+        final body = await fetchReusableWorkflow(
+          ReusableWorkflowRef.parse(remoteUses)!,
+          client: client,
+          environment: <String, String>{},
+          ghToken: () async => null,
+        );
+        expect(body, 'workflow — name');
+      },
+    );
+
+    test('malformed UTF-8 is replaced rather than throwing', () async {
+      final client = MockClient(
+        (request) async => http.Response.bytes(
+          <int>[0x66, 0x6F, 0x6F, 0xFF, 0x62],
+          200,
+          headers: const {'content-type': 'text/plain'},
+        ),
+      );
+      final body = await fetchReusableWorkflow(
+        ReusableWorkflowRef.parse(remoteUses)!,
+        client: client,
+        environment: <String, String>{},
+        ghToken: () async => null,
+      );
+      expect(body, isNotNull);
+      expect(body, contains('\uFFFD'));
     });
 
     test(
