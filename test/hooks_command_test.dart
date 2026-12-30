@@ -76,7 +76,7 @@ void main() {
 #!/bin/sh
 # zci-hooks: managed by `zci hooks`
 # staged format, analyze and manifest-check
-exec zci hooks run pre-commit "\$@"
+exec zci hooks run pre-commit --profile kernel "\$@"
 ''',
           'pre-push': '''
 #!/bin/sh
@@ -538,6 +538,18 @@ exec zci hooks run pre-push "\$@"
       expect(calls, isEmpty);
       expect(errors.join('\n'), contains('manifest-check[kernel] failed'));
     });
+
+    test('a malformed pubspec.yaml fails closed with a clean error', () async {
+      File(p.join(repo.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: [unclosed\n');
+      final lib = Directory(p.join(repo.path, 'lib'))..createSync();
+      File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
+      Process.runSync('git', <String>['-C', repo.path, 'add', '-A']);
+
+      expect(await command().run(<String>['run', 'pre-commit']), 1);
+      expect(errors.join('\n'), contains('hooks: malformed pubspec.yaml'));
+      expect(errors.join('\n'), isNot(contains('YamlException')));
+    });
   });
 
   group('pre-push', () {
@@ -652,18 +664,22 @@ exec zci hooks run pre-push "\$@"
       expect(errors, isEmpty);
     });
 
-    test('a ref line naming an unknown commit is reported', () async {
-      final now = head();
-      final bogus = 'deadbeef' * 5;
+    test(
+      'a ref line naming an unknown commit fails closed and reports',
+      () async {
+        final now = head();
+        final bogus = 'deadbeef' * 5;
 
-      expect(
-        await command().runPrePush(
-          refs: <String>['refs/heads/x $now refs/heads/x $bogus'],
-        ),
-        0,
-      );
-      expect(errors.join('\n'), contains('could not compare'));
-    });
+        expect(
+          await command().runPrePush(
+            refs: <String>['refs/heads/x $now refs/heads/x $bogus'],
+          ),
+          1,
+        );
+        expect(errors.join('\n'), contains('could not compare'));
+        expect(errors.join('\n'), contains('failing closed'));
+      },
+    );
 
     test('ignores a malformed ref line', () async {
       expect(await command().runPrePush(refs: <String>['too short']), 0);
@@ -696,6 +712,165 @@ exec zci hooks run pre-push "\$@"
         remote,
         local,
       ]);
+    });
+  });
+
+  group('issue 316 regressions', () {
+    test(
+      'install --profile app persists the profile in the pre-commit stub',
+      () async {
+        expect(await command().run(<String>['install', '--profile', 'app']), 0);
+
+        expect(
+          File(hookPath('pre-commit')).readAsStringSync(),
+          contains('exec zci hooks run pre-commit --profile app "\$@"'),
+        );
+        // pre-push carries no profile flag.
+        expect(
+          File(hookPath('pre-push')).readAsStringSync(),
+          contains('exec zci hooks run pre-push "\$@"'),
+        );
+      },
+    );
+
+    test(
+      'runPreCommit skips *.zorphy.dart in dart format but still analyzes them',
+      () async {
+        final lib = Directory(p.join(repo.path, 'lib'))..createSync();
+        File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
+        File(p.join(lib.path, 'gen.zorphy.dart'))
+            .writeAsStringSync('// generated\nint g() => 2;\n');
+        Process.runSync('git', <String>[
+          '-C',
+          repo.path,
+          'add',
+          'lib/a.dart',
+          'lib/gen.zorphy.dart',
+        ]);
+
+        expect(await command().run(<String>['run', 'pre-commit']), 0);
+
+        final formatCall = calls.firstWhere(
+          (call) =>
+              call.length >= 2 && call[0] == 'dart' && call[1] == 'format',
+        );
+        expect(formatCall, contains('lib/a.dart'));
+        expect(formatCall, isNot(contains('lib/gen.zorphy.dart')));
+
+        final analyzeCall = calls.firstWhere(
+          (call) =>
+              call.length >= 2 && call[0] == 'dart' && call[1] == 'analyze',
+        );
+        expect(analyzeCall, contains('lib/gen.zorphy.dart'));
+      },
+    );
+
+    test(
+      'runPreCommit skips format when only generated zorphy files are staged',
+      () async {
+        final lib = Directory(p.join(repo.path, 'lib'))..createSync();
+        File(p.join(lib.path, 'gen.zorphy.dart'))
+            .writeAsStringSync('// generated\nint g() => 2;\n');
+        Process.runSync('git', <String>[
+          '-C',
+          repo.path,
+          'add',
+          'lib/gen.zorphy.dart',
+        ]);
+
+        expect(await command().run(<String>['run', 'pre-commit']), 0);
+
+        expect(
+          calls.where(
+            (call) =>
+                call.length >= 2 && call[0] == 'dart' && call[1] == 'format',
+          ),
+          isEmpty,
+        );
+        final analyzeCall = calls.firstWhere(
+          (call) =>
+              call.length >= 2 && call[0] == 'dart' && call[1] == 'analyze',
+        );
+        expect(analyzeCall, contains('lib/gen.zorphy.dart'));
+      },
+    );
+
+    test('runPreCommit uses flutter analyze for a Flutter package', () async {
+      File(p.join(repo.path, 'pubspec.yaml')).writeAsStringSync(
+        'name: demo\n'
+        'version: 1.0.0\n'
+        'environment:\n'
+        '  sdk: ^3.0.0\n'
+        'dependencies:\n'
+        '  flutter:\n'
+        '    sdk: flutter\n',
+      );
+      final lib = Directory(p.join(repo.path, 'lib'))..createSync();
+      File(p.join(lib.path, 'a.dart')).writeAsStringSync('int a() => 1;\n');
+      Process.runSync('git', <String>['-C', repo.path, 'add', '-A']);
+
+      expect(await command().run(<String>['run', 'pre-commit']), 0);
+
+      final flutterAnalyze = calls.where(
+        (call) =>
+            call.length >= 2 && call[0] == 'flutter' && call[1] == 'analyze',
+      );
+      expect(flutterAnalyze, hasLength(1));
+      expect(flutterAnalyze.single, contains('--fatal-infos'));
+      expect(
+        calls.where(
+          (call) =>
+              call.length >= 2 && call[0] == 'dart' && call[1] == 'analyze',
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      'runPrePush fails closed when merge-base exits unexpectedly',
+      () async {
+        final failing = HooksCommand(
+          root: repo.path,
+          emit: lines.add,
+          emitError: errors.add,
+          gitProcess: (executable, arguments, directory) async =>
+              ProcessResult(0, 128, '', 'fatal: bad revision'),
+        );
+
+        expect(
+          await failing.runPrePush(
+            refs: <String>['refs/heads/x ${'a' * 40} refs/heads/x ${'b' * 40}'],
+          ),
+          1,
+        );
+        expect(errors.join('\n'), contains('git exit 128'));
+        expect(errors.join('\n'), contains('failing closed'));
+      },
+    );
+
+    test('runPrePush fails closed when rev-list exits unexpectedly', () async {
+      final failing = HooksCommand(
+        root: repo.path,
+        emit: lines.add,
+        emitError: errors.add,
+        gitProcess: (executable, arguments, directory) async {
+          // merge-base says "not an ancestor" (exit 1); rev-list then fails.
+          if (arguments.sublist(0, 3) ==
+              <String>['merge-base', '--is-ancestor']) {
+            return ProcessResult(0, 1, '', '');
+          }
+          return ProcessResult(0, 2, '', 'fatal: bad revision');
+        },
+      );
+
+      expect(
+        await failing.runPrePush(
+          refs: <String>['refs/heads/x ${'a' * 40} refs/heads/x ${'b' * 40}'],
+        ),
+        1,
+      );
+      expect(errors.join('\n'), contains('git exit 2'));
+      expect(errors.join('\n'), contains('failing closed'));
     });
   });
 }
