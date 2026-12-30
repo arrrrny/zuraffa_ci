@@ -98,6 +98,30 @@ dev_dependencies:
       expect(await check().run(<String>['--profile', 'ecosystem-flutter']), 0);
     });
 
+    test('zuraffa_flutter may declare flutter_test in production '
+        'dependencies', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zuraffa_flutter
+dependencies:
+  flutter_test:
+    sdk: flutter
+''');
+
+      expect(await check().run(<String>['--profile', 'ecosystem-flutter']), 0);
+    });
+
+    test('a non-family package still fails on flutter_test in production '
+        'dependencies', () async {
+      write(root.path, 'pubspec.yaml', '''
+name: zuraffa_ui_testing
+dependencies:
+  flutter_test:
+    sdk: flutter
+''');
+
+      expect(await check().run(<String>['--profile', 'ecosystem-flutter']), 1);
+    });
+
     test('kernel does not apply the dependency bans', () async {
       write(root.path, 'pubspec.yaml', '''
 name: demo
