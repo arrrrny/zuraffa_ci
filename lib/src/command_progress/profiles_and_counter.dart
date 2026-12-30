@@ -116,13 +116,23 @@ class CommandCounter {
   }
 
   void _read(String text) {
-    for (final rune in text.split('')) {
-      if (rune == '\n' || rune == '\r') {
+    // Scan the UTF-16 code units and slice each record out with substring, so
+    // a surrogate pair (an emoji outside the BMP, like 😀) stays one character
+    // instead of being split into two lone surrogates by `text.split('')`.
+    // Terminator semantics are unchanged: each `\r`/`\n` ends a record and an
+    // empty record is dropped.
+    var start = 0;
+    for (var index = 0; index < text.length; index += 1) {
+      final codeUnit = text.codeUnitAt(index);
+      if (codeUnit != 0x0A && codeUnit != 0x0D) continue;
+      final record = text.substring(start, index);
+      if (record.isNotEmpty) {
+        _pending.write(record);
         _endRecord();
-        continue;
       }
-      _pending.write(rune);
+      start = index + 1;
     }
+    _pending.write(text.substring(start));
     if (_pending.isNotEmpty) {
       // A `\r`-less partial line still moves the needle for a generic command:
       // bytes arrived, which is the only liveness signal it has.

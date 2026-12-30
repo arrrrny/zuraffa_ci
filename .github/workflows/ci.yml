@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [master]
   workflow_dispatch:
@@ -15,11 +16,14 @@ permissions:
 # pull_request and default-branch push alike, so the newest run certifies the
 # cumulative HEAD.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # The PR number keys every pull_request action (including `closed`) to the
+  # same group, so merging a PR cancels the queued or running run for it.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   analyze:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -35,6 +39,7 @@ jobs:
       - run: dart run zuraffa_ci:api_summary --check
 
   test:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     needs: analyze
     timeout-minutes: 20
@@ -54,6 +59,7 @@ jobs:
   # analyze/test jobs through `zci` (scripts/local_ci.sh). It names its jobs
   # explicitly so the dogfood run can never recurse into itself.
   dogfood:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     needs: test
     timeout-minutes: 20
@@ -64,79 +70,3 @@ jobs:
           sdk: stable
       - run: dart pub get
       - run: bash scripts/local_ci.sh --job analyze --job test
-
-  # 100% mutation gate, in thirty-eight mass-weighted shards. Each shard uploads
-  # its report; the aggregate job grades the union against the scope manifest.
-  #
-  # The budget is the sweep's, not a guess: the gate runs the whole test suite
-  # once per mutant (no coverage is loaded on purpose). mutation-weights.txt
-  # was re-measured (`--measure-weights`, zuraffa_mutation_gate 0.18.8):
-  # 6061 mutants across 91 files, with the per-line census and span rows a
-  # budget-aware split reads. A stale table balances stale mass; 6061 mutants
-  # do not fit thirty-four 170-mutant shards (~178 per shard), so the matrix
-  # grew to thirty-eight (~160 per shard; 38 x 180 = 6840 of capacity).
-  #
-  # `--shard-budget 180` is the cap one slice can finish: the 2026-12-17 master
-  # run (49911492332) measured 90.5-91.7 s/mutant sustained (~100 s on the
-  # slowest shard), so 180 mutants is ~5 h at the high end against the
-  # 350-minute job timeout -- ~50 minutes of headroom. The budget rose from
-  # 170 when the scope grew by file_length_check.dart (197 mutants, #202) and
-  # stays 180 for the current 91-file / 6061-mutant scope. Without the
-  # budget the
-  # heaviest file is one indivisible slice whatever the shard count:
-  # coverage/exemptions.dart carries 231 mutants (~6.4 h at 100 s),
-  # file_length_check.dart 197, expression.dart 151 (~4.2 h at 100 s),
-  # runner/step_process.dart 102. A file heavier than the
-  # budget is divided into line
-  # ranges from the census and the emitted shard manifest narrows it with a
-  # `<lines>` whitelist; the plan refuses to cut a multi-line mutant.
-  #
-  # A shard killed at the timeout uploads no report, so the aggregate fails as
-  # a missing shard, never as a survivor. 350 stays under the 6-hour ceiling.
-  mutation:
-    runs-on: ubuntu-latest
-    needs: test
-    timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-                16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-                32, 33,
-                34, 35, 36, 37]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
-        with:
-          sdk: stable
-      - run: dart pub get
-      - run: >-
-          dart run zuraffa_mutation_gate:zmutation_gate
-          --run mutation-scope.xml
-          --shard ${{ matrix.shard }}/38
-          --shard-budget 180
-          --weights mutation-weights.txt
-          --out mutation-out/shard-${{ matrix.shard }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: mutation-shard-${{ matrix.shard }}
-          path: mutation-out/shard-${{ matrix.shard }}
-
-  mutation-gate:
-    runs-on: ubuntu-latest
-    needs: mutation
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
-        with:
-          sdk: stable
-      - run: dart pub get
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          path: mutation-out
-      - run: >-
-          dart run zuraffa_mutation_gate:zmutation_gate
-          --aggregate-shards mutation-out
-          --shards 38

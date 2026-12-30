@@ -34,6 +34,37 @@ import 'planner.dart';
 import 'report.dart';
 import 'runs.dart';
 
+/// A transport that opens a fresh `HttpGitHubTransport` per send and closes
+/// it in `finally`, so a timeout on one request never closes the client another
+/// request is using. `HttpGitHubTransport`'s pinned close-on-timeout contract
+/// is untouched; this is what `JanitorCommand` uses when it owns no shared
+/// client, so one stalled repo cannot poison its siblings.
+class _PerRequestHttpTransport implements GitHubTransport {
+  _PerRequestHttpTransport({
+    required this.token,
+    required this.base,
+    required this.timeout,
+  });
+
+  final String token;
+  final String base;
+  final Duration timeout;
+
+  @override
+  Future<GitHubReply> send(GitHubRequest request) async {
+    final transport = HttpGitHubTransport(
+      token: token,
+      base: base,
+      timeout: timeout,
+    );
+    try {
+      return await transport.send(request);
+    } finally {
+      transport.close();
+    }
+  }
+}
+
 /// Runs `janitor` and returns the process exit code.
 ///
 /// Exit codes, as the README documents them: 0 clean, 1 something failed to
@@ -45,6 +76,8 @@ class JanitorCommand {
     this._resolveToken,
     this._now,
     this._sleep,
+    this.apiBase,
+    this.requestTimeout,
     void Function(String line)? report,
     void Function(String document)? emit,
   }) : _report = report ?? stderr.writeln,
@@ -59,6 +92,14 @@ class JanitorCommand {
   final Future<String?> Function()? _resolveToken;
   final DateTime Function()? _now;
   final Future<void> Function(Duration duration)? _sleep;
+
+  /// The API base and the per-request timeout the default transports send
+  /// with. Defaults reproduce the production values (`api.github.com`, 60 s);
+  /// the two seams exist so the concurrency test can drive the default path
+  /// against a local server with a short timeout without changing production
+  /// behaviour.
+  final String? apiBase;
+  final Duration? requestTimeout;
 
   /// Human output (stderr by default): the plan, the audit lines, the summary.
   final void Function(String line) _report;
@@ -104,6 +145,13 @@ class JanitorCommand {
         help:
             'Delete completed runs created more than this many days ago '
             '(accepts 30 or 30d).',
+      )
+      ..addOption(
+        'max-age-hours',
+        defaultsTo: '0',
+        help:
+            'Cancel active runs created more than this many hours ago, even '
+            'the newest run of their workflow (0 disables).',
       )
       ..addOption(
         'cap',
@@ -181,6 +229,11 @@ class JanitorCommand {
       );
       return 2;
     }
+    final maxAgeHours = int.tryParse(args['max-age-hours'] as String);
+    if (maxAgeHours == null || maxAgeHours < 0) {
+      _report('janitor: --max-age-hours needs a number, 0 or more');
+      return 2;
+    }
     final cap = int.tryParse(args['cap'] as String);
     if (cap == null || cap < 0) {
       _report('janitor: --cap needs a number, 0 or more');
@@ -202,18 +255,29 @@ class JanitorCommand {
       // Both sources are named: a caller that set one and not the other needs
       // to know which one this looked for.
       _report(
-        'janitor: no GitHub token — set GITHUB_TOKEN, or run '
-        '`gh auth login` so `gh auth token` answers. Neither was available.',
+        'janitor: no GitHub token — set GITHUB_TOKEN or GH_TOKEN, or run '
+        '`gh auth login` so `gh auth token` answers. None was available.',
       );
       return 2;
     }
 
-    final transport =
-        _transport ??
-        (_ownedTransport = HttpGitHubTransport(
-          token: token,
-          client: _httpClient,
-        ));
+    final GitHubTransport transport;
+    if (_transport != null) {
+      transport = _transport;
+    } else if (_httpClient != null) {
+      transport = _ownedTransport = HttpGitHubTransport(
+        token: token,
+        client: _httpClient,
+        base: apiBase ?? 'https://api.github.com',
+        timeout: requestTimeout ?? const Duration(seconds: 60),
+      );
+    } else {
+      transport = _PerRequestHttpTransport(
+        token: token,
+        base: apiBase ?? 'https://api.github.com',
+        timeout: requestTimeout ?? const Duration(seconds: 60),
+      );
+    }
     final client = GitHubClient(
       transport,
       rateFloor: rateFloor,
@@ -222,6 +286,7 @@ class JanitorCommand {
     );
     final now = (_now ?? () => DateTime.now().toUtc())();
     final olderThan = Duration(days: days);
+    final maxActiveAge = maxAgeHours > 0 ? Duration(hours: maxAgeHours) : null;
 
     // The repo set. It costs no request when the caller names its repos, which
     // is how every adapter runs: one repo, its own.
@@ -280,6 +345,32 @@ class JanitorCommand {
         readFailures.add('$repo: ${error.message}');
       }
     });
+
+    // The pull-request rule needs the open set for a repo with an active run
+    // that came from a pull request. A push or schedule run answers the
+    // question itself, so a repo without one spends no request here.
+    final openPullRequestsByRepo = <String, Set<int>>{};
+    if (!stopped && readFailures.isEmpty) {
+      await forEachBounded<String>(repos, concurrency, (repo) async {
+        if (stopped) return;
+        final runs = runsByRepo[repo]!;
+        if (!runs.any(
+          (run) => run.active && run.pullRequestNumbers.isNotEmpty,
+        )) {
+          return;
+        }
+        try {
+          openPullRequestsByRepo[repo] = await client
+              .listOpenPullRequestNumbers(repo);
+        } on RateFloorReached {
+          stopped = true;
+        } on GitHubFailure catch (error) {
+          readFailures.add('$repo: ${error.message}');
+        } on TransportFailure catch (error) {
+          readFailures.add('$repo: ${error.message}');
+        }
+      });
+    }
 
     if (stopped || readFailures.isNotEmpty) {
       // A partial read is not a plan: mutating on one would cancel a run whose
@@ -348,6 +439,8 @@ class JanitorCommand {
       now: now,
       olderThan: olderThan,
       cap: cap,
+      maxActiveAge: maxActiveAge,
+      openPullRequestsByRepo: openPullRequestsByRepo,
     );
 
     final verbose = args['verbose'] as bool;
@@ -374,6 +467,9 @@ class JanitorCommand {
           'janitor: nothing was cancelled or deleted — pass --yes to '
           'apply this plan',
         );
+        if (asJson) {
+          _emit(renderJanitorJson(plan: plan, outcome: outcome, dryRun: true));
+        }
         return 2;
       }
       if (asJson) {
@@ -449,21 +545,26 @@ class JanitorCommand {
 
   String _usage(ArgParser parser) => '''
 Usage: zci janitor [--owner <login>] [--repos a,b] [--older-than 30]
-                   [--cap 1000] [--concurrency 4] [--rate-floor 500]
-                   [--dry-run] [--yes] [--json] [-v]
+                   [--max-age-hours 0] [--cap 1000] [--concurrency 4]
+                   [--rate-floor 500] [--dry-run] [--yes] [--json] [-v]
 
 An account-level cleanup of an owner's GitHub Actions history, in two passes.
 
-  pass 1, cancel   an in_progress / queued / waiting run whose own branch has a
-                   NEWER run is stale: `concurrency: cancel-in-progress` only
-                   covers a ref somebody pushed again, so a run left behind by a
-                   rebase, a force-push or a deleted branch keeps its runner
-                   slot. The newest run of a branch is never cancelled.
+  pass 1, cancel   an in_progress / queued / waiting run is stale when its own
+                   branch has a NEWER run, when its pull request is no longer
+                   open, or when it is older than --max-age-hours (0 disables):
+                   `concurrency: cancel-in-progress` only covers a ref somebody
+                   pushed again, so a run left behind by a rebase, a force-push
+                   or a deleted branch keeps its runner slot. The newest run of
+                   a branch is kept unless the pull-request or age rule applies.
   pass 2, delete   a completed run older than --older-than is dead weight: the
                    record and its artifacts fill the small store. The newest run
                    of each branch is kept whatever its age, so the head verdict
                    stays readable, and a run that is not completed is never
                    touched.
+
+A cancel GitHub refuses as already gone or never queued (404/409), and a delete
+of a run already gone (404), are skipped, not failed.
 
 The plan is printed before anything is mutated. --dry-run stops there and
 mutates nothing; without --yes the plan is printed and the exit is 2.
@@ -473,7 +574,7 @@ than discovered: the run stops before the next request once
 X-RateLimit-Remaining is at or below --rate-floor, backs off on `retry-after`
 (capped at 60s), and deletes at most --concurrency at a time.
 
-Auth: GITHUB_TOKEN, else `gh auth token`.
+Auth: GITHUB_TOKEN, else GH_TOKEN, else `gh auth token`.
 
 Exit codes: 0 clean, 1 a cancel or delete failed, 2 usage, 3 the rate floor
 stopped the run early.

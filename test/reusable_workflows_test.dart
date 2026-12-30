@@ -260,7 +260,14 @@ ${withLines.join('\n')}
     final ci = document('ci.yml');
     final concurrency = ci['concurrency'] as Map<Object?, Object?>;
     expect(concurrency['cancel-in-progress'], true);
-    expect(concurrency['group'], r'${{ github.workflow }}-${{ github.ref }}');
+    expect(
+      concurrency['group'],
+      r'${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}',
+    );
+    expect(
+      (ci['on'] as Map<Object?, Object?>)['pull_request'],
+      containsPair('types', containsAll(<String>['closed'])),
+    );
 
     final workflows = Directory(p.join(root, '.github', 'workflows'));
     for (final file in workflows.listSync().whereType<File>()) {
@@ -706,6 +713,30 @@ jobs:
           expect(expanded, contains('proof-check'));
         }
       }
+    }
+  });
+
+  test('the proof gate pins zuraffa_codegen 8.0.0-dev.70 and no stale 66', () {
+    // Pins issue #334: the three reusable proof workflows activate the
+    // zuraffa_codegen the fleet resolves (8.0.0-dev.70). The old pin
+    // (8.0.0-dev.66) must be gone from all three, and each must carry the
+    // exact activate string with the new version.
+    for (final file in const [
+      'reusable-dart.yml',
+      'reusable-federated-plugin.yml',
+      'reusable-flutter.yml',
+    ]) {
+      final text = File(path(file)).readAsStringSync();
+      expect(
+        text,
+        contains('dart pub global activate zuraffa_codegen 8.0.0-dev.70'),
+        reason: '$file must activate zuraffa_codegen 8.0.0-dev.70',
+      );
+      expect(
+        text,
+        isNot(contains('8.0.0-dev.66')),
+        reason: '$file must not carry the stale 8.0.0-dev.66 pin',
+      );
     }
   });
 }
