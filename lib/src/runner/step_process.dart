@@ -211,6 +211,9 @@ class StepProcess {
         shellArgs,
         workingDirectory: cwd,
         environment: processEnvironment,
+        // The full map already has secrets stripped: do not inherit the
+        // parent's (which would re-add them).
+        includeParentEnvironment: false,
       );
     } on ProcessException {
       deleteScratch();

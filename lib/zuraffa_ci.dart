@@ -101,7 +101,6 @@ export 'src/train_runner.dart'
         TrainRunner,
         TrainSummary,
         alreadyExistsSince,
-        buildGroupCommand,
         runTrainCommand,
         Pause;
 export 'src/sweep_progress.dart'

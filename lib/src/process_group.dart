@@ -90,10 +90,12 @@ final class ProcessGroupHandle {
 /// direct spawn with [ProcessGroupHandle.pgid] null (logged once). Windows:
 /// a direct spawn, pgid null — there is no POSIX process group to address.
 ///
-/// When [environment] is provided it is the child's COMPLETE environment: the
-/// parent's is not inherited, so a caller that strips secrets stays stripped
-/// (the step runner relies on this). When it is null the child inherits the
-/// parent environment, as a plain `Process.start` does.
+/// When [environment] is provided it is the child's environment: with
+/// [includeParentEnvironment] true (the default, matching `Process.start`) the
+/// parent's is inherited and the map overrides it, which is what a partial
+/// override needs; set it false to pass the map as the child's COMPLETE
+/// environment without the parent, which is what strips secrets. When
+/// [environment] is null the child inherits the parent environment either way.
 ///
 /// The public signatures of the four adopter sites are unchanged; they swap
 /// their spawn+kill for this and keep every argument they already pass.
@@ -102,15 +104,17 @@ Future<ProcessGroupHandle> spawnProcessGroup(
   List<String> args, {
   String? workingDirectory,
   Map<String, String>? environment,
+  bool includeParentEnvironment = true,
   ProcessStartMode mode = ProcessStartMode.normal,
 }) async {
+  final inheritParent = environment == null || includeParentEnvironment;
   if (Platform.isWindows) {
     final process = await Process.start(
       executable,
       args,
       workingDirectory: workingDirectory,
       environment: environment,
-      includeParentEnvironment: environment == null,
+      includeParentEnvironment: inheritParent,
       mode: mode,
     );
     return ProcessGroupHandle(process: process);
@@ -122,7 +126,7 @@ Future<ProcessGroupHandle> spawnProcessGroup(
       <String>[executable, ...args],
       workingDirectory: workingDirectory,
       environment: environment,
-      includeParentEnvironment: environment == null,
+      includeParentEnvironment: inheritParent,
       mode: mode,
     );
     // setsid execs the child (not a group leader), so the pid is the leader
@@ -138,7 +142,7 @@ Future<ProcessGroupHandle> spawnProcessGroup(
       <String>['-c', script, executable, ...args],
       workingDirectory: workingDirectory,
       environment: environment,
-      includeParentEnvironment: environment == null,
+      includeParentEnvironment: inheritParent,
       mode: mode,
     );
     // The wrapper setpgid(0,0) then execvp'd, so its pid is the leader.
@@ -153,7 +157,7 @@ Future<ProcessGroupHandle> spawnProcessGroup(
     args,
     workingDirectory: workingDirectory,
     environment: environment,
-    includeParentEnvironment: environment == null,
+    includeParentEnvironment: inheritParent,
     mode: mode,
   );
   return ProcessGroupHandle(process: process);

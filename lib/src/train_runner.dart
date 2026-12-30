@@ -24,6 +24,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import 'process_group.dart';
 import 'train_plan.dart';
 part 'train/io.dart';
 part 'train/registry.dart';
