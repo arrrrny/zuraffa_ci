@@ -34,6 +34,37 @@ import 'planner.dart';
 import 'report.dart';
 import 'runs.dart';
 
+/// A transport that opens a fresh `HttpGitHubTransport` per send and closes
+/// it in `finally`, so a timeout on one request never closes the client another
+/// request is using. `HttpGitHubTransport`'s pinned close-on-timeout contract
+/// is untouched; this is what `JanitorCommand` uses when it owns no shared
+/// client, so one stalled repo cannot poison its siblings.
+class _PerRequestHttpTransport implements GitHubTransport {
+  _PerRequestHttpTransport({
+    required this.token,
+    required this.base,
+    required this.timeout,
+  });
+
+  final String token;
+  final String base;
+  final Duration timeout;
+
+  @override
+  Future<GitHubReply> send(GitHubRequest request) async {
+    final transport = HttpGitHubTransport(
+      token: token,
+      base: base,
+      timeout: timeout,
+    );
+    try {
+      return await transport.send(request);
+    } finally {
+      transport.close();
+    }
+  }
+}
+
 /// Runs `janitor` and returns the process exit code.
 ///
 /// Exit codes, as the README documents them: 0 clean, 1 something failed to
@@ -45,6 +76,8 @@ class JanitorCommand {
     this._resolveToken,
     this._now,
     this._sleep,
+    this.apiBase,
+    this.requestTimeout,
     void Function(String line)? report,
     void Function(String document)? emit,
   }) : _report = report ?? stderr.writeln,
@@ -59,6 +92,14 @@ class JanitorCommand {
   final Future<String?> Function()? _resolveToken;
   final DateTime Function()? _now;
   final Future<void> Function(Duration duration)? _sleep;
+
+  /// The API base and the per-request timeout the default transports send
+  /// with. Defaults reproduce the production values (`api.github.com`, 60 s);
+  /// the two seams exist so the concurrency test can drive the default path
+  /// against a local server with a short timeout without changing production
+  /// behaviour.
+  final String? apiBase;
+  final Duration? requestTimeout;
 
   /// Human output (stderr by default): the plan, the audit lines, the summary.
   final void Function(String line) _report;
@@ -214,18 +255,29 @@ class JanitorCommand {
       // Both sources are named: a caller that set one and not the other needs
       // to know which one this looked for.
       _report(
-        'janitor: no GitHub token — set GITHUB_TOKEN, or run '
-        '`gh auth login` so `gh auth token` answers. Neither was available.',
+        'janitor: no GitHub token — set GITHUB_TOKEN or GH_TOKEN, or run '
+        '`gh auth login` so `gh auth token` answers. None was available.',
       );
       return 2;
     }
 
-    final transport =
-        _transport ??
-        (_ownedTransport = HttpGitHubTransport(
-          token: token,
-          client: _httpClient,
-        ));
+    final GitHubTransport transport;
+    if (_transport != null) {
+      transport = _transport;
+    } else if (_httpClient != null) {
+      transport = _ownedTransport = HttpGitHubTransport(
+        token: token,
+        client: _httpClient,
+        base: apiBase ?? 'https://api.github.com',
+        timeout: requestTimeout ?? const Duration(seconds: 60),
+      );
+    } else {
+      transport = _PerRequestHttpTransport(
+        token: token,
+        base: apiBase ?? 'https://api.github.com',
+        timeout: requestTimeout ?? const Duration(seconds: 60),
+      );
+    }
     final client = GitHubClient(
       transport,
       rateFloor: rateFloor,
@@ -415,6 +467,9 @@ class JanitorCommand {
           'janitor: nothing was cancelled or deleted — pass --yes to '
           'apply this plan',
         );
+        if (asJson) {
+          _emit(renderJanitorJson(plan: plan, outcome: outcome, dryRun: true));
+        }
         return 2;
       }
       if (asJson) {
@@ -519,7 +574,7 @@ than discovered: the run stops before the next request once
 X-RateLimit-Remaining is at or below --rate-floor, backs off on `retry-after`
 (capped at 60s), and deletes at most --concurrency at a time.
 
-Auth: GITHUB_TOKEN, else `gh auth token`.
+Auth: GITHUB_TOKEN, else GH_TOKEN, else `gh auth token`.
 
 Exit codes: 0 clean, 1 a cancel or delete failed, 2 usage, 3 the rate floor
 stopped the run early.

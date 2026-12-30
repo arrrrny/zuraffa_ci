@@ -731,6 +731,30 @@ jobs:
       }
     }
   });
+
+  test('the proof gate pins zuraffa_codegen 8.0.0-dev.70 and no stale 66', () {
+    // Pins issue #334: the three reusable proof workflows activate the
+    // zuraffa_codegen the fleet resolves (8.0.0-dev.70). The old pin
+    // (8.0.0-dev.66) must be gone from all three, and each must carry the
+    // exact activate string with the new version.
+    for (final file in const [
+      'reusable-dart.yml',
+      'reusable-federated-plugin.yml',
+      'reusable-flutter.yml',
+    ]) {
+      final text = File(path(file)).readAsStringSync();
+      expect(
+        text,
+        contains('dart pub global activate zuraffa_codegen 8.0.0-dev.70'),
+        reason: '$file must activate zuraffa_codegen 8.0.0-dev.70',
+      );
+      expect(
+        text,
+        isNot(contains('8.0.0-dev.66')),
+        reason: '$file must not carry the stale 8.0.0-dev.66 pin',
+      );
+    }
+  });
 }
 
 /// Every `uses:` value in a parsed workflow document, at any depth.

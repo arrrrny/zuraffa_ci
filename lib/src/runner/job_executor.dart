@@ -112,6 +112,7 @@ class _JobExecutor {
       steps: state.steps,
       notes: state.notes,
       gaps: state.gaps,
+      summary: state.stepSummaries.join('\n\n'),
       continueOnError: jobAdvisory,
       foreignOs: planned.foreignOs,
       seconds: stopwatch.elapsedMilliseconds / 1000,
@@ -159,6 +160,7 @@ class _JobExecutor {
     required Map<String, String> declaredEnv,
     Map<String, String> inputs = const <String, String>{},
     String? actionPath,
+    Map<String, Map<String, String>>? stepOutputs,
   }) => ExpressionContext(
     repoRoot: workspace.root,
     runnerTemp: workspace.temp,
@@ -175,6 +177,6 @@ class _JobExecutor {
     inputs: <String, String>{...planned.inputs, ...inputs},
     actionPath: actionPath,
     needsOutputs: runner._needsOutputsFor(planned),
-    stepsOutputs: state.stepOutputs,
+    stepsOutputs: stepOutputs ?? state.stepOutputs,
   );
 }

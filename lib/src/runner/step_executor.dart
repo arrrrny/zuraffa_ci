@@ -35,8 +35,13 @@ class _StepExecutor {
     int depth = 0,
     List<String> actionStack = const <String>[],
     bool inheritedAdvisory = false,
+    Map<String, Map<String, String>>? stepOutputs,
   }) async {
     final failedBefore = state.failed;
+    // The scope this step list writes its step outputs into. A composite
+    // invocation passes a fresh map so its internal step ids cannot collide
+    // with the caller's; the default is the job's own scope (issue #306).
+    final scopedOutputs = stepOutputs ?? state.stepOutputs;
     // The field is final, so promotion needs a local: one read per step
     // boundary, shared by the budget check and the step's own timeout.
     final budget = this.budget;
@@ -63,6 +68,7 @@ class _StepExecutor {
         declaredEnv: declaredEnv,
         inputs: inputs,
         actionPath: actionPath,
+        stepOutputs: scopedOutputs,
       );
 
       if (step.ifCondition != null) {
@@ -138,12 +144,34 @@ class _StepExecutor {
       if (step.uses != null && step.uses!.startsWith('./')) {
         // A failing composite step records itself in [state]; the loop keeps
         // going so `if: always()` / `if: failure()` steps after it still run.
+        // The step's own env is visible inside the composite, and the
+        // composite's declared outputs land in this step's scope, not the job's
+        // raw namespace (issue #306).
+        Map<String, String> compositeStepEnv;
+        try {
+          compositeStepEnv = context.expandAll(step.env);
+        } on UnsupportedExpression catch (error) {
+          final note = '${step.name}: skipped ($error)';
+          state.notes.add(note);
+          state.gaps.add(note);
+          state.steps.add(
+            StepResult(
+              name: step.name,
+              seconds: 0,
+              exitCode: null,
+              skippedReason: error.toString(),
+            ),
+          );
+          continue;
+        }
         await _runLocalAction(
           this,
           step,
           declaredEnv: declaredEnv,
           callerContext: context,
           callerWorkingDirectory: inheritedWorkingDirectory,
+          callerStepOutputs: scopedOutputs,
+          stepEnv: compositeStepEnv,
           inputs: inputs,
           depth: depth,
           actionStack: actionStack,
@@ -216,11 +244,20 @@ class _StepExecutor {
       String? workingDirectory;
       Map<String, String> stepEnv;
       try {
-        script = context.expand(step.run!);
+        // `step.env` is part of the step's expansion context, so `${{ env.X }}`
+        // in `run` and `working-directory` resolves it (issue #306).
+        stepEnv = context.expandAll(step.env);
+        final runContext = job._context(
+          state: state,
+          declaredEnv: <String, String>{...declaredEnv, ...stepEnv},
+          inputs: inputs,
+          actionPath: actionPath,
+          stepOutputs: scopedOutputs,
+        );
+        script = runContext.expand(step.run!);
         workingDirectory = step.workingDirectory == null
             ? null
-            : context.expand(step.workingDirectory!);
-        stepEnv = context.expandAll(step.env);
+            : runContext.expand(step.workingDirectory!);
       } on UnsupportedExpression catch (error) {
         state.notes.add('${step.name}: skipped ($error)');
         state.gaps.add('${step.name}: skipped ($error)');
@@ -254,6 +291,9 @@ class _StepExecutor {
       final outputFile = File(p.join(workspace.temp.path, 'github_output'));
       final envFile = File(p.join(workspace.temp.path, 'github_env'));
       final pathFile = File(p.join(workspace.temp.path, 'github_path'));
+      final summaryFile = File(
+        p.join(workspace.temp.path, 'github_step_summary'),
+      )..writeAsStringSync('');
       outputFile.writeAsStringSync('');
       envFile.writeAsStringSync('');
       pathFile.writeAsStringSync('');
@@ -302,6 +342,7 @@ class _StepExecutor {
           'GITHUB_OUTPUT': outputFile.path,
           'GITHUB_ENV': envFile.path,
           'GITHUB_PATH': pathFile.path,
+          'GITHUB_STEP_SUMMARY': summaryFile.path,
           // Steps that publish a directory keep it for the rest of the job, the
           // way GitHub applies the appended lines before the next step. The
           // pub cache bin directory follows them: `dart pub global activate`
@@ -335,13 +376,22 @@ class _StepExecutor {
       );
       state.steps.add(result);
 
+      // Aggregate this step's `$GITHUB_STEP_SUMMARY` into the job instead of
+      // letting it be discarded with the step (the gap PR #356's review
+      // found). The file exists for every run step; a skipped step never
+      // reaches this point.
+      final summary = summaryFile.readAsStringSync();
+      if (summary.trim().isNotEmpty) {
+        state.stepSummaries.add('### ${step.name}\n${summary.trimRight()}');
+      }
+
       final stepOutput = job_state.parseKeyValues(
         outputFile.readAsStringSync(),
       );
       final stepId = step.id;
       if (stepId != null) {
-        state.stepOutputs[stepId] = <String, String>{
-          ...?state.stepOutputs[stepId],
+        scopedOutputs[stepId] = <String, String>{
+          ...?scopedOutputs[stepId],
           ...stepOutput,
         };
       }

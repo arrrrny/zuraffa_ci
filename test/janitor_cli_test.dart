@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -229,6 +230,21 @@ void main() {
       expect(harness.reportText, contains('--yes'));
     });
 
+    test(
+      '--json without --yes or --dry-run exits 2 and still emits a document',
+      () async {
+        // A caller parsing stdout must see a document on every --json path, the
+        // missing---yes exit 2 included; empty stdout reads as "clean" to it.
+        final harness = Harness();
+        expect(await harness.run(<String>['--json']), 2);
+        expect(harness.api.mutations, isEmpty);
+        final document = harness.json;
+        expect(document['cancelled'], 0);
+        expect(document['kept'], 10);
+        expect((document['repos'] as List<Object?>), hasLength(2));
+      },
+    );
+
     test('-v prints one line per planned run, keeps included', () async {
       final harness = Harness();
       await harness.run(<String>['--dry-run', '-v']);
@@ -390,6 +406,71 @@ void main() {
         ),
       );
       expect(harness.reportText, contains('plan: 2 cancel, 2 delete, 4 keep'));
+    });
+
+    test('a superseded release past its age is kept, a newest one is cancelled', () async {
+      // Pins the age-cap-overrides-never-cancel rule to the NEWEST run: an
+      // older Release on the same branch, superseded and past the cap, must
+      // stay kept by the never-cancel policy. Dropping the newest-only
+      // condition would cancel it, so this test kills that mutant.
+      final harness = Harness(
+        api: FixtureApi(
+          overrides: <String, GitHubReply>{
+            'GET /repos/arrrrny/zorphy/actions/runs': runsPage(
+              <Map<String, Object?>>[
+                <String, Object?>{
+                  'id': 702,
+                  'workflow_id': 2,
+                  'name': 'Release',
+                  'head_branch': 'v3.8.0',
+                  'event': 'push',
+                  'status': 'in_progress',
+                  'conclusion': null,
+                  'created_at': '2026-12-10T06:00:00Z',
+                  'pull_requests': <Object?>[],
+                },
+                <String, Object?>{
+                  'id': 701,
+                  'workflow_id': 2,
+                  'name': 'Release',
+                  'head_branch': 'v3.8.0',
+                  'event': 'push',
+                  'status': 'in_progress',
+                  'conclusion': null,
+                  'created_at': '2026-12-10T05:00:00Z',
+                  'pull_requests': <Object?>[],
+                },
+              ],
+            ),
+          },
+        ),
+      );
+      expect(
+        await harness.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'zorphy',
+          '--max-age-hours',
+          '24',
+          '--dry-run',
+          '-v',
+        ]),
+        0,
+      );
+      expect(
+        harness.reportText,
+        contains(
+          'cancel arrrrny/zorphy#702 (Release, v3.8.0, active longer than 24h)',
+        ),
+      );
+      expect(
+        harness.reportText,
+        contains(
+          'keep arrrrny/zorphy#701 (release/publish/deploy workflow — never auto-cancelled)',
+        ),
+      );
+      expect(harness.reportText, contains('plan: 1 cancel, 0 delete, 1 keep'));
     });
 
     test('--max-age-hours 0 disables the age rule', () async {
@@ -1079,5 +1160,69 @@ void main() {
         expect(message.length, 201);
       },
     );
+  });
+
+  group('the default transport', () {
+    test('one timed-out read does not poison later reads', () async {
+      // Bug 1: JanitorCommand shared one HttpGitHubTransport across the read
+      // phase, so one stalled repo's timeout closed that client and every
+      // later read failed with it. The default path must give each read its
+      // own client, so the stall is isolated. Deterministic at concurrency 1
+      // with the stalled repo first: on the shared transport the later repos
+      // hit the closed client and all four report read failures; with a
+      // per-request transport only the stalled repo does.
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((request) {
+        if (request.uri.path == '/repos/arrrrny/stallme/actions/runs') {
+          return; // hang: the client times out and closes its own transport
+        }
+        final response = request.response
+          ..statusCode = 200
+          ..headers.set('content-type', 'application/json');
+        response.write('{"workflow_runs": []}');
+        unawaited(response.close());
+      });
+      final reports = <String>[];
+      final command = JanitorCommand(
+        apiBase: 'http://127.0.0.1:${server.port}',
+        requestTimeout: const Duration(milliseconds: 300),
+        resolveToken: () async => 'test-token',
+        now: () => DateTime.utc(2026, 12, 11, 12),
+        sleep: (duration) async {},
+        report: reports.add,
+        emit: (_) {},
+      );
+      int code;
+      try {
+        code = await command.run(<String>[
+          '--owner',
+          'arrrrny',
+          '--repos',
+          'stallme,ok1,ok2,ok3',
+          '--concurrency',
+          '1',
+        ]);
+      } catch (error) {
+        fail('the shared transport was poisoned by the stalled read: $error');
+      }
+      expect(
+        code,
+        1,
+        reason: 'one read failed, so the run did not complete cleanly',
+      );
+      final readFailures = reports
+          .where((line) => line.startsWith('janitor: read failed'))
+          .toList();
+      expect(
+        readFailures,
+        hasLength(1),
+        reason:
+            'only the stalled repo fails to read; on the shared transport '
+            'the closed client would fail every later read too: '
+            '${reports.join('\n')}',
+      );
+      expect(readFailures.single, contains('stallme'));
+    });
   });
 }
