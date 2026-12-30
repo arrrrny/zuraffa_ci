@@ -10,6 +10,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
 import 'workspace_command.dart';
+import 'coverage/exemptions.dart';
 
 part 'manifest/federated.dart';
 part 'manifest/lockstep.dart';
@@ -219,7 +220,7 @@ class ManifestCheck {
     try {
       args = parser.parse(arguments);
     } on FormatException catch (error) {
-      stderr.writeln('manifest-check: ${error.message}\n\n$parser');
+      stderr.writeln('manifest-check: ${error.message}\n\n${parser.usage}');
       return 2;
     }
     if (args['help'] as bool) {

@@ -226,6 +226,22 @@ jobs:
           name: empty-garbage
           path: does-not-exist
           if-no-files-found: nonsense
+  counter_emitter:
+    runs-on: ubuntu-latest
+    steps:
+      - name: first
+        run: "true"
+      - name: second
+        run: "true"
+      - name: emit test counters
+        run: |
+          sleep 1
+          printf '00:01 +5: a passing test\\r'
+  phase_holder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: hold the phase line
+        run: sleep 3
 ''';
 
 void main() {
@@ -468,6 +484,32 @@ jobs:
       order.indexOf('fast_dependent'),
       lessThan(order.indexOf('slow')),
       reason: 'the dependent of the fast job must not wait for the slow wave',
+    );
+  });
+
+  test('a test-counter record names the emitting job\'s step count', () async {
+    initGit();
+    final events = <ProgressEvent>[];
+    final progress = RunProgress(emit: events.add, minInterval: Duration.zero)
+      ..start(jobs: 2);
+
+    final results = await LocalCiRunner(
+      repoRoot: repo.path,
+      runnerTemp: runnerTemp,
+      baseBranch: 'master',
+      verbose: false,
+      parallelism: 2,
+      progress: progress,
+    ).runPlan(planFor(<String>{'counter_emitter', 'phase_holder'}));
+
+    expect(results.map((result) => result.status), everyElement('PASS'));
+    final record = events.singleWhere((event) => event.detail == 'tests +5');
+    expect(
+      record.completed,
+      2,
+      reason:
+          'counter_emitter settled two steps before the record; the phase '
+          'job has none',
     );
   });
 
@@ -2360,6 +2402,136 @@ jobs:
             'not leak the outer TOKEN and start it for the executor to skip',
       );
     });
+  });
+  group('step summary and step env expansion', () {
+    late Directory repo;
+    late Directory runnerTemp;
+    late CiWorkflow workflow;
+
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('zuraffa_ci_stepenv_');
+      runnerTemp = Directory.systemTemp.createTempSync('zuraffa_ci_stepenv_t_');
+      final workflows = Directory(p.join(repo.path, '.github', 'workflows'))
+        ..createSync(recursive: true);
+      File(p.join(workflows.path, 'ci.yaml')).writeAsStringSync(r'''
+name: step env
+on:
+  pull_request:
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: write the step summary
+        run: |
+          echo "### summary works" >> "$GITHUB_STEP_SUMMARY"
+          grep -q "summary works" "$GITHUB_STEP_SUMMARY"
+  stepenvrun:
+    runs-on: ubuntu-latest
+    steps:
+      - name: expand step env in run
+        env:
+          FOO: bar
+        run: test "${{ env.FOO }}" = "bar" && echo ok > stepenv.txt
+  stepenvwd:
+    runs-on: ubuntu-latest
+    steps:
+      - name: make the directory
+        run: mkdir -p sub
+      - name: expand step env in working-directory
+        env:
+          DIR: sub
+        working-directory: ${{ env.DIR }}
+        run: pwd > wd.txt
+  summaryagg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: append the first summary block
+        run: echo "first block" >> "$GITHUB_STEP_SUMMARY"
+      - name: append the second summary block
+        run: echo "second block" >> "$GITHUB_STEP_SUMMARY"
+''');
+      workflow = WorkflowLoader(repo.path).loadAll().single;
+    });
+
+    tearDown(() {
+      repo.deleteSync(recursive: true);
+      runnerTemp.deleteSync(recursive: true);
+    });
+
+    LocalCiRunner runner() => LocalCiRunner(
+      repoRoot: repo.path,
+      runnerTemp: runnerTemp,
+      baseBranch: 'master',
+      verbose: false,
+    );
+
+    Future<List<JobResult>> runJobs(Set<String> jobs) => runner().runPlan(
+      PlanBuilder(
+        includeMutationSweeps: false,
+        jobFilter: jobs,
+        hostOs: 'linux',
+      ).buildForWorkflow(workflow),
+    );
+
+    test(
+      'a step writing to GITHUB_STEP_SUMMARY succeeds with a real path',
+      () async {
+        final results = await runJobs(<String>{'summary'});
+        expect(
+          results.single.status,
+          'PASS',
+          reason: results.single.steps
+              .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+              .join(' | '),
+        );
+      },
+    );
+
+    test(
+      'the job result aggregates per-step GITHUB_STEP_SUMMARY content',
+      () async {
+        final results = await runJobs(<String>{'summaryagg'});
+        expect(results.single.status, 'PASS');
+        expect(
+          results.single.summary,
+          '### append the first summary block\nfirst block\n\n'
+          '### append the second summary block\nsecond block',
+        );
+      },
+    );
+
+    test('step env in step.run resolves env.FOO from step.env', () async {
+      final results = await runJobs(<String>{'stepenvrun'});
+      expect(
+        results.single.status,
+        'PASS',
+        reason: results.single.steps
+            .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+            .join(' | '),
+      );
+      expect(File(p.join(repo.path, 'stepenv.txt')).existsSync(), isTrue);
+    });
+
+    test(
+      'step env in step.workingDirectory resolves env.DIR from step.env',
+      () async {
+        final results = await runJobs(<String>{'stepenvwd'});
+        expect(
+          results.single.status,
+          'PASS',
+          reason: results.single.steps
+              .map((s) => '${s.name}: ${s.exitCode} ${s.skippedReason ?? ''}')
+              .join(' | '),
+        );
+        final wd = File(p.join(repo.path, 'sub', 'wd.txt'));
+        expect(
+          wd.existsSync(),
+          isTrue,
+          reason: 'the step must run in the expanded directory',
+        );
+        expect(wd.readAsStringSync().trim(), endsWith(p.join('sub')));
+      },
+    );
   });
 }
 

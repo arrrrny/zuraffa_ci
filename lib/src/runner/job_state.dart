@@ -10,6 +10,14 @@ class JobState {
   final List<StepResult> steps = <StepResult>[];
   final List<String> notes = <String>[];
   final List<String> gaps = <String>[];
+
+  /// Each step's `$GITHUB_STEP_SUMMARY` content, aggregated in step order as
+  /// a `### <step name>` block. `$GITHUB_STEP_SUMMARY` is one job-scoped file
+  /// on GitHub; locally every step gets its own path, so the content would be
+  /// discarded with the step without this list (the gap PR #356's review
+  /// found). Composite inner steps aggregate through their own recursive
+  /// `execute` call; a `uses:` step itself writes no content of its own.
+  final List<String> stepSummaries = <String>[];
   Map<String, String> jobEnv = <String, String>{};
 
   /// True once a non-advisory step failed. Shared with composite actions, so
@@ -33,7 +41,7 @@ Map<String, String> parseKeyValues(String contents) {
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
     if (line.isEmpty) continue;
-    final heredoc = RegExp(r'^([A-Za-z_][A-Za-z0-9_]*?)<<(.+)$')
+    final heredoc = RegExp(r'^([A-Za-z_][A-Za-z0-9_-]*?)<<(.+)$')
         .firstMatch(line);
     if (heredoc != null) {
       final key = heredoc.group(1)!;
@@ -55,8 +63,9 @@ Map<String, String> parseKeyValues(String contents) {
 
 /// A human step duration: seconds under a minute, `1m5s` above it.
 String formatStepDuration(double seconds) {
-  if (seconds < 60) return '${seconds.toStringAsFixed(1)}s';
-  final minutes = seconds ~/ 60;
-  final remainder = seconds - minutes * 60;
-  return '${minutes}m${remainder.toStringAsFixed(0)}s';
+  if (seconds < 59.95) return '${seconds.toStringAsFixed(1)}s';
+  final total = seconds.round();
+  final minutes = total ~/ 60;
+  final remainder = total % 60;
+  return '${minutes}m${remainder}s';
 }

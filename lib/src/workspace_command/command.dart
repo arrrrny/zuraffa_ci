@@ -78,12 +78,12 @@ class WorkspaceCommand {
       }
     }
 
-    for (final entity in Directory(root).listSync()) {
+    for (final entity in Directory(root).listSync(followLinks: false)) {
       if (entity is! Directory) continue;
       final name = p.basename(entity.path);
       if (name.startsWith('.')) continue;
       if (name == 'packages') {
-        for (final child in entity.listSync()) {
+        for (final child in entity.listSync(followLinks: false)) {
           if (child is Directory && !p.basename(child.path).startsWith('.')) {
             _addIfPackage(child.path, directories);
           }
@@ -212,7 +212,7 @@ class WorkspaceCommand {
     try {
       args = parser.parse(arguments);
     } on FormatException catch (error) {
-      emitError('workspace: ${error.message}\n\n$parser');
+      emitError('workspace: ${error.message}\n\n${parser.usage}');
       return 2;
     }
     if (args['help'] as bool) {
@@ -434,6 +434,35 @@ class WorkspaceCommand {
     return code;
   }
 
+  /// The `.dart` files under [directory] for `workspace format`, or null when
+  /// [directory] holds no generated `*.zorphy.dart` (caller keeps `.`). Never
+  /// follows symlinks; skips hidden/generated trees (`.dart_tool`, `.git`,
+  /// `.symlinks`, `build`); excludes `*.zorphy.dart`.
+  List<String>? _formatFilesExcludingZorphy(String directory) {
+    final files = <String>[];
+    var hasGenerated = false;
+    void walk(Directory dir) {
+      for (final entity in dir.listSync(followLinks: false)) {
+        final name = p.basename(entity.path);
+        if (name.startsWith('.')) continue;
+        if (entity is Directory) {
+          if (name != 'build') walk(entity);
+        } else if (entity is File && name.endsWith('.dart')) {
+          if (name.endsWith('.zorphy.dart')) {
+            hasGenerated = true;
+          } else {
+            files.add(p.relative(entity.path, from: directory));
+          }
+        }
+      }
+    }
+
+    walk(Directory(directory));
+    if (!hasGenerated) return null;
+    files.sort();
+    return files;
+  }
+
   Future<int> _runOperation(
     WorkspacePackage package,
     String operation,
@@ -444,11 +473,14 @@ class WorkspaceCommand {
     switch (operation) {
       case 'format':
         executable = 'dart';
-        arguments = <String>[
+        final formatFiles = _formatFilesExcludingZorphy(package.directory);
+        // Only generated *.zorphy.dart: nothing to format, skip cleanly.
+        if (formatFiles != null && formatFiles.isEmpty) return 0;
+        arguments = [
           'format',
           '--output=none',
           '--set-exit-if-changed',
-          '.',
+          if (formatFiles == null) '.' else ...formatFiles,
         ];
       case 'analyze':
         // A Flutter package's imports resolve through the Flutter SDK, which
@@ -530,7 +562,7 @@ ${parser.usage}''';
     if (File(p.join(dir.path, 'pubspec.yaml')).existsSync()) {
       directories.add(p.normalize(p.absolute(dir.path)));
     }
-    for (final entity in dir.listSync()) {
+    for (final entity in dir.listSync(followLinks: false)) {
       if (entity is! Directory) continue;
       final name = p.basename(entity.path);
       if (name.startsWith('.') ||
@@ -560,6 +592,9 @@ ${parser.usage}''';
       directory: directory,
       dependencies: _dependencyNames(doc['dependencies']),
       devDependencies: _dependencyNames(doc['dev_dependencies']),
+      hasFlutterEnvironment:
+          doc['environment'] is Map &&
+          (doc['environment'] as Map).containsKey('flutter'),
     );
   }
 }

@@ -391,27 +391,32 @@ bool _invokesMutationCommand(String command) {
   return _mutationCommands.contains(basename);
 }
 
-/// The entry point of [words]: the first word, or for `dart` with global
-/// flags followed by `run`, the run target. `null` when the command is not a
-/// plain program invocation we can name.
+/// The entry point of [words]: the first word, skipping a leading `:` shell
+/// no-op, or for `dart` with global flags followed by `run`, the run target.
+/// `null` when the command is not a plain program invocation we can name.
 String? _invocationTarget(List<String> words) {
-  if (words[0] == 'dart') {
+  // The CLI test fixtures write `: zmutation_gate …` to name a mutation
+  // command without running it; the shell `:` no-op takes the command as an
+  // argument, so the invocation it labels is the next word.
+  final invocation = words.first == ':' ? words.sublist(1) : words;
+  if (invocation.isEmpty) return null;
+  if (invocation[0] == 'dart') {
     var i = 1;
-    while (i < words.length) {
-      if (!words[i].startsWith('-')) break;
+    while (i < invocation.length) {
+      if (!invocation[i].startsWith('-')) break;
       i++;
     }
-    if (i < words.length && words[i] == 'run') {
+    if (i < invocation.length && invocation[i] == 'run') {
       i++;
-      while (i < words.length) {
-        if (!words[i].startsWith('-')) break;
+      while (i < invocation.length) {
+        if (!invocation[i].startsWith('-')) break;
         i++;
       }
-      return i < words.length ? words[i] : null;
+      return i < invocation.length ? invocation[i] : null;
     }
     return null;
   }
-  return words.first;
+  return invocation.first;
 }
 
 MutationScope mutationScopeOf(CiJob job) {

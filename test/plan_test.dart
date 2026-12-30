@@ -916,5 +916,34 @@ jobs:
         reason: 'the certification decision reads evidence; it mutates nothing (#385)',
       );
     });
+
+    test('a `: ` shell no-op stub before a sweep still classifies full', () {
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            ': zmutation_gate --run mutation-scope.xml',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'the no-op names the command it stubs',
+      );
+      expect(
+        mutationScopeOf(
+          mutationJob('mutation', <String>[
+            ': dart run zuraffa_mutation_gate:zmutation_gate --run '
+                'mutation-scope.xml',
+          ]),
+        ),
+        MutationScope.full,
+        reason: 'a stubbed `dart run` invocation is still a sweep',
+      );
+    });
+
+    test('a lone `:` no-op invokes no mutation command', () {
+      expect(
+        mutationScopeOf(mutationJob('mutation', <String>[':'])),
+        MutationScope.none,
+      );
+    });
   });
 }

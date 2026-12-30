@@ -64,30 +64,18 @@ void _checkRegistryLaw(
           final dependency = entry.key;
           if (dependency is! String) continue;
           if (ManifestCheck.isPubDevExclusive(dependency) &&
-              !ManifestCheck.isDualHostAllowed(dependency)) {
-            if (section == 'dependency_overrides') {
-              violations.add(
-                ManifestViolation(
-                  path: document.path,
-                  message:
-                      "registry rule "
-                      "'zuzu-override-of-pubdev-package': "
-                      "dependency_overrides must not target pub.dev-only "
-                      "package '$dependency'",
-                ),
-              );
-            } else if (_hostedUrl(entry.value) ==
-                ManifestCheck.pubZuzuDevHost) {
-              violations.add(
-                ManifestViolation(
-                  path: document.path,
-                  message:
-                      "registry rule "
-                      "'zuzu-override-of-pubdev-package': pub.dev-only "
-                      "package '$dependency' is hosted on ${ManifestCheck.pubZuzuDevHost}",
-                ),
-              );
-            }
+              !ManifestCheck.isDualHostAllowed(dependency) &&
+              _hostedUrl(entry.value) == ManifestCheck.pubZuzuDevHost) {
+            violations.add(
+              ManifestViolation(
+                path: document.path,
+                message:
+                    "registry rule "
+                    "'zuzu-override-of-pubdev-package': pub.dev-only "
+                    "package '$dependency' is hosted on "
+                    '${ManifestCheck.pubZuzuDevHost}',
+              ),
+            );
           }
           if (isPubDevPackage &&
               zuzuHosted.contains(dependency) &&

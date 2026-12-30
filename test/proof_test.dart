@@ -283,15 +283,24 @@ void main() {
             step['run'] as String,
       ];
       final all = runs.join('\n');
-      // The gate invocation branches on the manifest profile: app -> --app .
+      // The gate invocation branches on the manifest profile: the profile
+      // crosses into the step as an env value and a shell `case` maps
+      // app -> --app . — no input lands inline in run:.
+      final proofStep = steps.firstWhere(
+        (step) =>
+            step is Map<Object?, Object?> &&
+            ((step['run'] as String? ?? '').contains('proof-check')),
+      ) as Map<Object?, Object?>;
+      final env = proofStep['env'] as Map<Object?, Object?>;
       expect(
-        all,
-        contains("inputs.manifest-profile == 'app'"),
-        reason: 'reusable-dart: the proof job must branch on the app profile',
+        env['INPUT_MANIFEST_PROFILE'],
+        r'${{ inputs.manifest-profile }}',
+        reason: 'reusable-dart: the profile input crosses into the step as an env value',
       );
+      final run = proofStep['run'] as String;
       expect(
-        all,
-        contains('--app .'),
+        run,
+        contains('app) set -- --app . ;;'),
         reason: 'reusable-dart: the app variant must pass --app .',
       );
       // The package default runs the plain gate (no --app).

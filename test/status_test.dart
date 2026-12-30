@@ -211,6 +211,24 @@ void main() {
     expect(jsonDecode(lines.single), containsPair('pid', 42));
   });
 
+  for (final args in <List<String>>[
+    <String>['--pid', '0'],
+    <String>['--pid', '-1'],
+    <String>['--pid=-1'],
+    <String>['--pid', '42', '--done', 'abc'],
+    <String>['--pid', '42', '--total', 'abc'],
+    <String>['--pid', '42', '--exit-code', 'abc'],
+  ]) {
+    test('run exits 2 for ${args.join(' ')}', () async {
+      final lines = <String>[];
+      expect(
+        await StatusProbe().run(args, emit: lines.add),
+        2,
+        reason: '${args.join(' ')} must exit 2',
+      );
+    });
+  }
+
   test('a missing log file reports a null age rather than crashing', () async {
     final status = await probe(
       alive: true,
@@ -507,6 +525,26 @@ garbage
         isFalse,
       );
     });
+
+    test('a ProgressEvent cpuMs maps to cpuSeconds', () async {
+      final file = File(p.join(dir.path, 'event.json'))
+        ..writeAsStringSync(
+          '{"event":"progress","operation":"coverage","phase":"suite",'
+          '"elapsedMs":42000,"cpuMs":7250,"silenceMs":1000}',
+        );
+      final lines = <String>[];
+
+      final code = await StatusProbe().run(<String>[
+        '--status-file',
+        file.path,
+        '--json',
+      ], emit: lines.add);
+
+      expect(code, 0);
+      final json = jsonDecode(lines.single) as Map<String, Object?>;
+      expect(json['cpuSeconds'], 7);
+      expect(json['elapsedSeconds'], 42);
+    });
   });
 
   group('reading a document zci run wrote', () {
@@ -760,6 +798,8 @@ garbage
       expect(parseElapsed(''), isNull);
       expect(parseElapsed('1:2:3:4'), isNull);
       expect(parseElapsed('x:02'), isNull);
+      // An unparseable day part must not silently default to 0.
+      expect(parseElapsed('foo-01:02'), isNull);
     });
   });
 

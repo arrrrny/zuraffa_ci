@@ -1449,6 +1449,52 @@ void main() {
         reason: 'nothing to cover is a 100% vacuous pass, never a negative',
       );
     });
+
+    test(
+      'an empty lcov under a non-empty lib/ fails closed against a floor',
+      () async {
+        // The instrument ran and wrote nothing: with lib/ sources present and
+        // a floor required, 0 measured lines is a failure, never a vacuous
+        // pass — the gate cannot know the suite covered anything.
+        final harness = Harness(lcovText: '');
+        expect(
+          await harness.run(root, <String>['--min', '80', '--no-exempt']),
+          1,
+        );
+        expect(harness.reportText, contains('coverage: FAIL'));
+        expect(harness.reportText, isNot(contains('VACUOUS PASS')));
+
+        final asJson = Harness(lcovText: '');
+        expect(
+          await asJson.run(root, <String>[
+            '--min',
+            '80',
+            '--no-exempt',
+            '--json',
+          ]),
+          1,
+        );
+        expect(asJson.json['vacuous'], isFalse);
+        expect(asJson.json['passed'], isFalse);
+        expect(
+          asJson.json['percent'],
+          0,
+          reason: 'nothing was measured — the report must not claim 100%',
+        );
+      },
+    );
+
+    test(
+      'a 0-line lcov still passes vacuously when no floor is required',
+      () async {
+        final harness = Harness(lcovText: '');
+        expect(
+          await harness.run(root, <String>['--min', '0', '--no-exempt']),
+          0,
+        );
+        expect(harness.reportText, contains('VACUOUS PASS'));
+      },
+    );
   });
 
   group('the report', () {
@@ -1748,6 +1794,75 @@ end_of_record
         isTrue,
         reason: 'above the floor passes too',
       );
+    });
+
+    test('the floor compares exact rationals, not floored doubles', () async {
+      // 9/11 = 81.8181…% sits strictly below an 81.82% floor, but
+      // `81.82 * 100` floors down to 8181.0 in IEEE-754, so the old
+      // `(percent * 100).floor()` comparison let the shortfall through.
+      final at = root.resolveSymbolicLinksSync();
+      final lcovText = <String>[
+        'SF:$at/lib/src/a.dart',
+        'DA:1,1',
+        'DA:2,1',
+        'DA:3,1',
+        'DA:4,1',
+        'DA:5,1',
+        'DA:6,1',
+        'DA:7,1',
+        'DA:8,1',
+        'DA:9,0',
+        'LF:11',
+        'LH:9',
+        'end_of_record',
+        'SF:$at/lib/src/b.dart',
+        'DA:1,1',
+        'DA:2,0',
+        'LF:2',
+        'LH:1',
+        'end_of_record',
+      ].join('\n');
+
+      final below = Harness(lcovText: lcovText);
+      expect(
+        await below.run(root, <String>['--min', '81.82', '--no-exempt']),
+        1,
+      );
+      expect(below.reportText, contains('coverage: FAIL'));
+
+      final asJson = Harness(lcovText: lcovText);
+      expect(
+        await asJson.run(root, <String>[
+          '--min',
+          '81.82',
+          '--no-exempt',
+          '--json',
+        ]),
+        1,
+      );
+      expect(asJson.json['passed'], isFalse);
+
+      // One basis point of slack passes: the boundary itself is exact.
+      final above = Harness(lcovText: lcovText);
+      expect(
+        await above.run(root, <String>['--min', '81.81', '--no-exempt']),
+        0,
+      );
+      expect(above.reportText, contains('coverage: pass'));
+
+      // Exact equality meets the floor: 1/2 covered against a 50% floor is a
+      // pass, so the comparison is inclusive on the boundary itself.
+      final equalityLcov = <String>[
+        'SF:$at/lib/src/a.dart',
+        'DA:1,1',
+        'DA:2,0',
+        'LF:2',
+        'LH:1',
+        'end_of_record',
+      ].join('\n');
+      final exact = Harness(lcovText: equalityLcov);
+      expect(await exact.run(root, <String>['--min', '50', '--no-exempt']), 0);
+      expect(exact.reportText, contains('coverage: pass'));
     });
 
     test('zero lines after exemptions is a vacuous pass, said twice', () async {

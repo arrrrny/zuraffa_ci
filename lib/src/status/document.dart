@@ -186,6 +186,7 @@ Map<String, Object?> _progressEventAsStatus(Map<String, Object?> event) {
     'phaseElapsedMs': 'phaseElapsedSeconds',
     'silenceMs': 'lastOutputAgeSeconds',
     'etaMs': 'etaSeconds',
+    'cpuMs': 'cpuSeconds',
   };
   seconds.forEach((from, to) {
     final milliseconds = _intField(event[from]);
