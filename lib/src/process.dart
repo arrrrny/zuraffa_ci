@@ -68,8 +68,9 @@ Future<ProcessResult> processRun(
 
   final cleanup = CleanupRegistry.instance;
   cleanup.register(terminate);
-  final Timer? timeoutTimer =
-      timeout == null ? null : Timer(timeout, () => unawaited(terminate()));
+  final Timer? timeoutTimer = timeout == null
+      ? null
+      : Timer(timeout, () => unawaited(terminate()));
 
   final stdoutBuffer = StringBuffer();
   final stderrBuffer = StringBuffer();

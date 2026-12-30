@@ -49,35 +49,47 @@ void main() {
         // deadline must take the whole group (the script AND the sleep) down,
         // which is only possible if the step was spawned into its own group.
         final io = LocalTrainIo(scriptTimeout: const Duration(seconds: 3));
-        final code =
-            await io.runScript(dir.path, 'step.sh', <String>[sleepPidFile], log.path);
+        final code = await io.runScript(dir.path, 'step.sh', <String>[
+          sleepPidFile,
+        ], log.path);
 
         expect(code, 124, reason: 'the deadline fires (exit 124)');
-        final sleepPid = int.parse(File(sleepPidFile).readAsStringSync().trim());
+        final sleepPid = int.parse(
+          File(sleepPidFile).readAsStringSync().trim(),
+        );
         expect(
           await _waitFor(() => !_alive(sleepPid)),
           isTrue,
-          reason: 'the grandchild sleep must be killed with the group '
+          reason:
+              'the grandchild sleep must be killed with the group '
               '(still alive: ${_alive(sleepPid)})',
         );
       },
       tags: <String>['unix'],
     );
 
-    test('a train script that finishes in time exits with its own code', () async {
-      if (Platform.isWindows) {
-        return;
-      }
-      final dir = Directory.systemTemp.createTempSync('zci_train_pg_');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final scriptPath = p.join(dir.path, 'quick.sh');
-      File(scriptPath).writeAsStringSync('#!/bin/bash\nexit 0\n');
-      Process.runSync('chmod', <String>['+x', scriptPath]);
-      final log = File(p.join(dir.path, 'log'));
+    test(
+      'a train script that finishes in time exits with its own code',
+      () async {
+        if (Platform.isWindows) {
+          return;
+        }
+        final dir = Directory.systemTemp.createTempSync('zci_train_pg_');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final scriptPath = p.join(dir.path, 'quick.sh');
+        File(scriptPath).writeAsStringSync('#!/bin/bash\nexit 0\n');
+        Process.runSync('chmod', <String>['+x', scriptPath]);
+        final log = File(p.join(dir.path, 'log'));
 
-      final io = LocalTrainIo(scriptTimeout: const Duration(seconds: 30));
-      final code = await io.runScript(dir.path, 'quick.sh', <String>[], log.path);
-      expect(code, 0);
-    });
+        final io = LocalTrainIo(scriptTimeout: const Duration(seconds: 30));
+        final code = await io.runScript(
+          dir.path,
+          'quick.sh',
+          <String>[],
+          log.path,
+        );
+        expect(code, 0);
+      },
+    );
   });
 }

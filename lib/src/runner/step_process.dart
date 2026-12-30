@@ -445,5 +445,4 @@ class StepProcess {
       deleteScratch();
     }
   }
-
-  }
+}

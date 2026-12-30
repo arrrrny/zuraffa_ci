@@ -457,7 +457,6 @@ String _gitFailure(ProcessException error) {
 /// The `timeout` convention exit code: the deadline fired and the step died.
 const int _timeoutExit = 124;
 
-
 /// so an injected child PATH wins over the parent's for the executable — the
 /// process still inherits the full child environment, only the lookup moves
 /// into it. Answers null when [executable] is not a bare name, when
