@@ -608,8 +608,12 @@ void main() {
       expect(call[1], 'test');
       expect(call, contains('--coverage'));
       expect(call, contains('--coverage-path'));
-      expect(call, contains('-j'));
-      expect(call, contains('2'), reason: 'the shared-host cap');
+      // `flutter test` spells the flag `--concurrency`; the `-j` short form is
+      // the `dart test` spelling (CI-10) and must not ride along a second time.
+      final concurrency = call.indexOf('--concurrency');
+      expect(concurrency, greaterThan(0), reason: 'the flag is present');
+      expect(call[concurrency + 1], '2', reason: 'the shared-host cap');
+      expect(call, isNot(contains('-j')));
       expect(
         harness.bootstrapText,
         contains("import 'package:flutter_test/flutter_test.dart';"),
