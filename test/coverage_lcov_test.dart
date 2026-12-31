@@ -192,6 +192,25 @@ end_of_record
 ''');
       expect(report.under('/work/pkg/lib'), isEmpty);
     });
+
+    test('a Windows-separator record sits under the package root', () {
+      // lcov emitted on Windows carries `SF:C:\repo\lib\a.dart`; membership
+      // must not depend on the separator spelling of either side.
+      final report = LcovReport(<LcovRecord>[
+        LcovRecord(
+          path: r'C:\repo\lib\a.dart',
+          lines: <LcovLine>[LcovLine(1, 1)],
+        ),
+      ]);
+
+      expect(
+        report.under(r'C:\repo\lib').map((record) => record.path),
+        <String>[r'C:\repo\lib\a.dart'],
+      );
+      expect(report.under('C:/repo/lib').map((record) => record.path), <String>[
+        r'C:\repo\lib\a.dart',
+      ]);
+    });
   });
 
   group('FileCoverage', () {
