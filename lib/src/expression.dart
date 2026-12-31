@@ -130,12 +130,6 @@ class ExpressionContext {
     dotAll: true,
   );
 
-  static const Set<String> _directFunctions = <String>{
-    'fromJSON',
-    'toJSON',
-    'hashFiles',
-  };
-
   /// Expands every expression in [input].
   ///
   /// The `${{ ... }}` scanner is quote-aware: an expression may span newlines
@@ -219,9 +213,7 @@ class ExpressionContext {
 
   String _resolve(String expression) {
     final call = _functionCall.firstMatch(expression);
-    if (call != null &&
-        _directFunctions.contains(call.group(1)!) &&
-        _closesAtEnd(expression, call.group(1)!.length)) {
+    if (call != null && _isDirectCall(call.group(1)!, expression)) {
       return _callFunction(call.group(1)!, call.group(2)!);
     }
 
