@@ -147,6 +147,16 @@ void main() {
 
       expect(masker.mask('x abcd y'), 'x *** y');
     });
+
+    test('a padded secret below the floor is not masked', () {
+      // The floor is on the secret itself, not its padded length: four
+      // spaces around `a` cannot reconstruct the value, and masking every
+      // occurrence of a whitespace-run shape would mangle unrelated text.
+      final masker = SecretMasker(<String>['   a']);
+
+      expect(masker.hasSecrets, isFalse);
+      expect(masker.mask('hello    a world'), 'hello    a world');
+    });
   });
 
   group('resolveSecrets prefix', () {
