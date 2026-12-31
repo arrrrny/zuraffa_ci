@@ -46,6 +46,19 @@ void main() {
     expect(context.expand(r"${{ fromJSON('1') == fromJSON('1') }}"), 'true');
   });
 
+  test('a top-level condition function expands as a value', () {
+    // Only fromJSON/toJSON/hashFiles are evaluated on the direct function
+    // path; contains/startsWith/endsWith/always belong to the condition
+    // parser and must expand even when they are the whole expression.
+    expect(context.expand(r"${{ contains('foobar', 'bar') }}"), 'true');
+    expect(
+      context.expand(r"${{ startsWith('refs/heads/main', 'refs/heads/') }}"),
+      'true',
+    );
+    expect(context.expand(r"${{ endsWith('a/b.dart', '.dart') }}"), 'true');
+    expect(context.expand(r'${{ always() }}'), 'true');
+  });
+
   test('function arguments in run: expansion preserve operand values', () {
     final ctx = ExpressionContext(
       repoRoot: '/repo',
