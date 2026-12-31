@@ -71,8 +71,9 @@ Map<String, String> withoutLocalCiSecrets(Map<String, String> environment) {
 /// percent-encoded, and a multi-line key may be printed one line at a time. All
 /// four are masked. A single value shorter than four characters is not masked
 /// at all: hiding every `a` would make the output useless without protecting
-/// anything. Every non-empty line of a multi-line value is masked at any
-/// length, because such a line is a fragment of a real key, not ordinary text.
+/// anything. Each line of a multi-line value holds to the same four-character
+/// trimmed floor, so short trailing fragments (`MI`, `ab`) do not mask ordinary
+/// text while the full value's raw/base64/URL shapes still cover the key.
 class SecretMasker {
   SecretMasker(Iterable<String> secrets) : _needles = _build(secrets);
 

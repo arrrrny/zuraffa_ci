@@ -460,10 +460,10 @@ class _ConditionParser {
     throw const _UnknownCondition();
   }
 
-  /// GitHub compares loosely: a boolean against its `'true'`/`'false'`
-  /// spelling, null against the empty string, and strings case-insensitively
-  /// (`'ABC' == 'abc'` is true there). Cross-type comparisons go through
-  /// GitHub's `toNumber` coercion (`false == 0`, `null == ''`, `'0' == 0`).
+  /// GitHub compares strings case-insensitively (`'ABC' == 'abc'` is true) and
+  /// resolves every other pair through `toNumber` coercion (`false == 0`,
+  /// `true == 1`, `null == ''`, `'0' == 0`; a non-numeric string such as
+  /// `'true'` coerces to NaN, so a boolean never equals its own spelling).
   static bool _looseEquals(Object? left, Object? right) {
     if (left is String && right is String) {
       return left.toLowerCase() == right.toLowerCase();
