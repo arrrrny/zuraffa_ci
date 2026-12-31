@@ -43,10 +43,7 @@ void main() {
       context.expand(r"${{ contains('ab', 'a') && contains('cd', 'c') }}"),
       'true',
     );
-    expect(
-      context.expand(r"${{ fromJSON('1') == fromJSON('1') }}"),
-      'true',
-    );
+    expect(context.expand(r"${{ fromJSON('1') == fromJSON('1') }}"), 'true');
   });
 
   test('expands a needs output the earlier job recorded', () {

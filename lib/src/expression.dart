@@ -213,7 +213,9 @@ class ExpressionContext {
 
   String _resolve(String expression) {
     final call = _functionCall.firstMatch(expression);
-    if (call != null) return _callFunction(call.group(1)!, call.group(2)!);
+    if (call != null && _closesAtEnd(expression, call.group(1)!.length)) {
+      return _callFunction(call.group(1)!, call.group(2)!);
+    }
 
     switch (expression) {
       case 'github.base_ref':
@@ -336,6 +338,36 @@ class ExpressionContext {
     }
 
     throw UnsupportedExpression(expression);
+  }
+
+  /// True iff the `(` at [openIndex] closes at `expression.length - 1`
+  /// outside single-quoted string literals (`''` is an escaped quote).
+  static bool _closesAtEnd(String expression, int openIndex) {
+    var depth = 0;
+    var inQuote = false;
+    for (var i = openIndex; i < expression.length; i += 1) {
+      final unit = expression.codeUnitAt(i);
+      if (inQuote) {
+        if (unit == 0x27 /* ' */ ) {
+          if (i + 1 < expression.length &&
+              expression.codeUnitAt(i + 1) == 0x27) {
+            i += 1;
+          } else {
+            inQuote = false;
+          }
+        }
+        continue;
+      }
+      if (unit == 0x27 /* ' */ ) {
+        inQuote = true;
+      } else if (unit == 0x28 /* ( */ ) {
+        depth += 1;
+      } else if (unit == 0x29 /* ) */ ) {
+        depth -= 1;
+        if (depth == 0) return i == expression.length - 1;
+      }
+    }
+    return false;
   }
 
   /// Formats a value-returning expression result the way a `run:` string sees
