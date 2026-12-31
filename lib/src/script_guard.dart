@@ -47,8 +47,7 @@ String applyTestConcurrency(String script, int concurrency) {
   if (concurrency < 1) return script;
   return _rewriteCodeLines(
     script,
-    (line) => _rewriteSegments(line, (segment) {
-      final code = _codeOnly(segment);
+    (line) => _rewriteSegments(line, (segment, code) {
       if (RegExp(r'\bdart\s+test\b').hasMatch(code)) {
         if (RegExp(r'(^|\s)-j(\d|\s|$)|\s--concurrency[= ]').hasMatch(code)) {
           return segment;
@@ -89,8 +88,7 @@ String applyTestTimeout(String script, String timeout) {
   if (value.isEmpty) return script;
   return _rewriteCodeLines(
     script,
-    (line) => _rewriteSegments(line, (segment) {
-      final code = _codeOnly(segment);
+    (line) => _rewriteSegments(line, (segment, code) {
       for (final command in const <String>['dart test', 'flutter test']) {
         final pattern = RegExp('\\b${command.replaceFirst(' ', r'\s+')}\\b');
         if (!pattern.hasMatch(code)) continue;
@@ -133,7 +131,7 @@ typedef _Span = ({int start, int end});
 /// unquoted separator is rewritten whole as a single segment.
 String _rewriteSegments(
   String line,
-  String Function(String segment) rewriteSegment,
+  String Function(String segment, String code) rewriteSegment,
 ) {
   final code = _codeOnly(line);
   final separators = <_Span>[];
@@ -156,18 +154,20 @@ String _rewriteSegments(
     }
     index += 1;
   }
-  if (separators.isEmpty) return rewriteSegment(line);
+  if (separators.isEmpty) return rewriteSegment(line, code);
   final parts = <String>[];
   var cursor = 0;
   for (final separator in separators) {
-    parts.add(line.substring(cursor, separator.start));
+    parts.add(
+      rewriteSegment(
+        line.substring(cursor, separator.start),
+        code.substring(cursor, separator.start),
+      ),
+    );
     parts.add(line.substring(separator.start, separator.end));
     cursor = separator.end;
   }
-  parts.add(line.substring(cursor));
-  for (var i = 0; i < parts.length; i += 2) {
-    parts[i] = rewriteSegment(parts[i]);
-  }
+  parts.add(rewriteSegment(line.substring(cursor), code.substring(cursor)));
   return parts.join();
 }
 
