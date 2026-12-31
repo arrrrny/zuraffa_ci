@@ -1,0 +1,2 @@
+lib/src/progress.dart wave-1 CI-03: behavior-preserving import rewire (formatSeconds moved to lib/src/format.dart); progress_test/report_test/run_progress_test suites unchanged and green
+lib/src/report.dart wave-1 CI-03: behavior-preserving move + re-export; public API golden unchanged (api_summary --check green); format_test.dart pins the moved module test-first
