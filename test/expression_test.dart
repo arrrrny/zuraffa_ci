@@ -46,6 +46,24 @@ void main() {
     expect(context.expand(r"${{ fromJSON('1') == fromJSON('1') }}"), 'true');
   });
 
+  test('function arguments in run: expansion preserve operand values', () {
+    final ctx = ExpressionContext(
+      repoRoot: '/repo',
+      runnerTemp: temp,
+      env: const <String, String>{'A': '{"k":1}', 'B': '{"k":2}'},
+    );
+    // Top level: the argument is re-expanded by _resolveArgument in value
+    // mode, so the operand value survives.
+    expect(ctx.expand(r"${{ fromJSON(env.A || env.B) }}"), '{"k":1}');
+    // Nested in a compound: parseValue evaluates the call's arguments in
+    // BOOL mode, collapsing `env.A || env.B` to true and feeding
+    // fromJSON('true') — the operand values must survive instead.
+    expect(
+      ctx.expand(r"${{ contains(fromJSON(env.A || env.B), 'k') && true }}"),
+      'true',
+    );
+  });
+
   test('expands a needs output the earlier job recorded', () {
     expect(
       context.expand(r'required=${{ needs.scope.outputs.sweep }}'),
