@@ -147,10 +147,13 @@ class LcovReport {
   /// The records whose path sits under [root], i.e. the package's own sources —
   /// the lcov also carries every pub-cache dependency and the test files.
   List<LcovRecord> under(String root) {
-    final prefix = root.endsWith('/') ? root : '$root/';
+    final normalizedRoot = root.replaceAll(r'\', '/');
+    final prefix = normalizedRoot.endsWith('/')
+        ? normalizedRoot
+        : '$normalizedRoot/';
     return <LcovRecord>[
       for (final record in records)
-        if (record.path.startsWith(prefix)) record,
+        if (record.path.replaceAll(r'\', '/').startsWith(prefix)) record,
     ];
   }
 
