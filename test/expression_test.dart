@@ -38,6 +38,17 @@ void main() {
     expect(context.expand(r'tmp=${{ runner.temp }}'), 'tmp=${temp.path}');
   });
 
+  test('expands compound expressions bounded by function calls', () {
+    expect(
+      context.expand(r"${{ contains('ab', 'a') && contains('cd', 'c') }}"),
+      'true',
+    );
+    expect(
+      context.expand(r"${{ fromJSON('1') == fromJSON('1') }}"),
+      'true',
+    );
+  });
+
   test('expands a needs output the earlier job recorded', () {
     expect(
       context.expand(r'required=${{ needs.scope.outputs.sweep }}'),
