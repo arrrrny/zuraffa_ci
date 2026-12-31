@@ -115,13 +115,13 @@ class SecretMasker {
       // The floor is on the secret itself, not on one encoding of it: a
       // 3-char secret has a 4-char base64 shape, and masking that would hide
       // unrelated text while still not protecting the raw value.
-      if (secret.length >= 4) {
+      if (secret.trim().length >= 4) {
         // ...and each generated needle holds to the same floor: one short line
         // of a multi-line key (`MI`, `ab`, `---`) would otherwise mask every
         // occurrence of that substring. The full value's raw/base64/URL shapes
         // still cover the meaningful lines.
         needles.addAll(
-          representations(secret).where((shape) => shape.length >= 4),
+          representations(secret).where((shape) => shape.trim().length >= 4),
         );
       }
       // A multi-line secret is printed one line at a time, so each line is a
