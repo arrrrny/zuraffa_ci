@@ -215,8 +215,6 @@ class _SuiteRun {
                 ],
                 '--concurrency',
                 '$concurrency',
-                '-j',
-                '$concurrency',
                 '--coverage-path',
                 batchLcovPath,
                 ...targets,
