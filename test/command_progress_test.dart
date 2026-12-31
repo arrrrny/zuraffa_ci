@@ -478,8 +478,18 @@ void main() {
         '30',
       ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      // The stop is asked after one second of the run. Wait for the state
+      // instead of a fixed 1200 ms: under load a wall-clock sleep can end
+      // before the runner has recorded the terminate, and the test read the
+      // flake as a negative wait.
+      final stopDeadline = Stopwatch()..start();
+      while (handle.terminated != 1 &&
+          stopDeadline.elapsed < const Duration(seconds: 10)) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
       expect(handle.terminated, 1, reason: 'the stop is asked first');
+      // The kill only follows its ten-second grace period: a generous bound
+      // that still holds well short of ten seconds.
       await Future<void>.delayed(const Duration(milliseconds: 800));
       expect(
         handle.killed,
@@ -1483,11 +1493,26 @@ void main() {
     });
 
     test('terminate and kill both reach the process', () async {
-      final polite = await spawnLocal(<String>['sleep', '30']);
+      // A `ready` barrier closes the startup race: `spawnLocal(['sleep',
+      // '30'])` followed by an immediate terminate could land before the
+      // child had exec'd sleep, so the child exited 0 under parallel load.
+      // Waiting for the marker proves the process is running before the
+      // signal is sent.
+      Future<RunHandle> readySleeper() async {
+        final process = await spawnLocal(<String>[
+          'sh',
+          '-c',
+          'echo ready; exec sleep 30',
+        ]);
+        await process.stdout.transform(utf8.decoder).first;
+        return process;
+      }
+
+      final polite = await readySleeper();
       polite.terminate();
       expect(await polite.exitCode, isNot(0));
 
-      final hard = await spawnLocal(<String>['sleep', '30']);
+      final hard = await readySleeper();
       hard.kill();
       expect(await hard.exitCode, isNot(0));
     });
