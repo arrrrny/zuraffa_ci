@@ -271,8 +271,9 @@ class _ConditionParser {
   }
 
   Object? _evalNot({required bool preserveValue}) {
-    if (_matchOperator('!'))
+    if (_matchOperator('!')) {
       return !_truthy(_evalNot(preserveValue: preserveValue));
+    }
     return _evalPrimary(preserveValue: preserveValue);
   }
 
