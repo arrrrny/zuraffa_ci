@@ -1,5 +1,16 @@
 part of 'expression.dart';
 
+/// The head calls that take [ExpressionContext]'s fast path in [_resolve]:
+/// exactly the functions [_callFunction] implements.
+const _directFunctions = <String>{'fromJSON', 'toJSON', 'hashFiles'};
+
+/// Whether [name] is a direct function whose call in [expression] closes at
+/// the end — the fast-path condition previously inlined in
+/// [ExpressionContext._resolve].
+bool _isDirectCall(String name, String expression) =>
+    _directFunctions.contains(name) &&
+    ExpressionContext._closesAtEnd(expression, name.length);
+
 /// A token of an `if:` expression.
 class _ConditionToken {
   const _ConditionToken.identifier(this.value)

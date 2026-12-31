@@ -46,6 +46,19 @@ void main() {
     expect(context.expand(r"${{ fromJSON('1') == fromJSON('1') }}"), 'true');
   });
 
+  test('a top-level condition function expands as a value', () {
+    // Only fromJSON/toJSON/hashFiles are evaluated on the direct function
+    // path; contains/startsWith/endsWith/always belong to the condition
+    // parser and must expand even when they are the whole expression.
+    expect(context.expand(r"${{ contains('foobar', 'bar') }}"), 'true');
+    expect(
+      context.expand(r"${{ startsWith('refs/heads/main', 'refs/heads/') }}"),
+      'true',
+    );
+    expect(context.expand(r"${{ endsWith('a/b.dart', '.dart') }}"), 'true');
+    expect(context.expand(r'${{ always() }}'), 'true');
+  });
+
   test('function arguments in run: expansion preserve operand values', () {
     final ctx = ExpressionContext(
       repoRoot: '/repo',
@@ -328,9 +341,9 @@ void main() {
 
   test('a call name pins each range of its character class', () {
     // The name class is [A-Za-z_][A-Za-z0-9_-]: each range is pinned by the
-    // character only it admits. A name that matches resolves its argument
-    // first, so the error names the argument; a name that does not match
-    // reports the whole expression instead.
+    // character only it admits. A name-shaped call that is not one of the
+    // direct functions resolves through the condition parser, whose unknown
+    // name reports the whole expression.
     for (final name in <String>['Bfunc', 'a1func', 'a-bfunc']) {
       expect(
         () => context.expand('\${{ $name(absent.value) }}'),
@@ -338,10 +351,10 @@ void main() {
           isA<UnsupportedExpression>().having(
             (error) => error.expression,
             'expression',
-            'absent.value',
+            '$name(absent.value)',
           ),
         ),
-        reason: '$name must be treated as a function call',
+        reason: '$name must be routed to the condition parser',
       );
     }
   });
