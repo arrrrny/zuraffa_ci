@@ -3,11 +3,14 @@ library;
 
 import 'dart:convert';
 
+import 'format.dart';
 import 'model.dart';
 import 'plan.dart';
 import 'runner.dart';
 import 'secrets.dart';
 import 'version.dart';
+
+export 'format.dart' show formatSeconds;
 
 /// Renders the plan (used by `--dry-run` and `--list`).
 String renderPlan(List<WorkflowPlan> plans) {
@@ -130,15 +133,6 @@ String renderJson({
         .toList(),
   };
   return const JsonEncoder.withIndent('  ').convert(payload);
-}
-
-/// `12.4s` or `3m05s`.
-String formatSeconds(double seconds) {
-  if (seconds < 59.95) return '${seconds.toStringAsFixed(1)}s';
-  final total = seconds.round();
-  final minutes = total ~/ 60;
-  final remainder = total % 60;
-  return '${minutes}m${remainder.toString().padLeft(2, '0')}s';
 }
 
 /// Names the mutation sweeps a plan left out, so a green run is never mistaken

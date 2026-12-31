@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import 'report.dart' show formatSeconds;
+import 'format.dart' show formatSeconds;
 import 'status.dart' show parseCpuTime;
 
 /// How progress is rendered.

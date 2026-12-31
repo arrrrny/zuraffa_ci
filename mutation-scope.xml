@@ -62,6 +62,7 @@
     <file>lib/src/process.dart</file>
     <file>lib/src/process_group.dart</file>
     <file>lib/src/progress.dart</file>
+    <file>lib/src/format.dart</file>
     <file>lib/src/proof/allowlist.dart</file>
     <file>lib/src/proof/command.dart</file>
     <file>lib/src/proof/exit_protocol.dart</file>
