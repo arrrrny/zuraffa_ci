@@ -686,6 +686,17 @@ void main() {
       expect(evaluateCondition('true == 1', context), isTrue);
     });
 
+    test('CI-12: a boolean never equals its string spelling', () {
+      // String-vs-bool is cross-type, so it goes through `toNumber`: the
+      // boolean is 1/0, a non-numeric string is NaN, and NaN equals nothing.
+      expect(evaluateCondition("true == 'true'", context), isFalse);
+      expect(evaluateCondition("false == 'false'", context), isFalse);
+      expect(evaluateCondition("true == '1'", context), isTrue);
+      // Only two strings compare case-insensitively as strings.
+      expect(evaluateCondition("'ABC' == 'abc'", context), isTrue);
+      expect(evaluateCondition("'True' == 'true'", context), isTrue);
+    });
+
     test(
       'E4: contains(List, item) checks element membership, not substring',
       () {
