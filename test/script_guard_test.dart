@@ -114,6 +114,17 @@ echo 'dart pub cache clean'
     test('other commands are untouched', () {
       expect(applyTestConcurrency('dart analyze', 2), 'dart analyze');
     });
+
+    test('quoted separators ride along while both real runners get capped', () {
+      const line =
+          "echo \"a && b\" && dart test && echo 'c | d' && flutter test";
+
+      expect(
+        applyTestConcurrency(line, 2),
+        'echo "a && b" && dart test -j 2 && echo \'c | d\' && '
+        'flutter test --concurrency=2',
+      );
+    });
   });
 
   group('in the runner', () {
@@ -223,6 +234,17 @@ jobs:
       expect(
         applyTestTimeout('echo "dart test" && dart test', '90s'),
         'echo "dart test" && dart test --timeout 90s',
+      );
+    });
+
+    test('a multi-segment line caps each real runner once', () {
+      const line =
+          "echo \"a && b\" && dart test && echo 'c | d' && flutter test";
+
+      expect(
+        applyTestTimeout(line, '90s'),
+        'echo "a && b" && dart test --timeout 90s && echo \'c | d\' && '
+        'flutter test --timeout 90s',
       );
     });
 
