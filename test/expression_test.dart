@@ -341,9 +341,9 @@ void main() {
 
   test('a call name pins each range of its character class', () {
     // The name class is [A-Za-z_][A-Za-z0-9_-]: each range is pinned by the
-    // character only it admits. A name that matches resolves its argument
-    // first, so the error names the argument; a name that does not match
-    // reports the whole expression instead.
+    // character only it admits. A name-shaped call that is not one of the
+    // direct functions resolves through the condition parser, whose unknown
+    // name reports the whole expression.
     for (final name in <String>['Bfunc', 'a1func', 'a-bfunc']) {
       expect(
         () => context.expand('\${{ $name(absent.value) }}'),
@@ -351,10 +351,10 @@ void main() {
           isA<UnsupportedExpression>().having(
             (error) => error.expression,
             'expression',
-            'absent.value',
+            '$name(absent.value)',
           ),
         ),
-        reason: '$name must be treated as a function call',
+        reason: '$name must be routed to the condition parser',
       );
     }
   });
