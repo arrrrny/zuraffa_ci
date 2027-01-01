@@ -1129,6 +1129,66 @@ jobs:
       );
     }
   });
+
+  // `enforce-latest` (issue #429): a caller on the fleet's dev train asks the
+  // analyze job to hold every `zuraffa_*` caret against the registry's latest
+  // after `dart pub get`, so a PR cannot merge carrying a stale fleet caret.
+  // Default false: every existing caller stays byte-identical.
+  group('reusable-dart: enforce-latest', () {
+    Map<Object?, Object?> analyzeJob() =>
+        (document('reusable-dart.yml')['jobs']
+                as Map<Object?, Object?>)['analyze']
+            as Map<Object?, Object?>;
+
+    List<Map<Object?, Object?>> analyzeSteps() =>
+        (analyzeJob()['steps'] as List<Object?>).cast<Map<Object?, Object?>>();
+
+    test('is a boolean input defaulting to false', () {
+      final doc = document('reusable-dart.yml');
+      final call = (doc['on'] ?? doc[true]) as Map<Object?, Object?>;
+      final inputs =
+          (call['workflow_call'] as Map<Object?, Object?>)['inputs']
+              as Map<Object?, Object?>;
+      final input = inputs['enforce-latest'] as Map<Object?, Object?>;
+
+      expect(input['type'], 'boolean');
+      expect(input['default'], false);
+      expect(
+        (input['description'] as String).toLowerCase(),
+        contains('zci deps check'),
+      );
+    });
+
+    test('the analyze job has a deps-check step gated on the input', () {
+      final steps = analyzeSteps();
+      final index = steps.indexWhere(
+        (step) => (step['run'] as String? ?? '').contains('zci deps check'),
+      );
+      expect(index, greaterThan(0), reason: 'the step must exist');
+      final step = steps[index];
+      // The dual form is the convention: real GitHub compares the boolean,
+      // the local plan stringifies workflow_call inputs (see the coverage
+      // artifact gate above).
+      expect(
+        step['if'],
+        "inputs.enforce-latest == true || inputs.enforce-latest == 'true'",
+      );
+      expect(step['name'], 'deps check (fleet carets at latest)');
+    });
+
+    test('the step runs after dart pub get and before dart analyze', () {
+      final steps = analyzeSteps();
+      int indexOf(String needle) => steps.indexWhere(
+        (step) => (step['run'] as String? ?? '').contains(needle),
+      );
+      final pubGet = indexOf('dart pub get');
+      final deps = indexOf('zci deps check');
+      final analyze = indexOf('dart analyze --fatal-infos');
+      expect(pubGet, greaterThanOrEqualTo(0));
+      expect(deps, greaterThan(pubGet));
+      expect(analyze, greaterThan(deps));
+    });
+  });
 }
 
 /// Every `uses:` value in a parsed workflow document, at any depth.

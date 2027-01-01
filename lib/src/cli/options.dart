@@ -229,4 +229,6 @@ Subcommands (zci <command> --help for each):
   run              Run a command and keep a status document current, so a reader
                    can tell alive from hung without a log tail.
   train            The fleet release train: discovery, versions, publish, tags.
-  release-audit    Audit that every published version lives on its branch.''';
+  release-audit    Audit that every published version lives on its branch.
+  deps             Hold every zuraffa_* caret against the registry's latest
+                   (check), or move the stale ones there (latest).''';

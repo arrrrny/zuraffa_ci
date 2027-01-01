@@ -5,9 +5,10 @@ executables:
   local_ci
   zci: local_ci
 package:zuraffa_ci/zuraffa_ci.dart:
-  engineVersionLine (static const getter: String = 'zuraffa_ci 1.5.14')
+  depsHelp (static const getter: String = 'Usage: zci deps <check|latest> [options]\n\nReads the repository\'s pubspec.yaml, finds every zuraffa / zuraffa_* dependency\nin `dependencies` and `dev_dependencies`, and holds each declared caret against\nthe latest version on the registry.\n\n    --registry=<url>            Registry to query for the latest versions\n                                (https://pub.zuzu.dev included).\n                                (defaults to "https://pub.dev" or PUB_HOSTED_URL)\n    --package, -p=<name>       Only look at this package (repeatable).\n    --dry-run                  Print what would change, write nothing.\n    --json                     Emit a machine-readable document.\n-h, --help                     Show this help.')
+  engineVersionLine (static const getter: String = 'zuraffa_ci 1.5.15')
   packageName (static const getter: String = 'zuraffa_ci')
-  packageVersion (static const getter: String = '1.5.14')
+  packageVersion (static const getter: String = '1.5.15')
   trainExclusions (static const getter: Map<String, String> = {'zorphy': 'own 3.9.x line and its own release process', 'zuraffa_ci': 'own semver (1.x), tooling rather than a published plugin', 'zuraffa_mutation_gate': 'own semver (0.x), tooling rather than a plugin', 'zuraffa_browser': 'private app', 'zuraffa_browser_core': 'private library', 'zuraffa_flutter': 'published by zuraffa/scripts/publish.sh in the same run', 'zuraffa-zed': 'a Zed extension, shipped as a PR to the extensions repo', 'zuraffa-demo': 'not a published package', 'zuraffa-speckit': 'not a published package'})
   alreadyExistsSince (function: Future<bool> Function(String, int))
   apiGoldenDiff (function: List<String> Function(String, String))
@@ -31,6 +32,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   parseDurationSeconds (function: int? Function(String))
   parseElapsed (function: Duration? Function(String))
   parseEta (function: int? Function(String))
+  parseFleetDependencies (function: List<FleetDependency> Function(String))
   parseProcessTable (function: List<ProcessSample> Function(String))
   planJanitor (function: JanitorPlan Function({int cap = 1000, Duration? maxActiveAge, required DateTime now, required Duration olderThan, Map<String, Set<int>> openPullRequestsByRepo = {}, required Map<String, List<WorkflowRun>> runsByRepo}))
   planVersions (function: List<TrainTarget> Function(TrainPlan, {String? fleetVersion, Map<String, String> versionFor = {}}))
@@ -198,6 +200,18 @@ package:zuraffa_ci/zuraffa_ci.dart:
     streamProcess (getter: Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine}))
     streamProcess= (setter: Future<ProcessResult> Function(String, List<String>, String, {void Function(String)? onLine}))
     run (method: Future<int> Function(List<String>))
+  Deps (class extends Object):
+    new (constructor: Deps Function({Client? client, void Function(String)? emit, void Function(String)? emitError, Map<String, String>? environment, String? registry, required String root}))
+    client (getter: Client)
+    emit (getter: void Function(String))
+    emitError (getter: void Function(String))
+    environment (getter: Map<String, String>)
+    registry (getter: String?)
+    root (getter: String)
+    check (method: Future<int> Function({List<String>? packages, String? registry}))
+    close (method: void Function())
+    latest (method: Future<int> Function({bool dryRun = false, List<String>? packages, String? registry}))
+    run (method: Future<int> Function(List<String>))
   ExemptRange (class extends Object):
     new (const constructor: ExemptRange Function({required String declaration, required int end, required int start}))
     declaration (getter: String)
@@ -290,6 +304,12 @@ package:zuraffa_ci/zuraffa_ci.dart:
     ok (getter: bool)
     roots (getter: List<String>)
     scanned (getter: List<String>)
+  FleetDependency (class extends Object):
+    new (const constructor: FleetDependency Function({required String declared, required int lineIndex, required String package, required String section}))
+    declared (getter: String)
+    lineIndex (getter: int)
+    package (getter: String)
+    section (getter: String)
   GitHubClient (class extends Object):
     new (constructor: GitHubClient Function(GitHubTransport, {int maxAttempts = 4, Duration maxBackoff = Duration(seconds: 60), DateTime Function()? now, int rateFloor = 500, Future<void> Function(Duration)? sleep}))
     maxAttempts (getter: int)

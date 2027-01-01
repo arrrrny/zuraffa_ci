@@ -57,6 +57,10 @@ on:
         description: The name of the uploaded coverage artifact (default 'pr-coverage').
         type: string
         default: 'pr-coverage'
+      enforce-latest:
+        description: "Run `zci deps check` in the analyze job after `dart pub get`: every zuraffa_* caret in the pubspec must equal the registry's latest published version (the fleet's follow-latest invariant, issue #429). Default false: off keeps today's behavior (no check)."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -79,6 +83,13 @@ jobs:
           sdk: stable
       - run: dart --version
       - run: dart pub get
+      # The follow-latest invariant (issue #429): a caller on the fleet's dev
+      # train holds every zuraffa_* caret against the registry's latest, so a
+      # PR cannot merge carrying a stale fleet caret. The check reads the
+      # manifest, not the resolve graph, so it needs nothing but pub get.
+      - name: deps check (fleet carets at latest)
+        if: inputs.enforce-latest == true || inputs.enforce-latest == 'true'
+        run: dart run zuraffa_ci:zci deps check
       - run: dart analyze --fatal-infos
       - run: dart format --set-exit-if-changed .
       - env:

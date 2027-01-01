@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The one-file scope for lib/src/deps.dart (chore deps-follow-latest, #429):
+     the same 100% gate as mutation-scope.xml, run on the new file alone so
+     the proof costs one file while the full suite runs. The file is also
+     listed in mutation-scope.xml for the nightly full sweep. -->
+<mutations version="1.2">
+  <files>
+    <file>lib/src/deps.dart</file>
+  </files>
+</mutations>
