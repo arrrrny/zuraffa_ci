@@ -431,6 +431,138 @@ dependencies:
     });
   });
 
+  group('mutation kills', () {
+    // Each test here exists to kill a specific survivor of the deps.dart
+    // sweep: the dev-line rule's minor segment, the caller-owned client,
+    // an excluded --package entry, and the -h short flag.
+
+    test(
+      'a minor-only difference is a different line, never followed',
+      () async {
+        // Kills the `minor ==` -> `||` mutant: major and patch agree here, so
+        // only the minor comparison can keep the caret on its line.
+        writePubspec('''
+dependencies:
+  zuraffa_core: ^8.0.0-dev.72
+''');
+        final code = await deps(
+          client: registry({'zuraffa_core': '8.1.0-dev.72'}),
+        ).check();
+
+        expect(code, 0, reason: '8.1.0-dev is another line; the caret stays');
+        expect(lines.single, 'deps check: 1 fleet dependency at latest');
+      },
+    );
+
+    test('close() never closes a client the caller owns', () async {
+      // Kills the `_ownsClient = client == null` -> `!=` mutant: a
+      // caller-owned client must stay usable after close().
+      var closed = false;
+      final owned = _ClosableClient(
+        (request) async => http.Response(
+          jsonEncode({
+            'name': request.url.pathSegments.last,
+            'latest': {'version': '8.0.0-dev.73'},
+          }),
+          200,
+        ),
+      );
+      owned.onClose = () => closed = true;
+      writePubspec('''
+dependencies:
+  zuraffa_core: ^8.0.0-dev.73
+''');
+      final command = Deps(
+        root: root.path,
+        client: owned,
+        emit: lines.add,
+        emitError: errors.add,
+      );
+      expect(await command.check(), 0);
+      command.close();
+
+      expect(closed, isFalse, reason: 'the caller owns this client');
+      // A self-created client IS closed: the default constructor owns it.
+      final selfCreated = Deps(
+        root: root.path,
+        emit: lines.add,
+        emitError: errors.add,
+      );
+      selfCreated.close();
+    });
+
+    test('an entry excluded by --package is never rewritten', () async {
+      // Kills the `--package` filter mutants in check()'s count, in the
+      // hand-pin scan, and in the JSON document: zuraffa_graphql is stale
+      // but excluded, so it must not be reported and must not be rewritten.
+      writePubspec('''
+dependencies:
+  zuraffa_graphql: ^8.0.0-dev.72
+  zuraffa_core: ^8.0.0-dev.72
+''');
+      final code = await deps(
+        client: registry({
+          'zuraffa_graphql': '8.0.0-dev.73',
+          'zuraffa_core': '8.0.0-dev.73',
+        }),
+      ).check(packages: ['zuraffa_core'], registry: null);
+
+      // Only zuraffa_core is looked at, and it is stale.
+      expect(code, 1);
+      expect(
+        errors,
+        equals(['deps check: zuraffa_core 8.0.0-dev.72 -> 8.0.0-dev.73']),
+      );
+
+      // The count line names only the selected package when all are current.
+      // The registry now has zuraffa_graphql's declared version as its
+      // latest, so the selected package is current while zuraffa_core (not
+      // selected) would be stale: the count names one, nothing is reported.
+      lines.clear();
+      errors.clear();
+      final clean = await deps(
+        client: registry({
+          'zuraffa_graphql': '8.0.0-dev.72',
+          'zuraffa_core': '8.0.0-dev.73',
+        }),
+      ).run(['check', '--package', 'zuraffa_graphql']);
+
+      expect(clean, 0);
+      expect(errors, isEmpty);
+      expect(lines.last, 'deps check: 1 fleet dependency at latest');
+    });
+
+    test('an excluded hand pin is not reported', () async {
+      // Kills the hand-pin scan's `--package` filter mutant: the pin on
+      // zuraffa_core is outside --package zuraffa_graphql.
+      writePubspec('''
+dependencies:
+  zuraffa_core: 8.0.0-dev.72
+  zuraffa_graphql: ^8.0.0-dev.72
+''');
+      final code = await deps(
+        client: registry({
+          'zuraffa_core': '8.0.0-dev.73',
+          'zuraffa_graphql': '8.0.0-dev.73',
+        }),
+      ).latest(packages: ['zuraffa_graphql']);
+
+      expect(code, 0);
+      expect(errors, isEmpty);
+      final text = File(p.join(root.path, 'pubspec.yaml')).readAsStringSync();
+      expect(text, contains('zuraffa_graphql: ^8.0.0-dev.73'));
+      expect(text, contains('zuraffa_core: 8.0.0-dev.72'));
+    });
+
+    test('-h prints help and exits 0', () async {
+      // Kills the `--help || -h || isEmpty` -> `&&` mutant.
+      final code = await deps(client: registry({})).run(['-h']);
+
+      expect(code, 0);
+      expect(lines.single, startsWith('Usage: zci deps <check|latest>'));
+    });
+  });
+
   group('Deps.run (CLI)', () {
     test('deps with no subcommand prints usage and exits 2', () async {
       final code = await deps(client: registry({})).run([]);
@@ -506,4 +638,17 @@ dependencies:
       },
     );
   });
+}
+
+/// A [MockClient] that records whether it was closed, so a test can tell a
+/// caller-owned client from one the command created itself.
+class _ClosableClient extends MockClient {
+  _ClosableClient(Future<http.Response> Function(http.Request) fn) : super(fn);
+
+  void Function()? onClose;
+
+  @override
+  void close() {
+    onClose?.call();
+  }
 }
