@@ -231,4 +231,5 @@ Subcommands (zci <command> --help for each):
   train            The fleet release train: discovery, versions, publish, tags.
   release-audit    Audit that every published version lives on its branch.
   deps             Hold every zuraffa_* caret against the registry's latest
-                   (check), or move the stale ones there (latest).''';
+                   (check), or move the stale ones there (latest).
+  zorphy           Regenerate a package's *.zorphy.dart classes (regen).''';

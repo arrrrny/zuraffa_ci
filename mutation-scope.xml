@@ -111,6 +111,7 @@
     <file>lib/src/workspace_command/command.dart</file>
     <file>lib/src/workspace_command/helpers.dart</file>
     <file>lib/src/workspace_command/model.dart</file>
+    <file>lib/src/zorphy.dart</file>
     <file>lib/src/expression_condition.dart</file>
     <file>lib/src/publish_check_verifier.dart</file>
     <file>lib/src/train_plan_graph.dart</file>

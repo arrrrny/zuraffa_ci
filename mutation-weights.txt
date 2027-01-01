@@ -118,6 +118,7 @@ lib/src/workspace_command.dart 0
 lib/src/workspace_command/command.dart 101
 lib/src/workspace_command/helpers.dart 8
 lib/src/workspace_command/model.dart 13
+lib/src/zorphy.dart 16
 # mutant-line lib/api_summary/api_summary.dart 216 1
 # mutant-line lib/api_summary/api_summary.dart 219 1
 # mutant-line lib/api_summary/api_summary.dart 233 1
@@ -2819,6 +2820,15 @@ lib/src/workspace_command/model.dart 13
 # mutant-line lib/src/workspace_command/model.dart 70 2
 # mutant-line lib/src/workspace_command/model.dart 73 3
 # mutant-line lib/src/workspace_command/model.dart 74 1
+# mutant-line lib/src/zorphy.dart 63 1
+# mutant-line lib/src/zorphy.dart 68 4
+# mutant-line lib/src/zorphy.dart 72 1
+# mutant-line lib/src/zorphy.dart 102 1
+# mutant-line lib/src/zorphy.dart 107 1
+# mutant-line lib/src/zorphy.dart 110 2
+# mutant-line lib/src/zorphy.dart 132 2
+# mutant-line lib/src/zorphy.dart 141 1
+# mutant-line lib/src/zorphy.dart 144 3
 # mutant-span lib/api_summary/api_summary.dart 216 217
 # mutant-span lib/api_summary/api_summary.dart 219 219
 # mutant-span lib/api_summary/api_summary.dart 233 234
@@ -5628,3 +5638,12 @@ lib/src/workspace_command/model.dart 13
 # mutant-span lib/src/workspace_command/model.dart 70 70
 # mutant-span lib/src/workspace_command/model.dart 73 74
 # mutant-span lib/src/workspace_command/model.dart 74 74
+# mutant-span lib/src/zorphy.dart 63 63
+# mutant-span lib/src/zorphy.dart 68 69
+# mutant-span lib/src/zorphy.dart 72 72
+# mutant-span lib/src/zorphy.dart 102 103
+# mutant-span lib/src/zorphy.dart 107 107
+# mutant-span lib/src/zorphy.dart 110 111
+# mutant-span lib/src/zorphy.dart 132 132
+# mutant-span lib/src/zorphy.dart 141 141
+# mutant-span lib/src/zorphy.dart 144 144

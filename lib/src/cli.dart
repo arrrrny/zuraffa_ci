@@ -35,6 +35,7 @@ import 'tuning.dart';
 import 'version.dart';
 import 'workspace.dart';
 import 'workspace_command.dart';
+import 'zorphy.dart';
 import 'runner.dart';
 import 'workflow_loader.dart';
 
@@ -124,6 +125,8 @@ Future<int> runLocalCi(List<String> arguments) async {
         return runCommand(arguments.sublist(1));
       case 'train':
         return runTrainCommand(arguments.sublist(1));
+      case 'zorphy':
+        return ZorphyCommand(root: root).run(arguments.sublist(1));
     }
   }
 

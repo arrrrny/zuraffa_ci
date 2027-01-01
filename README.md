@@ -56,6 +56,7 @@ zci api-golden check                        # grade api.txt by the contract, not
 zci release-audit                           # every published version must live on its branch
 zci deps check                              # every zuraffa_* caret IS the registry's latest
 zci deps latest --dry-run                   # plan the caret bump; drop --dry-run to apply
+zci zorphy regen --dry-run                  # plan the *.zorphy.dart class regen in this package
 zci run --status /tmp/zci-run.json --log /tmp/zci-run.log -- dart test -j 2
 zci status --status-file /tmp/zci-run.json    # inspect a zci run status document
 zci version --satisfies '^1.0.0'             # does this engine meet the pin? (0/1)
