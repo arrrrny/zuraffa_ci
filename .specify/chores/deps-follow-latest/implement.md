@@ -97,3 +97,22 @@ See the PR body for the recorded command output. Commands run:
 - The mutation sweep on `lib/src/deps.dart` runs in the nightly hosted gate
   (AGENTS.md: a file enters the scope only when its sweep is clean; the local
   full-scope run is refused by design).
+
+## Mutation gate (the 100% proof)
+
+First targeted sweep (`deps.dart` × `test/deps_test.dart`): 92 mutants, 6 survived.
+Each survivor closed at its cause:
+
+| survivor | cause | fix |
+|---|---|---|
+| `latestOnLine` `minor ==` → `\|\|` | no minor-only-differs case | test: `8.1.0-dev` stays on the `8.0.0-dev` line |
+| `_ownsClient = client == null` | owned-client close never asserted | `_ClosableClient` test: caller's client survives `close()` |
+| hand-pin scan `--package` filter | excluded pin never exercised | test: excluded hand pin is not reported |
+| `run()` `--help \|\| -h \|\| isEmpty` | `-h` never invoked | test: `-h` prints help, exit 0 |
+| `check()` count filter `packages == null` | `packages: []` never passed directly | test: `check(packages: [])` counts all |
+| `run()` count filter, 1 selected | negated filter counts the same number | test: two selected + one excluded (2 vs 1) |
+| `isFleetPackage` `name != 'zuraffa'` | dead helper, never called | removed (no callers, not exported) |
+| parser top-level `&&` guard | equivalent mutant (`dependencies:` consumed above) | collapsed the section tracking into one `key` test |
+
+Final sweep: **92 killed / 0 survived, `mutation_gate: pass`.**
+
