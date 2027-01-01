@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:zuraffa_ci/zuraffa_ci.dart' show depsHelp;
+import 'package:zuraffa_ci/zuraffa_ci.dart' show depsHelp, zorphyHelp;
 
 import 'package:test/test.dart';
 
@@ -91,6 +91,10 @@ void main() {
     expect(await help(<String>['deps']), '$depsHelp\n');
   });
 
+  test('zorphy --help is pinned', () async {
+    expect(await help(<String>['zorphy']), '$zorphyHelp\n');
+  });
+
   test('release-audit --help is pinned', () async {
     expect(await help(<String>['release-audit']), '$releaseAuditHelp\n');
   });
@@ -174,7 +178,8 @@ Subcommands (zci <command> --help for each):
   train            The fleet release train: discovery, versions, publish, tags.
   release-audit    Audit that every published version lives on its branch.
   deps             Hold every zuraffa_* caret against the registry's latest
-                   (check), or move the stale ones there (latest).''';
+                   (check), or move the stale ones there (latest).
+  zorphy           Regenerate a package's *.zorphy.dart classes (regen).''';
 
 const String _workspaceHelp = r'''Usage: zci workspace <operation> [options]
        zci workspace <scripts.yaml task> [-- <forwarded args>]

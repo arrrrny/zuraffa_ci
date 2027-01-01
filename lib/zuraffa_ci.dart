@@ -165,3 +165,4 @@ export 'src/tuning.dart'
     show freeDiskMb, optimalParallelism, parseDurationSeconds, totalMemoryBytes;
 export 'src/workspace.dart' show JobWorkspace, JobWorktrees;
 export 'src/workflow_loader.dart' show WorkflowLoader;
+export 'src/zorphy.dart' show ZorphyCommand, zorphyHelp;
