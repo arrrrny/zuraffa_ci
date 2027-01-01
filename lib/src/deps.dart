@@ -46,11 +46,6 @@ final RegExp _fleetLine = RegExp(r'^  (zuraffa(?:_[a-z0-9_]+)?): (.+)$');
 final RegExp _fleetBlockKey = RegExp(r'^  (zuraffa(?:_[a-z0-9_]+)?):\s*$');
 final RegExp _caret = RegExp(r'^\^(\S+)$');
 
-/// True when [name] is a fleet package: `zuraffa` itself and every
-/// `zuraffa_*` key follow the mono-version train.
-bool isFleetPackage(String name) =>
-    name == 'zuraffa' || name.startsWith('zuraffa_');
-
 /// Reads every fleet dependency out of [pubspec] without touching anything
 /// else: comments, key order and non-fleet entries are left exactly as they
 /// are, because `latest` rewrites the file in place.
@@ -60,20 +55,11 @@ List<FleetDependency> parseFleetDependencies(String pubspec) {
   var section = '';
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
-    if (line.startsWith('dependencies:')) {
-      section = 'dependencies';
-      continue;
-    }
-    if (line.startsWith('dev_dependencies:')) {
-      section = 'dev_dependencies';
-      continue;
-    }
-    if (line.startsWith('dependency_overrides:')) section = '';
     if (!line.startsWith(' ')) {
-      if (!line.startsWith('dependencies:') &&
-          !line.startsWith('dev_dependencies:')) {
-        section = '';
-      }
+      // A top-level key opens (or closes) the only two sections a fleet
+      // caret may live in; every other key, overrides included, closes it.
+      final key = line.split(':').first;
+      section = key == 'dependencies' || key == 'dev_dependencies' ? key : '';
       continue;
     }
     if (section.isEmpty) continue;
