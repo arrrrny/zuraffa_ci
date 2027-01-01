@@ -26,8 +26,10 @@
 #                                 tag v<version>, push the tag, then wait for
 #                                 the version to appear on pub.dev.
 #
+#   --force, --yes   publish with --force and never prompt, for automation
+#
 # Usage:
-#   release.sh <environment> [--dry-run] [--version <v>] [--root <dir>] [--skip]
+#   release.sh <environment> [--dry-run] [--version <v>] [--root <dir>] [--skip] [--force|--yes]
 #
 #   <environment>   development | staging | production
 #   --dry-run       print every step the release would take and change NOTHING
@@ -61,7 +63,7 @@ trap cleanup_tmp EXIT
 
 usage() {
   cat <<'EOF'
-usage: release.sh <environment> [--dry-run] [--version <v>] [--root <dir>] [--skip]
+usage: release.sh <environment> [--dry-run] [--version <v>] [--root <dir>] [--skip] [--force|--yes]
 
   <environment>   development | staging | production
   --dry-run       print every step the release would take; change nothing
@@ -71,6 +73,9 @@ usage: release.sh <environment> [--dry-run] [--version <v>] [--root <dir>] [--sk
   --skip          bypass the check steps (the release gate and the production
                   publish-check) and still publish and tag; every skipped
                   check is printed and repeated in the summary
+  --force, --yes  publish with --force and never prompt, for automation; by
+                  default the production publish prompts only for a human on a
+                  TTY with none of CI / PUB_NONINTERACTIVE=1 set
 EOF
 }
 
@@ -79,6 +84,7 @@ DRY_RUN=false
 VERSION=""
 ROOT=""
 SKIP=false
+FORCE=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -86,6 +92,8 @@ while [ $# -gt 0 ]; do
       DRY_RUN=true; shift ;;
     --skip)
       SKIP=true; shift ;;
+    --force|--yes)
+      FORCE=true; shift ;;
     --version)
       [ $# -ge 2 ] || { echo "error: --version needs a value" >&2; usage >&2; exit 2; }
       VERSION="$2"; shift 2 ;;
@@ -272,21 +280,27 @@ if [ "$ENVIRONMENT" = production ]; then
     ( cd "$ROOT" && run dart run zuraffa_ci:zci publish-check \
         --package "zuraffa_ci@$RELEASE_VERSION" --enforce-lockfile )
   fi
+  # Decide the publish invocation once: --force for an unattended run
+  # (--force/--yes, CI set, PUB_NONINTERACTIVE=1, or a non-TTY stdin) and the
+  # interactive prompt only for a human on a TTY with none of those. A
+  # TTY-allocating harness (a terminal multiplexer, an agent harness,
+  # `script(1)`) holds a TTY but has no one at the prompt, so `[ -t 0 ]` alone
+  # misclassifies it as a human and the publish blocks forever (issue #434).
+  if [ "$FORCE" = true ] \
+    || [ -n "${CI:-}" ] \
+    || [ "${PUB_NONINTERACTIVE:-0}" = "1" ] \
+    || [ ! -t 0 ]; then
+    PUBLISH_CMD=(dart pub publish --force)
+  else
+    PUBLISH_CMD=(dart pub publish)
+  fi
   if [ "$DRY_RUN" = true ]; then
-    echo "  [dry-run] dart pub publish --force"
+    printf '  [dry-run]'; printf ' %q' "${PUBLISH_CMD[@]}"; printf '\n'
     echo "  [dry-run] git tag -a v$RELEASE_VERSION -m \"zuraffa_ci $RELEASE_VERSION\""
     echo "  [dry-run] git push origin v$RELEASE_VERSION"
     echo "  [dry-run] wait for zuraffa_ci $RELEASE_VERSION on $REGISTRY"
   else
-    # --force skips the interactive "looks good?" confirmation. Keep it for
-    # unattended automation (no TTY, e.g. the fleet PUBLISH task) but preserve
-    # the safety prompt for a human running production by hand. `dart pub
-    # publish` reads the answer from stdin, so stdin is what decides.
-    if [ -t 0 ]; then
-      ( cd "$ROOT" && run dart pub publish )
-    else
-      ( cd "$ROOT" && run dart pub publish --force )
-    fi
+    ( cd "$ROOT" && run "${PUBLISH_CMD[@]}" )
     run git -C "$ROOT" tag -a "v$RELEASE_VERSION" -m "zuraffa_ci $RELEASE_VERSION"
     run git -C "$ROOT" push origin "v$RELEASE_VERSION"
     wait_for_registry "$RELEASE_VERSION"
