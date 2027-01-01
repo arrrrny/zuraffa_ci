@@ -19,6 +19,7 @@ package:zuraffa_ci/zuraffa_ci.dart:
   forEachBounded (function: Future<void> Function<T>(List<T>, int, Future<void> Function(T)))
   formatSeconds (function: String Function(double))
   freeDiskMb (function: int? Function(String))
+  handPinnedFleetEntries (function: List<FleetDependency> Function(String))
   isMemberPubspec (function: bool Function(String))
   isProgressEventDocument (function: bool Function(Map<String, Object?>))
   isScratchCheckout (function: bool Function(String))

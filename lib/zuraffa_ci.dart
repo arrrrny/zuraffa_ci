@@ -9,7 +9,12 @@ export 'src/cleanup.dart' show CleanupRegistry;
 export 'src/cli.dart' show runLocalCi;
 export 'src/coverage/command.dart' show CoverageCommand;
 export 'src/deps.dart'
-    show Deps, FleetDependency, parseFleetDependencies, depsHelp;
+    show
+        Deps,
+        FleetDependency,
+        depsHelp,
+        handPinnedFleetEntries,
+        parseFleetDependencies;
 export 'src/file_length_check.dart'
     show FileLengthCheck, FileLengthIssue, FileLengthKind, FileLengthReport;
 export 'src/coverage/exemptions.dart'

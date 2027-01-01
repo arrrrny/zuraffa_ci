@@ -5,7 +5,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-import 'package:zuraffa_ci/zuraffa_ci.dart' show Deps, parseFleetDependencies;
+import 'package:zuraffa_ci/zuraffa_ci.dart'
+    show Deps, handPinnedFleetEntries, parseFleetDependencies;
 
 /// A pub registry answering `GET /api/packages/<name>` from [latest], with
 /// every other request a 404 (the shape a missing package has).
@@ -553,6 +554,70 @@ dependencies:
       expect(text, contains('zuraffa_graphql: ^8.0.0-dev.73'));
       expect(text, contains('zuraffa_core: 8.0.0-dev.72'));
     });
+
+    test('run() with no --package counts every declared dependency', () async {
+      // Kills the run() count filter's `packages.isEmpty ||` -> `&&` and
+      // its negated contains: with no --package the count is every fleet
+      // entry (2), never 0 and never the excluded set.
+      writePubspec('''
+dependencies:
+  zuraffa_graphql: ^8.0.0-dev.73
+  zuraffa_core: ^8.0.0-dev.73
+''');
+      final code = await deps(
+        client: registry({
+          'zuraffa_graphql': '8.0.0-dev.73',
+          'zuraffa_core': '8.0.0-dev.73',
+        }),
+      ).run(['check']);
+
+      expect(code, 0);
+      expect(lines.last, 'deps check: 2 fleet dependencies at latest');
+    });
+
+    test('check() with an explicit empty selection counts nothing', () async {
+      // Kills the check() count filter's `packages == null ||` -> `&&`:
+      // `packages: []` is "nothing selected", distinct from null = all.
+      writePubspec('''
+dependencies:
+  zuraffa_core: ^8.0.0-dev.73
+''');
+      await deps(client: registry({'zuraffa_core': '8.0.0-dev.73'}))
+          .check(packages: const <String>[], registry: null);
+
+      expect(lines.last, 'deps check: 0 fleet dependencies at latest');
+    });
+
+    test('a dev_dependencies entry after a dependency_overrides block is still found', () async {
+      // Kills the parser's section-reset `&&` -> `||` mutant: a top-level key
+      // that is neither dependencies: nor dev_dependencies: (here `flutter:`)
+      // must end the section; a `zuraffa_*` line under it is NOT a dependency.
+      final found = parseFleetDependencies('''
+dependencies:
+  zuraffa_core: ^8.0.0-dev.51
+flutter:
+  zuraffa_graphql: ^8.0.0-dev.51
+''');
+
+      expect(found.map((f) => f.package), ['zuraffa_core']);
+    });
+
+    test(
+      'handPinnedFleetEntries reads dev_dependencies after dependencies',
+      () {
+        // Kills the hand-pin scan's `key == 'dev_dependencies'` -> `!=`
+        // mutant: an exact pin under dev_dependencies must be reported.
+        final pinned = handPinnedFleetEntries('''
+dependencies:
+  zuraffa_core: ^8.0.0-dev.51
+dev_dependencies:
+  zuraffa_codegen: 8.0.0-dev.72
+''');
+
+        expect(pinned.single.package, 'zuraffa_codegen');
+        expect(pinned.single.section, 'dev_dependencies');
+      },
+    );
 
     test('-h prints help and exits 0', () async {
       // Kills the `--help || -h || isEmpty` -> `&&` mutant.
