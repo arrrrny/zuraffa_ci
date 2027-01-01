@@ -643,7 +643,7 @@ dependencies:
 /// A [MockClient] that records whether it was closed, so a test can tell a
 /// caller-owned client from one the command created itself.
 class _ClosableClient extends MockClient {
-  _ClosableClient(Future<http.Response> Function(http.Request) fn) : super(fn);
+  _ClosableClient(super.fn);
 
   void Function()? onClose;
 
