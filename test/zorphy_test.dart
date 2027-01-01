@@ -93,6 +93,25 @@ void main() {
       expect(errors.join('\n'), contains('Some builder error'));
     });
 
+    test('a failing build_runner quotes only the last ten output lines',
+        () async {
+      stepExit = 1;
+      // stdout 'build output' + 15 stderr lines = 16 output lines; the
+      // command quotes the last ten (err-06 .. err-15) and drops the rest.
+      stepErr = List.generate(
+        15,
+        (i) => 'err-${(i + 1).toString().padLeft(2, '0')}',
+      ).join('\n');
+
+      expect(await command().run(<String>['regen']), 1);
+      final quoted = errors.join('\n');
+      expect(quoted, contains('err-15'));
+      expect(quoted, contains('err-06'));
+      expect(quoted, isNot(contains('err-01')));
+      expect(quoted, isNot(contains('err-05')));
+      expect(quoted, isNot(contains('build output')));
+    });
+
     test('--dry-run prints the command and spawns nothing', () async {
       expect(await command().run(<String>['regen', '--dry-run']), 0);
       expect(calls, isEmpty);
