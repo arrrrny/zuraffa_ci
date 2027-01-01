@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:zuraffa_ci/zuraffa_ci.dart' show depsHelp;
+
 import 'package:test/test.dart';
 
 import 'help_texts.dart';
@@ -85,6 +87,10 @@ void main() {
     expect(await help(<String>['train']), '$trainHelp\n');
   });
 
+  test('deps --help is pinned', () async {
+    expect(await help(<String>['deps']), '$depsHelp\n');
+  });
+
   test('release-audit --help is pinned', () async {
     expect(await help(<String>['release-audit']), '$releaseAuditHelp\n');
   });
@@ -166,7 +172,9 @@ Subcommands (zci <command> --help for each):
   run              Run a command and keep a status document current, so a reader
                    can tell alive from hung without a log tail.
   train            The fleet release train: discovery, versions, publish, tags.
-  release-audit    Audit that every published version lives on its branch.''';
+  release-audit    Audit that every published version lives on its branch.
+  deps             Hold every zuraffa_* caret against the registry's latest
+                   (check), or move the stale ones there (latest).''';
 
 const String _workspaceHelp = r'''Usage: zci workspace <operation> [options]
        zci workspace <scripts.yaml task> [-- <forwarded args>]

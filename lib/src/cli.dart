@@ -19,6 +19,7 @@ import 'manifest_check.dart';
 import 'plan.dart';
 import 'progress.dart';
 import 'proof/command.dart';
+import 'deps.dart';
 import 'publish_check.dart';
 import 'release_audit.dart';
 import 'report.dart';
@@ -83,6 +84,13 @@ Future<int> runLocalCi(List<String> arguments) async {
         return ProofCheckCommand(root: root).run(arguments.sublist(1));
       case 'publish-check':
         return PublishCheck(root: root).run(arguments.sublist(1));
+      case 'deps':
+        final deps = Deps(root: root);
+        try {
+          return await deps.run(arguments.sublist(1));
+        } finally {
+          deps.close();
+        }
       case 'janitor':
         return JanitorCommand().run(arguments.sublist(1));
       case 'release-audit':

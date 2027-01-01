@@ -54,6 +54,8 @@ zci app-gate                                # the strict v8 app gate, one comman
 zci init --profile app --ref <sha>           # scaffold a gated repository
 zci api-golden check                        # grade api.txt by the contract, not the resolved graph
 zci release-audit                           # every published version must live on its branch
+zci deps check                              # every zuraffa_* caret IS the registry's latest
+zci deps latest --dry-run                   # plan the caret bump; drop --dry-run to apply
 zci run --status /tmp/zci-run.json --log /tmp/zci-run.log -- dart test -j 2
 zci status --status-file /tmp/zci-run.json    # inspect a zci run status document
 zci version --satisfies '^1.0.0'             # does this engine meet the pin? (0/1)
@@ -488,6 +490,46 @@ Exit codes: `0` every audited version is on its branch, `1` a real
 disagreement, `2` configuration or usage error (including a `--root` that
 does not exist).
 
+## `zci deps`
+
+The zuraffa fleet shares one dev-prerelease line (`8.0.0-dev.N`, one or two
+releases a day) and most fleet packages gitignore their root `pubspec.lock`. A
+caret over a prerelease admits every later `dev.N`, so a consumer declaring
+`zuraffa_core: ^8.0.0-dev.51` resolves to whichever kernel published last on a
+fresh checkout, and the fleet's stale carets make "which kernel did this PR
+test against" a matter of timing. `zci deps` turns "references the latest"
+into a verified invariant (#429).
+
+```bash
+zci deps check                              # exit 0 = every zuraffa_* caret IS the latest
+zci deps check --json                       # {"stale":bool,"findings":[{package,current,latest}]}
+zci deps latest --dry-run                   # the plan, exit 1 when something would change
+zci deps latest                             # rewrite the stale carets (idempotent)
+zci deps check --package zuraffa_core       # one package only (repeatable)
+zci deps check --registry https://pub.zuzu.dev
+```
+
+- Both modes read `dependencies` and `dev_dependencies` for every `zuraffa` /
+  `zuraffa_*` key; nothing else in the file is touched.
+- `check` exits `0` when every caret equals the registry's latest, `1` naming
+  each `package current -> latest`, `2` on a usage or registry error.
+- `latest` rewrites only the `^<version>` token on each stale line, so
+  comments and key order survive byte for byte. A hand pin (`8.0.0-dev.72`,
+  a range, a `path:` block) is reported with `not a caret; rewrite it by
+  hand` and left alone; the carets are still brought to latest and the exit
+  code stays `1` so the sweep knows a human has a decision to make.
+- A dev-line caret follows `dev.N` only: the registry's latest is adopted
+  when it shares the declared `[major, minor, patch]` core and its
+  prerelease-ness, so a repo on `8.0.0-dev` never jumps to a stable or
+  another prerelease line.
+- `--registry` defaults to `PUB_HOSTED_URL` when set, pub.dev otherwise, the
+  same resolution `zci train` uses.
+
+Consumers adopt the gate by flipping `enforce-latest: true` in their
+`reusable-dart.yml` caller (see below); a scheduled `zci deps latest` sweep
+over the fleet opens the bump PRs, so a same-day kernel publish is followed
+within minutes instead of reddening the next fresh checkout.
+
 ## Reusable workflows
 
 Four `workflow_call` providers ship in `.github/workflows/`, each with explicit
@@ -511,6 +553,9 @@ jobs:
     uses: arrrrny/zuraffa_ci/.github/workflows/reusable-dart.yml@<sha>
     with:
       manifest-profile: ecosystem-dart
+      # On the fleet's dev train: fail the analyze job when a zuraffa_* caret
+      # is not the registry's latest (`zci deps check`, #429). Default false.
+      enforce-latest: true
       max-file-lines: 600
 ```
 

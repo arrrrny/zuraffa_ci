@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The deps.dart-only slice of mutation-scope.xml: the same file entry, with
+     the test command scoped to the suite that owns lib/src/deps.dart, so a
+     local proof of the file's 100% kill rate costs 92 x ~5s instead of 92 x
+     the 18-minute whole-repo suite. Hosted CI sweeps the file through the
+     full manifest and its full suite command. -->
+<mutations version="1.2">
+  <files>
+    <file>lib/src/deps.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2 test/deps_test.dart</command>
+  </commands>
+</mutations>

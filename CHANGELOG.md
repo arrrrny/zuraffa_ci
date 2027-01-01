@@ -1,3 +1,10 @@
+## 1.5.15
+
+### Added
+
+- `zci deps check|latest`: the fleet's follow-latest dependency gate (#429). A caret over a dev prerelease admits every later `dev.N`, so a consumer's stale `zuraffa_core: ^8.0.0-dev.51` resolves to whatever kernel published last on a fresh checkout. `check` holds every `zuraffa` / `zuraffa_*` caret in `pubspec.yaml` against the registry's latest (`--registry`, default pub.dev or `PUB_HOSTED_URL`; exit `0` current, `1` naming each `package current -> latest`, `2` usage or registry error); `latest` rewrites the stale carets there idempotently, preserving comments and key order, and reports a hand pin (`8.0.0-dev.72`, a range, a path) instead of overriding it. A dev-line caret never follows a stable or another prerelease line. `--package`, `--dry-run` and `--json` are shared by both modes.
+- `reusable-dart.yml` input `enforce-latest` (default `false`): when `true`, the analyze job runs `zci deps check` after `dart pub get`, so a PR cannot merge carrying a stale fleet caret. Off keeps every existing caller byte-identical.
+
 ## 1.5.14
 
 ### Fixed
