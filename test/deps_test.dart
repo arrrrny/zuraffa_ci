@@ -775,6 +775,25 @@ dependencies:
       expect(text, contains('zuraffa_graphql: ^8.0.0-dev.73'));
     });
 
+    test('a hand-pin block ends at a less-indented top-level key', () {
+      final pinned = handPinnedFleetEntries('''
+dependencies:
+  zuraffa_core:
+    git:
+      url: https://github.com/arrrrny/zuraffa_core
+      ref: main
+dev_dependencies:
+  test: any
+''');
+
+      expect(pinned.single.package, 'zuraffa_core');
+      expect(
+        pinned.single.declared,
+        'git:, url: https://github.com/arrrrny/zuraffa_core, ref: main',
+      );
+      expect(pinned.single.section, 'dependencies');
+    });
+
     test('a dev-line caret does not adopt a stable latest', () async {
       writePubspec('dependencies:\n  zuraffa_core: ^8.0.0-dev.72\n');
       final code = await deps(client: registry({'zuraffa_core': '8.0.0'}))

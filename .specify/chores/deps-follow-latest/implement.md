@@ -116,3 +116,22 @@ Each survivor closed at its cause:
 
 Final sweep: **92 killed / 0 survived, `mutation_gate: pass`.**
 
+### After the pool's review-fix round (#430, merged as `c0e1aca`)
+
+The pool pushed two review-fix commits onto the PR branch (`3fbe5ca`,
+`4112fb6`): a `_fleetBlockKey` scanner that reports a fleet key with a
+nested `path:`/`git:` block as a hand pin, and a fail-closed `--package`
+no-match guard (exit `2`). `lib/src/deps.dart` grew from **92 to 107
+mutants**, so the census was re-measured
+(`zmutation_gate --measure-weights`, `cdc16de`) and the graded sweep
+re-run on the pool-fixed tree: **106 killed / 1 survived**.
+
+| survivor | cause | fix |
+|---|---|---|
+| `handPinnedFleetEntries` block loop `nextIndent <= indent` → `==` | no test had a block body followed directly by a *less*-indented top-level key (the `==` mutant swallowed `dev_dependencies:` into the pin's `declared`) | test: `git:` block then `dev_dependencies:` with no blank line; `declared` pinned exactly |
+
+Kill proven by hand-applied mutant (red under `==`, green on `<=`). The
+killing test landed **after** the pool merged #430, so it ships in the
+follow-up PR `chore/deps-survivor-kill` (one commit, `test/deps_test.dart`
+only). Final sweep on that tree: see the follow-up PR body.
+
