@@ -346,9 +346,11 @@ class Deps {
     final selected = parseFleetDependencies(pubspec)
         .where((d) => packages == null || packages.contains(d.package))
         .toList();
-    if (packages != null && selected.isEmpty) {
-      // An explicit --package that matches nothing would otherwise pass as
-      // "0 dependencies at latest" — a fail-open on a gate tool.
+    if (packages != null && packages.isNotEmpty && selected.isEmpty) {
+      // An explicit non-empty --package that matches nothing would otherwise
+      // pass as "0 dependencies at latest" — a fail-open on a gate tool.
+      // An empty selection (packages: []) is distinct — it checks nothing by
+      // design — so only a non-empty, unmatched selection is a fail-open.
       emitError('deps: --package matches nothing: ${packages.join(', ')}');
       return (findings: <DepsFinding>[], exitCode: 2);
     }
