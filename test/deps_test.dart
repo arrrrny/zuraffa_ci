@@ -619,6 +619,35 @@ dev_dependencies:
       },
     );
 
+    test('the run() count names exactly the --package selection', () async {
+      // Kills the inner `contains` negation in run()'s count filter: with
+      // two of three declared packages selected, the original counts 2 and
+      // the mutant (counting the excluded one) would say 1.
+      writePubspec('''
+dependencies:
+  zuraffa_core: ^8.0.0-dev.73
+  zuraffa_graphql: ^8.0.0-dev.73
+  zuraffa_codegen: ^8.0.0-dev.73
+''');
+      final code =
+          await deps(
+            client: registry({
+              'zuraffa_core': '8.0.0-dev.73',
+              'zuraffa_graphql': '8.0.0-dev.73',
+              'zuraffa_codegen': '8.0.0-dev.73',
+            }),
+          ).run([
+            'check',
+            '--package',
+            'zuraffa_core',
+            '--package',
+            'zuraffa_graphql',
+          ]);
+
+      expect(code, 0);
+      expect(lines.last, 'deps check: 2 fleet dependencies at latest');
+    });
+
     test('-h prints help and exits 0', () async {
       // Kills the `--help || -h || isEmpty` -> `&&` mutant.
       final code = await deps(client: registry({})).run(['-h']);
