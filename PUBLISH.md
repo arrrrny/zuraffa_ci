@@ -56,6 +56,20 @@ action, not a registry.
 5. `./scripts/release.sh production` — the live publish, tag, tag push and
    registry wait.
 
+## Automation
+
+A production publish must be non-interactive when nobody is at the prompt.
+`scripts/release.sh` publishes with `--force` (or `--yes`) when passed the
+flag, or when `CI` is set, or when `PUB_NONINTERACTIVE=1`, or when stdin is
+not a TTY; the interactive prompt is kept only for a human on a TTY with none
+of those. A TTY-allocating harness (a terminal multiplexer, an agent harness,
+`script(1)`) holds a TTY but is not a human, so it must set one of the
+non-interactive signals — `[ -t 0 ]` alone must not be relied on:
+
+    ./scripts/release.sh production --force
+    # or, unattended:
+    CI=1 ./scripts/release.sh production
+
 ## Notes
 
 - A release is proven only by a clean checkout, never a maintainer's machine
