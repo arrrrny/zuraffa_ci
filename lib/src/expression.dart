@@ -213,7 +213,7 @@ class ExpressionContext {
 
   String _resolve(String expression) {
     final call = _functionCall.firstMatch(expression);
-    if (call != null && _closesAtEnd(expression, call.group(1)!.length)) {
+    if (call != null && _isDirectCall(call.group(1)!, expression)) {
       return _callFunction(call.group(1)!, call.group(2)!);
     }
 
