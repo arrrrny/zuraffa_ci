@@ -1,3 +1,18 @@
+## [Unreleased]
+
+### Added
+
+- `zci zorphy regen` (#436): regenerate a package's `*.zorphy.dart` classes by
+  running `dart run build_runner build` in the package directory.
+  `--delete-conflicting-outputs` defaults on (`--no-delete-conflicting-outputs`
+  disables), `--package-path` selects the package (default: the current
+  directory), `--dry-run` prints the command without running it, and a missing
+  `pubspec.yaml` or `build.yaml` is a usage error (exit `2`). A failing
+  build_runner exits `1` with the output tail — a regen that did not run is
+  never reported as done. This is the per-repo capability the fleet's
+  publish-prep zorphy class regeneration (the train script's `regen_zorphy`)
+  calls per consumer repo.
+
 ## 1.5.15
 
 ### Added

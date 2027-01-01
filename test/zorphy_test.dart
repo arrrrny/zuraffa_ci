@@ -34,15 +34,15 @@ void main() {
   });
 
   ZorphyCommand command() => ZorphyCommand(
-        root: pkg.path,
-        runProcess: (executable, arguments, directory) async {
-          calls.add(<String>[executable, ...arguments]);
-          cwds.add(directory);
-          return ProcessResult(calls.length, stepExit, 'build output\n', stepErr);
-        },
-        emit: lines.add,
-        emitError: errors.add,
-      );
+    root: pkg.path,
+    runProcess: (executable, arguments, directory) async {
+      calls.add(<String>[executable, ...arguments]);
+      cwds.add(directory);
+      return ProcessResult(calls.length, stepExit, 'build output\n', stepErr);
+    },
+    emit: lines.add,
+    emitError: errors.add,
+  );
 
   group('regen', () {
     test('spawns dart run build_runner build with --delete-conflicting-'
@@ -62,7 +62,10 @@ void main() {
 
     test('--no-delete-conflicting-outputs omits the flag', () async {
       expect(
-        await command().run(<String>['regen', '--no-delete-conflicting-outputs']),
+        await command().run(<String>[
+          'regen',
+          '--no-delete-conflicting-outputs',
+        ]),
         0,
       );
       expect(calls.single, <String>['dart', 'run', 'build_runner', 'build']);
@@ -82,8 +85,7 @@ void main() {
       expect(cwds.single, other.path);
     });
 
-    test('a failing build_runner exits 1 and quotes the output tail',
-        () async {
+    test('a failing build_runner exits 1 and quotes the output tail', () async {
       stepExit = 1;
       stepErr = 'Failed to build.\nSome builder error\n';
 

@@ -156,6 +156,8 @@ zci run <command> [--status <path>] [--log <path>] [--profile <profile>] [--cwd 
 zci train [--version <v>] [--version-for <repo>=<v>]... [--root <dir>] [--log-dir <dir>] [--registry <url>] [--only <prefixes>] [--skip] [--dry-run] [--resume] [--list]
 zci release-audit [--root <path>] [--branch <name>] [--only <prefixes>]
                   [--skip <prefixes>] [--no-fetch] [--json]
+zci zorphy regen [--package-path <path>] [--no-delete-conflicting-outputs] [--dry-run]
+                  # regenerate *.zorphy.dart classes via build_runner
 ```
 
 `app-gate` is the strict v8 app chain (format, analyze, the app manifest profile,
