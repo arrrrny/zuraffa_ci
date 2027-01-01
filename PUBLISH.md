@@ -46,7 +46,10 @@ action, not a registry.
 
 ## Workflow
 
-1. Update `CHANGELOG.md` and bump `pubspec.yaml` + `lib/src/version.dart`.
+1. Update `CHANGELOG.md` and bump `pubspec.yaml` + `lib/src/version.dart`,
+   then regenerate `example/pubspec.lock` (`dart pub get` in `example/`) — the
+   release gate's `dart pub get --enforce-lockfile` aborts (exit 65) when the
+   example lock is stale (misfire #432).
 2. Commit and merge the release commit.
 3. `./scripts/release.sh staging --dry-run` — confirm the plan.
 4. `./scripts/release.sh staging` — the staging pass (dry-run publish).
