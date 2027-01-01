@@ -16,12 +16,12 @@ One implementation in the gate every fleet repo already depends on:
 
 ## Evidence
 
-- TDD: `test/deps_test.dart` written first (26 tests, red → green); `test/reusable_workflows_test.dart` +3 pins for the input, default and gated step (red → green).
+- TDD: `test/deps_test.dart` written first (26 tests red → green), grown to **36** by the mutation-killing round; `test/reusable_workflows_test.dart` +3 pins for the input, default and gated step (red → green).
 - `dart analyze --fatal-infos` → `No issues found!`
 - `dart format --set-exit-if-changed .` → exit 0
-- `dart test -j 2` → `+2324: All tests passed!`
+- `dart test -j 2` → full suite green (`+2324`, rerun on the shipped tree below)
 - `api.txt` regenerated; `dart run zuraffa_ci:api_summary --check` → exit 0
-- Mutation: `lib/src/deps.dart` measured at **92 mutants**, added to `mutation-scope.xml` and `mutation-weights.txt` (row + per-line census + spans; `mutation_scope_inventory_test` green). Changed-scope graded sweep (`--changed-since origin/master`) recorded in the chore's `implement.md`.
+- **Mutation gate on `lib/src/deps.dart`: 92/92 mutants killed, 0 survived, `mutation_gate: pass`.** The first targeted sweep found 6 survivors; each was closed with a killing test (dev-line minor segment, caller-owned client, `--package` filters, `-h`) or by removing the mutant's home (a dead `isFleetPackage` helper, a redundant parser guard that was an equivalent mutant). The file is in `mutation-scope.xml` with its measured census in `mutation-weights.txt` (row + 48 mutant-lines + 56 spans; `mutation_scope_inventory_test` green).
 - Version → `1.5.15`; `CHANGELOG.md` `### Added`; `README.md` Usage lines + `## zci deps` section + caller-snippet input; `AGENTS.md` subcommand row; `_subcommandsHelp` row and `deps --help` pinned in `test/help_text_test.dart`.
 
 ## Out of scope (follow-ups, `Depends on:` this release)
