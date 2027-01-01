@@ -8,6 +8,7 @@
 /// carets there, idempotently, for the scheduled sweep.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -42,6 +43,7 @@ class FleetDependency {
 }
 
 final RegExp _fleetLine = RegExp(r'^  (zuraffa(?:_[a-z0-9_]+)?): (.+)$');
+final RegExp _fleetBlockKey = RegExp(r'^  (zuraffa(?:_[a-z0-9_]+)?):\s*$');
 final RegExp _caret = RegExp(r'^\^(\S+)$');
 
 /// True when [name] is a fleet package: `zuraffa` itself and every
@@ -108,6 +110,29 @@ List<FleetDependency> handPinnedFleetEntries(String pubspec) {
       continue;
     }
     if (section.isEmpty) continue;
+    final blockKey = _fleetBlockKey.firstMatch(line);
+    if (blockKey != null) {
+      // A fleet key with a nested block (path:/git:) is a hand pin: report it
+      // with its block so `deps latest` never silently leaves it behind.
+      final indent = line.length - line.trimLeft().length;
+      final block = <String>[];
+      for (var j = i + 1; j < lines.length; j++) {
+        final next = lines[j];
+        if (next.trim().isEmpty) break;
+        final nextIndent = next.length - next.trimLeft().length;
+        if (nextIndent <= indent) break; // a sibling key ends the block
+        block.add(next.trim());
+      }
+      found.add(
+        FleetDependency(
+          package: blockKey.group(1)!,
+          section: section,
+          declared: block.join(', '),
+          lineIndex: i,
+        ),
+      );
+      continue;
+    }
     final match = _fleetLine.firstMatch(line);
     if (match == null) continue;
     final declared = match.group(2)!.trim();
@@ -319,7 +344,14 @@ class Deps {
       return (findings: <DepsFinding>[], exitCode: 2);
     }
     final selected = parseFleetDependencies(pubspec)
-        .where((d) => packages == null || packages.contains(d.package));
+        .where((d) => packages == null || packages.contains(d.package))
+        .toList();
+    if (packages != null && selected.isEmpty) {
+      // An explicit --package that matches nothing would otherwise pass as
+      // "0 dependencies at latest" — a fail-open on a gate tool.
+      emitError('deps: --package matches nothing: ${packages.join(', ')}');
+      return (findings: <DepsFinding>[], exitCode: 2);
+    }
     final findings = <DepsFinding>[];
     var failed = false;
     for (final dependency in selected) {
@@ -508,7 +540,3 @@ class Deps {
     );
   }
 }
-
-/// `dart:async` is not imported for one symbol: the timeout is caught by
-/// name above and this alias keeps that catch compiling.
-typedef TimeoutException = Future<bool>;

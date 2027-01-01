@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -503,6 +504,84 @@ dependencies:
         final doc = jsonDecode(lines.last) as Map<String, Object?>;
         expect(doc['stale'], isFalse);
         expect(doc['findings'], isEmpty);
+      },
+    );
+  });
+
+  group('review findings (PR #430)', () {
+    test(
+      'a registry timeout exits 2 (registry unreachable), it does not escape',
+      () async {
+        writePubspec(pubspecAtLatest);
+        final code = await deps(
+          client: MockClient(
+            (_) async => throw TimeoutException('registry timed out'),
+          ),
+        ).check();
+
+        expect(code, 2);
+        expect(errors.single, contains('zuraffa_core: registry unreachable'));
+      },
+    );
+
+    test('a block-form path dependency is reported as a hand pin and never rewritten', () async {
+      writePubspec('''
+dependencies:
+  zuraffa_core:
+    path: ../zuraffa_core
+  zuraffa_graphql: ^8.0.0-dev.72
+''');
+      final code = await deps(
+        client: registry({'zuraffa_graphql': '8.0.0-dev.73'}),
+      ).latest();
+
+      expect(code, 1);
+      expect(
+        errors,
+        contains(
+          'deps latest: zuraffa_core uses "path: ../zuraffa_core", '
+          'not a caret; rewrite it by hand',
+        ),
+      );
+      final text = File(p.join(root.path, 'pubspec.yaml')).readAsStringSync();
+      // The block survives byte for byte; the caret still moves.
+      expect(text, contains('zuraffa_core:\n    path: ../zuraffa_core'));
+      expect(text, contains('zuraffa_graphql: ^8.0.0-dev.73'));
+    });
+
+    test('a dev-line caret does not adopt a stable latest', () async {
+      writePubspec('dependencies:\n  zuraffa_core: ^8.0.0-dev.72\n');
+      final code = await deps(client: registry({'zuraffa_core': '8.0.0'}))
+          .check();
+
+      expect(code, 0);
+      expect(lines.single, 'deps check: 1 fleet dependency at latest');
+    });
+
+    test(
+      'a dev-line caret does not adopt a different-core prerelease',
+      () async {
+        writePubspec('dependencies:\n  zuraffa_core: ^8.0.0-dev.72\n');
+        final code = await deps(
+          client: registry({'zuraffa_core': '8.1.0-dev.1'}),
+        ).check();
+
+        expect(code, 0);
+        expect(lines.single, 'deps check: 1 fleet dependency at latest');
+      },
+    );
+
+    test(
+      '--package matching nothing exits 2 instead of passing (no fail-open)',
+      () async {
+        writePubspec('dependencies:\n  zuraffa_core: ^8.0.0-dev.72\n');
+        final code = await deps(
+          client: registry({'zuraffa_core': '8.0.0-dev.72'}),
+        ).check(packages: ['zuraffa_croe']);
+
+        expect(code, 2);
+        expect(errors.single, contains('--package matches nothing'));
+        expect(lines, isEmpty); // no silent success line
       },
     );
   });
