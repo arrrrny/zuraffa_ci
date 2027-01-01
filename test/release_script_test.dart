@@ -90,6 +90,93 @@ Map<String, String> pathWith(Directory bin) => <String, String>{
   'PATH': '${bin.path}:${Platform.environment['PATH']}',
 };
 
+/// Quotes [value] for a single `sh -c` command string.
+String shellQuote(String value) => "'${value.replaceAll("'", "'\\''")}'";
+
+/// True when util-linux `script(1)` can allocate a pseudo-TTY.
+bool ptyAvailable() {
+  if (!Platform.isLinux) return false;
+  try {
+    final result = Process.runSync('script', <String>['--version']);
+    return result.exitCode == 0 && '${result.stdout}'.contains('util-linux');
+  } on ProcessException {
+    return false;
+  }
+}
+
+/// Runs [command] with a real pseudo-TTY on stdin/stdout/stderr, the way a
+/// TTY-allocating automation harness (Vibe `process.start`, `script(1)`) does,
+/// so `[ -t 0 ]` inside the script is true.
+Future<ProcessResult> underPty(
+  List<String> command, {
+  Map<String, String>? environment,
+}) => Process.run(
+  'script',
+  <String>['-qec', command.map(shellQuote).join(' '), '/dev/null'],
+  workingDirectory: Directory.current.path,
+  environment: environment,
+);
+
+/// Runs `scripts/release.sh` with stdin redirected from `/dev/null`: an
+/// explicitly non-TTY stdin, so the decision never depends on the ambient
+/// terminal (a developer's TTY or CI's pipe).
+Future<ProcessResult> releaseNonTty(
+  List<String> arguments, {
+  Map<String, String>? environment,
+}) => Process.run(
+  'bash',
+  <String>[
+    '-c',
+    'exec bash ${shellQuote('scripts/release.sh')} '
+        '${arguments.map(shellQuote).join(' ')} < /dev/null',
+  ],
+  workingDirectory: Directory.current.path,
+  environment: environment,
+);
+
+/// [Platform.environment] with [bin] first on PATH and [overrides] applied.
+Map<String, String> envWith(Directory bin, Map<String, String> overrides) =>
+    <String, String>{
+      ...Platform.environment,
+      'PATH': '${bin.path}:${Platform.environment['PATH']}',
+      ...overrides,
+    };
+
+/// A throwaway package root that passes the production preflight and stubs
+/// every external side effect: a recording `dart` (argv log), a green stub
+/// `scripts/local_ci.sh`, and a stub `curl` that already lists the version
+/// (one-poll registry wait). The real `git` in [root] does the tag and the
+/// tag push, so preflight and post-publish run against real repositories.
+({Directory root, Directory tools, File log}) productionHarness() {
+  final root = Directory.systemTemp.createTempSync('zuraffa_ci_release_');
+  File('pubspec.yaml').copySync(p.join(root.path, 'pubspec.yaml'));
+  Directory(p.join(root.path, 'lib', 'src')).createSync(recursive: true);
+  File(p.join('lib', 'src', 'version.dart'))
+      .copySync(p.join(root.path, 'lib', 'src', 'version.dart'));
+  // The gate stub must be in place before the commit, or the production
+  // preflight sees the uncommitted scripts/ as a dirty tree.
+  stubLocalCi(root);
+  commitAll(root);
+  final origin = Directory.systemTemp.createTempSync('zuraffa_ci_origin_');
+  addTearDown(() {
+    root.deleteSync(recursive: true);
+    origin.deleteSync(recursive: true);
+  });
+  git(root, <String>['init', '--bare', '-q', origin.path]);
+  git(root, <String>['remote', 'add', 'origin', origin.path]);
+
+  final tools = Directory.systemTemp.createTempSync('zuraffa_ci_tools_');
+  addTearDown(() => tools.deleteSync(recursive: true));
+  final log = File(p.join(tools.path, 'dart.log'));
+  stubExecutable(
+    tools,
+    'dart',
+    'printf \'%s\\n\' "\$*" >> "${log.path}"\nexit 0',
+  );
+  stubExecutable(tools, 'curl', 'printf \'{"version":"${pubspecVersion()}"}\'');
+  return (root: root, tools: tools, log: log);
+}
+
 void main() {
   final version = pubspecVersion();
 
@@ -150,7 +237,7 @@ void main() {
     test(
       'production --dry-run plans the live publish, tag and verify',
       () async {
-        final result = await release(<String>['production', '--dry-run']);
+        final result = await releaseNonTty(<String>['production', '--dry-run']);
         expect(result.exitCode, 0, reason: '${result.stderr}');
         final out = '${result.stdout}';
         expect(out, contains('dart pub publish --force'));
@@ -395,7 +482,7 @@ void main() {
         // The registry already lists the version: the post-publish wait is a
         // single poll, no network.
         stubExecutable(tools, 'curl', 'printf \'{"version":"$version"}\'');
-        final result = await release(<String>[
+        final result = await releaseNonTty(<String>[
           'production',
           '--skip',
           '--root',
@@ -436,6 +523,82 @@ void main() {
         );
       },
     );
+  });
+
+  group('release.sh non-interactive decision (#434)', () {
+    test(
+      'a TTY-allocating harness with CI set publishes with --force',
+      () async {
+        final h = productionHarness();
+        final result = await underPty(<String>[
+          'bash',
+          'scripts/release.sh',
+          'production',
+          '--root',
+          h.root.path,
+        ], environment: envWith(h.tools, <String, String>{'CI': '1'}));
+        expect(
+          result.exitCode,
+          0,
+          reason: '${result.stdout}\n${result.stderr}',
+        );
+        expect(
+          h.log.readAsLinesSync(),
+          contains('pub publish --force'),
+          reason:
+              'CI set must beat a TTY: automation must not drop to the prompt',
+        );
+      },
+      skip: ptyAvailable() ? null : 'no util-linux script(1) PTY allocator',
+    );
+
+    test(
+      'a TTY with no CI still prompts (plain publish, no --force)',
+      () async {
+        final h = productionHarness();
+        final result = await underPty(<String>[
+          'bash',
+          'scripts/release.sh',
+          'production',
+          '--root',
+          h.root.path,
+        ], environment: envWith(h.tools, <String, String>{'CI': ''}));
+        expect(
+          result.exitCode,
+          0,
+          reason: '${result.stdout}\n${result.stderr}',
+        );
+        final invocations = h.log.readAsLinesSync();
+        expect(invocations, contains('pub publish'));
+        expect(
+          invocations,
+          isNot(contains('pub publish --force')),
+          reason: 'a human on a TTY without the flag keeps the safety prompt',
+        );
+      },
+      skip: ptyAvailable() ? null : 'no util-linux script(1) PTY allocator',
+    );
+
+    test('--force under a TTY with no CI publishes with --force', () async {
+      final h = productionHarness();
+      final result = await underPty(<String>[
+        'bash',
+        'scripts/release.sh',
+        'production',
+        '--force',
+        '--root',
+        h.root.path,
+      ], environment: envWith(h.tools, <String, String>{'CI': ''}));
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      expect(h.log.readAsLinesSync(), contains('pub publish --force'));
+    }, skip: ptyAvailable() ? null : 'no util-linux script(1) PTY allocator');
+
+    test('--help documents --force and --yes', () async {
+      final result = await release(<String>['--help']);
+      expect(result.exitCode, 0);
+      expect(result.stdout, contains('--force'));
+      expect(result.stdout, contains('--yes'));
+    });
   });
 
   group('the release entrypoints never start a mutation sweep (#168)', () {
