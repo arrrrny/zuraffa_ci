@@ -45,6 +45,9 @@ zci_engine_guard
       environment: <String, String>{
         'PATH': '${fakeBin.path}:${Platform.environment['PATH']}',
         'FAKE_DIR': sandbox.path,
+        // Hermetic engine lookup: the guard finds the precompiled snapshot
+        // under PUB_CACHE, so the sandbox (not the host's pub cache) decides.
+        'PUB_CACHE': sandbox.path,
         // Through the environment, so a pin carrying shell metacharacters
         // (`<2.0.0`) reaches the contract as one word.
         if (pin.isNotEmpty) 'ZURAFFA_CI_VERSION': pin,
@@ -179,6 +182,67 @@ zci_engine_guard
     expect(result.exitCode, 0, reason: '${result.stderr}');
     expect(calls(), contains('pub global activate zuraffa_ci ^1.0.0'));
   });
+
+  /// Place the engine's precompiled snapshot under the sandbox PUB_CACHE, the
+  /// way a global activation leaves it. With `stale`, the fake `dart` refuses
+  /// to load it (the SDK-hash misfire) until the guard re-activates and
+  /// rebuilds it.
+  void givenSnapshot({bool stale = false}) {
+    final dir = Directory(
+      p.join(sandbox.path, 'global_packages/zuraffa_ci/bin'),
+    );
+    dir.createSync(recursive: true);
+    File(
+      p.join(
+        sandbox.path,
+        'global_packages/zuraffa_ci/bin/local_ci.dart-3.14.0.snapshot',
+      ),
+    ).writeAsStringSync('fake snapshot');
+    if (stale) {
+      File(p.join(sandbox.path, 'stale_snapshot')).writeAsStringSync('');
+    }
+  }
+
+  test('a stale precompiled snapshot is rebuilt by re-activation, not kept', () async {
+    // The version satisfies the pin, but the precompiled snapshot was built
+    // for another SDK hash: the VM refuses it and a bare `zci` dies before any
+    // code runs, with no fallback. The guard must re-activate and rebuild the
+    // snapshot, not keep a satisfying-but-unrunnable engine.
+    given('activated', '1.5.14');
+    given('probe_answer', 'yes');
+    givenSnapshot(stale: true);
+
+    final result = await guard();
+
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(
+      calls(),
+      contains('pub global activate zuraffa_ci ^1.0.0'),
+      reason: 'a stale snapshot must trigger re-activation, not a silent keep',
+    );
+    expect(
+      File(p.join(sandbox.path, 'stale_snapshot')).existsSync(),
+      isFalse,
+      reason: 're-activation rebuilds the snapshot (the stale flag is cleared)',
+    );
+  });
+
+  test('a fresh precompiled snapshot is not re-activated', () async {
+    // Over-correction guard: a snapshot the active SDK loads fine must not
+    // trigger a re-activation just because it exists.
+    given('activated', '1.5.14');
+    given('probe_answer', 'yes');
+    givenSnapshot(stale: false);
+
+    final result = await guard();
+
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(
+      calls().where((call) => call.startsWith('pub global activate')),
+      isEmpty,
+      reason: 'a loadable snapshot must not be rebuilt',
+    );
+  });
 }
 
 /// A `dart` that answers from files in `$FAKE_DIR` and records every call.
@@ -186,6 +250,18 @@ const String _fakeDart = r'''#!/bin/sh
 # Fake `dart` for the activation-contract tests.
 dir="$FAKE_DIR"
 printf '%s\n' "$*" >> "$dir/calls.log"
+# A precompiled snapshot the active SDK cannot load is the stale-snapshot
+# misfire: the VM refuses the kernel and a bare `zci` dies before any code
+# runs. Model it while the snapshot is stale; the guard's re-activation
+# rebuilds it (clears the flag) and the snapshot runs again.
+case "$1" in
+  *.snapshot)
+    if [ -f "$dir/stale_snapshot" ]; then
+      printf 'Can'"'"'t load Kernel binary: Invalid SDK hash.\n' >&2
+      exit 70
+    fi
+    exit 0 ;;
+esac
 case "$1 $2 $3" in
   "pub global list")
     if [ -f "$dir/activated" ]; then
@@ -196,6 +272,7 @@ case "$1 $2 $3" in
     [ -f "$dir/activate_fails" ] && exit 1
     [ -f "$dir/activate_to" ] && cat "$dir/activate_to" > "$dir/activated"
     [ -f "$dir/activate_answer" ] && cat "$dir/activate_answer" > "$dir/probe_answer"
+    [ -f "$dir/stale_snapshot" ] && rm -f "$dir/stale_snapshot"   # re-activation rebuilds it
     exit 0 ;;
   "pub global run")
     # `zci version --satisfies <constraint>`: an engine without the command

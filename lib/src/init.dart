@@ -535,9 +535,44 @@ zci_engine_satisfies() {
   zci_engine_version_ge "$_zci_activated" "$_zci_floor"
 }
 
-# guard: ensure a satisfying engine, activating the pin when needed.
+# The precompiled snapshot the activated engine ships -- the artifact a bare
+# `zci` executes -- or empty when the engine has none. First match; POSIX glob.
+zci_engine_snapshot() {
+  _zci_dir="${PUB_CACHE:-$HOME/.pub-cache}/global_packages/zuraffa_ci/bin"
+  for _zci_snap in "$_zci_dir/local_ci.dart-"*.snapshot; do
+    [ -f "$_zci_snap" ] && { printf '%s\n' "$_zci_snap"; return 0; }
+  done
+  return 1
+}
+
+# 0 when the precompiled snapshot loads under the active SDK (or there is none,
+# so nothing is stale); 1 when a snapshot exists but the active SDK cannot load
+# it. That is the misfire: the VM refuses the kernel ("Can't load Kernel
+# binary: Invalid SDK hash") and a bare `zci` dies before any code runs, with
+# no fallback (the pub wrapper only recovers on exit 253).
+zci_engine_snapshot_ok() {
+  _zci_snap="$(zci_engine_snapshot)" || return 0
+  [ -n "$_zci_snap" ] || return 0
+  dart "$_zci_snap" version >/dev/null 2>&1
+}
+
+# guard: ensure a satisfying AND runnable engine, activating the pin when
+# needed. A stale precompiled snapshot is unrunnable even when the version
+# satisfies the pin, so it is rebuilt (re-activation) rather than kept.
 zci_engine_guard() {
   _zci_pin="$(zci_engine_pin)"
+  if ! zci_engine_snapshot_ok; then
+    printf 'zci: precompiled snapshot is stale for the active SDK; re-activating\n' >&2
+    if ! dart pub global activate zuraffa_ci "$_zci_pin" >&2; then
+      printf 'zci: re-activation failed; run: dart pub global activate zuraffa_ci %s\n' "$_zci_pin" >&2
+      return 1
+    fi
+    if zci_engine_snapshot_ok && zci_engine_satisfies "$_zci_pin"; then
+      return 0
+    fi
+    printf 'zci: engine still not runnable after re-activation\n' >&2
+    return 1
+  fi
   if zci_engine_satisfies "$_zci_pin"; then
     return 0
   fi
