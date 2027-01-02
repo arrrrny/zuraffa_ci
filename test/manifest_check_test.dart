@@ -1914,6 +1914,23 @@ dependencies:
       },
     );
 
+    test(
+      'a zuraffa_browser_agent dependency hosted on pub.zuzu.dev passes',
+      () async {
+        write(root.path, 'pubspec.yaml', '''
+name: demo
+publish_to: $zuzu
+dependencies:
+  zuraffa_browser_agent:
+    hosted: $zuzu
+    version: ^1.0.0
+''');
+
+        expect(await runRegistry('app'), 0, reason: output());
+        expect(output(), isNot(contains('zuzu-override-of-pubdev-package')));
+      },
+    );
+
     test('a non-exempt pub.dev-only dependency hosted on pub.zuzu.dev still '
         'fails', () async {
       write(root.path, 'pubspec.yaml', '''
@@ -2213,8 +2230,8 @@ dependency_overrides:
       expect(
         out,
         contains(
-          'zuraffa_browser_core, dart_curl and dart_curl_flutter from '
-          'the publish side:',
+          'zuraffa_browser_core, zuraffa_browser_agent, dart_curl and '
+          'dart_curl_flutter from the publish side:',
         ),
       );
       expect(
