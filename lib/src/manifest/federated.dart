@@ -38,19 +38,21 @@ bool _declaresFlutterPlugin(YamlMap doc) {
   return flutter is YamlMap && flutter['plugin'] is YamlMap;
 }
 
-/// Whether the tree holds an intentionally pure-Dart federated family: a
+/// The roots of the tree's intentionally pure-Dart federated families: a
 /// facade package `<name>` (not a platform suffix, not `_platform_interface`)
 /// that declares no `flutter.plugin`, owns a `<name>_platform_interface`
 /// member, and every `<name>_<os>` implementation in its family also declares
-/// no `flutter.plugin`. Such a family endorses no `default_package` by design
-/// — the adapters are pure-Dart packages that inject their channel seam — so
-/// the "must endorse" contract does not apply. (issue #74)
-bool _hasPureDartFacadeFamily(List<_ManifestPackage> packages) {
+/// no `flutter.plugin`. Such a family endorses no `default_package` by
+/// design — the adapters are pure-Dart packages that inject their channel
+/// seam — so the "must endorse" contract does not apply.
+/// (zuraffa_auth#74)
+Set<String> _pureDartFacadeRoots(List<_ManifestPackage> packages) {
   final byName = <String, _ManifestPackage>{};
   for (final package in packages) {
     final name = package.name;
     if (name != null) byName.putIfAbsent(name, () => package);
   }
+  final roots = <String>{};
   for (final package in packages) {
     final facade = package.name;
     if (facade == null) continue;
@@ -67,11 +69,37 @@ bool _hasPureDartFacadeFamily(List<_ManifestPackage> packages) {
           _federatedPlatformSuffixes.any(name.endsWith);
     }).toList();
     if (implementations.isEmpty) continue;
-    if (implementations.every((member) => !_declaresFlutterPlugin(member.doc))) {
-      return true;
+    if (implementations.every(
+      (member) => !_declaresFlutterPlugin(member.doc),
+    )) {
+      roots.add(facade);
     }
   }
-  return false;
+  return roots;
+}
+
+/// Whether the tree is pure-Dart-only federated: every package that looks
+/// federated or declares `flutter.plugin` belongs to one of the tree's
+/// pure-Dart facade families. When a tree is pure-only the "must endorse"
+/// contract does not apply and the bypass is safe; a single plugin facade or
+/// implementation outside the families keeps the bypass off, so it is still
+/// enforced.
+/// (zuraffa_auth#74)
+bool _isPureDartOnlyFederatedTree(List<_ManifestPackage> packages) {
+  final roots = _pureDartFacadeRoots(packages);
+  for (final package in packages) {
+    final name = package.name;
+    if (name == null) continue;
+    final looksFederated =
+        name.endsWith('_platform_interface') ||
+        _federatedPlatformSuffixes.any(name.endsWith);
+    if (!looksFederated && !_declaresFlutterPlugin(package.doc)) continue;
+    final inFamily = roots.any(
+      (root) => name == root || name.startsWith('${root}_'),
+    );
+    if (!inFamily) return false;
+  }
+  return true;
 }
 
 /// Whether [source] names [marker] as a whole token.
@@ -129,9 +157,9 @@ void _checkFederatedPlugin(
     // pure-Dart: the facade declares no `flutter.plugin` and every adapter is
     // a pure-Dart package that injects its channel seam, so the family
     // correctly endorses no `default_package` and there is no endorsement
-    // contract to enforce (issue #74).
+    // contract to enforce (zuraffa_auth#74).
     if (!looksFederated) return;
-    if (_hasPureDartFacadeFamily(packages)) return;
+    if (_isPureDartOnlyFederatedTree(packages)) return;
     violations.add(
       ManifestViolation(
         path: packages.isEmpty ? 'pubspec.yaml' : packages.first.path,

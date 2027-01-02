@@ -2586,7 +2586,7 @@ dependencies:
       expect(output(), contains('flutter.plugin.platforms'));
     });
 
-    /// An intentionally pure-Dart federated family (issue #74 / PR #72 shape):
+    /// An intentionally pure-Dart federated family (zuraffa_auth#74 / PR #72 shape):
     /// a facade with no `flutter.plugin`, a `_platform_interface`, and
     /// pure-Dart adapters that inject their channel seam — no endorsements.
     void cleanPureDartFacadeTree() {
@@ -2626,49 +2626,71 @@ dependencies:
       );
     }
 
-    test('an intentionally pure-Dart facade with no endorsements passes',
-        () async {
-      cleanPureDartFacadeTree();
+    test(
+      'an intentionally pure-Dart facade with no endorsements passes',
+      () async {
+        cleanPureDartFacadeTree();
 
-      expect(await runProfile(), 0, reason: output());
-    });
+        expect(await runProfile(), 0, reason: output());
+      },
+    );
 
-    test('a plugin facade that endorses nothing still fails (not pure-Dart)',
-        () async {
-      write(root.path, 'pubspec.yaml', '''
+    test(
+      'a plugin facade that endorses nothing still fails (not pure-Dart)',
+      () async {
+        write(root.path, 'pubspec.yaml', '''
 name: demo
 version: 1.0.0
 flutter:
   plugin:
     platforms:
 ''');
-      write(root.path, 'lib/demo.dart', 'library;\n');
-      write(root.path, 'api.txt', 'class Demo;\n');
+        write(root.path, 'lib/demo.dart', 'library;\n');
+        write(root.path, 'api.txt', 'class Demo;\n');
+        write(
+          root.path,
+          'packages/demo_platform_interface/pubspec.yaml',
+          'name: demo_platform_interface\nversion: 1.0.0\n'
+              'dependencies:\n  zuraffa_core: ^1.0.0\n',
+        );
+        write(
+          root.path,
+          'packages/demo_platform_interface/lib/demo_platform_interface.dart',
+          'library;\n',
+        );
+        write(
+          root.path,
+          'packages/demo_platform_interface/api.txt',
+          'class DemoPlatformInterface;\n',
+        );
+        write(
+          root.path,
+          'packages/demo_platform_interface/test/conformance_test.dart',
+          'void main() { ZfaPlatformConformanceSuite(); }\n',
+        );
+        write(
+          root.path,
+          'packages/demo_android/pubspec.yaml',
+          'name: demo_android\nversion: 1.0.0\n',
+        );
+
+        expect(await runProfile(), 1);
+        expect(output(), contains('no package declares'));
+      },
+    );
+
+    test('a mixed tree with an endorsing-less plugin facade still fails (the bypass is family-scoped)', () async {
+      cleanPureDartFacadeTree();
       write(
         root.path,
-        'packages/demo_platform_interface/pubspec.yaml',
-        'name: demo_platform_interface\nversion: 1.0.0\n'
-            'dependencies:\n  zuraffa_core: ^1.0.0\n',
+        'packages/plugin_fan/pubspec.yaml',
+        'name: plugin_fan\nversion: 1.0.0\n'
+            'flutter:\n  plugin:\n    platforms: {}\n',
       );
       write(
         root.path,
-        'packages/demo_platform_interface/lib/demo_platform_interface.dart',
-        'library;\n',
-      );
-      write(
-        root.path,
-        'packages/demo_platform_interface/api.txt',
-        'class DemoPlatformInterface;\n',
-      );
-      write(
-        root.path,
-        'packages/demo_platform_interface/test/conformance_test.dart',
-        'void main() { ZfaPlatformConformanceSuite(); }\n',
-      );
-      write(
-        root.path,
-        'packages/demo_android/pubspec.yaml',
-        'name: demo_android\nversion: 1.0.0\n',
+        'packages/plugin_fan_android/pubspec.yaml',
+        'name: plugin_fan_android\nversion: 1.0.0\n',
       );
 
       expect(await runProfile(), 1);
