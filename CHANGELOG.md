@@ -1,4 +1,4 @@
-## [Unreleased]
+## 1.5.16
 
 ### Added
 
@@ -12,6 +12,20 @@
   never reported as done. This is the per-repo capability the fleet's
   publish-prep zorphy class regeneration (the train script's `regen_zorphy`)
   calls per consumer repo.
+
+### Fixed
+
+- `scripts/release.sh`: make the production non-interactive publish decision
+  explicit (`--force`/`--yes`, `CI`, `PUB_NONINTERACTIVE=1`, or non-TTY stdin)
+  so TTY-allocating harnesses no longer hang at the prompt (#434).
+- `manifest-check`: allow `zuraffa_browser_agent` as a dual-host package
+  (#438).
+
+### Changed
+
+- `PUBLISH.md`: fold `example/` lock refresh into release-prep step 1 (#432).
+- Tooling train dev dependencies updated: `zuraffa_mutation_gate: ^0.20.7`,
+  `zuraffa_mutation_test: ^2.0.13`.
 
 ## 1.5.15
 
