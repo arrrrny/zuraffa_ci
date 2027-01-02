@@ -133,9 +133,42 @@ class PlanBuilder {
 
   WorkflowPlan buildForWorkflow(CiWorkflow workflow) {
     final notes = <String>[];
+    // With a filter, run the filtered jobs and everything they transitively
+    // need. A selected job consumes `needs.<dep>.outputs` — inlined reusable
+    // jobs included, whose ids carry the `<caller>__<callee>` prefix — so
+    // dropping the dependency from the run resolved those expressions to
+    // nothing and the consumer was skipped with an unsupported expression
+    // (zuraffa_ci#443). A mutation sweep dependency is only pulled in when
+    // sweeps are enabled, matching the off-rule below.
+    final runIds = <String>{};
+    if (jobFilter.isEmpty) {
+      runIds.addAll(workflow.jobs.keys);
+    } else {
+      final pending = <String>[];
+      for (final job in workflow.jobs.values) {
+        if (jobFilter.contains(job.id) ||
+            jobFilter.contains('${workflow.file}:${job.id}')) {
+          if (runIds.add(job.id)) pending.add(job.id);
+        }
+      }
+      while (pending.isNotEmpty) {
+        final id = pending.removeLast();
+        final job = workflow.jobs[id];
+        if (job == null) continue;
+        for (final need in job.needs) {
+          if (runIds.contains(need)) continue;
+          final needJob = workflow.jobs[need];
+          if (needJob == null) continue;
+          if (needJob.isMutationSweep && !includeMutationSweeps) continue;
+          runIds.add(need);
+          pending.add(need);
+        }
+      }
+    }
     final selected = <String, CiJob>{};
 
     for (final job in workflow.jobs.values) {
+      if (!runIds.contains(job.id)) continue;
       final unresolved = job.unresolvedReusableWorkflow;
       if (unresolved != null) {
         notes.add(
@@ -153,12 +186,6 @@ class PlanBuilder {
           '${job.id}: skipped (mutation sweep — pass --include-mutation to run it)',
         );
         continue;
-      }
-      if (jobFilter.isNotEmpty) {
-        final qualified = '${workflow.file}:${job.id}';
-        if (!jobFilter.contains(job.id) && !jobFilter.contains(qualified)) {
-          continue;
-        }
       }
       if (job.steps
           .where((step) => step.isRunnable || step.isLocalAction)
