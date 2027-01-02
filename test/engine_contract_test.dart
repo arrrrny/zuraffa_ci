@@ -183,18 +183,24 @@ zci_engine_guard
     expect(calls(), contains('pub global activate zuraffa_ci ^1.0.0'));
   });
 
-/// Place the engine's precompiled snapshot under the sandbox PUB_CACHE, the
+  /// Place the engine's precompiled snapshot under the sandbox PUB_CACHE, the
   /// way a global activation leaves it. With `stale`, the fake `dart` refuses
   /// to load it (the SDK-hash misfire) until the guard re-activates and
   /// rebuilds it.
   void givenSnapshot({bool stale = false}) {
-    Directory(p.join(
-        sandbox.path, 'global_packages/zuraffa_ci/bin'))
-      ..createSync(recursive: true);
-    File(p.join(sandbox.path,
-            'global_packages/zuraffa_ci/bin/local_ci.dart-3.14.0.snapshot'))
-        .writeAsStringSync('fake snapshot');
-    if (stale) File(p.join(sandbox.path, 'stale_snapshot')).writeAsStringSync('');
+    final dir = Directory(
+      p.join(sandbox.path, 'global_packages/zuraffa_ci/bin'),
+    );
+    dir.createSync(recursive: true);
+    File(
+      p.join(
+        sandbox.path,
+        'global_packages/zuraffa_ci/bin/local_ci.dart-3.14.0.snapshot',
+      ),
+    ).writeAsStringSync('fake snapshot');
+    if (stale) {
+      File(p.join(sandbox.path, 'stale_snapshot')).writeAsStringSync('');
+    }
   }
 
   test('a stale precompiled snapshot is rebuilt by re-activation, not kept', () async {
