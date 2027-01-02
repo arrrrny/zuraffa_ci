@@ -189,7 +189,7 @@ void main() {
             'lib/src/legacy.dart': {
               'reason': 'legacy debt',
               'issue': 'https://github.com/arrrrny/zuraffa/issues/1',
-              'expires': '2027-01-01',
+              'expires': '2030-01-01',
             },
           },
         }),
