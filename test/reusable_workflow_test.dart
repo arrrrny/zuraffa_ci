@@ -871,4 +871,89 @@ jobs:
       );
     },
   );
+
+  // #443: a filtered run (`--job <consumer>`) must include the jobs the
+  // consumer transitively needs — including an inlined reusable job — so the
+  // consumer's `needs.<inlined-job>.outputs.*` resolve instead of being
+  // skipped as an unsupported expression. Mirrors the reported repro: the
+  // diff job's emit step reads `needs.guard.outputs.base` and the sweep/grade
+  // gate on `steps.changed.outputs.run`.
+  test(
+    'a filtered --job run includes the inlined reusable job the consumer needs',
+    () async {
+      write('.github/workflows/ci.yaml', r'''
+name: caller
+on: [pull_request]
+jobs:
+  mutation:
+    uses: ./.github/workflows/callee.yml
+    with:
+      mode: diff
+''');
+      write('.github/workflows/callee.yml', r'''
+name: callee
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: diff
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.base.outputs.base }}
+      is_flutter: ${{ steps.sdk.outputs.is_flutter }}
+    steps:
+      - id: sdk
+        run: echo "is_flutter=false" >> "$GITHUB_OUTPUT"
+      - id: base
+        run: echo "base=origin/master" >> "$GITHUB_OUTPUT"
+  diff:
+    needs: guard
+    if: inputs.mode == 'diff'
+    runs-on: ubuntu-latest
+    steps:
+      - id: changed
+        name: Emit the changed scope
+        env:
+          BASE: ${{ needs.guard.outputs.base }}
+        run: |
+          echo "BASE=$BASE" > emit.txt
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - name: Sweep the changed scope
+        if: steps.changed.outputs.run == 'true'
+        run: echo swept > sweep.txt
+      - name: Grade the sweep
+        if: always() && steps.changed.outputs.run == 'true'
+        run: echo graded > grade.txt
+''');
+
+      // Pre-fix the filter dropped mutation__guard, so the emit was skipped
+      // with an unsupported expression and the sweep/grade were never
+      // evaluated. Post-fix the guard is included and every step runs.
+      final code = await runLocalCi(<String>[
+        '--repo',
+        repo.path,
+        '--job',
+        'mutation__diff',
+      ]);
+      expect(code, 0, reason: 'the filtered run should exit 0');
+      expect(
+        File(p.join(repo.path, 'emit.txt')).readAsStringSync().trim(),
+        'BASE=origin/master',
+        reason: 'the emit step must resolve the inlined needs output',
+      );
+      expect(
+        File(p.join(repo.path, 'sweep.txt')).existsSync(),
+        isTrue,
+        reason: 'the step-output-gated sweep must run per its condition',
+      );
+      expect(
+        File(p.join(repo.path, 'grade.txt')).existsSync(),
+        isTrue,
+        reason: 'the always() grade step must run per its condition',
+      );
+    },
+  );
 }
