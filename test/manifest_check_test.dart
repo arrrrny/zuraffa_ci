@@ -2230,8 +2230,8 @@ dependency_overrides:
       expect(
         out,
         contains(
-          'zuraffa_browser_core, dart_curl and dart_curl_flutter from '
-          'the publish side:',
+          'zuraffa_browser_core, zuraffa_browser_agent, dart_curl and '
+          'dart_curl_flutter from the publish side:',
         ),
       );
       expect(

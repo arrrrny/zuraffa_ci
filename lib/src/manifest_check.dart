@@ -105,6 +105,7 @@ class ManifestCheck {
     'dws_contract',
     'dws_testing',
     'zuraffa_browser_core',
+    'zuraffa_browser_agent',
     'dart_curl',
     'dart_curl_flutter',
   };
@@ -369,7 +370,7 @@ Registry law (every profile) - one package, one registry:
                                package hosted on pub.zuzu.dev
 
 The dual-host ruling exempts dart_web_scraper, dws_contract, dws_testing,
-zuraffa_browser_core, dart_curl and dart_curl_flutter from the publish side:
+zuraffa_browser_core, zuraffa_browser_agent, dart_curl and dart_curl_flutter from the publish side:
 they may declare publish_to: https://pub.zuzu.dev, but must still consume
 zorphy*/zuraffa* from pub.dev.
 
